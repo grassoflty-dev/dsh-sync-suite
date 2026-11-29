@@ -66,12 +66,12 @@ export const PIN_REFUSAL_WORDING: Record<PinnedRefusalCode, string> = {
   'E_CHAIN_AMBIGUOUS': '证书链的两种表示互相矛盾，无法唯一确定 leaf，已拒绝请求（未发送任何凭证）',
   'E_LEAF_UNREADABLE': '无法读取 leaf 证书 DER，已拒绝请求（未发送任何凭证）',
   'E_VERIFY_EXCEPTION': '证书校验过程异常，已拒绝请求（未发送任何凭证）',
-  'E_PIN_MISMATCH': '证书 pin 不匹配，已拒绝请求（未发送任何凭证）',
+  'E_PIN_MISMATCH': '证书 pin 不匹配：这个地址返回的证书与配对时固定的指纹不同（可能是中转/隧道改写了 TLS，或电脑重新配对过）。已拒绝请求，未发送任何凭证',
   'E_REDIRECT_REFUSED': '服务器要求跳转，已拒绝（未跟随跳转、未发送任何凭证）',
   'E_REDIRECT_LIMIT': '服务器跳转次数超过上限，已拒绝（未跟随跳转、未发送任何凭证）',
-  'E_PIN_REJECTED': '证书校验失败，请求已被平台拒绝（未发送任何凭证，错误码 2300060）',
+  'E_PIN_REJECTED': '证书校验失败，请求已被平台拒绝（可能是中转/隧道改写了 TLS，或电脑重新配对过）；未发送任何凭证，错误码 2300060',
   'E_HTTP_FAILURE': '电脑返回了非成功状态，已停止本次请求（未继续发送凭证）',
-  'E_TRANSPORT_FAILURE': '请求发送失败，已停止（未继续发送凭证）',
+  'E_TRANSPORT_FAILURE': '请求发送失败：这个地址没有返回可用的 TLS 应答（地址或端口填错、电脑上的服务没启动，或网络不通）。已停止，未继续发送凭证',
   'E_API_UNSUPPORTED': '设备不支持所需的证书校验接口，已拒绝请求（未发送任何凭证）'
 };
 

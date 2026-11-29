@@ -303,3 +303,38 @@ describe('E. SDK 证据（文件在机器上也由测试钉住；缺失则跳过
     assert.equal(/certificatePinning/.test(adapter), false, '不用公钥 pin 替代 leaf DER pin');
   });
 });
+
+describe('F. 拒绝文案按因可分（中转改写 TLS vs 传输不可达）', () => {
+  const mismatch = PIN_REFUSAL_WORDING['E_PIN_MISMATCH'];
+  const transport = PIN_REFUSAL_WORDING['E_TRANSPORT_FAILURE'];
+  const rejected = PIN_REFUSAL_WORDING['E_PIN_REJECTED'];
+
+  test('E_PIN_MISMATCH 同时点名中转/隧道改写 TLS 与电脑重新配对两种可能，不断言其一', () => {
+    assert.ok(mismatch.includes('中转') && mismatch.includes('TLS'), '必须点名中转/隧道改写 TLS 的可能');
+    assert.ok(mismatch.includes('隧道'), '「隧道」应与「中转」并列出现');
+    assert.ok(mismatch.includes('重新配对'), '必须点名电脑重新配对的可能');
+    assert.ok(mismatch.includes('可能'), '两种原因只能写作可能，不许断言');
+    assert.ok(mismatch.includes('已拒绝') && mismatch.includes('未发送任何凭证'), '诚实条款必须保留');
+    assert.equal(mismatch.includes('一定'), false, '不许用确定语气把某一种原因说死');
+  });
+
+  test('E_TRANSPORT_FAILURE 点名地址/端口、服务未启动、网络不通三类传输侧原因', () => {
+    assert.ok(transport.includes('地址或端口填错'), '必须点名地址/端口填错');
+    assert.ok(transport.includes('服务没启动'), '必须点名电脑上的服务没启动');
+    assert.ok(transport.includes('网络不通'), '必须点名网络不通');
+    assert.ok(transport.includes('未继续发送凭证'), '诚实条款必须保留');
+    assert.equal(transport.includes('一定'), false, '不许把传输侧原因说死');
+  });
+
+  test('两条文案不逐字相同：pin 改写与服务不可达在文字上必须可区分', () => {
+    assert.notEqual(mismatch, transport, '两个原因必须能在文案上分辨，不能退回同一句通用话');
+  });
+
+  test('E_PIN_REJECTED 保留 2300060 事实与诚实条款，并带同一条 TLS 改写提示', () => {
+    assert.ok(rejected.includes('2300060'), '平台错误码事实必须保留');
+    assert.ok(rejected.includes('请求已被平台拒绝'), '2300060 的事实：请求已被平台拒绝必须保留');
+    assert.ok(rejected.includes('未发送任何凭证'), '诚实条款必须保留');
+    assert.ok(rejected.includes('中转') && rejected.includes('TLS'), '必须带同一条中转/隧道改写 TLS 提示');
+    assert.ok(rejected.includes('可能'), '改写 TLS 只能是可能原因');
+  });
+});
