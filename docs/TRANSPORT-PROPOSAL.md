@@ -311,6 +311,137 @@
 
 **本节不改变默认**（仍 `lan`，`accessMode.ts:324`）、不新增方式（`types.ts:27-33` 的六个 mode 不变）、不改代码、不改 UI 文案；`uu`/`manual` 已能接受用户粘贴的 `host:port`（`normalizeUuEntry` 定义在 `urls.ts:288-307`、调用点在 `urls.ts:367`；`manual` 要求 scheme 的守卫是 `accessMode.ts:370`（`checkManualUrl` 在 `:368`，校验入口 `:409`）），所以候选是否「可用」是**运维与信任问题**，不是代码问题。
 
+### 5.7 用户裁定与 Tailscale 收口（2026-11-29，判定记录）
+
+> 本节只追加判定与指针，不改 §5.5 / §5.6 / §5.8 原文。标注沿用 §5.6 口径：**厂商文档（镜像）** / **我们的测量** / **判定** / **推断** / **未核实**。
+
+**1. 用户裁定（2026-11-29，逐字）**：「我接受通过第三方中继服务器（比如 Tailscale）来接收。只是你说鸿蒙上用不了 Tailscale，所以我才想找类似的方法。」
+⇒ **判定**：此前「不能把『能不能连上』交给别人的服务器」这条约束自 2026-11-29 起**解除**；§8.3「外网零配置必然要有人当中继」不再是**被拒的前提**，而是**被接受的成本**（§8.3 原文不动，本节不重新辩论这笔交易）。
+
+**2. Tailscale 的诚实结论（JOB 1，收口）**
+
+*平台能力（厂商文档·镜像）*：第三方、非系统、开发者签名的 HAP **能**通过 `VpnExtensionAbility` + `vpnExtension.createVpnConnection()` 建系统级 VPN；`ohos.permission.MANAGE_VPN` 只挂在三个 always-on / 授权状态的系统 API 上（均标 `@systemapi`），**不在** `createVpnConnection` 上。原始 OpenHarmony SDK 类型声明（逐字取自 `docs/RESEARCH-C-tailscale-harmony.md` §7.1）：
+- <https://raw.githubusercontent.com/openharmony/interface_sdk-js/master/api/@ohos.app.ability.VpnExtensionAbility.d.ts>
+- <https://raw.githubusercontent.com/openharmony/interface_sdk-js/master/api/@ohos.net.vpnExtension.d.ts>
+
+标注：**厂商文档（镜像）**，不是我们的真机结论。
+
+*今天这台机器的实测（我们的测量）*：鸿蒙容器内的安卓版 Tailscale 没有 `100.64.0.0/10` 路由；原生 shell `ping 100.86.162.84` = 100% 丢包；路由表只有 `vpn-tun` 的 `10.0.0.0/8`、`ancowlan0` 的 `172.17.0.0/24`、`wlan0` 的 `192.168.1.0/24`；系统弹窗原文「鸿蒙应用可能不会使用此连接。」；桌面 `tailscale ping 100.100.158.68` 超时，而 `tailscale status` 显示设备在线。其中「`vpn-tun` 仅 `10.0.0.0/8` / 无 `100.64.0.0/10` / 100% 丢包 / 弹窗 / 桌面超时」已记在 `RESEARCH-C-tailscale-harmony.md` §7.1 声明表；`ancowlan0` / `wlan0` 两行与 `tailscale status` 在线是本批简报对同一轮测量的补记（§7.1 表未收录），来源同为**我们的测量**。
+**一行读法（判定）**：控制面在线 ≠ 数据面通；容器 VPN 只覆盖容器内 App，宿主浏览器与我们的 HAP 不走它（§7.4、`REMOTE-ACCESS-OPTIONS.md` §2.4）。
+
+*成本（项目自述 + 判定）*：唯一走得通的路径是侧载非官方客户端（HarmoTail v0.17.4，HAP 37.3 MB，Beta；仅见 HAP 侧载，AppGallery 上架状态为「未见」而非「确认不上架」）+ 平板开发者模式 + 无线调试 + 首次连接手动过系统 VPN 信任弹窗；后台存活与对我们 HAP 的覆盖均**未核实**（§7.3 / §7.4 / §7.5）。
+⇒ **判定**：Tailscale **不再是产品目标**；只在文档里保留为「高级 / 需侧载」路径（§8.5 的 `tailscale` 行口径不变）。
+
+**3. 目标改写（判定）**：外网访问 = 平板**不装任何东西**，拨一条由裸 TCP 隧道生成的公网 `host:port`（§5.6 候选族）。唯一决定性判据 = 隧道是否**逐字节透传 TLS**（我们的叶证书 SHA-256 pin 是否仍匹配）；证伪协议用 §5.6.4，逐候选、逐会话执行，通过也只记「观察到」，不写成架构保证。
+
+**4. 本批两处代码改动（指向模块，不复制字面文案）**
+- (a) `mod-plugin-relay-entry`：改 `packages/dsh-dots/src/remote/accessMode.ts` 的 `uu` 档元数据，把 UU 专属文案改写为「第三方隧道 / 公网地址」的厂商中立路径，撤回 §5.5.5 已证伪的 UU 专属断言；mode id `uu` 与 `manualUrl` 存储槽不变（不迁移、不加字段、不加按钮）。
+- (b) `mod-app-pin-diagnostic`：改平板的 `apps/arkui-schedule/entry/src/main/ets/model/remotePinnedClient.ts` 中 `PIN_REFUSAL_WORDING` 的 `E_PIN_MISMATCH` / `E_TRANSPORT_FAILURE` / `E_PIN_REJECTED` 三条，点出可能原因（中继改写 TLS / 需重新配对 / 地址或端口错 / 服务没启动），保留「未发送任何凭证」句；区分仍由既有拒绝码承载，**不改代码路径**。
+- 精确文案在这两个文件里，**不在本节复述为最终产品文案**；两处改动**未装机 / unverified**，除非真机 pass 留档。
+
+**5. 不改变的东西（判定）**：默认档仍是 `lan`（`accessMode.ts:324`）；`types.ts` 形状不变；不加手动同步 / 导出按钮；不新增 mode；不新增依赖。
+
+**6. 交叉指针**：§5.6（候选表）、§5.6.4（TLS 证伪协议）、§5.8（别人的 DSH 在鸿蒙上怎么联网，源码级速记）。
+
+### 5.8 别人的 DSH 在鸿蒙上怎么联网（2026-11-29 源码级速记）
+
+> 只读补记，不改任何代码 / 文案 / 默认值。抓取日 2026-11-29，上游仓库 `liguobao/ds-harness-remote` HEAD（`d79fc4e…`）；源码经 GitHub API tree + `raw.githubusercontent.com` 读取，副本留在本仓 `.tmp/src-*`，抓取输出 `.tmp/gates-job3-*.out`。下文「厂商称」= README / 项目文档原句，「源码」= 文件与行号可核对，「推断」= 本次判断；未看到的写「未确认」。
+
+**一句话判定：`ds-harness-remote` 的鸿蒙客户端是进程内联网（ArkTS + ArkWeb WebRTC / WSS），不是系统 VPN。** 定案证据：`apps/harmony/entry/src/main/module.json5` 的 `requestPermissions` 只有 `INTERNET` / `GET_NETWORK_INFO` / `KEEP_BACKGROUND_RUNNING` / `MICROPHONE`（`:22`、`:28`），全文没有 `extensionAbilities`、没有 `VpnExtensionAbility` / `vpn` 字段，`:52` 只有 `backgroundModes: ["dataTransfer"]`——源码级排除系统 VPN；厂商文档 <https://raw.githubusercontent.com/liguobao/ds-harness-remote/HEAD/docs/harmony-client.md> 写明：「源码位于 [`apps/harmony/`](../apps/harmony/)，面向 HarmonyOS 7.0（API 26）及以上设备，使用 ArkTS / ArkUI。WebRTC 数据通道由本地 ArkWeb 页面承载；身份、Noise 握手和 RPC 在 ArkTS 层处理。」源码在仓库内（`apps/harmony/entry/src/main/ets/net/{RelayTransport,RemoteGateway,SecureTransport}.ets`、`services/{RtcBridge,NetworkMonitor,KeepAlive}.ets`、`crypto/NoiseIk.ets`），不是只有 Releases 里的预编译 HAP——**网络层可读、可逐行核对**。厂商称客户端矩阵 HarmonyOS = "Native app / Supported"，下载走 Releases（README `## Supported clients`）；Releases 资产名/扩展名因 GitHub API 当日 403 限流**未确认**。
+
+**可抄的运维参数**（「抄」= 供我们自己实现中继时参考的数值，本节不构成路线建议）：
+
+| 机制 | 他们怎么做 | 具体常量 | 出处 | 来源 |
+| --- | --- | --- | --- | --- |
+| 心跳 / 判死 | 服务端定时 ping，冻结合法回不了 pong 就断开 | 服务端 **25 s** 一跳、**75 s** 判死（源码注释原文：「服务端 25 秒一跳心跳，冻结状态下回不了 pong，服务端 75 秒判死直接断开」） | `apps/harmony/entry/src/main/ets/services/KeepAlive.ets:10`（<https://raw.githubusercontent.com/liguobao/ds-harness-remote/HEAD/apps/harmony/entry/src/main/ets/services/KeepAlive.ets>） | 源码注释（厂商自述服务端行为） |
+| 后台保活 | 连上 Host 时申请鸿蒙长时任务，配 WantAgent；清单里声明权限 + `dataTransfer` 后台模式 | `ohos.permission.KEEP_BACKGROUND_RUNNING`；`backgroundModes: ["dataTransfer"]` | `module.json5:28,52`；`KeepAlive.ets:7,57-58` | 源码 |
+| 控制 WebSocket 重连 | 每次关闭都先抽一次 **full jitter**（含第一次），避免紧循环；默认窗口 0–30 s | **0–30 s**，full jitter；首次延迟 / 倍数 / 上限数值未公开 | `docs/network.md` §8「full jitter 重连（默认 0–30 秒）」；`packages/plugin/src/server-connection.ts:276-279` 注释「Every close, including the first, waits a full-jitter draw …」 | 厂商文档 + 源码注释 |
+| 数据面控制恢复 | WebRTC / Relay 的控制面恢复循环另有独立窗口 | **0–15 s**；退避倍数未确认 | `docs/network.md` §8「WebRTC/Relay 控制恢复循环为 0–15 秒」 | 厂商文档 |
+| WebRTC 建链三超时 | RelayTransport 的握手 / ICE 取配置 / 信令 / 连接分开限时 | `handshakeTimeoutMs = 60000`、`iceFetchTimeoutMs = 2500`、`webrtcSignalTimeoutMs = 16000`、`webrtcConnectTimeoutMs = 12000`（ms） | `apps/harmony/entry/src/main/ets/net/RelayTransport.ets:30,41,46,48` | 源码 |
+| 协商超时（Host 侧） | 默认 / 下限 / 上限，另有无 ICE 时的快速失败 | `12_000 / 2_000 / 60_000` ms；空 ICE **4_000** ms | `packages/plugin/src/server-connection.ts:105-107`；`packages/webrtc/src/adaptive-transport.ts:179,1005` | 源码 |
+| 握手 / 协商兜底 | 客户端握手默认与 relay 协商兜底 | `handshakeTimeoutMs ?? 15_000`；`negotiateTimeoutMs ?? 8_000` | `packages/webrtc/src/adaptive-transport.ts:179,536` | 源码 |
+| 带内升级并行窗口 | 初始目录/历史读取与升级协商有界并行，超时即回落中继 | Wi-Fi / 有线 **450 ms**、蜂窝 **250 ms** | `docs/harmony-client.md`「Wi-Fi/有线最多等待 450 ms、蜂窝最多 250 ms 后回落中继」 | 厂商文档 |
+| 跨腿乱序 / 重放边界 | 升级帧带 `DSHU` + 8 字节大端序号（与 Noise 计数器同空间），有界重排后激活；旧腿按水位 / 兜底 drain；掉线不重放未知 mutation | **256 帧 / 4 MiB / 5 s** 空洞超时，旧腿 **3 s** drain | `docs/harmony-client.md`；`docs/network.md` §8「不会自动重放结果未知的 Harness mutation」 | 厂商文档 |
+| 网络切换 / NAT rebinding | 用 `@kit.NetworkKit` 的 `connection.createNetConnection()` 注册 `onAvailable` / `onLost` / `onTypeChange`，并用 `getDefaultNet()` 判默认网络类型；断链后重建 transport + Noise，不原地迁移 | 无数值常量 | `apps/harmony/entry/src/main/ets/services/NetworkMonitor.ets:30-34,94,135,150,163`；`docs/network.md` §8 | 源码 + 厂商文档（是否做 UDP rebinding 后原地续接：**未确认**） |
+| `agentdeck` | README 只写「zero tunnel/VPN setup」和 `XChaCha20-Poly1305` 中继密文，未给 keepalive / 退避 / 序号常量；手机只有 iPhone / Android | 未确认 | <https://raw.githubusercontent.com/mantou132/dsh-plugin-agentdeck/HEAD/README.md> | 厂商 README；**未见任何 HarmonyOS 客户端** |
+
+**LAN-only / 能否照抄 / 建设量级**：按本批新范围不展开（Lead 已改判第三方中继可接受）；只保留上面可见的运维参数与 VPN 判定，不对我们是否采用给出结论。
+
+**未确认清单**：① 退避倍数、初始延迟、最大次数（只公开窗口 0–30 s / 0–15 s）；② 鸿蒙侧客户端自身的 ping 发帧周期（25/75 s 是源码注释记述的服务端行为）；③ NAT rebinding 后能否仅换 IP:port 续用同一 Noise 通道；④ 代理 / TLS inspection / 双卡切换的实测；⑤ Releases 资产清单（API 403 限流）；⑥ agentdeck 的具体心跳、重连与序号机制，以及是否存在未公布的鸿蒙端；⑦ 上述任一参数在我们平板上的真机有效性（本项目无设备，均 `unverified`）。
+
+### 5.9 中继作为一等路径：自带 frpc 还是粘厂商 host:port（2026-11-29 设计与 go/no-go）
+
+> 只追加，不改 §5.5–§5.8 与 `## 6` 原文；本批 NO CODE。标注沿用：**厂商称 / 我们的测量 / 判定 / 推断 / 未核实**。测量全部落 `.tmp/gates-job4-*.out`（均 >0 B），经 `tools/redact.mjs` 处理；未打印令牌或 cookie、未对外暴露 `https://192.168.1.5:44996`、未安装中继客户端、未注册任何账号。
+
+**一句话（判定）**：本批把「厂商 TCP 隧道 → 一次性粘 `host:port`」定为一等路径（零改码：§5.6:312 的 `uu`/`manual` 槽已能收 `host:port`）；「插件自带 frpc 客户端」判 **NO-GO 作为默认路径**，只在「用户已有自己的 VPS / 兼容中继」时留作高级选项；两条路都省不掉「有人跑中继」（§8.3:438）。
+
+#### 5.9.1 Q1：自带 frpc，可接受吗？——判定 NO-GO（默认路径）
+
+**打包（我们的测量 + 源码）**：
+- `packages/dsh-dots/scripts/build.mjs:2-3,44-52` 只做两件事：`tsc` 编 `src/`→`dist/`、写 `dist/client.js`（把 loader id 改成 `package.json.name`），**没有 copy / 下载二进制的步骤**。`dist` 是交付物且提交进仓库（`:3`）；实测 `dist` = 80 文件 / 1,299,412 B，`git ls-files` 同为 80，全仓 `.exe/.dll/.so` 跟踪数 = 0（`.tmp/gates-job4-summary.out`）。塞 15–20 MB Windows 二进制 = 构建加 copy 步骤 + 每次升级多出 15–20 MB 二进制 diff（现有 dist 的 11–15 倍）。
+- `packages/dsh-dots/package.json:14-21` 的 `files` 白名单含 `dist` ⇒ 放进去就进发布包；`:24-26` 只有 `build` 脚本、**无 `bin` 字段** ⇒ 没有 PATH shim，只能按相对 dist 的绝对路径 spawn；`:27-36` 无 install 钩子。
+- 本机安装是 `C:\Users\GWL\.dsh\profiles\desktop\package.json:22` 的 `link:` 直连工作区，今天没有「发布→安装」环节；一旦改成正常 npm 安装，15–20 MB 包体、下载失败、版本错位全变成升级路径的新故障面。
+- AV / SmartScreen（推断，未在本机实证）：社区插件的未签名 .exe 首跑会触发「未知发布者」，Defender 可能隔离；仓内无证书、无签名脚本 ⇒ 每次升级重演。**未核实**：本机实际拦截率与用户是否放行。
+
+**已有 spawn 先例（判定：机制可复用，不等于该复用）**：`src/engine/git.ts:2,12` 明示「只用 `node:child_process.execFile('git', ...)`，不拼 shell」；`:953-967` 用 `execFile('git', fullArgs, { windowsHide:true, timeout, killSignal:'SIGTERM' })`，ENOENT → typed `E_GIT`「找不到 git…加入 PATH」。node 解释器解析在 `src/engine/nodePath.ts:5-13`（override → PATH → Electron `ELECTRON_RUN_AS_NODE=1`），`:108-109` 用 `spawnSync(candidate.path, ['-e', script])` 有界探针，失败是 typed `E_ASKPASS_NODE_MISSING`（`:20-25`）。临时脚本目录 `src/engine/askpassTemp.ts:4-8` 用 `%TEMP%\dsh-gcs-askpass-*`，`dispose()` 只删自己那份，崩溃/强退留孤儿（本机实测已累积 26 个，`:6-7`）。⇒ spawn / 定位 / typed 失败都有现成范式，但**长驻子进程**没有先例（git 是一次性有界调用）。
+
+**Windows 生命周期（判定 + 设计，非代码）**：
+- 起停：插件激活时随 `ctx.effect` 起，`src/index.ts:205-222` 已有两个 dispose effect（`void service.dispose()` / `void remoteModule.service.dispose()`）；frpc 须挂同一卸载 effect，先发终止信号再关句柄。`src/remote/service.ts:1480-1495` 的三步语义（先置 `disposed`、在飞 `start()` 醒来自检关句柄、幂等）可直接照搬。
+- DSH 退出 / 崩溃：被强杀时 dispose **不执行**（askpassTemp.ts:6-7 已有证据），必须像 `:10-17` 做启动扫尾：`%TEMP%\dsh-gcs-relay-*` 标记 + 1 小时年龄阈值，先按 PID / 端口判活，避免误杀用户其它隧道进程。
+- 重启 / 退避：仓内只有 git 的 8 s / 20 s / 120 s 预算（`git.ts:37-38`）；建议 1–30 s full jitter + 连续失败上限（§5.8:358 的 0–30 s 是**别人的**参数，只作参照）。
+- 地址发现：frpc 把动态端口回报插件的路径**未核实**（v0.72.0 有 windows 包，§5.6:245，但 API / stdout 格式本次未取）；bore 随机端口（`bore` README：port "assigned randomly"）也要解析 stdout。⇒「插件自动发现并写实例记录」这一半是**推断**，不是可用实现。
+- 日志：建议 `%TEMP%\dsh-gcs-relay-*` 有界轮转，只记去敏后的地址与 typed 码，绝不写 token（项目理解:45 credentialHygiene）。
+- 失败不能静默：复用 `RemoteStatus.lastError: {code,message}|null`（`src/remote/types.ts:247-264`）与「起不来只写 typed lastError、绝不抛，下次激活再试」（`:350`），新增 `E_RELAY_DOWN / E_RELAY_AUTH / E_RELAY_PORT` + 中文下一步（项目理解:43）；隧道死了却仍显示「已连接」是不可接受的。
+
+**「无手动按钮 / 静默」教条（判定：可避免，但有一次性代价）**：`TRANSPORT-PROPOSAL.md:342` 钉死「不加手动同步/导出按钮、不新增 mode、不新增依赖」。一次性填「中继地址 + token」是**配置**不是**操作按钮**，可放进现有设置面板；之后启停 / 重连走 effect + status 行即可静默。**破坏点**：做成「开始中继 / 停止中继 / 重新获取端口」按钮，或每次重连都要重粘地址，就破戒；免费档地址漂移（§5.6:180,209）正是后一种破坏。
+
+**按需下载代替打包（判定：NO-GO，且更差）**：省 15–20 MB git / 包体，但增加四件事：① SHA-256 校验与来源固定（release 资产名漂移，§5.8:348 已有 API 403 先例）；② CN 网络——今天 bore 的 7835 出方向仍需本地 HTTP CONNECT 包装（另一 lane 测量件），首跑下载失败 = 没有隧道；③ 下载来的未签名 .exe 更易被 AV / 策略隔离；④ 1 Mbps 下 15–20 MB 首下载约 2–4 分钟。可靠性低于打包，更低于「粘 host:port」。
+
+#### 5.9.2 Q2：对比（数字均可回查）
+
+**开箱步骤（判定；假设「中继已存在」）**：A 自带 frpc + 用户 VPS = **4 步**（买/租 VPS 并实名 → VPS 部署 frps+token → 插件填地址+token 一次 → 平板首次连一次）；B 厂商隧道 + 粘 `host:port` = **5 步**（注册账号 → 实名 → 装厂商 Windows 客户端 → 建 TCP 隧道拿 host:port → 粘进平板一次）。A 少 1 步只因端口发现自动（但该发现**未核实**）；两者都没消灭「谁跑中继」。bore / Pinggy 可压到 2–3 步（无账号、一条命令），但每次连接随机端口（bore README 厂商称；Pinggy 60 分钟超时，另一 lane 测量），**不可耐用**。
+
+**页面重量（我们的测量：`curl -k`，本地 token 换内存 cookie，全部落 `.tmp/gates-job4-page-*.out`）**：index 44,386 B；2 JS 1,093,870 + 741,528 B；2 CSS 92,252 + 27,312 B；4 个图标/manifest 3,634+3,634+19,258+567 B；CSS 引用的 22 个 woff2（`/assets/fonts/`，全部 HTTP 200）441,872 B；**合计 2,468,313 B = 2.35 MiB**。JS 另有 63 处 `import(`（懒加载块），首屏是否加载**未核实**，不计入。1 Mbps ≈128 KB/s ⇒ 首屏 **18.8 s**（按 125,000 B/s 算 19.8 s）。会话估算（**推断**，不是测量）：5 KB/min（空闲 SSE/WS 心跳）与 30 KB/min（有交互），30 天：
+
+| 档位（次/日 × 分钟） | 5 KB/min | 30 KB/min |
+| --- | --- | --- |
+| 轻 2×5 | 0.139 GB/月 | 0.147 GB/月 |
+| 中 8×20 | 0.575 GB/月 | 0.689 GB/月 |
+| 重 20×60 | 1.551 GB/月 | 2.409 GB/月 |
+
+**候选表（厂商称 / 判定 / 未核实分列，URL 见 §5.6 原表）**：
+
+| 候选 | 流量与固定地址（厂商称） | 实名（另一 lane 排名 + 我方复核） | 判定 |
+| --- | --- | --- | --- |
+| natapp | 1 Mbps / **2 GB月** / 随机且强制换；VIP-1 ￥9/月起固定端口（§5.6:180,216,284） | 手机（我方复核 <https://natapp.cn/article/faq>：「TCP/UDP 隧道仅需手机号实名；Web 需人脸」） | 轻/中可用；重档 30 KB/min 越界 |
+| cpolar | 免费 1 Mbps / 随机 TCP / 4 隧道；Pro ￥149/年含「保留2个TCP地址」（我方复核 <https://www.cpolar.com/pricing>）；价格页写「所有套餐…不限制流量」（厂商称） | 注册页有「联系电话」字段，必填与否**未核实**（JS 表单） | 无流量墙；1 Mbps 首屏 ~19 s |
+| 花生壳 | 体验版 2 条 / 1 Mbps / **1 GB月**；固定端口为付费加购（§5.6:177,194-196） | 邮箱路径；是否需实名**未核实** | 仅轻/中档 |
+| SakuraFrp | 免费 10 Mibps / 2 条 / **5 GiB月**（§5.6:183,237）；端口自选但碰撞 / 换节点强制重建，跨重启固定**未核实** | 邮箱注册；真用要 ￥1 + 证件号 + 支付宝刷脸（§5.6:237） | 流量最宽，身份成本最高 |
+| bore.pub | 无账号零注册；端口 "assigned randomly"（我方复核 <https://raw.githubusercontent.com/ekzhang/bore/master/README.md>）；今日实测 `bore.pub:25276`、TLS 指纹 MATCH（另一 lane） | 无 | 零门槛但地址不可耐用 |
+| Pinggy | 无 signup；免费 60 分钟超时、重启换端口（另一 lane 测量） | 无 | 演示可用，产品不可用 |
+| 神卓 / 网云穿 | 神卓动态端口、体验版流量不限（§5.6:223）；网云穿无免费 TCP、端口平台分配且固定性**未核实**（§5.6:230,232） | 神卓身份证强制（§5.6:223）；网云穿**未核实** | 不推荐 |
+| 自建 frp/VPS | 公网 IP 随实例固定，腾讯云 40–45 元/月或 459 元/年（§5.6:184,244-246） | 境内云需实名（§5.6:244） | 地址最耐用，运维最重 |
+
+**推荐（判定）**：本批走 B（厂商 TCP 隧道 + 一次性粘 `host:port`），**零改码、零新依赖**（§5.6:312）。首选 natapp TCP VIP-1 ￥9/月（手机实名、固定端口、2 GB/月盖住轻/中档）；交互重或怕流量墙就 cpolar Pro ￥149/年（保留 TCP、厂商称不限流量，但 1–3 Mbps 首屏 19 s 起）。用户做上述 5 步，年成本 ￥108 或 ￥149。最先破的：① 厂商终止 TLS ⇒ 叶证书 pin 不匹配（跑 §5.6.4 逐会话指纹比对）；② 免费档地址漂移 ⇒ 要重粘；③ 1 Mbps 饱和时首屏与 WS 卡顿。
+
+#### 5.9.3 Q3：一句话入档（判定）
+
+「不改路由器 + 平板零安装 + 外网零配置」三者的并集必然推出「有人跑中继」：要么**厂商**——钱为免费档 1–2 GB/月或 ￥9/月至 ￥149/年，身份为手机 / 邮箱 / 身份证 / 人脸，运维为桌面客户端、账号、地址漂移与可用性；要么**用户自己的 VPS**——钱为 40–45 元/月或 459 元/年，身份为境内云实名，运维为 frps 部署、升级、证书与在线率；要么**我们**——钱为带宽 / 服务器 / 境内备案，身份为 OAuth 与设备登记（我们成为身份来源），运维为控制面 + 中继 + TURN 三件套、滥用处置、隐私政策与长期在线承诺（§8.6:470-482 的「数月 + 一项长期服务」）。本批取厂商的付费耐用档；自建 VPS 要求用户部署服务器，自建服务要求我们运营长期服务，两者都不在本批范围。
+
+#### 5.9.4 判定汇总与未核实（本批）
+
+| 问题 | go / no-go | 依据 |
+| --- | --- | --- |
+| 自带 frpc 作**默认**路径 | **NO-GO** | 15–20 MB 二进制 vs dist 1.30 MB；无 copy 步骤 / 无 `bin`；AV + 升级故障面；仍未消灭中继所有者 |
+| 自带 frpc 作**高级可选**（用户已有 VPS / 兼容中继） | 条件 GO | spawn / dispose / typed 失败有先例（git.ts、nodePath.ts、index.ts），但地址发现未核实 |
+| 按需下载 frpc | **NO-GO** | 校验 + CN 网络 + AV + 首下载 2–4 min，可靠性低于打包 |
+| 厂商 TCP 隧道 + 粘 `host:port` | **GO**（一等路径） | 零改码 / 零新依赖，§5.6:312；付费耐用档年成本 ￥108–149 |
+| bore / Pinggy 零账号档 | 不做产品路径 | 无账号但端口每次变，无法「一次粘好」 |
+
+**未核实清单（判定）**：① frpc 动态端口回报的 API / stdout 格式；② 未签名 .exe 在本机 SmartScreen / Defender 的实际拦截率；③ cpolar 联系电话字段是否必填、是否需实名（JS 表单）；④ 花生壳个人档实名是否必需；⑤ SakuraFrp 端口跨重启是否固定、免费节点地域；⑥ 网云穿实名与报价；⑦ bore / Pinggy 的流量上限无合同文本；⑧ JS 的 63 处动态 `import(` 是否首屏加载；⑨ 5 / 30 KB/min 是估算而非测量；⑩ 逐厂商 TLS 指纹（§5.6.4，每条隧道、每次会话都要跑）；⑪ 平板真机（本项目无设备，全部 `unverified`）。
+
+**测量留痕（我们的测量）**：`.tmp/gates-job4-page-index.out`（无令牌 401 页 929 B；本地换票后 index 44,386 B）、`gates-job4-page-assets.out`（8 个直引资源 1,982,055 B）、`gates-job4-page-fonts-correct.out`（22 字体 441,872 B，全 200）、`gates-job4-page-weight.out`（首屏时长与月度场景）、`gates-job4-summary.out`（dist / git / profile 证据）。首轮 `gates-job4-page-fonts.out` 的 22 个 0 B 是路径写错（`/fonts/` 而非 `/assets/fonts/`）的留痕，**不作为证据**。
+
 ## 6 需要用户裁定
 
 1. 默认档位是否就定 **`lan`（零配置、仅家里）**，把 IPv6 放到「高级选项」并注明要改路由器？

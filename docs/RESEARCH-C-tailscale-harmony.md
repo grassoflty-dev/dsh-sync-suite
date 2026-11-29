@@ -162,3 +162,59 @@ Android `VpnService` 的语义从来不是"给操作系统装路由"，而是：
 | 卓易通内的 Tailscale **不能**路由宿主 App | **中强** | 证据 1（直接命中）+ 证据 2（宿主无 VPN 条目）+ 架构必然性；**缺官方声明，缺我们自己的真机日志** |
 | 卓易通官方对网络/VPN 隔离的说明 | **不存在** | 官网纯图，无技术文档 |
 | 上述客户端已上架 AppGallery | **未验证（未见）** | 全部以 HAP 侧载分发 |
+
+## 7. 2026-11-29 复核（真机测量 + 官方文档复核）
+
+> 只追加本节；§0–§6 原文一字未改。证据分三类：**厂商文档**（华为/OpenHarmony SDK 类型声明）、**项目自述**（第三方仓库/官网）、**测量**（Lead 给的真机事实，非引用）。
+> 抓取失败如实记录：华为文档页 HTTP 200 但只返回 SPA 空壳（4,223 字节，正文关键词 0 命中）；`web_search` HTTP 401；`api.github.com` HTTP 403 限流；`https://github.com/wuwu888/HarmoTail` HTTP 404；OpenHarmony docs raw markdown 多个路径 HTTP 404。厂商文档正文因此改用 **OpenHarmony 官方 SDK 类型声明**（文件头版权 `Huawei Device Co., Ltd.`）作镜像，见下表。本节未对真机做任何新操作。
+
+### 7.1 声明表
+
+| 声明 | 来源（URL 或测量） | 强度 | 厂商文档 / 推断 |
+|---|---|---|---|
+| 三方 VPN 是公开能力：`VpnExtensionAbility` 有 `onCreate/onDestroy` + `context`，标注 `@since 11`、`@stagemodelonly`，**无** `@permission`、`@systemapi` | <https://raw.githubusercontent.com/openharmony/interface_sdk-js/master/api/@ohos.app.ability.VpnExtensionAbility.d.ts> | 强 | 厂商文档（镜像） |
+| `vpnExtension` 模块自述三方 VPN「用于创建虚拟网卡和配置 VPN 路由信息，隧道与协议由应用自己实现」；`createVpnConnection()` 返回 tun fd | <https://raw.githubusercontent.com/openharmony/interface_sdk-js/master/api/@ohos.net.vpnExtension.d.ts> | 强 | 厂商文档（镜像） |
+| `startVpnExtensionAbility` / `stopVpnExtensionAbility` / `createVpnConnection` 均**无** `@permission` / `@systemapi`；`create()` 可抛 `2203001 VPN creation denied, please check the user type` | 同上 | 强 | 厂商文档（镜像） |
+| `MANAGE_VPN` 只出现在 `setAlwaysOnVpnEnabled` / `isAlwaysOnVpnEnabled` / `updateVpnAuthorizedState` 三个 API 上，均标 `@permission ohos.permission.MANAGE_VPN` + `@systemapi Hide this for inner system use`，可抛 `202 Non-system applications use system APIs` | 同上 | 强 | 厂商文档（镜像） |
+| `MANAGE_VPN` 权限行的授权方式（system_grant/user_grant）、ACL 级别、普通应用能否申请：**本次未取到原文** | Huawei 权限列表页只返回 SPA 空壳；OpenHarmony raw markdown 多路径 404 | — | **未验证** |
+| `VpnConfig` 原生支持 `trustedApplications` / `blockedApplications`（bundle 名 allow/deny 列表，API 23 起上限 256），与 `routes`/`dnsAddresses` 同层 | 同上 `.d.ts` | 强 | 厂商文档（镜像） |
+| 普通 DevEco 签名 HAP 可声明 `"type": "vpn"` 的 extensionAbility；其 `module.json5` 只申请 `INTERNET`/`GET_NETWORK_INFO`/`KEEP_BACKGROUND_RUNNING`，**未申请** `MANAGE_VPN` | <https://raw.githubusercontent.com/binku87/tailscale-harmony/main/harmony/entry/src/main/module.json5> | 中 | 推断（第三方代码，非厂商承诺） |
+| HarmoTail 最新 release = `v0.17.4`（2026-11-11T08:54:25Z），资产 `HarmoTail-v0.17.4.hap` 37.3 MB（2026-11-11T08:54:16Z）+ `.sha256` 88 B；Core 1.104.4、versionCode 1000201、应用分流目录 225 款 | <https://github.com/wuwu888/HarmoTail-Releases/releases.atom>；<https://github.com/wuwu888/HarmoTail-Releases/releases/expanded_assets/v0.17.4> | 中 | 项目自述 |
+| HarmoTail 官网自述「接入 HarmonyOS 系统 VPN，在系统网络能力中管理连接」；功能含 Exit Node / Taildrop / 多 Profile / App 分流 / Allow LAN(Beta) | <https://wuwu888.github.io/harmotail-harmonyos/> | 中 | 项目自述 |
+| HarmoTail 仅 HAP 侧载：开发者模式 + 无线调试 + 小白调试助手；官网仍写 v0.16.3，落后于 release v0.17.4 | 同上；<https://github.com/likuai2010/auto-installer/releases/latest> | 中 | 项目自述（自相矛盾处如实记录） |
+| `https://github.com/wuwu888/HarmoTail` **404**；release 注明的源码仓库是 `wuwu888/XingYaoTailRouteAV2OHOSGo` | 本次 HTTP 抓取 + release atom 原文 | 强（仅对 404 本身） | 测量 |
+| binku87：Go+gVisor+WireGuard 全栈编成 `.so`，经 NAPI 跑在 `VpnExtensionAbility` 拿到的 tun fd；真机 CLS-AL00/HarmonyOS 6.1/API 23 核心 dlopen 加载成功；「点 Connect 真连上 tailnet」仍待做 | <https://raw.githubusercontent.com/binku87/tailscale-harmony/main/README.md> | 中 | 项目自述 |
+| 平板原生 shell 无 `tun`、无 `ps` tailscale；容器 VPN 后 `vpn-tun` 仅 10.0.0.0/8，无 100.64.0.0/10；`ping -c 2 100.86.162.84` 100% 丢包；桌面 `tailscale ping 100.100.158.68` 超时；弹窗原文「鸿蒙应用可能不会使用此连接。」 | Lead 真机测量（非引用） | 强 | **测量** |
+
+### 7.2 问题 1：非系统侧载 HAP 能否建系统级 VPN？
+
+**答：能，且不需要 `MANAGE_VPN`。** 厂商镜像的三条原文足以拆分：① `VpnExtensionAbility.d.ts` 的 `onCreate/onDestroy/context` 没有任何权限或系统应用标记；② `vpnExtension.d.ts` 明确三方 VPN「创建虚拟网卡并配置路由，隧道与协议由应用自行实现」，`createVpnConnection(context).create(config)` 直接返回 vNIC fd；③ `startVpnExtensionAbility`/`stopVpnExtensionAbility` 同样没有 `@permission`/`@systemapi`。`MANAGE_VPN` 只属于**系统侧管理** API（always-on VPN、改写授权状态），三条都标了 `@systemapi` 且明确可抛 `202 Non-system applications use system APIs` —— 这正说明普通应用不是「拿不到 VPN」，而是「拿不到 VPN 管理权」。旁证：binku87 的 `module.json5` 声明 `type: "vpn"` 却完全不申请 `MANAGE_VPN`，并用 DevEco 华为账号自动签名装机运行。
+
+**授权模型**：`startVpnExtensionAbility` 触发系统 VPN 信任弹窗；`create()` 的 `2203001` 错误码把未授权用户挡在建立 vNIC 之外。这与测量里安卓容器弹窗「鸿蒙应用可能不会使用此连接。」是两套完全不同的授权域 —— 前者由宿主 OS 发放，后者只作用于容器。
+
+**签名/ACL**：**未取到 `MANAGE_VPN` 权限行原文**，所以 system_grant/user_grant 与 ACL 级别无法从本次证据判定；能确定的是它被 `@systemapi` 收口，普通应用请求该系统 API 会得到 202。「三方 VPN 开发指导（含 requestPermission/ACL 说明）」本次**也没找到可抓取正文**（华为页 SPA 空壳）。要定论需：华为开发者文档的可读正文（登录态或导出 PDF）或 DevEco SDK 的 `permission-list` 原文。
+
+### 7.3 问题 2：今天有可用的鸿蒙原生 Tailscale 客户端吗？
+
+**答：有，HarmoTail v0.17.4（2026-11-11），但只侧载。** GitHub API 403 限流，改用 releases atom + `expanded_assets` 取到：tag `v0.17.4`、`HarmoTail-v0.17.4.hap` 37.3 MB、`HarmoTail-v0.17.4.hap.sha256` 88 B、Core 1.104.4、versionCode 1000201、应用分流目录 225 款（185→225，+40）。官网原文「HarmoTail 不是 Tailscale 官方应用，与 Tailscale Inc. 无隶属关系，也未获得其授权或背书」「接入 HarmonyOS 系统 VPN」。
+
+**userspace 栈**：HarmoTail 未公开源码细节（源码仓库另在 `wuwu888/XingYaoTailRouteAV2OHOSGo`，本次未审）；同类的 binku87 README 原文给出完整路径：`tsnet.Server{ Tun: CreateUnmonitoredTUNFromFD(fd) }` + `gVisor netstack` + `wgengine（假 router，不碰系统路由）`，即 **WireGuard 栈在用户态、tun fd 来自 VpnExtensionAbility** —— 这是「无特权 tun 文件也能跑」的可信技术说明，但属于同类项目推断，不是 HarmoTail 自身的证明。
+
+**能否给其它原生 App 分流**：厂商 `VpnConfig` 的 `trustedApplications`/`blockedApplications` 是**明文支持**的 bundle 名 allow/deny 列表；HarmoTail 自述「App 分流」候选 225 款。因此「平台能力上可以给其它 App 分流」是**厂商文档事实**；「HarmoTail 一定能给我们的 ArkUI-X HAP 分流」是**推断（未被我们真机验证）**。官网仍停在 v0.16.3、仓库 `wuwu888/HarmoTail` 返回 404 —— 分发渠道不稳定，属风险。
+
+### 7.4 问题 3：裁决与代价
+
+**YES —— 鸿蒙原生客户端技术上成立（公开 `VpnExtensionAbility` + 用户 VPN 信任授权 + 用户态 WireGuard 栈），代价是只能侧载且后台/覆盖范围内未由我们验证。**
+
+推荐路径的诚实代价：① 平板开开发者模式（连点"软件版本"约 5 次）+ 开启无线调试；② PC 装小白调试助手并连接设备；③ 下载 HAP 与 `.sha256` 并校验（v0.17.4 的 SHA-256 在发布说明里，本次未下载未校验）；④ Tailscale 账号 / authKey + 浏览器登录；⑤ 首次连接手动过系统 VPN 信任弹窗（不授权则 `create()` 报 2203001）；⑥ 后台存活要靠 `KEEP_BACKGROUND_RUNNING` + 应用内保活，v0.17.4 发布说明自承「系统强制终止进程、设备重启或系统更新仍可能中断 VPN，无法保证所有场景下始终在线或自动恢复」；⑦ 非官方 / 非应用市场 / 系统大版本升级可能失效，签名来源无人担保。
+
+**对前文的更正（不改原文）**：§1.2 写「HarmoTail v0.16.3」为当时官网版本，本次复核发现 release 已到 v0.17.4（官网滞后）；§1.2/§4 隐含的仓库名 `wuwu888/HarmoTail` 实测 404，实际源码仓库为 `wuwu888/XingYaoTailRouteAV2OHOSGo`；§1.3「启动/停止需用户 VPN 信任授权」应细化为「信任弹窗由 `startVpnExtensionAbility` 触发，`MANAGE_VPN` 只管 always-on/授权状态，且是系统 API」；「原生客户端可行」置信度由**中**上调为**中强**（厂商 SDK 声明 + 可下载 release），但缺我们的真机端到端。
+
+### 7.5 仍未验证
+
+1. `ohos.permission.MANAGE_VPN` 的 system_grant/user_grant、ACL 级别、普通应用可否申请 —— 权限列表原文未取到。
+2. 「三方 VPN 开发指导」正文（签名/ACL/requestPermission 细节）—— 华为文档页只有 SPA 空壳。
+3. 我们真机侧载 HarmoTail v0.17.4 并让**我们的 ArkUI-X HAP** 经其 tun 访问 `100.86.162.84` —— 未做；桌面 `tailscale ping` 超时是否因此消除，未验。
+4. HarmoTail 是否真的用用户态 WireGuard（未审其源码）；binku87 只证明同类架构可加载，端到端连 tailnet 未完成。
+5. App 分流默认值、后台存活（锁屏 30 分钟 / 切 WiFi↔5G / 杀后台）、系统升级后是否失效、HAP 签名与 SHA-256 校验 —— 全部未验。
+6. AppGallery 上架状态：仍是「未见」，不是「确认不上架」；GitHub API 限流期间未取得 release 下载数等量化指标。

@@ -147,6 +147,10 @@ VPN，beta），或自己构建（Go 核心能在鸿蒙上加载，已有人验�
 **字段**：`tailscaleHost`（`100.x` 地址；MagicDNS 名称不能用来绑定监听，插件会拒绝并提示）、`port`。
 **UI 标注**：`needs-setup` + 明写「卓易通不可用，需鸿蒙原生客户端」，**不做假开关**。
 
+> **2026-11-29 复核（追加，不改上文）**：平台能力成立（公开 `VpnExtensionAbility`；`MANAGE_VPN` 只在三个 `@systemapi` 系统 API 上），但只能侧载非官方客户端（HarmoTail v0.17.4，Beta；AppGallery 未见）。
+> 本机实测：容器版安卓 Tailscale 无法路由宿主 App（无 `100.64.0.0/10` 路由、`ping 100.86.162.84` 100% 丢包），见 `RESEARCH-C-tailscale-harmony.md` §7。
+> 用户已裁定接受第三方中继，故 Tailscale 不再是目标路径 —— 见 `TRANSPORT-PROPOSAL.md` §5.7。
+
 ### 2.5 `manual` 手动地址
 
 你自己有一条能访问到电脑的地址（公司 VPN、别人的隧道、内网反代都行）。插件只做：
