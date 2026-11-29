@@ -149,7 +149,7 @@
 - `packages/dsh-dots/src/remote/types.ts:27-33` 注释称 `uu` 为「可用，需准备」（判定：代码原文）。
 - 按本节结论，这些文案在**已文档化的功能流程**下不成立（判定）。
 - `uu` 档只是 `manual` 的别名（同一 `manualUrl` 槽位，`accessMode.ts:227-249` / `:262-272`）（判定）；但 `manual` 要求带 scheme——`checkManualUrl` 对非 `uu` 直接返回「必须以 http:// 或 https:// 开头」（`accessMode.ts:370`）（判定：代码原文）。
-  只有 `uu` 走 `normalizeUuEntry`（`urls.ts:288-307`，调用点 `accessMode.ts:371-378`）允许裸 `host:port`（如 `abc.uuyc.com:12345`）（判定：代码原文）。
+  只有 `uu` 走 `normalizeUuEntry`（定义 `urls.ts:288-307`，调用点 `urls.ts:367`；`manual` 要求 scheme 的守卫在同一处的 `accessMode.ts:370`，`checkManualUrl` 定义于 `:368`）允许裸 `host:port`（如 `abc.uuyc.com:12345`）（判定：代码原文）。
   ⇒ 「用户粘一个地址」这条能力 `manual` 已具备（**但要求带 scheme**），`uu` 档只是同一 `manualUrl` 槽位 + 更宽松的归一化（允许裸 `host:port`）；**两者都不需要新代码**（判定）。
 - 登记为：**待改文案 + 待用户裁定是否保留 `uu` 档**；本轮不动生产代码（设计约束）（判定）。
 
@@ -167,6 +167,149 @@
 - 2026-11-10（URL slug 为 `20261117…`，页面标注 11-10）营销文是否代表一个新上线的「公网入口」形态（未取到功能说明支撑）——**未核实**；尝试 URL：<https://uuyc.163.com/blog/20261117dewhjg.html>。
 - UU 是否要求管理员权限 / 是否需改路由器（官方无表述）——**未核实**；尝试 URL：<https://uuyc.163.com/help/cli.html>、<https://uuyc.163.com/help/20260423/40220_1297526.html>。
 - 映射是否有流量或并发上限（会员页为图片，未取到文字口径）——**未核实**；尝试 URL：<https://uuyc.163.com/help/membership.html>。
+
+### 5.6 国内端口转发候选对比（2026-11-29 第三轮：UU/向日葵之外；花生壳同表重排）
+
+**一句话**（判定）：**有**——多家国内厂商公开发布可供任意 TCP 客户端直接拨号的公网 `host:port`，我们的平板无需安装任何东西就能拨。这一轮的约束不再是「平台」（UU / 向日葵已在 §5.5 关闭，不进下表），而是两条：(a) **所有候选的 TLS 透传都没有厂商文本承诺**，只能逐家实测；(b) **免费档的地址/端口会被重分配**（随机端口、24 h 内变化、不定时强制更换、无「映射保留」），所以实例记录无法在免费档存一条耐用地址。花生壳虽已在 §5.5 出现，这里把它与新增候选一起重排（判定），因为「唯一还有戏」需要改判（见 §5.6.6）。
+
+| 候选 | 形态 | 公网 `host:port` 可供任意 TCP 客户端 | TLS 透传 | 免费额度 | 平板端装东西 | 地址稳定 | 结论 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 花生壳 | TCP 隧道（TCP映射与 HTTP/HTTPS映射分列，<https://hsk.oray.com/price/>） | **是·厂商原文**：CLI 自检「tcp dial `public host:port`」<https://hsk.oray.com/doc/cli-setup.md> | 推断：HTTPS映射「数字证书自动部署在花生壳服务器」<https://hsk.oray.com/parts-center/https.html> | 体验版 2 条 / 1 Mbps每映射 / 1 GB月 / 5 并发 / 60 s 重连 <https://hsk.oray.com/price/> | 否（推断：裸 TCP 拨号） | 否：免费无「映射保留」，固定端口为付费加购 <https://hsk.oray.com/price/>、<https://hsk.oray.com/parts-center/port.html> | 可用（付费档 + 实测） |
+| 蒲公英 | SD-WAN overlay（虚拟 IP，「无需 NAT / 端口映射」<https://pgy.oray.com/activity/ai-developer>） | **否·厂商原文**：「各个设备上安装贝锐蒲公英客户端…快速组网」<https://pgy.oray.com/download/>；应用代理是认证反代 <https://pgy.oray.com/case/scenes/gateway> | 不适用（无 TCP 映射产品） | 个人档 JS 未取到；商业版 ￥148/年/客户端、低至 ￥13/月 <https://pgy.oray.com/price/>、<https://pgy.oray.com/activity/ai-developer> | **要**：须装客户端并组网，无鸿蒙客户端 | 虚拟 IP 稳定但只在 overlay 内可用 <https://pgy.oray.com/price/> | **不可用** |
+| cpolar | TCP 隧道（L4） | **是·厂商原文**：`6.tcp.cpolar.top:10577` <https://www.cpolar.com/blog/create-tcp-tunnel>；`ssh root@1.tcp.vip.cpolar.cn -p 20046` <https://www.cpolar.com/blog/reserved-tcp-address> | 推断：另有端到端 TLS 隧道「使用您自己的SSL证书和私钥」<https://www.cpolar.com/features> | 1 Mbps / 随机域名+随机 TCP 端口 / 4 隧道 / 1 进程 <https://www.cpolar.com/pricing> | 否 | 否：24 h 内变化；保留 TCP 需 Pro ￥149/年 <https://www.cpolar.com/blog/reserved-tcp-address>、<https://www.cpolar.com/pricing> | 可用（有条件） |
+| natapp | TCP 隧道（ngrok-v2 / smux） | **是·厂商原文**：`s1.natapp.cc:6553` <https://natapp.cn/article/tcp> | 推断：默认 HTTPS 隧道明确终止「完成 TLS 握手，再将解密后的普通 http 数据发送」<https://natapp.cn/article/https> | 1 Mbps / 2 GB月 / 随机且强制更换 / 5 TCP 并发 <https://natapp.cn/>、<https://natapp.cn/tunnel/buy> | 否 | 否；付费固定端口 VIP-1 ￥9/月起 <https://natapp.cn/tunnel/buy> | 可用（有条件） |
+| 神卓互联 | TCP 隧道（TCP类应用） | **是·厂商原文**：「生成随机域名+端口的公网访问地址」<https://www.shenzhuohl.com/help/1/16877656131027182.html> | 推断：HTTPS/443「服务端已自动部署证书」<https://www.shenzhuohl.com/help/1/16877656977748407.html> | 体验版 1 Mbps / 2 条 / 10 并发 / 流量不限 / 动态端口 <https://www.shenzhuohl.com/price/index.html> | 否（推断：厂商只为发布 PC 提供客户端） | 否：动态端口，只能改域名前缀 <https://www.shenzhuohl.com/help/1/168776711230814.html> | 可用（有条件） |
+| 网云穿 | TCP 隧道 | **是·厂商原文**：「公网地址:端口」+ `tcp.example.com:25001` <https://wangyunchuan.com/docs/tcp-service/> | **厂商原文（最接近）**：「保持原始 TCP 字节流」「TCP 转发本身不替业务增加应用层加密」<https://wangyunchuan.com/docs/tcp-service/>，仍不足以证明不终止 TLS（§5.6.4） | 无免费 TCP（「已购买支持 TCP 的套餐」<https://wangyunchuan.com/docs/tcp-service/>）；价格 JS 未取到 <https://wangyunchuan.com/pricing/> | 否 | 未核实：端口平台分配 <https://wangyunchuan.com/docs/tcp-service/> | 可用（有条件，需报价） |
+| SakuraFrp | 自建 frp 节点转售（TCP 隧道） | **是·厂商原文**：`idea-leaper-1.natfrp.io:30000` <https://doc.natfrp.com/basics.html>；远程端口自定义 <https://doc.natfrp.com/app/rdp.html> | 推断：访问认证/真实IP 可选功能必须关 <https://doc.natfrp.com/bestpractice/frpc-auth.html>、<https://doc.natfrp.com/bestpractice/realip.html> | 免费 10 Mibps / 2 条 / 5 GiB月；实名 ￥1；白银 VIP ￥20/月 <https://www.natfrp.com/>、<https://doc.natfrp.com/faq/realname.html> | 否 | 未核实：端口自选，碰撞会强制重建 <https://doc.natfrp.com/app/rdp.html> | 可用（有条件，需实名） |
+| 轻量服务器+frp（基线） | 自建：frps 在公网服务器，桌面只跑 frpc | **是·厂商原文**：「transparently forward traffic」<https://gofrp.org/en/docs/features/tcp-udp/>；`ssh -oPort=6000 test@x.x.x.x` <https://github.com/fatedier/frp/blob/dev/README.md> | **厂商原文·机制级**：「Provides pure TCP port mapping」<https://gofrp.org/en/docs/concepts/>；终止只在 opt-in `https2http`/`https2https` <https://github.com/fatedier/frp/blob/dev/README.md> | 无免费；腾讯云入门型 40–45 元/月、459 元/年 <https://cloud.tencent.com/document/product/1207/73452>、<https://cloud.tencent.com/product/lighthouse> | 否（frpc 只在桌面） | 是：公网 IP 随实例固定 <https://cloud.tencent.com/document/product/1207/44569> | 可用（基线） |
+| 家宽公网 IPv4+DDNS（基线） | 自建：运营商路径，NAT 端口转发 + DDNS | **是·判定（层 3/4，无厂商文本）**：仅当运营商真给公网 IPv4 且路由器转发 | **判定·构造上**：NAT 转发无 TLS 感知 | ¥0（宽带已有）；域名约 ￥10 首年 <https://cloud.tencent.com/product/lighthouse> | 否 | 主机名:端口 稳定（DDNS 跟随动态 IP，默认 5 分钟同步 <https://github.com/jeessy2/ddns-go/blob/master/README.md>） | 可用（基线；CGNAT 家庭不可用） |
+
+**判定**：上表没有任何一行需要「需改代码」——`uu`/`manual` 槽位已能收下粘贴的 `host:port`，差异全在运维与信任（见本节末行）。
+
+#### 5.6.1 逐候选五问
+
+##### 花生壳
+① 有·厂商原文：CLI 自检「tcp dial `public host:port`」<https://hsk.oray.com/doc/cli-setup.md>；判定：裸 TCP 拨号，平板只做 TCP 客户端（推断：无厂商句明说「消费端免安装」）。
+② TLS 为推断：HTTPS映射「数字证书自动部署在花生壳服务器」<https://hsk.oray.com/parts-center/https.html> 证明它有能力终止；TCP 映射是否终止无文本；证伪测试见 §5.6.4。
+③ 免费：体验版 2 条 / 1 Mbps/映射 / 1 GB月 / 5 并发 / 60 s 重连 <https://hsk.oray.com/price/>；付费企业档标准版 ￥1299/年（同页），个人档 JS 未取到；实名是否必需未核实 <https://pgy.oray.com/price/>；判定：默认厂商地址免备案（备案依赖自有域名/境内站点，厂商地址不是我们的域名）。
+④ Windows 有「花生壳9客户端」、CLI 要求管理员安装 <https://hsk.oray.com/download/>、<https://hsk.oray.com/doc/cli-setup.md>；消费端零安装（推断）。
+⑤ 免费无「映射保留」、重连 60 s；付费 + 固定端口加购才可能稳定 <https://hsk.oray.com/price/>、<https://hsk.oray.com/parts-center/port.html>。
+
+##### 蒲公英
+① 否·厂商原文：「需要互访的各个设备上安装贝锐蒲公英客户端…快速组网」<https://pgy.oray.com/download/>；「无需公网 IP，无需路由器，无需 NAT / 端口映射」<https://pgy.oray.com/activity/ai-developer>；应用代理是认证反代 <https://pgy.oray.com/case/scenes/gateway>。
+② TLS：不适用——没有可测的 TCP 映射产品；overlay 加密（「数据加密传输」<https://pgy.oray.com/price/>）与我们的叶 pin 无关。
+③ 个人档未取到（JS 渲染）；商业版 ￥148/年/客户端、AI 页「低至 ￥13/月」/5 软件成员/2 Mbps 转发 <https://pgy.oray.com/price/>、<https://pgy.oray.com/activity/ai-developer>。
+　实名/备案：贝锐账号控制台有「实名认证」入口 <https://pgy.oray.com/price/>（账号菜单）；判定：备案不适用——这是 overlay、没有公网映射，无需把自有域名解析到境内站点。
+④ Windows 可发布 <https://pgy.oray.com/download/>；但消费端必须装客户端并组网，下载列表无鸿蒙客户端（Android APK 在我们具体平板上能否跑未核实）。
+⑤ 虚拟 IP 稳定（「自定义虚拟IP」为付费加购 <https://pgy.oray.com/price/>），但它是 overlay 私网地址，进不了我们的 `host:port` 槽——**不可用**。
+
+##### cpolar
+① 有·厂商原文：`6.tcp.cpolar.top:10577` <https://www.cpolar.com/blog/create-tcp-tunnel>、`ssh root@1.tcp.vip.cpolar.cn -p 20046` <https://www.cpolar.com/blog/reserved-tcp-address>；判定：消费端只是普通 TCP 客户端，零安装。
+② TLS 为推断：TCP 无专门文本；反向证据是端到端 TLS 隧道产品「使用您自己的SSL证书和私钥」<https://www.cpolar.com/features>；证伪测试见 §5.6.4。
+③ 免费 1 Mbps / 随机域名+随机 TCP 端口 / 4 隧道 / 1 进程 <https://www.cpolar.com/pricing>；「不限制流量」只在营销标题（判定，非合同承诺）；Base ￥99/年、Pro ￥149/年（2 个保留 TCP）、Business ￥204/年（同页）；大陆节点自定义域名才需备案 <https://www.cpolar.com/blog/configure-your-own-domain-name-2>；实名未核实。
+④ Windows Web UI `localhost:9200` 安装 <https://www.cpolar.com/docs>；消费端零安装。
+⑤ 免费地址 24 h 内随机变化，保留 TCP 需 Pro+ <https://www.cpolar.com/blog/reserved-tcp-address>、<https://www.cpolar.com/blog/configure-fixed-tcp-port-address-2>；保留≠保证（入口 IP 被封/运营商路由故障仍会失败 <https://www.cpolar.com/blog/exception-in-reserved-tcp-address>）。
+
+##### natapp
+① 有·厂商原文：`s1.natapp.cc:6553`、`ssh myuser@s1.natapp.cc -p 6553` <https://natapp.cn/article/tcp>；判定：任意 TCP 客户端可拨、消费端零安装。**冲突登记**：厂商 DSH 配方走 Web 隧道 + `dsh-web-startup-auth` 插件 + `dsh web --trusted-host` <https://natapp.cn/article/dsh>，那条路替换了我们的 TOFU/鉴权设计，判定不可用，必须用 TCP 隧道。
+② TLS 为推断：默认 HTTPS Web 隧道明确终止「natapp 服务器会与客户端完成 TLS 握手，再将解密后的普通 http 数据发送」<https://natapp.cn/article/https>；「全程 TLS v1.3」只描述 natapp 自身传输段；HTTPS 直通为有条件开通且暂关（同页）。
+③ 免费 1 Mbps / 2 GB月 / 随机且强制更换 / 5 TCP 并发 / 30 Web 请求每分钟 <https://natapp.cn/>、<https://natapp.cn/tunnel/buy>；VIP-1 ￥9/月、VIP-3 ￥12/月起、VIP-4 ￥120/年 <https://natapp.cn/tunnel/buy>；实名：TCP 仅手机号实名、Web 才人脸 <https://natapp.cn/article/faq>；备案：TCP 明确豁免 <https://natapp.cn/article/tcp>。
+④ Windows PowerShell 一行安装 <https://natapp.cn/article/natapp_newbie>；消费端零安装。
+⑤ 免费不定时强制更换 <https://natapp.cn/>；付费固定 TCP 端口用户自选（判定：可耐用，重启测试未核实）。
+
+##### 神卓互联
+① 有·厂商原文：「生成随机域名+端口的公网访问地址」<https://www.shenzhuohl.com/help/1/16877656131027182.html>；TCP类应用「不支持创建网站或在浏览器访问」<https://www.shenzhuohl.com/help/1/17200597161328044.html>；判定：厂商自有域名，免我们的备案；消费端零安装为推断。
+② TLS 为推断：营销「TLS 加密传输 / 基于Wangooe Tunnel协议，端到端加密传输」<https://www.shenzhuohl.com/chuantou.html> 只管客户端↔节点；WEB 通道「服务端已自动部署证书」<https://www.shenzhuohl.com/help/1/16877656977748407.html> 说明它能在服务端终止；「网页安全验证」/IP 黑白名单须关。
+③ 体验版免费 / 1 Mbps / 2 条 / 10 并发 / 流量不限 / 动态端口 <https://www.shenzhuohl.com/price/index.html>；入门版 ￥209/年（促销 ￥398/3年，限 2026-11-01..28，同页）；**账号实名强制**（用户协议 3-1-3 <https://www.shenzhuohl.com/ArticleAction?num=16974406503372133&up=4>）；判定：厂商域名 TCP 无需备案（备案只绑自有域名/境内站点，厂商地址不是我们的域名）。
+④ Windows 10/11 + Server 2012R2..2022，V9.5.1 <https://www.shenzhuohl.com/download.html>；无鸿蒙客户端、也不需要。
+⑤ 「动态端口分配」<https://www.shenzhuohl.com/price/index.html>，用户只能改域名前缀 <https://www.shenzhuohl.com/help/1/168776711230814.html>；付费「映射保留」是否含固定端口未核实。
+
+##### 网云穿
+① 有·厂商原文：「隧道的『访问地址』显示为『公网地址:端口』。这个端口是平台分配的，和内网端口不一样」+ `tcp.example.com:25001` <https://wangyunchuan.com/docs/tcp-service/>；判定：消费端用自己客户端拨号、零安装。注意厂商的「该隧道不支持网页访问」403 护栏：我们的 WebView 说的是 TLS 不是明文 HTTP GET，但未核实。
+② TLS：**厂商原文（本轮最接近）**——「『真实访客 IP 透传』保持『关闭（保持原始 TCP 字节流）』」「TCP 转发本身不替业务增加应用层加密或账号登录；SSH 等服务原有的加密仍按自身协议工作」<https://wangyunchuan.com/docs/tcp-service/>、<https://wangyunchuan.com/pricing/>；判定：仍不等于「不终止 TLS」，理由见 §5.6.4。
+③ **无免费 TCP**：「已购买支持 TCP 的套餐」<https://wangyunchuan.com/docs/tcp-service/>；「免费测试域名」只给 HTTP/HTTPS <https://wangyunchuan.com/docs/test-domain/>；报价页「正在加载购买配置…」JS 未取到 <https://wangyunchuan.com/pricing/>；实名只有泛化「真实、合法的信息」<https://wangyunchuan.com/terms/>，未核实；判定：厂商自有公网地址无需备案（备案依赖自有域名/境内站点，厂商地址不是我们的域名）。
+④ Windows（Win7+）发布 <https://wangyunchuan.com/>；消费端零安装 <https://wangyunchuan.com/docs/tcp-service/>。
+⑤ TCP 端口平台分配，跨重启是否固定未核实 <https://wangyunchuan.com/docs/tcp-service/>。
+
+##### SakuraFrp
+① 有·厂商原文：节点给每条隧道分配「远程端口」，`idea-leaper-1.natfrp.io:30000` <https://doc.natfrp.com/basics.html>；RDP 表「远程端口｜自定义」<https://doc.natfrp.com/app/rdp.html>；判定：消费端零安装。
+② TLS 为推断：节点按原文仅转发；「配置访问认证」<https://doc.natfrp.com/bestpractice/frpc-auth.html> 与「获取访问者的真实 IP」<https://doc.natfrp.com/bestpractice/realip.html> 必须关；HTTP 隧道另有「配置 SSL 证书」<https://doc.natfrp.com/frpc/ssl.html>，所以只选 TCP。
+③ 免费 10 Mibps / 2 条 / 5 GiB月（签到加量）；白银 VIP ￥20/月 <https://www.natfrp.com/>；实名强制且收 ￥1「每次认证都要从我们的账户中扣除 1 元，因此我们会向您收取 1 元的认证费用」<https://doc.natfrp.com/faq/realname.html>；实名 ≠ ICP 备案，TCP 无需备案 <https://doc.natfrp.com/faq/beian.html>。
+④ Windows 启动器（勾选「安装为系统服务」）<https://doc.natfrp.com/app/rdp.html>；消费端零安装。
+⑤ 端口自选，但节点更换/端口碰撞会强制重建，跨重启是否固定未核实 <https://doc.natfrp.com/app/rdp.html>；免费节点境内/境外未核实。
+
+##### 轻量服务器+frp（基线）
+① 有·厂商原文：frps 在 `remotePort` 监听并「transparently forward traffic」<https://gofrp.org/en/docs/features/tcp-udp/>、`ssh -oPort=6000 test@x.x.x.x` <https://github.com/fatedier/frp/blob/dev/README.md>；判定：桌面只跑 frpc、平板只拨 `IP:port`，无需域名。
+② TLS：**厂商原文·机制级**——「Provides pure TCP port mapping」<https://gofrp.org/en/docs/concepts/>；终止只在 opt-in `https2http`/`https2https`（带 `crtPath`/`keyPath`）<https://github.com/fatedier/frp/blob/dev/README.md>；本方案不配任何 TLS 插件。
+③ 无免费：腾讯云入门型 2核2G/3 Mbps/200 GB，40–45 元/月、459 元/年 <https://cloud.tencent.com/document/product/1207/73452>、<https://cloud.tencent.com/product/lighthouse>；阿里云 0.5GB 55 元/月、561 元/年 <https://www.aliyun.com/price/detail/swas>；**裸 IP + 非标端口不是文档化的免备案理由** <https://cloud.tencent.com/document/product/243/18910>，境内需实名 <https://cloud.tencent.com/document/product/243/18907>；香港/境外规则适用范围见同页。长期运维见 §5。
+④ Windows 桌面仅装 frpc（v0.72.0 有 windows_amd64/arm64 包 <https://api.github.com/repos/fatedier/frp/releases/latest>）；消费端零安装。
+⑤ 公网 IP 随实例固定、仅显式更换时才变 <https://cloud.tencent.com/document/product/1207/44569>；判定：`IP:port` 可直接写进实例记录。
+
+##### 家宽公网 IPv4+DDNS（基线）
+① **判定（层 3/4，无厂商文本）**：仅当运营商真给路由可达的公网 IPv4、光猫桥接由路由器拨号、路由器把非标端口转发到桌面监听时才成立；平板零安装。
+② TLS 为判定·构造上：NAT 端口转发无 TLS 感知，桌面自己的叶证书原样送达；无中继可终止。
+③ ¥0（宽带已付）；域名约 ￥10 首年 <https://cloud.tencent.com/product/lighthouse>；判定：裸 `IP:port` 家宽服务无备案机制 <https://cloud.tencent.com/document/product/243/18910>。
+④ 桌面是现有监听 + 路由器端口转发；可选 Windows DDNS 更新器 `ddns-go`（支持 Windows、默认 5 分钟同步 <https://github.com/jeessy2/ddns-go/blob/master/README.md>）；消费端零安装。
+⑤ IP 动态（推断），但 DDNS 下存 `hostname:port` 可耐用、只变 DNS 答案（判定）；CGNAT 家庭（WAN IP 落在 `10/8`、`172.16/12`、`192.168/16`、`100.64/10` 或与 <https://ipinfo.io/ip> 不一致）直接不可用。
+
+#### 5.6.2 哪些候选能撑住 HTTP/2 或长连接 keep-alive，哪些有闲置超时
+
+- 厂商文本现状：cpolar 的「cpolar隧道使用为HTTP/2提供支持的优化技术版本运行」「cpolar隧道通过HTTP隧道连接websocket连接而不做任何更改」<https://www.cpolar.com/features>，以及 natapp 的「支持http/2协议」<https://natapp.cn/article/https>，**都只针对 HTTP(S) 隧道，不是 TCP 隧道**（判定）。其余候选没有任何 HTTP/2 表述。
+- frp 的 `heartbeatTimeout=90` / `tcpMuxKeepaliveInterval=30` / `tcpKeepalive=7200` / `userConnTimeout=10` / `vhostHTTPTimeout=60` <https://github.com/fatedier/frp/blob/dev/conf/frps_full_example.toml> 判定：都是 frpc↔frps 控制与建链参数，**不是**用户可见 `type=tcp` 字节流的闲置超时。
+- 我们的远端控制页是一个**长时间打开的代理 WebView 会话**（§4 / `mod-plugin-gui-proxy`）；因此每一条候选的 TCP 闲置超时都标 **未核实**（花生壳、蒲公英、cpolar、natapp、神卓、网云穿、SakuraFrp 均无厂商文本）。
+- 最便宜的统一测试：拨通后保持一条安静连接（≫120 s，建议 2 h）再探活，观察是否收到 RST/FIN，并复查叶证书指纹；用 h2 客户端过隧道可顺带验证 HTTP/2 是否透传。
+- **边界要写清**：本项目记录的上游预算 connect 5 s / header 15 s / idle 120 s（SSE/长流豁免，`mod-plugin-gui-proxy`）是**我们自己的预算，不是厂商的**；「120 s 没断」不等于厂商承诺。
+
+#### 5.6.3 有没有哪家能做到平板端零第三方账号
+
+- 判定：**每一家 TCP 隧道候选的账号/实名要求都在「发布/桌面」一侧，不在平板**——花生壳需登录 <https://hsk.oray.com/>、cpolar 邮箱注册（判定）<https://dashboard.cpolar.com/signup>、natapp TCP 仅手机号实名 <https://natapp.cn/article/faq>、神卓账号实名强制 <https://www.shenzhuohl.com/ArticleAction?num=16974406503372133&up=4>、SakuraFrp 实名 ￥1 <https://doc.natfrp.com/faq/realname.html>；平板只拨 `host:port`。网云穿实名未核实 <https://wangyunchuan.com/terms/>；基线 A 要云厂商账号 + 实名（在发布/购买侧，不在平板）<https://cloud.tencent.com/document/product/243/18907>，基线 B 无厂商账号。
+- 对照：UU / Tailscale 类产品的**消费端必须登录且装客户端**（§5.5.1、§2），这正是它们被关闭/降级的原因之一。
+- 判定：这是端口转发对我们设计的**结构性优势**——把「谁发起」与「谁有账号」解耦，平板保持零安装、零登录。
+- 反权重（判定）：厂商因此变成一个「TLS 终止与否未知」的中间人；§5.5.3 的推断不变——**账号不在平板，不等于信任不在厂商**。
+
+#### 5.6.4 TLS 透传专章
+
+- 判定：**没有任何一家候选有厂商文本说它「不终止 TLS」**。UU / 向日葵 / 花生壳如此（§5.5.3），本轮候选与两条基线同样如此。
+- 最接近的是网云穿：「『真实访客 IP 透传』保持『关闭（保持原始 TCP 字节流）』」与「TCP 转发本身不替业务增加应用层加密或账号登录；SSH 等服务原有的加密仍按自身协议工作」<https://wangyunchuan.com/docs/tcp-service/>、<https://wangyunchuan.com/pricing/>。判定：这**只否认「增加加密」，没有否认「终止 TLS」**；同一厂商另有上传证书+私钥的 HTTPS 产品 <https://wangyunchuan.com/docs/custom-domain-https/>，说明它能在服务端终止 TLS——两句并不冲突。frp 的「Provides pure TCP port mapping」<https://gofrp.org/en/docs/concepts/> 是唯一的机制级表述，但仍须实测。
+- 统一证伪协议（一次写好、逐候选复用）：先关掉会改字节流的厂商侧功能（网云穿「真实访客 IP 透传 / PROXY v2」<https://wangyunchuan.com/docs/tcp-service/>、<https://wangyunchuan.com/docs/tcp-proxy-v2/>；SakuraFrp「访问认证」/「真实 IP」<https://doc.natfrp.com/bestpractice/frpc-auth.html>、<https://doc.natfrp.com/bestpractice/realip.html>；神卓「网页安全验证」/IP 黑白名单 <https://www.shenzhuohl.com/chuantou.html>），再执行 `openssl s_client -connect <mapped-host>:<port> -servername <name> | openssl x509 -noout -fingerprint -sha256`，与同一台电脑**局域网直连**读出的叶证书 SHA-256（配对时现算、与 hostname 无关，`pairingTls.ts`、`tlsPin.ts`）逐字节比对；一致 ⇒ 那一刻保住了 pin，不一致 ⇒ TLS 被终止、这条路作废。
+- **必须逐候选、逐会话运行**；即使通过也只记「某时某地观察到」，**永不写成架构保证**（§5.5.3 的同一条纪律）。
+
+#### 5.6.5 排序建议
+
+判定：只调整**验证优先级**，不改 §5.5.4 原文。
+
+1. **轻量服务器+frp（基线）**：唯一有机制级厂商文本「pure TCP port mapping」<https://gofrp.org/en/docs/concepts/>；40–45 元/月 <https://cloud.tencent.com/document/product/1207/73452>；代价是境内备案不确定 + 长期运维（§5）。
+2. **家宽公网 IPv4+DDNS（基线）**：信任最好（无中间人、层 3/4 直转）、¥0（判定：宽带已付，域名约 ￥10 首年 <https://cloud.tencent.com/product/lighthouse>）；CGNAT 家庭直接不可用、运营商/桥接依赖。
+3. **花生壳**：最成熟、Windows 客户端、厂商自检就是裸 TCP 拨号 <https://hsk.oray.com/doc/cli-setup.md>；但耐用地址要付费 + 固定端口加购，体验版仅 1 Mbps <https://hsk.oray.com/price/>。
+4. **cpolar / natapp**：成熟、便宜的保留 TCP / 固定端口（cpolar Pro ￥149/年 <https://www.cpolar.com/pricing>；natapp VIP-1 ￥9/月 <https://natapp.cn/tunnel/buy>）；免费档随机且会变，natapp 官方 DSH 配方走 Web 隧道+auth 插件、对我们不可用 <https://natapp.cn/article/dsh>。
+5. **网云穿**：厂商措辞最接近（「保持原始 TCP 字节流」<https://wangyunchuan.com/docs/tcp-service/>），但付费且价格页 JS 未取到 <https://wangyunchuan.com/pricing/>。
+6. **神卓互联**：体验版流量不限、1 Mbps <https://www.shenzhuohl.com/price/index.html>，但动态端口 + 账号实名强制 <https://www.shenzhuohl.com/ArticleAction?num=16974406503372133&up=4>。
+7. **SakuraFrp**：frp 节点转售、最便宜付费档与真免费档 <https://www.natfrp.com/>，但实名 ￥1 <https://doc.natfrp.com/faq/realname.html>、节点地域与端口稳定性未核实。
+8. **蒲公英**：不可用——SD-WAN overlay，每台设备都要装客户端且无鸿蒙客户端 <https://pgy.oray.com/download/>。
+
+#### 5.6.6 对 §5.5 / §5.5.5 的重新定位
+
+- 判定：§5.5.3「没有任何一家写不终止 TLS」：对 UU / 向日葵 / 花生壳**仍为真**；现在它必须改写成**逐厂商**判断，并针对新候选重新核对——网云穿补了「保持原始 TCP 字节流 / 不替业务增加加密」的部分措辞（§5.6.4），但仍不构成「不终止 TLS」的承诺。
+- §5.5.4 / §5.5「花生壳是唯一还有戏的一条」：必须**改靶**——花生壳不再是唯一，它是 7+ 家国内候选之一，且按每 Mbps 价格不是最便宜的（判定，价格依据见 §5.6.5）。这里只加指针，**不删改原文**。
+- §5.5.4 第 2 条「先测花生壳」的**派发顺序**：只有本节证据支持时才被 §5.6.5 的排序取代——判定：frp 有机制级文本、花生壳免费档 1 Mbps 且无保留，**支持**后移；这是排序变更的判定，不是对原文的修订。
+- §5.5.4 第 3 条与 §8.3 的分界不变（判定）：本节候选全部落在「厂商当中继 / 用户自建」那一侧；已登记的 `cloudflare`（`accessMode.ts:201`、`:222`）同类，§8.3 的「外网零配置必然要有人当中继」没有被动摇。
+
+#### 5.6.7 未核实清单
+
+- **全候选 TLS 透传**：逐候选、逐会话跑 §5.6.4 的 openssl 指纹比对（先关厂商侧认证/真实 IP）。
+- **全候选 TCP 闲置超时 / HTTP/2 是否延伸到 TCP**：保持安静连接 2 h 后探活 + h2 客户端过隧道；cpolar / natapp 的 h2 表述只覆盖 HTTP 隧道。
+- **花生壳**：体验版 TCP 地址形态、重启后端口是否变、域名是否存活、实名是否必需、个人档价格、并发 5 的含义——建一条免费映射、重启 Windows 客户端后重读控制台；浏览器打开价格页个人 tab <https://hsk.oray.com/price/>。
+- **蒲公英**：个人档免费额度、安卓客户端在我们鸿蒙平板能否装——浏览器打开价格页个人 tab <https://pgy.oray.com/price/>；真机侧载（本项目无设备）。
+- **cpolar**：免费并发上限与真实流量政策、端口变化节奏（24 h vs 每次重启）、实名、cpolar.cn 与 cpolar.com 关系——注册后看 dashboard 计数器；每 6 h 采样地址 48 h；`curl -I https://www.cpolar.cn`。
+- **natapp**：每账号免费隧道数、端口强制更换节奏、实名级别、付费固定端口重启后是否保留——注册后打开购买隧道计数；每小时采样 48 h；重启 `natapp.exe` 两次对比。
+- **神卓**：体验版是否真能建 TCP 通道、「动态分配」vs「映射保留」——注册体验版建 TCP 映射；重启 Windows 客户端两次对比地址。
+- **网云穿**：具体报价/带宽/流量/并发、实名要求、PROXY v2 关后字节是否真一致、TCP 地址重启后是否固定、TLS-first 客户端是否被 403 拦——控制台购买页截图报价；openssl 比对（先关后开 PROXY v2）；重启隧道两次对比；openssl 直连看握手。
+- **SakuraFrp**：免费节点境内/境外、端口稳定性、实名 ￥1 支付路径——节点列表地域标签 + `nslookup`/`traceroute`；重启隧道两次对比；注册流程看扣费。
+- **基线 A**：香港节点 CNY 报价、40 vs 45 元矛盾、裸 IP + 非标端口 TCP 是否被未备案系统阻断、阿里云 IP 是否固定、境外延迟丢包、frp h2 + >10 min 闲置——购买页截图；重取两页 <https://cloud.tencent.com/document/product/1207/73452>；开境内实例拨非标端口并问工单；`ping -n 200` + `tracert`；h2 客户端闲置 10–15 min。
+- **基线 B**：运营商是否仍给公网 IPv4 / 是否需桥接 / 是否动态、80/443 是否封禁、是否 CGNAT、路由器是否自带 DDNS、DDNS 默认 TTL、家宽 + 域名 DDNS 是否需备案——打 10000/10010/10086 记工单号；异网热点 `Test-NetConnection`；对比路由器 WAN IP 与 <https://ipinfo.io/ip>；登录路由器看 DDNS 页；`dig` 两个解析器；问管局/备案工单。
+- **研究方法限制**（判定）：本轮**没有可用的 shell / Bing 搜索**（`web_search` 返回 HTTP 401，`cn.bing.com` 中文查询只返回无关结果），证据全部来自直接抓取厂商 URL；花生壳个人档、蒲公英个人档、网云穿报价页均为 **JS 渲染、未取到文本**，已逐项登记；帮助中心文章只取到导航壳。
+
+**本节不改变默认**（仍 `lan`，`accessMode.ts:324`）、不新增方式（`types.ts:27-33` 的六个 mode 不变）、不改代码、不改 UI 文案；`uu`/`manual` 已能接受用户粘贴的 `host:port`（`normalizeUuEntry` 定义在 `urls.ts:288-307`、调用点在 `urls.ts:367`；`manual` 要求 scheme 的守卫是 `accessMode.ts:370`（`checkManualUrl` 在 `:368`，校验入口 `:409`）），所以候选是否「可用」是**运维与信任问题**，不是代码问题。
 
 ## 6 需要用户裁定
 
