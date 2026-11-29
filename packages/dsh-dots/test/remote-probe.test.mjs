@@ -678,21 +678,26 @@ test('manual：URL 带 token 时结果里绝不含 token 明文', async () => {
   assert.match(checkOf(result, 'manual-url-parse').message, /dsh\.example\.com/)
 })
 
-test('uu：没填对外入口 → fail；填了 → entry ok + 可达性/WS 恒 unknown', async () => {
+test('uu：没填公网入口 → fail；填了 → entry ok + 可达性/WS 恒 unknown', async () => {
   const { deps } = makeDeps()
   const empty = await runProbe('uu', settings({ mode: 'uu', manualUrl: '' }), deps)
   const entry = checkOf(empty, 'uu-entry')
   assert.equal(entry.level, 'fail')
-  assert.match(entry.hint, /图形化端口映射/)
+  assert.match(entry.message, /还没填第三方隧道的公网入口/)
+  assert.match(entry.hint, /隧道/)
+  assert.match(entry.hint, /公网 host:port/)
+  assert.equal(/UU|uuyc|图形化端口映射|免费版/.test(entry.hint), false, '提示不得再点名 UU 专属说法或承诺免费额度')
   assert.equal(empty.level, 'fail')
   assert.match(empty.verdict, /还不能用/)
 
   const filled = await runProbe('uu', settings({ mode: 'uu', manualUrl: 'https://abc.uuyc.com:12345/' }), deps)
   assert.equal(checkOf(filled, 'uu-entry').level, 'ok')
   assert.equal(checkOf(filled, 'uu-reachable').level, 'unknown')
+  assert.ok(checkOf(filled, 'uu-reachable').hint.includes('证书 pin'), '可达性提示要带 TLS 改写 → pin 对不上的证伪检查')
   assert.equal(checkOf(filled, 'uu-ws-upgrade').level, 'unknown')
   assert.equal(filled.level, 'unknown', 'unknown 不得被降级成 ok')
   assert.equal(idsOf(filled).includes('uu-unsupported'), false, '旧「不可用」断言必须消失')
+  assert.equal(/UU|图形化端口映射|免费版/.test(filled.verdict), false, '总判定不得再点名 UU 专属说法')
 })
 
 test('聚合顺序：fail 压过 unknown；unknown 压过 warn', async () => {

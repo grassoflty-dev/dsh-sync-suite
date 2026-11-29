@@ -26,9 +26,11 @@ import type { LiveConnectionView } from './connections.js'
 
 /**
  * 访问方式。`manual` = 用户自填完整地址（不代管监听）；
- * `uu` = 网易 UU 远程（**可用，需准备**：它自带「图形化端口映射」，免费版包含；
- * 用户把映射生成的对外入口粘进来即可。第 5 轮订正了上一版「UU 不可用」的错误结论，
- * 依据见 `docs/REMOTE-ACCESS-OPTIONS.md` §2.6 与 §7 的官方 blog 链接）。
+ * `uu` = 保留的历史模式 id（2026-11-29 决策：**不改名**——用户 `remote.json` 已存这个值，
+ * 改名就是一次数据迁移），语义改为**通用第三方 TCP 隧道 / 公网地址**：桌面跑隧道客户端，
+ * 平板拨它打印的公网 `host:port`，平板零安装。原「网易 UU 远程，可用需准备」的说法按
+ * `docs/TRANSPORT-PROPOSAL.md` §5.5.5 撤回——UU 文档化出口只是发起端的 `127.0.0.1:<本地端口>`，
+ * 不产生公网 host:port。类型形状不变，`uu` 仍与 `manual` 共用 `manualUrl` 槽位。
  */
 export type RemoteAccessMode = 'lan' | 'tailscale' | 'ipv6' | 'cloudflare' | 'manual' | 'uu'
 

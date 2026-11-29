@@ -43,7 +43,7 @@ test('联调：remoteGetState 走真实装配，返回 6 种方式 + 令牌已�
     ['lan', 'tailscale', 'ipv6', 'cloudflare', 'manual', 'uu'],
   )
   const uu = res.data.modes.find((item) => item.mode === 'uu')
-  assert.equal(uu.availability, 'needs-setup', 'uu 已订正为「可用（需准备）」')
+  assert.equal(uu.availability, 'needs-setup', 'uu 是通用第三方隧道槽位，needs-setup 可用')
   assert.equal(uu.unavailableReason, '', 'uu 不再是 unsupported，unavailableReason 必须为空串')
   assert.deepEqual(
     uu.fields.map((field) => field.key),
@@ -127,7 +127,7 @@ test('联调：remoteProbe 走真实 probe，返回带 id/level 的结论且 ver
   assert.ok(probe.verdict.length > 0)
 })
 
-test('联调：uu 有对外入口时 showLink 成功并带令牌；没入口时给中文原因', async (t) => {
+test('联调：uu 有公网入口时 showLink 成功并带令牌；没入口时给中文原因', async (t) => {
   const { service, mod } = await makeRpc(t)
 
   // 1) 没填入口 → fail-closed，但原因是"还没填入口"，不是"这种方式不可用"
@@ -135,9 +135,10 @@ test('联调：uu 有对外入口时 showLink 成功并带令牌；没入口时�
   const missing = await service.handleRpc({ action: 'remoteShowLink' })
   assert.equal(missing.ok, false, '没有入口时不该产出可打开地址')
   assert.equal(missing.error.code, 'E_INTERNAL')
-  assert.match(missing.error.message, /还没填 UU 远程生成的对外入口/)
+  assert.match(missing.error.message, /还没填第三方隧道的公网入口/)
+  assert.equal(/UU|uuyc|图形化端口映射/.test(missing.error.message), false, '错误信息不得再点名 UU 专属说法')
 
-  // 2) 填了入口（就按 UU 界面里复制出来的 host:port 形态，不带协议）→ 直接能出链接
+  // 2) 填了入口（按第三方隧道打印的裸 host:port 形态，不带协议）→ 直接能出链接
   const saved = await service.handleRpc({
     action: 'remoteSaveSettings',
     settings: { enabled: false, mode: 'uu', manualUrl: 'abc.uuyc.com:12345' },

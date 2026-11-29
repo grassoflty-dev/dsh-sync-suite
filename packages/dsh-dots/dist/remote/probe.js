@@ -62,7 +62,7 @@ const MODE_READY = {
     ipv6: '公网 IPv6 本机条件已就绪，但必须从外网实测一次才能确认',
     cloudflare: 'Cloudflare 隧道域名已配置，但仍需实测 WebSocket 能否返回 101',
     manual: '手动地址格式正确：用平板打开确认即可',
-    uu: 'UU 远程（图形化端口映射）：入口与 WS 透传待实测',
+    uu: '第三方隧道（公网地址）：公网入口与 WS 透传只能从外网实测',
 };
 /** 这些 `unknown` 只意味着"必须从外网/真机确认"，不影响"本机检查通过"的措辞。 */
 const EXTERNAL_UNKNOWN_IDS = ['external-reachability', 'ws-upgrade'];
@@ -1001,17 +1001,18 @@ export async function runProbe(mode, settings, deps = {}) {
                 runManualChecks(settings, add);
                 break;
             case 'uu': {
-                // 第 5 轮订正：UU 远程**确实**有「图形化端口映射」（免费版含），不再判「不可用」。
-                // 本机能判的只有两件事：入口填没填、形态像不像；入口能否从外网打开、WS 能否透传
-                // 都只能实测，所以那两条一律 unknown（不假阳性）。
+                // 第三方 TCP 隧道由用户自己准备，不承诺零配置、地址稳定或免费额度。
+                // 本机能判的只有两件事：公网入口填没填、形态像不像；入口能否从外网打开、WS 能否透传
+                // 都只能实测，所以那两条一律 unknown（不假阳性）。隧道必须原样转发 TCP——一旦它改写
+                // 或终止 TLS，配对时记下的证书 pin 就对不上，这个地址不能用（见 accessMode.ts）。
                 const entry = (settings.manualUrl ?? '').trim();
                 if (entry === '') {
-                    add(chk('uu-entry', 'fail', '还没填 UU 远程生成的对外入口', 'UU远程 → 图形化端口映射 → 内部端口填 DSH 端口 → 复制生成的对外入口，粘到「对外入口地址」。'));
+                    add(chk('uu-entry', 'fail', '还没填第三方隧道的公网入口', '在隧道客户端把 DSH 端口映射成公网 host:port，复制它打印的公网入口，粘到「公网入口」；不要填 127.0.0.1 的地址。'));
                 }
                 else {
-                    add(chk('uu-entry', 'ok', `已填对外入口：${entry.length} 个字符`, ''));
-                    add(chk('uu-reachable', 'unknown', '本机无法自证这个入口在外网可打开', '用平板（关掉 Wi-Fi、走流量）打开该入口确认；打不开就回 UU 客户端看映射是否在线。'));
-                    add(chk('uu-ws-upgrade', 'unknown', '端口映射是否放行 WebSocket upgrade 只能实测', '在内嵌页看是否出现「连接异常，刷新重试」，或抓 hilog 的 ERR_WS_UPGRADE。'));
+                    add(chk('uu-entry', 'ok', `已填公网入口：${entry.length} 个字符`, ''));
+                    add(chk('uu-reachable', 'unknown', '本机无法自证这个公网入口在外网可打开', '用平板（关掉 Wi-Fi、走流量）打开该公网 host:port 确认；打不开就检查隧道是否还在转发。若隧道改写或终止 TLS，配对时记下的证书 pin 就对不上，这个地址不能用。'));
+                    add(chk('uu-ws-upgrade', 'unknown', '隧道是否原样放行 WebSocket upgrade 只能实测', '在内嵌页看是否出现「连接异常，刷新重试」，或抓 hilog 的 ERR_WS_UPGRADE。'));
                 }
                 break;
             }

@@ -17,10 +17,11 @@
  *
  * 可用性来自调研，**结论不许在此推翻**（2026-11-18 订正过一次，见 `docs/REMOTE-ACCESS-OPTIONS.md`
  * 的「勘误」小节）：
- *   - uu：官方 blog（`uuyc.163.com/blog/20261117dewhjg.html`）明确写了面向开发者的**图形化端口映射**，
- *     而且**免费版包含**；所以它是 `needs-setup`（用户自己在 UU 界面里配好映射、把生成的对外入口
- *     粘进来），不再是 `unsupported`。旧结论「画面串流 → 不产生端口 → 不可用」是错的：
- *     当时只核对了官网特色功能与帮助中心目录，那两处**没有**这篇 blog，才漏掉了端口映射；
+ *   - uu（2026-11-29 决策）：**模式 id 保留**——用户 `remote.json` 里已存这个值，改名等于一次
+ *     数据迁移。它现在是**通用第三方 TCP 隧道 / 公网地址**槽位：桌面跑隧道客户端，平板拨它
+ *     打印的公网 `host:port`，平板端零安装。原先「网易 UU 端口映射就是入口」的说法按
+ *     `docs/TRANSPORT-PROPOSAL.md` §5.5.5 全部撤回——UU 文档化出口只是发起端的
+ *     `127.0.0.1:<本地端口>`，没有公网 `host:port`；营销文与帮助页冲突时采信帮助页；
  *   - tailscale：平板必须装**鸿蒙原生**客户端（HarmoTail 等，需侧载 HAP），
  *     卓易通里的安卓 Tailscale 只作用于容器内的 App → needs-setup；
  *   - ipv6 / cloudflare：技术上可行，但要用户先做环境准备 → needs-setup；
@@ -249,25 +250,27 @@ export const REMOTE_MODES: Readonly<Record<RemoteAccessMode, RemoteModeInfo>> = 
   },
   uu: {
     mode: 'uu',
-    label: '网易 UU 远程',
-    description: '用 UU 远程的图形化端口映射把本机 DSH 端口映射成对外入口，平板打开那个入口。',
+    label: '第三方隧道（公网地址）',
+    description: '桌面跑 TCP 隧道客户端，平板拨它打印的公网 host:port；不用 VPN，平板零安装。',
     availability: 'needs-setup',
-    // 不再是 unsupported：UU 官方 blog 明确提供图形化端口映射（免费版含），必须为空串。
+    // 第三方隧道要用户自己准备，所以是 needs-setup（没有可显示的禁用理由，必须为空串）。
     unavailableReason: '',
     requires: [
-      '电脑装 UU 远程并登录（免费版含端口映射）',
-      '在 UU 远程 →「图形化端口映射」里把内部端口设为 DSH 端口',
+      '桌面运行 TCP 隧道客户端（如花生壳 / cpolar / 自建 frp），把 DSH 端口映射出去',
+      '隧道必须给出公网 host:port——不是 127.0.0.1:<端口>，也不是只能浏览器打开的 HTTPS 网址',
+      '隧道必须原样转发 TCP 流；一旦它改写或终止 TLS，配对时记下的证书 pin 就对不上，这个地址不能用',
     ],
     fields: [
       // **刻意复用 `manualUrl`**：uu 与 manual 都是"用户粘一个地址"，只是 label/placeholder/hint
       // 不同。`types.ts` 是契约，不为 uu 新开存储字段（否则 RemoteSettings 要多一个键、旧配置
       // 迁移、RPC 视图全都要跟着动）。代价是两种方式共用一个槽位：切方式时旧的地址仍在，
       // 这是可接受的——渲染期 `urlForMode` 会按当前方式重新判一遍（见 `urls.ts`）。
+      // 唯一差别在 `checkManualUrl`：只有本方式允许裸 host:port，manual 仍要求带协议。
       {
         key: 'manualUrl',
-        label: '对外入口地址',
-        placeholder: '从 UU 远程复制，如 abc.uuyc.com:12345 或 https://…',
-        hint: 'UU远程 → 图形化端口映射 → 内部端口填 DSH 端口 → 复制生成的对外入口',
+        label: '公网入口',
+        placeholder: 'abc.example.com:12345',
+        hint: '只填 host:port，不用带 http:// 或 https://；只有本方式接受这种裸地址',
         required: true,
       },
       {
@@ -279,13 +282,13 @@ export const REMOTE_MODES: Readonly<Record<RemoteAccessMode, RemoteModeInfo>> = 
       },
     ],
     steps: [
-      '电脑上启动 DSH，记下它的端口（如 3080）',
-      '打开 UU 远程 → 图形化端口映射，内部端口填这个端口',
-      '复制它生成的对外入口',
-      '把入口粘到上面的「对外入口地址」',
-      '用平板打开（入口形态待实测：域名给 https、host:port 给 http）',
+      '电脑上启动 DSH，并运行 TCP 隧道客户端（花生壳 / cpolar / 自建 frp 等）。',
+      '从隧道控制台复制它打印的公网 host:port，不要复制 127.0.0.1 的地址。',
+      '把公网入口粘到上面的「公网入口」，host:port 不用带协议。',
+      '用平板打开 App 里的链接；平板不需要装隧道客户端或 VPN。',
+      '证伪检查：把隧道里看到的叶证书 SHA-256 与笔记本局域网直连时拿到的比对；不一致说明隧道改写了 TLS，这个地址不能用。',
     ],
-    // UU 自己负责把外部请求转到本机端口，插件**不**起旁挂监听。
+    // 隧道自己负责把公网请求转到本机端口，插件**不**起旁挂监听。
     hostsListener: false,
     bindKind: 'none',
   },
@@ -358,10 +361,10 @@ function maskTokenInUrl(text: string): string {
  * - `manual`：必须是带协议的 http/https 完整地址。与 `urls.urlForMode('manual', …)` 的容错
  *   （缺协议自动补 http://）刻意不同：落盘时严格，免得把 `example.com` 这种半成品存进去；
  *   渲染时容错，是为了兼容用户在别处粘贴的短地址。
- * - `uu`：**允许缺协议**，因为 UU 界面里复制出来的对外入口本身就是 `abc.uuyc.com:12345`
- *   这种形态（见 `fields.manualUrl.placeholder`）。这里只证明"它能被解析成一个有主机名的
- *   http(s) 地址"，具体补 https 还是 http 由 `urls.ts` 的 `urlForMode('uu')` 决定——
- *   落盘不该替用户猜协议，也不该把用户原样粘来的东西判成非法。
+ * - `uu`：**允许缺协议**——这个槽位现在是通用第三方 TCP 隧道，隧道控制台打印的多是
+ *   `abc.example.com:12345` 这种裸 `host:port`（见 `fields.manualUrl.placeholder`）。这里只证明
+ *   "它能被解析成一个有主机名的 http(s) 地址"，具体补 https 还是 http 由 `urls.ts` 的
+ *   `urlForMode('uu')` 决定——落盘不该替用户猜协议，也不该把用户原样粘来的东西判成非法。
  *
  * 两处的判定理由都写在这里，避免以后被当成 bug 改掉。
  */
@@ -431,9 +434,9 @@ const STRING_FIELDS: readonly AddressSettingKey[] = [
  * - 显式 `''` → 清空该字段（用户主动清掉主机名是合法操作）；
  * - 其余非法 → `SyncError('E_VALIDATION')`，message 直接可展示。
  *
- * `mode` 允许存成 `uu`（`needs-setup`，需要用户先准备）：UU 这一侧**不需要**本机监听，
+ * `mode` 允许存成 `uu`（`needs-setup`，需要用户先准备）：第三方隧道这一侧**不需要**本机监听，
  * 所以真正起监听时 `service.start()` 会按"这种方式不需要本机监听"拒绝（`E_NO_BIND_ADDRESS`），
- * 而"生成一条可打开地址"走的是 `urlForMode('uu')`（用户粘的对外入口）。
+ * 而"生成一条可打开地址"走的是 `urlForMode('uu')`（用户粘的公网入口）。
  */
 export function normalizeRemoteSettings(input: unknown, previous: RemoteSettings): RemoteSettings {
   const record = asRecord(input)

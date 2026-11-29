@@ -506,17 +506,17 @@ function fakeState(mode = 'lan', settingsOverrides = {}) {
       },
       {
         mode: 'uu',
-        label: '网易 UU',
-        description: '图形化端口映射，免费版包含。',
+        label: '第三方隧道（公网地址）',
+        description: '桌面跑 TCP 隧道客户端，平板拨它打印的公网 host:port；不用 VPN，平板零安装。',
         availability: 'needs-setup',
         unavailableReason: '',
-        requires: ['电脑装 UU 远程并登录（免费版含端口映射）', '在 UU 远程 →「图形化端口映射」里把内部端口设为 DSH 端口'],
+        requires: ['桌面运行 TCP 隧道客户端（如花生壳 / cpolar / 自建 frp）', '隧道必须给出公网 host:port 并原样转发 TCP 流'],
         fields: [
           {
             key: 'manualUrl',
-            label: '对外入口地址',
-            placeholder: '从 UU 远程复制，如 abc.uuyc.com:12345 或 https://…',
-            hint: 'UU远程 → 图形化端口映射 → 内部端口填 DSH 端口 → 复制生成的对外入口',
+            label: '公网入口',
+            placeholder: 'abc.example.com:12345',
+            hint: '只填 host:port，不用带 http:// 或 https://；只有本方式接受这种裸地址',
             required: true
           },
           {
@@ -527,7 +527,7 @@ function fakeState(mode = 'lan', settingsOverrides = {}) {
             required: false
           }
         ],
-        steps: ['电脑上启动 DSH', '打开 UU 远程 → 图形化端口映射', '复制生成的对外入口', '粘到「对外入口地址」'],
+        steps: ['启动 DSH 和隧道客户端', '复制公网 host:port', '粘到「公网入口」', '平板打开链接', '比对叶证书 SHA-256'],
         hostsListener: false
       }
     ]

@@ -111,7 +111,7 @@ test('start：没装配 listener → E_NO_LISTENER，且不抛异常', async (t)
 })
 
 test('start：uu（可用但不需要本机监听）→ E_NO_BIND_ADDRESS，不再按 unsupported 拒绝', async (t) => {
-  // 2026-11-18 订正：uu 从 unsupported 变成 needs-setup。它是"用户自己在 UU 里配端口映射"，插件
+  // 2026-11-29 决策：uu 保留 id，语义是"用户自己配第三方 TCP 隧道"，needs-setup。插件
   // 不起旁挂监听，所以 start() 走的是"这种方式不需要本机监听"这条 fail-closed 分支
   // （与 manual 一致），而不是 E_MODE_UNSUPPORTED。
   const home = await makeHome(t)

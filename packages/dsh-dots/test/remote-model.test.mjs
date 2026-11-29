@@ -3,7 +3,8 @@
  *
  * 覆盖：
  *   1. 六种方式元数据：availability / bindKind / 必填字段 / 步骤数 / 字段占位符；
- *      关键判定文案（uu 的"图形化端口映射 / 免费版包含"、tailscale 的"卓易通不能让本机 App 走它"）；
+ *      关键判定文案（uu 的"第三方 TCP 隧道 / 公网 host:port / TLS 原样透传"、
+ *      tailscale 的"卓易通不能让本机 App 走它"）；
  *   2. `normalizeRemoteSettings`：缺省沿用、显式清空、逐字段非法（含 details 打码）；
  *   3. `urlForMode` 六种方式（IPv6 方括号、cloudflare 无端口、lan 无地址报错）；
  *   4. `withToken` 幂等、`maskToken` / `redactToken`（含 %2B 编码形态）；
@@ -47,7 +48,7 @@ const EXPECTED_MODES = {
   ipv6: ['needs-setup', 'ipv6', ['ipv6Address', 'port']],
   cloudflare: ['needs-setup', 'loopback', ['cloudflareHost', 'port']],
   manual: ['ready', 'none', ['manualUrl']],
-  // 2026-11-18 订正：UU 官方 blog 明确提供图形化端口映射（免费版含）→ needs-setup。
+  // 2026-11-29 决策：保留 uu 这个 id，文案改为通用第三方 TCP 隧道（公网地址）→ needs-setup。
   uu: ['needs-setup', 'none', ['manualUrl']],
 }
 
@@ -101,8 +102,9 @@ test('六种方式的可用性/绑定点/必填字段与调研结论一致', () 
     assert.equal(isModeUsable(mode), availability !== 'unsupported', `${mode}: 可用性判定`)
     assert.ok(spec.label.length > 0, `${mode}: label 不能为空`)
     assert.ok(spec.description.length > 0, `${mode}: description 不能为空`)
-    // description 是方式卡片上的一行说明：原上限 40 字，uu 订正成"可用（需准备）"后
-    // 需要把机制（图形化端口映射）+ 用法说全，放宽到 60 字；其余方式仍远低于 40。
+    // description 是方式卡片上的一行说明：原上限 40 字，uu 改成通用隧道后
+    // 需要把机制（桌面跑 TCP 隧道客户端）+ 用法（平板拨公网 host:port）说全，
+    // 放宽到 60 字；其余方式仍远低于 40。
     assert.ok(spec.description.length <= 60, `${mode}: description 超过 60 字`)
     for (const field of spec.fields) {
       assert.ok(field.label.length > 0, `${mode}.${field.key}: label 不能为空`)
@@ -111,12 +113,12 @@ test('六种方式的可用性/绑定点/必填字段与调研结论一致', () 
     }
   }
 
-  assert.equal(isModeUsable('uu'), true, 'uu 已订正为"可用（需准备）"，不再 unsupported')
+  assert.equal(isModeUsable('uu'), true, 'uu 是通用第三方隧道槽位，needs-setup 可用，不是 unsupported')
   assert.equal(isModeUsable('lan'), true)
   assert.equal(isModeUsable('manual'), true)
 })
 
-test('uu 判定为可用（需准备）：图形化端口映射，免费版包含', () => {
+test('uu 是通用第三方 TCP 隧道槽位：公网 host:port，TLS 必须原样透传', () => {
   const uu = REMOTE_MODES.uu
   assert.equal(uu.availability, 'needs-setup')
   assert.equal(uu.unavailableReason, '', 'uu 不再是 unsupported，unavailableReason 必须为空串')
@@ -127,19 +129,28 @@ test('uu 判定为可用（需准备）：图形化端口映射，免费版包�
     'uu 复用 manualUrl 槽位 + 可选的 token',
   )
   assert.equal(uu.fields[0].required, true)
-  assert.equal(uu.fields[0].label, '对外入口地址')
+  assert.equal(uu.fields[0].label, '公网入口')
+  assert.equal(uu.fields[0].placeholder, 'abc.example.com:12345')
+  assert.ok(uu.fields[0].hint.includes('不用带 http://'), 'hint 必须说明裸 host:port 不用带协议')
   assert.equal(uu.fields[1].required, false)
   assert.ok(uu.steps.length >= 3 && uu.steps.length <= 6, 'uu 的步骤数必须是 3–6 步')
-  assert.equal(uu.hostsListener, false, 'UU 自己负责转发，插件不起监听')
+  assert.equal(uu.hostsListener, false, '隧道负责转发，插件不起监听')
   assert.equal(uu.bindKind, 'none')
   const requiresText = uu.requires.join('｜')
-  assert.ok(requiresText.includes('UU 远程'), 'requires 必须点明要装 UU 远程')
-  assert.ok(requiresText.includes('端口映射'), 'requires 必须点明图形化端口映射')
-  assert.ok(requiresText.includes('免费'), 'requires 必须说明免费版就含端口映射')
+  assert.ok(requiresText.includes('隧道客户端'), 'requires 必须点明桌面要跑 TCP 隧道客户端')
+  assert.ok(requiresText.includes('公网 host:port'), 'requires 必须点明必须是公网 host:port')
+  assert.ok(
+    requiresText.includes('127.0.0.1') && requiresText.includes('HTTPS'),
+    'requires 必须排除回环地址和网页专用 HTTPS 网址',
+  )
+  assert.ok(
+    requiresText.includes('原样转发') && requiresText.includes('TLS') && requiresText.includes('pin'),
+    'requires 必须说明 TLS 改写会让配对 pin 对不上',
+  )
   const stepsText = uu.steps.join('｜')
-  assert.ok(stepsText.includes('图形化端口映射'), 'steps 必须给出配映射的入口')
-  assert.ok(stepsText.includes('对外入口'), 'steps 必须让用户复制生成的对外入口')
-  assert.ok(stepsText.includes('待实测'), '入口形态仍是待实测点，不能写成已确定')
+  assert.ok(stepsText.includes('隧道客户端'), 'steps 必须给出开隧道的入口')
+  assert.ok(stepsText.includes('公网 host:port'), 'steps 必须让用户复制公网地址')
+  assert.ok(stepsText.includes('SHA-256'), 'steps 必须给出叶证书 SHA-256 比对这一证伪检查')
 })
 
 test('tailscale 需要平板装鸿蒙原生客户端，并点明卓易通路线不可用', () => {
@@ -159,7 +170,7 @@ test('tailscale 需要平板装鸿蒙原生客户端，并点明卓易通路线�
 test('步骤数与"是否起监听"符合契约', () => {
   assert.ok(REMOTE_MODES.lan.steps.length >= 2 && REMOTE_MODES.lan.steps.length <= 3)
   assert.equal(REMOTE_MODES.manual.steps.length, 2)
-  assert.equal(REMOTE_MODES.uu.steps.length, 5, 'uu：启动 DSH → 配映射 → 复制入口 → 粘贴 → 平板打开')
+  assert.equal(REMOTE_MODES.uu.steps.length, 5, 'uu：开隧道 → 复制公网 host:port → 粘贴 → 平板打开 → 证伪检查')
   assert.ok(REMOTE_MODES.ipv6.steps.length >= 3 && REMOTE_MODES.ipv6.steps.length <= 6)
   assert.ok(REMOTE_MODES.cloudflare.steps.length >= 3 && REMOTE_MODES.cloudflare.steps.length <= 6)
   assert.equal(REMOTE_MODES.lan.hostsListener, true)
@@ -280,7 +291,7 @@ test('设置归一：地址字段逐项校验，details 带 field/value', () => 
   expectValidation(() => normalizeRemoteSettings({ lanAddress: 123 }, base), '字符串')
 })
 
-test('设置归一：uu 的对外入口允许缺协议（UU 界面复制出来的就是 host:port），manual 仍严格', () => {
+test('设置归一：uu 的公网入口允许缺协议（隧道控制台打印的就是 host:port），manual 仍严格', () => {
   const uuBase = baseSettings({ mode: 'uu' })
   assert.equal(
     normalizeRemoteSettings({ manualUrl: 'abc.uuyc.com:12345' }, uuBase).manualUrl,
@@ -316,7 +327,7 @@ test('设置归一：manualUrl 里的 token 在 details 里已打码', () => {
 })
 
 test('「访问令牌（可选）」出现在 lan / ipv6 / tailscale / uu，且排在端口之后', () => {
-  // uu 也带令牌字段：UU 生成的对外入口不保证带令牌，需要插件在链接后追加 ?token=…
+  // uu 也带令牌字段：第三方隧道打印的公网入口不保证带令牌，需要插件在链接后追加 ?token=…
   // （cloudflare / manual 没有它：令牌由域名或完整地址自带）
   const withTokenField = ['lan', 'ipv6', 'tailscale', 'uu']
   for (const mode of REMOTE_MODE_ORDER) {
@@ -417,7 +428,7 @@ test('missingRequiredFields 只报真正空的字符串字段（端口与令牌�
   assert.deepEqual(missingRequiredFields('ipv6', defaultRemoteSettings()), ['ipv6Address'])
   assert.deepEqual(missingRequiredFields('cloudflare', defaultRemoteSettings()), ['cloudflareHost'])
   assert.deepEqual(missingRequiredFields('manual', defaultRemoteSettings()), ['manualUrl'])
-  assert.deepEqual(missingRequiredFields('uu', defaultRemoteSettings()), ['manualUrl'], 'uu 缺的是对外入口')
+  assert.deepEqual(missingRequiredFields('uu', defaultRemoteSettings()), ['manualUrl'], 'uu 缺的是公网入口')
   assert.deepEqual(missingRequiredFields('lan', baseSettings({ lanAddress: '192.168.1.6' })), [])
   assert.deepEqual(missingRequiredFields('lan', baseSettings({ lanAddress: '   ' })), ['lanAddress'])
 })
@@ -587,13 +598,14 @@ test('urlForMode: manual 透传（缺协议补 http://）', () => {
   assert.ok(badScheme.reason.includes('http'))
 })
 
-test('urlForMode: uu 用 UU 生成的对外入口（缺协议按"含 / 补 https、否则 host:port 补 http"归一）', () => {
+test('urlForMode: uu 用隧道给出的公网入口（缺协议按"含 / 补 https、否则 host:port 补 http"归一）', () => {
   const empty = urlForMode('uu', baseSettings(), CTX)
   assert.equal(empty.ok, false)
   assert.equal(empty.url, '')
-  assert.equal(empty.reason, '还没填 UU 远程生成的对外入口')
+  assert.equal(empty.reason, '还没填第三方隧道的公网入口')
+  assert.equal(/UU|uuyc|图形化端口映射/.test(empty.reason), false, '失败原因不得再点名 UU 专属说法')
 
-  // host:port 形态（UU 端口映射最常见的复制结果）→ 补 http://
+  // host:port 形态（第三方隧道最常见的复制结果）→ 补 http://
   const hostPort = urlForMode('uu', baseSettings({ manualUrl: 'abc.uuyc.com:12345' }), CTX)
   assert.equal(hostPort.ok, true)
   assert.equal(hostPort.url, 'http://abc.uuyc.com:12345/')
@@ -613,13 +625,14 @@ test('urlForMode: uu 用 UU 生成的对外入口（缺协议按"含 / 补 https
   assert.equal(badScheme.ok, false)
   assert.equal(badScheme.url, '')
   assert.ok(badScheme.reason.includes('http'))
-  assert.ok(badScheme.reason.startsWith('对外入口不可用'), '失败原因要与 App 侧同一套措辞')
+  assert.ok(badScheme.reason.startsWith('公网入口不可用'), '失败原因要用第三方隧道的公网入口措辞')
 
   // 解析不出主机名（例如端口越界）也是 fail-closed，且带同一前缀
   const badPort = urlForMode('uu', baseSettings({ manualUrl: 'abc.uuyc.com:999999' }), CTX)
   assert.equal(badPort.ok, false)
   assert.equal(badPort.url, '')
-  assert.ok(badPort.reason.startsWith('对外入口不可用'))
+  assert.ok(badPort.reason.startsWith('公网入口不可用'))
+  assert.equal(/UU|uuyc/.test(badPort.reason), false, '失败原因不得再点名 UU 专属说法')
 
   // token 不在这里拼：`urlForMode` 恒返回不带 token 的地址，追加由 appendAccessToken 负责
   const noToken = urlForMode('uu', baseSettings({ manualUrl: 'abc.uuyc.com:12345', token: 'rt_plain_0123456789' }), CTX)

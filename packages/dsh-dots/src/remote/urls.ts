@@ -270,24 +270,26 @@ function normalizeManualUrl(raw: string): UrlResult {
 }
 
 /**
- * UU 远程「对外入口」归一。
+ * 第三方 TCP 隧道「公网入口」归一。
  *
- * 用户从 UU 远程的「图形化端口映射」里复制出来的东西，形态**还没实测过**，可能长这样：
- * `abc.uuyc.com:12345`（host:port）、`abc.uuyc.com`（纯域名）、或已经是 `https://…`。
- * 规则（**临时默认，实测后只改这一处**）：
+ * 用户从隧道客户端/控制台复制出来的地址，形态可能长这样：
+ * `abc.example.com:12345`（裸 host:port）、`abc.example.com`（纯域名）、或已经是 `https://…`。
+ * 规则（渲染期容错，落盘校验仍以 accessMode.ts 为准；**只改这一处**）：
  *   - 已带协议 → 原样保留（只校验是 http/https）；
  *   - 不带协议且文本里**含 `/`**（看起来是域名/带路径）→ 补 `https://`；
- *   - 否则（看起来是 `host:port`）→ 补 `http://`。
+ *   - 否则（看起来是裸 `host:port`）→ 补 `http://`（本方式是唯一接受裸 host:port 的方式，
+ *     manual 仍要求带协议）。
  *
- * 为什么先这么定：域名入口通常由 UU 终结 TLS，补 http 会打不开；而 `host:port` 形态几乎
- * 只可能是明文端口映射。两个方向都可能判错，所以这里只做"最可能打开"的猜测，并把
- * 「待实测」写进 uu 的 `steps` 最后一步，等真机结果回来再改这个函数。
+ * 为什么先这么定：带域名的入口常由隧道/反代终结 TLS，补 http 会打不开；裸 `host:port`
+ * 形态几乎只可能是原样转发的明文 TCP 端口。两个方向都可能判错，所以这里只做"最可能打开"
+ * 的猜测；是否真的可用、隧道有没有改写或终止 TLS（改写会让配对时记下的证书 pin 对不上，
+ * 这个地址就不能用），只能逐会话实测，见 uu 的 `steps` 里那一步 SHA-256 叶证书比对。
  *
  * 不在这里追加 token：token 由 `appendAccessToken` / `showLink` 统一负责。
  */
 function normalizeUuEntry(raw: string): UrlResult {
   const text = raw.trim()
-  if (text === '') return urlFail('还没填 UU 远程生成的对外入口')
+  if (text === '') return urlFail('还没填第三方隧道的公网入口')
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text)
     ? text
     : text.includes('/')
@@ -297,12 +299,12 @@ function normalizeUuEntry(raw: string): UrlResult {
   try {
     parsed = new URL(withScheme)
   } catch {
-    return urlFail('对外入口不可用：地址解析失败，请检查是否拼错（例如少了主机名或多了空格）')
+    return urlFail('公网入口不可用：地址解析失败，请检查是否拼错（例如少了主机名或多了空格）')
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return urlFail('对外入口不可用：只支持 http:// 或 https:// 开头的地址')
+    return urlFail('公网入口不可用：只支持 http:// 或 https:// 开头的地址')
   }
-  if (parsed.hostname === '') return urlFail('对外入口不可用：地址里缺少主机名')
+  if (parsed.hostname === '') return urlFail('公网入口不可用：地址里缺少主机名')
   return urlOk(parsed.toString())
 }
 
@@ -362,8 +364,8 @@ export function urlForMode(
     case 'manual':
       return normalizeManualUrl(settings.manualUrl)
     case 'uu':
-      // UU 的对外入口与 manual 共用 `manualUrl` 槽位（刻意复用，见 accessMode.ts 的注释），
-      // 但归一规则不同：UU 允许缺协议（入口形态待实测）。
+      // 第三方隧道的公网入口与 manual 共用 `manualUrl` 槽位（刻意复用，见 accessMode.ts 的注释），
+      // 但归一规则不同：本方式允许裸 host:port（manual 仍要求带协议）。
       return normalizeUuEntry(settings.manualUrl)
     default:
       // 旧配置/手改文件里可能出现未知 mode：fail-closed，不猜。
