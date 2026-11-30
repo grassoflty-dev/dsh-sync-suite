@@ -20,7 +20,8 @@
  * 加载 / 空 / 错误+重试 / 列表四态齐全，不渲染任何假行。
  * 空态经 `components/state/EmptyState` 显式 `showAction: false`：没有可点的东西时只给一句事实，
  * 不渲染同步 / 导出形状的按钮（旧「下一步 + 刷新按钮」口径已作废）。
- * 事实句只陈述「本页显示上次读取到的同步结果」，按触发那一刻的本地索引说真话，不承诺结果时效性；
+ * 事实句前两句说明配置仓库前提与 dots 会话的创建路径（电脑上以 Dots 模式新建，随同步出现在这里），
+ * 第三句按触发那一刻的本地索引说真话「本页显示上次读取到的同步结果」，不承诺结果时效性；
  * 重读只有三处：首次挂载 aboutToAppear()（兼 chatStore.prepare）、@Watch('onGlobalRefreshTick') 收到 tick 变化（Home 把 dotsRefreshTick 传入，Home.ets:540）、错误态用户按「重试」；
  * tick 两处推进：周期 settle 后的 globalRefreshCoordinator.reloadDots +1（Home.ets:172-177）、d90c75e 起 Home.onPageShow() 每次从其他页面返回首页（页级返回，Home.ets:256-263）无条件把 dots / cloudChat 两个 chat tick +1 → @Watch → 本地索引重读；页内切段（rail 分段来回切，Home.selectSection / Home.ets:499-502 只赋 section / drawerOpen）不推进 tick，保活面板不重读；旧注释把页级返回与页内切段混作一句话，对页内切段仍成立、对页级返回自 d90c75e 起不再成立，错在所指事件本身而非文案陈旧；
  * 重读只是 chatStore.listChats() 读本地会话索引，不跑网络 / 第二个周期 / 定时器 / toast；第三句保留是因为 Chats 页下拉 pullAndReload() → syncController.pullNow() 绕过协调器，
@@ -58,10 +59,10 @@ const DOTS_SUBTITLE: string = 'dots 只读查看会话，暂不能发指令。';
 const GRANT_LINE_PREFIX: string = 'dots 权限（只读）：';
 const GRANT_LINE_NO_COMMAND: string = `；命令工具 ${TOOL_SESSION_PROMPT} 未授予。`;
 
-/** 空态文案（old→new）：前两条沿用批准措辞；第三句只说「本页显示上次读取到的同步结果」——重读来自 aboutToAppear、@Watch 的 tick 变化（周期 settle 与每次回到首页 Home.onPageShow() 两处推进）与错误态重试，只读本地会话索引；回首页虽会重读，但 Chats 页在途 pull 未落地时仍可能是上次结果（详见文件头），故不承诺时效性。 */
+/** 空态文案（old→new）：前两条沿用批准措辞；第二句改为「dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里」——dots 会话只能由电脑上的 Dots 预设创建，配置仓库本身不会凭空产生会话；第三句只说「本页显示上次读取到的同步结果」——重读来自 aboutToAppear、@Watch 的 tick 变化（周期 settle 与每次回到首页 Home.onPageShow() 两处推进）与错误态重试，只读本地会话索引；回首页虽会重读，但 Chats 页在途 pull 未落地时仍可能是上次结果（详见文件头），故不承诺时效性。 */
 const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';
 const EMPTY_DOTS_DETAIL: string =
-  '先在设置里配置仓库；之后 dots 会话会在后台自动同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果。';
 
 /** 错误态：为什么由 `errorText` 给，这里只给一句可执行的排查方向。 */
 const ERROR_WHAT: string = '读取 dots 会话失败';

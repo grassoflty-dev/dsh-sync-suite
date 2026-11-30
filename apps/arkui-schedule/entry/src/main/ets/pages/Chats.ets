@@ -13,7 +13,7 @@
  *
  * 顶部「纯云端对话 | dots 对话」两段共用同一份列表、搜索、三态与下拉刷新：切换只重算
  * `visibleChats`，不重读磁盘也不丢数据（`docs/CLOUD-CHAT-AND-DOTS.md` §2）。首页两个入口
- * 经 `kind` 路由参数预选分段；本片仍未接 dots 对话页，dots 行暂时沿用只读详情。
+ * 经 `kind` 路由参数预选分段；两段都已有空态与列表，dots 行与云端行一样进只读详情 `pages/ChatDetail.ets`。
  *
  * 页面骨架走 `PageLayout`（`docs/UI-DESIGN.md` §4）：标题栏返回按钮、白底无卡片、
  * 颜色只用 `$r('app.color.*')`、字号只用 `FONT`、触控目标 ≥ `TOUCH_MIN`。
@@ -24,13 +24,14 @@
  *
  * 三种非常规状态（`docs/CHAT-APP.md` 逐字记录，`docs/STATE-UI.md` §4 组件化）：
  * - **加载中**：`LoadingState`（行内紧凑档），3 秒后可取消——取消只停止「等待」，后台读文件可能仍会完成；
- * - **空态**（`chats/index.jsonl` 不存在，`ok:true`）：只讲事实——会话在后台自动同步，回到本页（或下拉刷新）
- *   即可看到更新；按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
+ * - **空态**（`chats/index.jsonl` 不存在，`ok:true`）：只讲事实——先在设置里配置仓库；云端 / dots 会话要在电脑上以 Chat / Dots 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果（云端句与 `pages/panes/CloudChatPane.ets` 逐字相同）。按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
  * - **错误态**（读文件失败，`ok:false`）：`ErrorState` 三段式 + 诊断行 + 「重试」/「去设置」；
  * - **无匹配**（有会话但搜索词没命中）：提示清空搜索词，与「空态」区分开。
  *
- * 旋转/切页：数据全在 `@State` 里，`aboutToAppear` 加载一次；`onPageShow` 再读一次
- * （从详情页返回、或在别处下拉同步过之后，列表能自己变新）。
+ * 旋转/切页：数据全在 `@State` 里，`aboutToAppear()` 读一次；`onPageShow()` 每次页面显示再 `reload()` 一次；
+ * 下拉 `onRefreshing()` 走 `pullAndReload()`——先按需 `syncController.pullNow()`，再 `reload()`。两处都只读本地
+ * `chats/index.jsonl` 投影，不承诺时效性；若本页发起的 pull 仍在飞行，回到本页时这次读取可能早于其落地，
+ * 因此空态只陈述读到的是上次结果，不承诺回到本页就能看到最新数据，也不写「最近一次」。
  */
 import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
@@ -60,14 +61,14 @@ const CONTENT_MAX_WIDTH: number = 720;
 /** 诊断行里的错误码（列表读取失败）：固定值，便于用户反馈时检索。 */
 const CHAT_LIST_ERROR_CODE: string = 'CHAT_LIST';
 
-/** 云端段空态：只讲事实——配置同步仓库后会话自动同步；没有同步 / 导出按钮。 */
+/** 云端段空态：只讲事实——配置仓库 + 电脑上以 Chat 模式新建 + 本页显示上次读取到的同步结果；没有同步 / 导出按钮。 */
 const EMPTY_CLOUD_TITLE: string = '还没有云端对话';
 const EMPTY_CLOUD_DETAIL: string =
-  '先在设置里配置仓库；之后云端会话会在后台自动同步过来；列表在下次同步后更新，回到本页即可看到。';
-/** dots 段空态：说清 dots 能做什么、一切操作都要用户确认（没有假的输入框、没有按钮）。 */
+  '先在设置里配置仓库；云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果。';
+/** dots 段空态：说明创建路径与只读现状（没有假的输入框、没有按钮，也不承诺发指令）。 */
 const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';
 const EMPTY_DOTS_DETAIL: string =
-  '从首页「与 dots 对话」进入本页；dots 可查看实例并对会话发指令，所有操作需你确认，当前为只读预览；列表在下次同步后更新，回到本页即可看到。';
+  'dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里；本页只读查看，暂不能发指令。';
 
 /** 错误态文案：为什么失败由 `errorText` 运行时给。 */
 const ERROR_WHAT: string = '读取会话列表失败';
@@ -493,8 +494,8 @@ struct Chats {
   /**
    * 空态：**只讲事实，不给按钮**（产品规则：不要有同步 / 导出按钮）。
    *
-   * 两段各自的空文案不同：云端说清「先在设置里配置，之后后台自动同步」（`docs/CHAT-APP.md` §3），
-   * dots 说清「它能做什么 / 操作要你确认」。两态都显式 `showAction: false`，出路由 `detail` 的
+   * 两段各自的空文案不同：云端说清配置仓库 + 电脑上以 Chat 模式新建 + 显示上次读取到的同步结果，
+   * dots 说清电脑上以 Dots 模式新建 + 本页只读查看、暂不能发指令。两态都显式 `showAction: false`，出路由 `detail` 的
    * 事实句承担，不渲染假行、不写「暂无数据」。
    */
   @Builder
@@ -506,7 +507,7 @@ struct Chats {
     })
   }
 
-  /** dots 段空态：只读预览 + 需确认的说明 + 自动同步的事实；没有假的输入框，也没有按钮。 */
+  /** dots 段空态：电脑上以 Dots 模式新建 + 随同步出现在这里 + 本页只读查看、暂不能发指令；没有假的输入框，也没有按钮。 */
   @Builder
   EmptyDotsChats() {
     EmptyState({

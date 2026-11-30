@@ -134,10 +134,12 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
   // syncController.pullNow() 绕过 globalRefreshCoordinator；若用户在该 pull 仍在飞行时回到首页，
   // 本次本地重读可能早于 pull 落地，面板停在上次读取到的结果；无后续订阅，下一次触发才反映。
   // Lead 判据是「逐字可证为真」，所以第三句改成「本页显示上次读取到的同步结果」，并把「最近一次」列为拒绝形状。
-  // 新守卫换成四段更紧的钉子：(a) 批准前缀两边逐字相同；(a2) R2-02 dots 专属前缀存在，让 (c) 的名词归一不空转；
-  // (b) 第三句必须是诚实句且不含假承诺形状；
-  // (c) 两个面板除名词外逐字相同、页面原句必须仍保留「回到本页即可看到」，防止有人反向把页面文案也抹掉。
-  test('ED-05 事实句诚实：emptyStateIssue 通过、占位符被拒、无命令词、批准前缀 / 诚实第三句 / 两面板只差名词 / 页面保留自己的真句', () => {
+  // b24：第二句同样不可证明——配置仓库本身不能创建会话，只有电脑上以 Chat / Dots 预设新建才会在
+  // 本地索引里出现，因此两句的创建路径前缀都要逐字钉住；页面那句「回到本页即可看到」也一并作废。
+  // 新守卫换成更紧的钉子：(a) 云端跨页逐字节相同且以批准创建路径前缀开头；(a2) dots 专属创建路径前缀存在，
+  // 让 (c) 的名词 / 预设归一不空转；(b) 面板第三句必须是诚实句且不含假承诺形状；
+  // (c) 两个面板除名词与预设名外逐字相同；(d) Chats 两段的旧时效 / 发指令能力承诺一律绝迹。
+  test('ED-05 事实句诚实：emptyStateIssue 通过、占位符被拒、无命令词、创建路径前缀 / 诚实第三句 / 两面板只差名词与预设 / 云端跨页逐字节相同且旧承诺绝迹', () => {
     const dots = stripComments(readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'DotsPane.ets'), 'utf8'));
     const cloud = stripComments(readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'CloudChatPane.ets'), 'utf8'));
     const chats = stripComments(readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'Chats.ets'), 'utf8'));
@@ -146,6 +148,7 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
     const cloudTitle = stringConst(cloud, 'EMPTY_CLOUD_TITLE');
     const cloudDetail = stringConst(cloud, 'EMPTY_CLOUD_DETAIL');
     const chatsDetail = stringConst(chats, 'EMPTY_CLOUD_DETAIL');
+    const chatsDotsDetail = stringConst(chats, 'EMPTY_DOTS_DETAIL');
 
     for (const [title, detail] of [[dotsTitle, dotsDetail], [cloudTitle, cloudDetail]]) {
       assert.equal(emptyStateIssue(title, '', false, detail), '',
@@ -158,18 +161,20 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       }
     }
 
-    // (a) 已批准的前缀：页面与面板逐字相同，锁住 clauses 1–2 不被顺手改掉。
-    const approvedPrefix = '先在设置里配置仓库；之后云端会话会在后台自动同步过来；';
+    // (a) 已批准的前缀：页面与面板逐字相同，锁住 clauses 1–2（配置仓库 + 电脑端 Chat 预设创建路径）不被顺手改掉。
+    const approvedPrefix = '先在设置里配置仓库；云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；';
     for (const [label, detail] of [['CloudChatPane', cloudDetail], ['Chats.ets', chatsDetail]]) {
       assert.ok(detail.startsWith(approvedPrefix),
         `${label} 的 EMPTY_CLOUD_DETAIL 必须以批准前缀逐字开头「${approvedPrefix}」，实测「${detail}」`);
     }
 
-    // (a2) R2-02 存在性钉：dots 句必须以 dots 专属的批准前缀逐字开头。否则 (c) 把 dots 归一成「云端」
-    // 后再比相等就可能空转——未来作者把 dots 句里的名词删掉，(c) 仍会静默通过。
-    const approvedDotsPrefix = '先在设置里配置仓库；之后 dots 会话会在后台自动同步过来；';
+    // (a2) R2-02 存在性钉：dots 句必须以 dots 专属的批准前缀逐字开头。否则 (c) 把 dots / Dots 归一成
+    // 「云端 / Chat」后再比相等就可能空转——未来作者把 dots 句里的创建路径删掉，(c) 仍会静默通过。
+    const approvedDotsPrefix = '先在设置里配置仓库；dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里；';
     assert.ok(dotsDetail.startsWith(approvedDotsPrefix),
       `DotsPane 的 EMPTY_DOTS_DETAIL 必须以 dots 专属批准前缀逐字开头「${approvedDotsPrefix}」，实测「${dotsDetail}」`);
+    assert.ok(chatsDotsDetail.includes('dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里'),
+      `Chats.ets 的 dots 空态必须说明电脑端 Dots 预设创建路径，实测「${chatsDotsDetail}」`);
 
     // (b) 第三句诚实：两个面板都只陈述「显示上次读取到的同步结果」，不得残留做不到的承诺形状（含「最近一次」）。
     const honestTail = '本页显示上次读取到的同步结果。';
@@ -183,13 +188,22 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       }
     }
 
-    // (c) 两面板只差名词；页面自己的真句必须保留，防止有人「统一文案」把页面的真承诺删掉。
-    // 名词两侧的排版空格是 dots 句自带的（批准文案里是「 dots 」对「云端」），只把名词连同两侧空格
-    // 一起归一，其余字节仍要求逐字相等——不能因为空格就放弃「两面板只差名词」这条钉子。
-    assert.equal(dotsDetail.replace(/\s*dots\s*/, '云端'), cloudDetail,
-      `两个面板的事实句必须只差名词（ dots → 云端，空格随名词归一）：\nDotsPane =「${dotsDetail}」\nCloudChatPane =「${cloudDetail}」`);
-    assert.ok(chatsDetail.includes('回到本页即可看到'),
-      `pages/Chats.ets 在 onPageShow 真会重读，它的原句必须保留「回到本页即可看到」，实测「${chatsDetail}」`);
+    // (c) 两面板只差名词与预设名：dots / Dots 连同空格归一成「云端 / Chat」后逐字相等。
+    // 不能因为空格或预设名差异就放弃「两面板只差名词」这条钉子。
+    assert.equal(dotsDetail.replace(/\s*dots\s*/, '云端').replace(/Dots 模式/g, 'Chat 模式'), cloudDetail,
+      `两个面板的事实句必须只差名词与预设（ dots → 云端、Dots → Chat，空格随名词归一）：\nDotsPane =「${dotsDetail}」\nCloudChatPane =「${cloudDetail}」`);
+    // (d) b24：云端跨页逐字节相同；页面那句时效性承诺作废，旧能力 / 免责承诺在两段都绝迹。
+    assert.equal(chatsDetail, cloudDetail,
+      `pages/Chats.ets 与 CloudChatPane 的云端空态事实句必须逐字节相同：\nChats =「${chatsDetail}」\nPane =「${cloudDetail}」`);
+    for (const [label, detail] of [['Chats 云端', chatsDetail], ['Chats dots', chatsDotsDetail]]) {
+      for (const shape of ['回到本页即可看到', '可查看实例并对会话发指令', '所有操作需你确认', '当前为只读预览',
+        '之后云端会话会在后台自动同步过来', '之后 dots 会话会在后台自动同步过来']) {
+        assert.equal(detail.includes(shape), false,
+          `${label} 空态不得残留旧承诺「${shape}」，实测「${detail}」`);
+      }
+    }
+    assert.equal(chatsDotsDetail.endsWith('本页只读查看，暂不能发指令。'), true,
+      `Chats.ets 的 dots 空态必须以今天的只读现状结尾，实测「${chatsDotsDetail}」`);
   });
 
   test('ED-06 六条旁路红探针：同一探测器必须逐个判红且形状 / 行号正确', () => {

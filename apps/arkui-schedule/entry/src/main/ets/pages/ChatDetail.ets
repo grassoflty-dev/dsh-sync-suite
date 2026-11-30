@@ -403,7 +403,7 @@ struct ChatDetail {
         },
         onBlockedTap: null
       })
-      Text('在电脑上打开 DSH 接管这条会话；本页只读，写入仍是电脑端的事')
+      Text('在电脑上继续：打开远程控制页，用你自己的 DSH 继续这条会话；本页只读，写入仍是电脑端的事。')
         .fontSize(FONT.caption)
         .lineHeight(LINE_HEIGHT.caption)
         .fontColor($r('app.color.text_secondary'))
