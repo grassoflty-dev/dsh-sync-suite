@@ -80,7 +80,12 @@ describe('mod-settings-sync-min：同步组只留仓库地址 + 访问令牌', (
     assert.doesNotMatch(form, /this\.runAction\(/);
     assert.match(SYNC_PAGE, /private retryFromStatus\(\): void/, '能力方法保留给支持');
     assert.match(SYNC_PAGE, /canRetrySync\(this\.lastSyncAction, this\.syncBusy\)/, '可重试判定仍在方法体内');
-    assert.match(SYNC, /下一次自动同步会自行重试/, '下一步文案指向自动周期');
+    // R8（old→new，不是放宽）：旧句「下一次自动同步会自行重试」无真实定时器支撑；
+    // 新句由纯模型给出，名字必须点出回首页 / 切前台这两个真实触发器。
+    assert.match(SYNC, /SYNC_ERROR_NEXT_RETRY: string = TEXT_RETRY_NEXT/, '下一步文案来自唯一纯模型常量');
+    assert.match(SYNC, /SYNC_ERROR_NEXT_FIX: string = `先按上面的原因修正；\$\{TEXT_RETRY_NEXT\}`/,
+      '连「先改配置」分支也只指向真实触发器');
+    assert.doesNotMatch(SYNC, /下一次自动同步会自行重试|点重试继续/, '旧的无主承诺不得复活');
     // mod-sync-silent-autoinit（old→new，只加不删）：状态行文案改成三态；失败态按「失败：」着色，
     // 仓库事实（HEAD / 分支 / 领先落后）退到标注为诊断的区块，不再是无下一步的死结提示。
     assert.match(form, /this\.syncMessage\.startsWith\('失败：'\)/, '失败态按三态词汇着色');
@@ -94,7 +99,8 @@ describe('mod-settings-sync-min：同步组只留仓库地址 + 访问令牌', (
     assert.match(constants, /TEXT_PAST_FAILED_PREFIX: string = '上次失败 · '/, '失败态三态文案只在纯模型定义');
     assert.match(constants, /TEXT_SYNCED_PREFIX: string = '已同步 · '/, '成功态三态文案只在纯模型定义');
     assert.match(renderer, /switch \(state\.kind\)/, '文案渲染是对五态联合类型的 total function');
-    assert.match(renderer, /syncStatusText\(statusStateOf\(facts\)\)/, '事实先收敛为五态再渲染');
+    assert.match(renderer, /syncStatusText\(statusStateOf\(facts\), nowMs\)/,
+      '事实先收敛为五态再渲染，时钟显式下传以拒绝未来戳');
     assert.match(form, /诊断（仅排查用）/, '正文有诊断区标注');
     assert.match(form, /Text\(this\.statusLine\)/, '诊断区仍展示真实仓库事实（只换位置不删信息）');
     for (const banned of [/尚未初始化/, /首次克隆/, /先执行「拉取」/]) {

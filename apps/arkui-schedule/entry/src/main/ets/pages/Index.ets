@@ -58,6 +58,7 @@ import type { DiagnosticsInput } from '../model/stateView';
 import { SAVED_MARKER_KEY, decodeSavedMarker, containsRecordVersion } from '../model/homeRefresh';
 import type { SavedMarker } from '../model/homeRefresh';
 import { redactSecrets } from '../model/syncError';
+import { TEXT_RETRY_NEXT } from '../model/syncFreshness';
 import { describeError, scheduleStore } from '../services/scheduleStore';
 import { timelineStore } from '../services/timelineStore';
 import { recordWriter } from '../services/recordWriter';
@@ -372,11 +373,10 @@ struct Index {
       await syncProtocolStore.ensureReadyForBootstrap(getContext(this) as common.UIAbilityContext);
       await outboxStore.ensureReady(getContext(this) as common.UIAbilityContext);
       // P1-2/P2-5：带残留 outbox 启动时显示「N 条待同步」；手动重试出口已移除（只读状态面）。
+      // R8：下一步只指向真实触发器（回首页 / 切前台），不再出现指向手动重试的旧措辞。
       const parked = outboxStore.list();
       if (parked.length > 0) {
-        const failed: number = parked.filter((e): boolean => e.state === 'failed').length;
-        syncStatusStore.setPending(
-          parked.length, failed > 0 ? '上次同步失败，点重试继续' : '等待重试');
+        syncStatusStore.setPending(parked.length, TEXT_RETRY_NEXT);
       }
       this.syncStatus = syncStatusStore.snapshot();
       // 旧设备目录与 open.jsonl 一律忽略：不读、不写、不删。

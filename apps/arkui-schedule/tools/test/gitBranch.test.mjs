@@ -499,8 +499,12 @@ describe('设置页接线（源码级）：分支固定 main、推送按钮、�
     assert.match(PAGE, /describePushReadiness\(this\.statusView\(\)\)/, '「能不能推」的说明来自纯函数');
   });
 
-  test('最近一次同步：时间 + 动作 + 成败（describeLastSyncOutcome）', () => {
-    assert.match(PAGE, /Text\(describeLastSyncOutcome\(this\.lastSyncAt, this\.lastSyncError, this\.lastSyncAction, nowIso\(\)\)\)/);
+  test('关于组不再渲染旧字段拼出的「上次推送成功」（R4）；版本与平台信息仍可见', () => {
+    const about = readFileSync(resolve(APP_ROOT, 'entry/src/main/ets/components/settings/AboutSection.ets'), 'utf8');
+    assert.doesNotMatch(about, /describeLastSyncOutcome\(/, '旧状态拼串点必须删除');
+    assert.doesNotMatch(about, /上次推送成功|上次同步：/, '不再冒充权威同步结果');
+    assert.match(about, /Text\('版本 v' \+ APP_VERSION\)/, '关于组仍有版本行，不是空组头');
+    assert.match(about, /this\.HintLine\(this\.platformLine\)/, '平台信息行保留');
   });
 });
 

@@ -14,8 +14,9 @@
  * mod-sync-status-persist（重启不再谎报失败）：
  * - 上次**已完成**结果（synced / failed + HH:MM + typed 原因）落进专用 preferences
  *   `git_sync_status` 的版本化键 `v:1.status`；纯判定在 `model/syncStatusPersist.ts`；
- * - 本进程第一次 `snapshot()` 只读一次盘，按决策表还原：`已同步 · <原时刻>` /
+ * - 本进程第一次 `snapshot()` 只读一次盘，按决策表还原：`上次同步 MM-DD HH:MM` /
  *   `上次失败 · <时刻>`（过去事件，typed reason 仍留在 view.reason）/ `尚未同步`（中性面）；
+ *   mod-sync-truth（R2）：持久化成功绝不重放成当前态 `已同步`，本进程实时成功仍走 liveView 原文案；
  * - `syncing` 永不写盘，进程被杀也不会留下永久「同步中…」；在途未结束时仍是在途态；
  * - 偏好设置失败一律吞掉，降级为老的内存行为，绝不把异常抛到 UI。
  *
@@ -319,10 +320,11 @@ export class SyncStatusStore {
     }
     this.live = true;
     const shown: string = reason.length > 0 ? reason : UNKNOWN_REASON;
+    const now: Date = new Date();
     AppStorage.setOrCreate<string>(KEY_STATE, 'failed');
     AppStorage.setOrCreate<string>(KEY_REASON, shown);
     AppStorage.setOrCreate<number>(KEY_PENDING, count);
-    this.commit({ kind: 'failed', at: hhmm(new Date()), reason: shown });
+    this.commit({ kind: 'failed', at: hhmm(now), atMs: now.getTime(), reason: shown });
     return this.snapshot();
   }
 
@@ -334,7 +336,7 @@ export class SyncStatusStore {
     AppStorage.setOrCreate<string>(KEY_REASON, '');
     AppStorage.setOrCreate<number>(KEY_PENDING, 0);
     AppStorage.setOrCreate<string>(KEY_LAST_AT, at);
-    this.commit({ kind: 'synced', at: at, reason: '' });
+    this.commit({ kind: 'synced', at: at, atMs: now.getTime(), reason: '' });
     return this.snapshot();
   }
 
@@ -357,7 +359,8 @@ export class SyncStatusStore {
       if (this.live) {
         return this.liveView();
       }
-      return this.viewOf(bootSurface(this.restore(), this.stateOf() === 'syncing'));
+      const persisted: PersistedOutcome | null = this.restore();
+      return this.viewOf(bootSurface(persisted, this.stateOf() === 'syncing', Date.now()));
     } catch (error) {
       void error;
       return this.viewOf(bootSurface(null, false));

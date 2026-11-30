@@ -168,7 +168,6 @@ export struct SettingsHost {
   /** 上次同步成功时刻（ISO，空串=从未同步；来自 preferences，跨启动保留）。 */
   @State lastSyncAt: string = '';
   /** 上次同步失败的分级后中文文案（空串=上次没有失败）。 */
-  @State lastSyncError: string = '';
   /** 上次同步动作：`pull` | `push` | `status`（空串=没有可重试的动作）。 */
   @State lastSyncAction: string = '';
   @State syncMessage: string = '同步内核尚未就绪：请保持本页打开，等待隐藏 Web 环境加载完成';
@@ -309,7 +308,6 @@ export struct SettingsHost {
     this.themeMode = normalizeThemeMode(settings.themeMode);
     // 远程配置不在设置页铺表单：旧值仍留在 settingsStore，由实例页 bootstrap() 幂等迁移。
     this.lastSyncAt = settings.lastSyncAt;
-    this.lastSyncError = settings.lastSyncError;
     this.lastSyncAction = normalizeSyncAction(settings.lastSyncAction);
   }
 
@@ -756,7 +754,6 @@ export struct SettingsHost {
     const context = getContext(this) as common.UIAbilityContext;
     const patch: SyncStatePatch = {
       lastSyncAt: this.lastSyncAt,
-      lastSyncError: this.lastSyncError,
       lastSyncAction: this.lastSyncAction
     };
     try {
@@ -773,7 +770,6 @@ export struct SettingsHost {
     const info: SyncErrorInfo = classifySyncError(code, message);
     const suffix: string = info.retryable ? '（可直接重试）' : '';
     this.syncMessage = `❌ ${info.title}：${info.detail}${suffix}`;
-    this.lastSyncError = `${info.title}：${info.detail}`;
     await this.persistSyncState();
   }
 
@@ -839,7 +835,6 @@ export struct SettingsHost {
       }
       const commit = result.commit === undefined || result.commit.length === 0 ? '' : `（commit ${result.commit}）`;
       this.syncMessage = `✅ ${result.message}${commit}`;
-      this.lastSyncError = '';
       this.lastSyncAt = nowIso();
       succeeded = true;
       await this.persistSyncState();
@@ -1033,7 +1028,6 @@ export struct SettingsHost {
   AboutGroup() {
     AboutSection({
       lastSyncAt: this.lastSyncAt,
-      lastSyncError: this.lastSyncError,
       lastSyncAction: this.lastSyncAction,
       platformLine: this.platformLine(),
       storageHint: this.storageHint,

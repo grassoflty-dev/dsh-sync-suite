@@ -7,7 +7,8 @@
  * `syncStatusStore.ets` 只保留薄壳：preferences 访问器 + AppStorage 镜像。
  *
  * 存储契约：专用 preferences `git_sync_status`，单键 `v:1.status`，
- * 值是一段只有三个标量字段的 JSON：`{"v":1,"kind":"synced|failed","at":"HH:MM","reason":"typed"}`。
+ * 值是版本化 JSON：`{"v":1,"kind":"synced|failed","at":"HH:MM","atMs":<epoch ms>,"reason":"typed"}`；
+ * `atMs` 为可选兼容字段，老记录没有它——没有绝对时刻就无法证明日期，启动只给中性面。
  * - `syncing` **永不写盘**：进程被杀不能留下永久「同步中…」；
  * - 键名带 `v:1`、信封里再带 `v:1`：未来换格式能一眼检测，不做静默猜测；
  * - 读失败 / 坏 JSON / 坏版本 / 非 HH:MM 一律回落「没有已知结果」，绝不编造失败文案。
@@ -49,6 +50,8 @@ export interface PersistedOutcome {
   kind: 'synced' | 'failed';
   /** HH:MM（原样保留，重启后不重算成相对时间）。 */
   at: string;
+  /** 绝对时刻（epoch ms）；老记录可缺失——缺失就不能证明日期，启动给中性面。 */
+  atMs?: number;
   /** typed 失败原因；成功恒为空串。 */
   reason: string;
 }
@@ -81,6 +84,12 @@ export interface StatusCommit {
   wrote: boolean;
 }
 
+/**
+ * mod-sync-truth（R2）：持久化成功只报时间戳，绝不重启后说「已同步」。
+ * 纯映射在 `model/syncFreshness.ts`；这里只负责把盘上的绝对时刻交给它。
+ */
+import { syncFreshnessText, TEXT_NO_KNOWN_SYNC } from './syncFreshness';
+
 /** HH:MM 严格校验（24 小时制）。不合法就当没值，不猜、不补相对时间。 */
 const HHMM_PATTERN: RegExp = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -111,11 +120,24 @@ export function encodeStatus(outcome: PersistedOutcome | null | undefined): stri
   if (at.length === 0) {
     return '';
   }
+  const reason: string = kind === 'failed' ? text(outcome.reason) : '';
+  // 有绝对时刻才多写一个字段；老的三标量信封逐字不变（兼容旧盘、旧断言）。
+  const atMs: number = typeof outcome.atMs === 'number' && Number.isFinite(outcome.atMs) && outcome.atMs > 0
+    ? outcome.atMs : 0;
+  if (atMs > 0) {
+    return JSON.stringify({
+      v: SYNC_STATUS_VERSION,
+      kind: kind,
+      at: at,
+      atMs: atMs,
+      reason: reason
+    });
+  }
   return JSON.stringify({
     v: SYNC_STATUS_VERSION,
     kind: kind,
     at: at,
-    reason: kind === 'failed' ? text(outcome.reason) : ''
+    reason: reason
   });
 }
 
@@ -144,7 +166,14 @@ export function decodeStatus(raw: string | null | undefined): PersistedOutcome |
     if (at.length === 0) {
       return null;
     }
-    return { kind: kind, at: at, reason: kind === 'failed' ? text(item['reason']) : '' };
+    const rawMs: unknown = item['atMs'];
+    const atMs: number = typeof rawMs === 'number' && Number.isFinite(rawMs) && rawMs > 0 ? rawMs : 0;
+    return {
+      kind: kind,
+      at: at,
+      atMs: atMs > 0 ? atMs : undefined,
+      reason: kind === 'failed' ? text(item['reason']) : ''
+    };
   } catch {
     return null;
   }
@@ -185,13 +214,16 @@ export function commitStatus(storage: StatusStorage | null | undefined,
 }
 
 /**
- * 启动渲染决策表（纯函数、零副作用）：
+ * 启动渲染决策表（纯函数、零副作用；`nowMs` 由调用方注入）：
  * - 在途（同进程）→ `同步中…`（在途永远优先）；
- * - 上次成功 → `已同步 · <原 HH:MM>`，绝不重算成相对时间；
+ * - 上次成功 → `上次同步 MM-DD HH:MM`，**永不冒充 `已同步`**（mod-sync-truth / R2）：
+ *   没有绝对时刻（老记录）或时刻在未来一律给中性面；`已同步 · HH:MM` 只属于本进程实时周期；
  * - 上次失败 → `上次失败 · <HH:MM>`（过去事件），typed reason 仍在 `reason` 字段里；
  * - 什么都没有 → `尚未同步` 中性面，state 用启动-only 的 `never`，不进三条实时路径。
  */
-export function bootSurface(persisted: PersistedOutcome | null | undefined, syncing: boolean): StatusSurface {
+export function bootSurface(persisted: PersistedOutcome | null | undefined,
+                            syncing: boolean,
+                            nowMs: number = 0): StatusSurface {
   if (syncing) {
     return {
       state: 'syncing', label: '同步中', text: TEXT_SYNCING,
@@ -206,8 +238,13 @@ export function bootSurface(persisted: PersistedOutcome | null | undefined, sync
     };
   }
   if (persisted.kind === 'synced') {
+    const atMs: number = typeof persisted.atMs === 'number' ? persisted.atMs : 0;
+    const claim: string = syncFreshnessText({ persisted: true, atMs: atMs, nowMs: nowMs, ok: true });
+    if (claim.length === 0 || claim === TEXT_NO_KNOWN_SYNC) {
+      return { state: 'never', label: '尚未同步', text: TEXT_NEVER, pending: 0, reason: '', lastAt: '' };
+    }
     return {
-      state: 'synced', label: '已同步', text: `${TEXT_SYNCED_PREFIX}${at}`,
+      state: 'synced', label: '上次同步', text: claim,
       pending: 0, reason: '', lastAt: at
     };
   }

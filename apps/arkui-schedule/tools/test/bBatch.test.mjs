@@ -233,7 +233,7 @@ describe('D. pages/RemoteControl.ets：onPageEnd 记录最近一次成功（记�
 // E. pages/ChatDetail.ets：只读聊天页，唯一出口是跳远程控制页，不给假的输入/发送入口。
 // ---------------------------------------------------------------------------
 describe('E. pages/ChatDetail.ets：在电脑上继续（只读，不接管不发送）', () => {
-  test('E1 出口文案、禁用原因、说明文案逐字存在', () => {
+  test('E1 出口文案、禁用原因、说明文案逐字存在且旧接管承诺绝迹', () => {
     assert.match(CHAT_DETAIL, /label: '在电脑上继续'/, '契约丢了：缺「在电脑上继续」出口按钮文案');
     assert.match(
       CHAT_DETAIL,
@@ -241,6 +241,12 @@ describe('E. pages/ChatDetail.ets：在电脑上继续（只读，不接管不�
       '契约丢了：没有地址时的禁用原因文案不符'
     );
     assert.match(CHAT_DETAIL, /写入仍是电脑端的事/, '契约丢了：说明文案必须写清「写入仍是电脑端的事」');
+    assert.match(
+      CHAT_DETAIL,
+      /Text\('在电脑上继续：打开远程控制页，用你自己的 DSH 继续这条会话；本页只读，写入仍是电脑端的事。'\)/,
+      '契约丢了：说明文案必须逐字说明「打开远程控制页、用你自己的 DSH 继续」，不得声称接管本条会话'
+    );
+    assert.equal(CHAT_DETAIL.includes('接管这条会话'), false, '契约丢了：本页只跳远程页，不得声称「接管这条会话」');
   });
 
   test('E2 点击跳到 RemoteControl 并带走归一后的地址', () => {

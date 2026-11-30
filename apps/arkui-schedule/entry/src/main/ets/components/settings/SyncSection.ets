@@ -33,6 +33,7 @@ import { APP_VERSION } from '../../common/version';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../../common/uiTokens';
 import { AUTH_HTTPS, AUTH_SSH } from '../../model/settingsForm';
 import { canRetrySync, classifySyncError, redactSecrets } from '../../model/syncError';
+import { TEXT_RETRY_NEXT } from '../../model/syncFreshness';
 import { formatDiagnostics } from '../../model/stateView';
 import type { DiagnosticsInput } from '../../model/stateView';
 import { repoUrlPlaceholderFor } from '../../model/gitAuth';
@@ -54,9 +55,10 @@ const EMPTY_SYNC_ACTION: string = '去填仓库地址';
 
 /** 错误态的三段式标题与两条「下一步」（可重试 / 只能先改配置）。 */
 const SYNC_ERROR_WHAT: string = '同步失败';
-// mod-sync-silence-phase-b：下一步不再指向任何手动按钮；下一次自动周期会自行重试。
-const SYNC_ERROR_NEXT_RETRY: string = '下一次自动同步会自行重试；持续失败请检查仓库地址与 token';
-const SYNC_ERROR_NEXT_FIX: string = '先按上面的原因修正，随后会自动重试';
+// R8：下一步不再指向任何手动按钮，也不空口承诺「下一次自动同步」；
+// 唯一真实触发器是回首页 / 切前台（Home.ets:268/227/387），措辞由纯模型统一给出。
+const SYNC_ERROR_NEXT_RETRY: string = TEXT_RETRY_NEXT;
+const SYNC_ERROR_NEXT_FIX: string = `先按上面的原因修正；${TEXT_RETRY_NEXT}`;
 
 /** 仓库地址下的固定说明：平台随地址推断、分支固定 main（本页没有平台/分支选择控件）。 */
 const SYNC_CAPTION: string = '平台按地址自动识别 · 分支固定 main';

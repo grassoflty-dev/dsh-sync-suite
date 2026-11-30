@@ -13,6 +13,7 @@
 //        坏 JSON 安全回落、真实周期照常切换、只读路径零写入、偏好异常不抛。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,22 @@ import { matchBrace, stripComments } from './helpers/etsSource.mjs';
 import { requireOverlayRestored } from './guard.mjs';
 
 requireOverlayRestored('syncStatusPersist.test.mjs');
+
+// tsc 产物的相对 import 不带 .js（新纯模型 syncFreshness 由 syncStatusPersist 引入），补后缀再解析。
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (error !== null && typeof error === 'object' &&
+          error.code === 'ERR_MODULE_NOT_FOUND' &&
+          specifier.startsWith('.') && !specifier.endsWith('.js')) {
+        return nextResolve(`${specifier}.js`, context);
+      }
+      throw error;
+    }
+  }
+});
 
 const {
   SYNC_STATUS_PREFS_NAME, SYNC_STATUS_KEY, SYNC_STATUS_VERSION,
@@ -33,6 +50,20 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const STORE_PATH = join(HERE, '..', '..', 'entry', 'src', 'main', 'ets', 'services', 'syncStatusStore.ets');
 const STORE_SRC = readFileSync(STORE_PATH, 'utf8');
 const CODE = stripComments(STORE_SRC);
+
+/** R2：固定本机日历日 + 注入时钟，重启后的时间戳文案才可逐字断言。 */
+const TEST_DAY = new Date(2026, 10, 30, 0, 0, 0);
+const NOW_MS = new Date(2026, 10, 30, 23, 0, 0).getTime();
+function atMsOf(hhmm) {
+  const parts = hhmm.split(':');
+  return new Date(TEST_DAY.getFullYear(), TEST_DAY.getMonth(), TEST_DAY.getDate(),
+    Number(parts[0]), Number(parts[1]), 0).getTime();
+}
+function stampOf(hhmm) {
+  const month = `${TEST_DAY.getMonth() + 1}`.padStart(2, '0');
+  const day = `${TEST_DAY.getDate()}`.padStart(2, '0');
+  return `上次同步 ${month}-${day} ${hhmm}`;
+}
 
 /** 内存偏好假件：记录读次数与每次写入，用来断言「只读路径零写入」。 */
 function fakeStorage(initial = '') {
@@ -76,7 +107,7 @@ class ProcessStore {
 
   setSynced(at) {
     this.live = true;
-    this.commit({ kind: 'synced', at, reason: '' });
+    this.commit({ kind: 'synced', at, atMs: atMsOf(at), reason: '' });
     this.liveView = {
       state: 'synced', label: '已同步', text: `${TEXT_SYNCED_PREFIX}${at}`,
       pending: 0, reason: '', lastAt: at
@@ -105,11 +136,11 @@ class ProcessStore {
     return this.liveView;
   }
 
-  snapshot(inflight = false) {
+  snapshot(inflight = false, nowMs = NOW_MS) {
     if (this.live) {
       return this.liveView;
     }
-    return bootSurface(this.restore(), inflight);
+    return bootSurface(this.restore(), inflight, nowMs);
   }
 }
 
@@ -141,18 +172,20 @@ test('P1 专用偏好名 / 版本化键 / 三标量信封固定', () => {
 
 // ---------------------------------------------------------------- 1. 成功 → 重启
 
-test('P2 成功已落盘 → 新 store（模拟重启）读回「已同步 · 原 HH:MM」，不是刚刚、不是失败', () => {
+test('P2 成功已落盘 → 新 store（模拟重启）只读「上次同步 原时刻」，绝不复活实时「已同步」（R2）', () => {
   const storage = fakeStorage();
   const before = new ProcessStore(storage);
-  assert.equal(before.setSynced('21:14').text, '已同步 · 21:14');
+  assert.equal(before.setSynced('21:14').text, '已同步 · 21:14', '本进程实时成功文案不变');
   assert.equal(storage.writes.length, 1);
 
   const after = new ProcessStore(storage); // 新进程
   const view = after.snapshot();
   assert.equal(view.state, 'synced');
-  assert.equal(view.text, '已同步 · 21:14');
+  assert.equal(view.label, '上次同步', '标签也不得再声称当前已同步');
+  assert.equal(view.text, stampOf('21:14'));
   assert.equal(view.lastAt, '21:14');
   assert.equal(view.text.includes('刚刚'), false, '原时刻必须保留，不许重算成「刚刚」');
+  assert.equal(view.text.includes('已同步'), false, '持久化成功永不重放当前态声明');
   assert.equal(view.text.includes('失败'), false);
   assert.equal(storage.writes.length, 1, '重启只读不写');
 });
@@ -199,7 +232,8 @@ test('P5（模型层）同步中被杀 → 重启仍是上次已完成结果，�
   assert.equal(storage.writes.length, writesBefore, 'setSyncing 不许写盘');
 
   const after = new ProcessStore(storage).snapshot(); // 进程被杀后重启
-  assert.equal(after.text, '已同步 · 20:00');
+  assert.equal(after.text, stampOf('20:00'));
+  assert.equal(after.text.includes('已同步'), false, '重启后只剩时间戳声明');
   assert.equal(after.text.includes('同步中'), false);
 
   // 就算有人手工塞了 kind=syncing 的脏信封，也不能渲染出永久在途态
@@ -215,13 +249,14 @@ test('P5（模型层）同步中被杀 → 重启仍是上次已完成结果，�
 // ---------------------------------------------------------------- 5. 在途优先
 
 test('P6 启动瞬间有在途周期 → bootSurface 让「同步中…」赢过盘上结果', () => {
-  const raw = encodeStatus({ kind: 'synced', at: '19:30', reason: '' });
-  const view = bootSurface(readStatus(fakeStorage(raw)).outcome, true);
+  const raw = encodeStatus({ kind: 'synced', at: '19:30', atMs: atMsOf('19:30'), reason: '' });
+  const view = bootSurface(readStatus(fakeStorage(raw)).outcome, true, NOW_MS);
   assert.equal(view.state, 'syncing');
   assert.equal(view.text, '同步中…');
-  // 同一个盘、没有在途时仍显示上次成功
-  const idle = bootSurface(readStatus(fakeStorage(raw)).outcome, false);
-  assert.equal(idle.text, '已同步 · 19:30');
+  // 同一个盘、没有在途时只报时间戳（R2）
+  const idle = bootSurface(readStatus(fakeStorage(raw)).outcome, false, NOW_MS);
+  assert.equal(idle.text, stampOf('19:30'));
+  assert.equal(idle.text.includes('已同步'), false);
 });
 
 // ---------------------------------------------------------------- 6. 坏数据
@@ -252,7 +287,7 @@ test('P7 篡改 / 损坏的 JSON → 安全回落中性面（不抛、不出现�
 test('P8 恢复后真实周期照常 synced → failed → synced，盘上跟着真实变化', () => {
   const storage = fakeStorage(encodeStatus({ kind: 'synced', at: '18:00', reason: '' }));
   const store = new ProcessStore(storage);
-  assert.equal(store.snapshot().text, '已同步 · 18:00', '先读回上次成功');
+  assert.equal(store.snapshot().text, TEXT_NEVER, '老信封没有绝对时刻：中性面，不编造日期也不说已同步');
 
   const failed = store.setFailed('18:05', 'E_AUTH');
   assert.equal(failed.state, 'failed');
@@ -342,7 +377,8 @@ test('P12 .ets 写盘只在真实变化（setSynced / setFailed），snapshot �
 
 test('P13 .ets 启动决策接的是同一套纯函数；中性面是非抛兜底；三条实时文案一字未改', () => {
   const snapshotBody = bodyOf('snapshot(): SyncStatusView {');
-  assert.match(snapshotBody, /bootSurface\(this\.restore\(\), this\.stateOf\(\) === 'syncing'\)/);
+  assert.match(snapshotBody, /bootSurface\(persisted, this\.stateOf\(\) === 'syncing', Date\.now\(\)\)/,
+    '启动决策必须注入注入式时钟，才能拒掉未来戳；成功文案委托纯模型');
   assert.match(snapshotBody, /bootSurface\(null, false\)/, '异常兜底必须回中性面，不编造失败');
   assert.match(CODE, /SYNCED_PREFIX: string = '已同步 · '/);
   assert.match(CODE, /SYNCING_TEXT: string = '同步中…'/);
@@ -365,9 +401,10 @@ test('P14 启动「从未同步」时不出现「刚刚」兜底，也不复用�
   assert.equal(neutral.text.includes(TEXT_FAILED_PREFIX), false);
   assert.equal(neutral.text.includes(TEXT_PAST_FAILED_PREFIX), false);
 
-  const success = bootSurface({ kind: 'synced', at: '07:01', reason: '' }, false);
-  assert.equal(success.text, '已同步 · 07:01');
+  const success = bootSurface({ kind: 'synced', at: '07:01', atMs: atMsOf('07:01'), reason: '' }, false, NOW_MS);
+  assert.equal(success.text, stampOf('07:01'));
   assert.equal(success.text.includes('刚刚'), false);
+  assert.equal(success.text.includes('已同步'), false, '重启后的成功声明只能是时间戳');
 });
 
 // ------------------------------------------------- 生产接缝回归（M1 的写作防线）
@@ -403,22 +440,24 @@ test('P15 保存设置不产生状态跃迁：保存前后 honest 文案不变�
   assert.doesNotMatch(save, /lastSyncError\s*=/, '保存不得写失败原因');
 });
 
-test('P16 已同步 · HH:MM 只能经完成周期的 setSynced → 持久化 → 读回得到', () => {
+test('P16 完成周期只写盘；重启读回时间戳，「已同步 · HH:MM」只属于本进程 live 视图（R2）', () => {
   const storage = fakeStorage();
-  assert.equal(bootSurface(readStatus(storage).outcome, false).text, TEXT_NEVER);
+  assert.equal(bootSurface(readStatus(storage).outcome, false, NOW_MS).text, TEXT_NEVER);
 
   // 唯一合法写入路径：完成周期的 commitStatus（真实生产函数）。
-  const committed = commitStatus(storage, { kind: 'synced', at: '09:05', reason: '' }, '');
+  const committed = commitStatus(storage,
+    { kind: 'synced', at: '09:05', atMs: atMsOf('09:05'), reason: '' }, '');
   assert.equal(committed.wrote, true, '真实变化才写');
   assert.equal(storage.writes.length, 1);
   assert.equal(JSON.parse(storage.read()).kind, 'synced');
 
-  const after = bootSurface(readStatus(storage).outcome, false);
-  assert.equal(after.text, '已同步 · 09:05', '成功串带真实 HH:MM');
+  const after = bootSurface(readStatus(storage).outcome, false, NOW_MS);
+  assert.equal(after.text, stampOf('09:05'), '重启只读时间戳，不冒充当前已同步');
   assert.equal(after.state, 'synced');
+  assert.equal(after.text.includes('已同步'), false);
   // 模拟重启：新进程读同一份盘仍是最初完成的时刻，不重算「刚刚」。
-  const reboot = bootSurface(readStatus(fakeStorage(storage.read())).outcome, false);
-  assert.equal(reboot.text, '已同步 · 09:05');
+  const reboot = bootSurface(readStatus(fakeStorage(storage.read())).outcome, false, NOW_MS);
+  assert.equal(reboot.text, stampOf('09:05'));
 
   // 生产渲染路径零写入，且「刚刚」兜底已整支删除。
   const render = bodyOf('snapshot(): SyncStatusView') + bodyOf('private liveView(): SyncStatusView');

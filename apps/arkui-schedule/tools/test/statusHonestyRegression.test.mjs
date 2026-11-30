@@ -38,11 +38,17 @@ const unconfigured = {
 };
 /** 设备实测：旧成功 ISO（2026-11-21 19:47）与最新失败戳（16:26）。 */
 const STALE_SUCCESS = '2026-11-21T19:47:20+08:00';
+const NOW = new Date(2026, 10, 22, 23, 0, 0).getTime();
+const atMsOf = (day, hhmm) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return new Date(2026, 10, day, h, m, 0).getTime();
+};
 const FAILED = { kind: 'failed', at: '16:26', reason: 'E_NO_MAIN' };
 const FAILED_TEXT = '上次失败 · 16:26 · E_NO_MAIN';
-const SYNCED = { kind: 'synced', at: '19:47', reason: '' };
+const SYNCED = { kind: 'synced', at: '19:47', atMs: atMsOf(21, '19:47'), reason: '' };
+const SYNCED_TEXT = '上次同步 11-21 19:47';
 
-const line = (over = {}) => syncStatusLineOf({
+const line = (over = {}, nowMs = NOW) => syncStatusLineOf({
   latest: null,
   legacyLastSyncAt: STALE_SUCCESS,
   legacyLastSyncError: '',
@@ -50,14 +56,15 @@ const line = (over = {}) => syncStatusLineOf({
   blocked: false,
   blockAt: '',
   ...over
-});
+}, nowMs);
 
-test('H1 成功 only ⇒ 已同步 + 真实时刻', () => {
-  assert.equal(line({ latest: SYNCED }), '已同步 · 19:47');
+test('H1 成功 only ⇒ 只报「上次同步 + 真实日期时刻」，绝不复活当前态「已同步」（R2）', () => {
+  assert.equal(line({ latest: SYNCED }), SYNCED_TEXT);
+  assert.equal(line({ latest: SYNCED }).includes('已同步'), false);
   assert.deepEqual(statusStateOf({
     latest: SYNCED, legacyLastSyncAt: STALE_SUCCESS, legacyLastSyncError: '',
     config: configured, blocked: false, blockAt: ''
-  }), { kind: 'synced', at: '19:47' });
+  }), { kind: 'synced', at: '19:47', atMs: atMsOf(21, '19:47') });
 });
 
 test('H2 失败 only ⇒ 上次失败 + 真实时刻 + 同行原因（绝不成功、不弹 toast）', () => {
@@ -73,9 +80,10 @@ test('H3 成功 then 更新的失败 ⇒ 上次失败，旧成功时刻不得出
   assert.equal(text.includes('已同步'), false, '绝不能把旧成功冒充当前');
 });
 
-test('H4 失败 then 更新的成功 ⇒ 已同步', () => {
+test('H4 失败 then 更新的成功 ⇒ 时间戳声明（先前的失败不再出现）', () => {
   const text = line({ latest: SYNCED, legacyLastSyncAt: '2026-11-21T16:26:00+08:00' });
-  assert.equal(text, '已同步 · 19:47');
+  assert.equal(text, SYNCED_TEXT);
+  assert.equal(text.includes('已同步'), false, '持久化成功不冒充当前态');
   assert.equal(text.includes('上次失败'), false);
 });
 
@@ -83,12 +91,12 @@ test('H5 五态总函数：每个分支恰好一条文案，无 default 兜底',
   const cases = [
     [{ kind: 'unconfigured', reason: '未配置：缺少访问令牌' }, '未配置：缺少访问令牌'],
     [{ kind: 'never' }, '已配置 · 尚未同步'],
-    [{ kind: 'synced', at: '09:05' }, '已同步 · 09:05'],
+    [{ kind: 'synced', at: '09:05', atMs: atMsOf(22, '09:05') }, '上次同步 11-22 09:05'],
     [{ kind: 'failed', at: '16:26', reason: 'E_NO_MAIN' }, '上次失败 · 16:26 · E_NO_MAIN'],
     [{ kind: 'blocked', at: '16:26' }, '已配置（可见性阻断，禁止推送） · 最近尝试 16:26']
   ];
   for (const [state, expected] of cases) {
-    assert.equal(syncStatusText(state), expected);
+    assert.equal(syncStatusText(state, NOW), expected);
   }
   const src = readEts('model/syncStatusLine.ts');
   assert.match(src, /switch \(state\.kind\)/);
@@ -114,7 +122,7 @@ test('H6 注入时钟证明「19:47」与「16:26」可比：19:47 其实属于�
  */
 test('H7 状态机矩阵：五态 × (有更新尝试 / 无更新尝试) 共 10 格', () => {
   const NEW_FAILED = { kind: 'failed', at: '16:26', reason: 'E_NEW' };
-  const NEW_SYNCED = { kind: 'synced', at: '20:10', reason: '' };
+  const NEW_SYNCED = { kind: 'synced', at: '20:10', atMs: atMsOf(22, '20:10'), reason: '' };
   const base = {
     legacyLastSyncAt: STALE_SUCCESS,
     legacyLastSyncError: '',
@@ -128,18 +136,22 @@ test('H7 状态机矩阵：五态 × (有更新尝试 / 无更新尝试) 共 10 
     ['尚未同步/无新尝试', configured, false, null, '已配置 · 尚未同步'],
     ['尚未同步/有新失败', configured, false, NEW_FAILED, '上次失败 · 16:26 · E_NEW'],
     // 已同步：有更新失败立刻翻成失败，旧成功时刻消失。
-    ['已同步/无新尝试', configured, false, SYNCED, '已同步 · 19:47'],
+    ['已同步/无新尝试', configured, false, SYNCED, SYNCED_TEXT],
     ['已同步/有新失败', configured, false, NEW_FAILED, '上次失败 · 16:26 · E_NEW'],
-    // 上次失败：有更新成功则翻回成功。
+    // 上次失败：有更新成功则翻回成功（只报时间戳，不报「已同步」）。
     ['上次失败/无新尝试', configured, false, FAILED, FAILED_TEXT],
-    ['上次失败/有新成功', configured, false, NEW_SYNCED, '已同步 · 20:10'],
+    ['上次失败/有新成功', configured, false, NEW_SYNCED, '上次同步 11-22 20:10'],
     // 可见性阻断：阻断优先；阻断解除后由最新尝试决定。
     ['阻断/无新尝试', configured, true, null, '已配置（可见性阻断，禁止推送） · 最近尝试 15:02'],
-    ['阻断/有更新成功（已解除）', configured, false, NEW_SYNCED, '已同步 · 20:10']
+    ['阻断/有更新成功（已解除）', configured, false, NEW_SYNCED, '上次同步 11-22 20:10']
   ];
   for (const [name, config, blocked, latest, expected] of cells) {
     const text = line({ ...base, config, blocked, latest });
     assert.equal(text, expected, name);
+    if (latest !== null && latest.kind === 'synced') {
+      assert.equal(text.includes('已同步'), false, `${name} 持久化成功不得冒充当前态`);
+      assert.match(text, /^上次同步 \d{2}-\d{2} \d{2}:\d{2}$/, `${name} 只能是时间戳声明`);
+    }
     if (text.startsWith('上次失败')) {
       assert.equal(text.includes('19:47'), false, `${name} 不得带旧成功时刻`);
       assert.equal(text.includes('已同步'), false, `${name} 不得冒充成功`);
@@ -165,15 +177,19 @@ function sourceFiles(dir, out = []) {
 
 test('H8 源码形状：用户可见状态文案只有一个渲染器', () => {
   const files = sourceFiles(fileURLToPath(ETS));
-  // 唯一允许拼「已同步 · <时刻>」的地方：持久化决策表 bootSurface（唯一拼串点）。
-  // live 首页状态行由 syncStatusStore 用同名前缀常量渲染，是另一个既有面，不算设置面第二渲染器。
+  // R2（收紧，不是放宽）：模板插值拼「已同步 · <时刻>」的地方从 1 处降到 0——
+  // 实时成功只由 syncStatusStore 的 SYNCED_PREFIX 常量拼；持久化成功只由纯模型 syncFreshness
+  // 拼时间戳声明，所以「重启后谎报已同步」这条路径从源码形状上就不存在。
   const composers = files.filter((f) => {
     const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     return /已同步 · \$\{/.test(src) || /已同步·\$\{/.test(src) || /\$\{TEXT_SYNCED_PREFIX\}\$\{/.test(src);
   });
   const rel = (f) => f.replace(/\\/g, '/').split('/entry/src/main/ets/')[1];
-  assert.deepEqual(composers.map(rel).sort(), ['model/syncStatusPersist.ts'],
-    '只有 syncStatusPersist 能拼成功文案；页面 / 其它模型一律委托');
+  assert.deepEqual(composers.map(rel).sort(), [], '任何页面/模型都不得再用模板插值拼当前态成功文案');
+  const freshness = readEts('model/syncFreshness.ts');
+  assert.match(freshness, /TEXT_LAST_SYNC_PREFIX \+ stamp/, '时间戳声明的唯一拼串点仍在纯模型');
+  assert.match(freshness, /export const TEXT_LIVE_SYNCED_PREFIX: string = '已同步 · '/,
+    '实时成功前缀仍逐字保留');
 
   const page = readEts('pages/SettingsSync.ets');
   const root = readEts('pages/Settings.ets');

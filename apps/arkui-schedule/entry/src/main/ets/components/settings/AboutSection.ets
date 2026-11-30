@@ -5,15 +5,15 @@
  * 全部 `@State`（含 `themeMode`），这里只收**单向 props + 回调**，本组件不写任何状态。
  *
  * 契约：
- * - 版本号 / 上次同步「时间 + 动作 + 成败」都从页面状态派生（`describeLastSyncOutcome` 纯函数）；
+ * - 版本号是唯一事实；旧同步结果行已删（R4）：旧 settingsStore 的 lastSyncAt/lastSyncAction
+ *   不是 v2 周期写的，不能在这里拼当前态或动作成败声明去 contrad 权威同步状态行；
+ *   权威同步结果只在同步状态行（syncStatusStore → syncStatusLine）渲染；
  * - 深色模式是**三态片**（跟随系统 / 浅色 / 深色）：点击立刻生效并落盘（页面 `saveThemeMode`），
  *   不等底部「保存设置」；标签 `maxLines(1)` 可压、三态片只守 `minWidth` 不写死宽（大字号验收项）；
  * - 「隐私与凭据」的 `?` 打开页面的帮助弹层。
  */
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../../common/uiTokens';
-import { describeLastSyncOutcome } from '../../model/syncError';
 import { THEME_MODE_ORDER, themeModeLabel } from '../../model/theme';
-import { nowIso } from '../../common/date';
 import {
   ErrorText as ErrorTextBit,
   FieldLabel as FieldLabelBit,
@@ -37,8 +37,6 @@ const THEME_CHIP_MIN_WIDTH: number = 56;
 export struct AboutSection {
   /** 上次同步成功时刻（ISO，空串=从未同步）。 */
   @Prop lastSyncAt: string = '';
-  /** 上次同步失败的分级后中文文案（空串=上次没有失败）。 */
-  @Prop lastSyncError: string = '';
   /** 上次同步动作：`pull` | `push` | `status`（空串=没有可重试的动作）。 */
   @Prop lastSyncAction: string = '';
   /** `${平台} · ${手写} · ${OCR}` 一行（页面 `platformLine()` 派生）。 */
@@ -146,7 +144,7 @@ export struct AboutSection {
     .alignItems(HorizontalAlign.Start)
   }
 
-  /** 关于组：版本+上次同步 / 平台信息 / 隐私? / 权限?。 */
+  /** 关于组：版本 / 平台信息 / 隐私? / 权限?（同步结果不在本组）。 */
   build() {
     Column({ space: SPACING.md }) {
       Text('关于')
@@ -157,21 +155,13 @@ export struct AboutSection {
         .width('100%')
         .textAlign(TextAlign.Start)
 
-      Row({ space: SPACING.sm }) {
-        Text('版本 v' + APP_VERSION)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-        Blank()
-        // A2：最近一次同步时间 + 动作 + 成败（失败原因是分级后的中文）
-        Text(describeLastSyncOutcome(this.lastSyncAt, this.lastSyncError, this.lastSyncAction, nowIso()))
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
+      // R4：不再渲染由旧字段拼出的同步时间/动作成败声明——旧字段由 v1 手动动作写，
+      // v2 周期从不更新，可能和权威状态行直接矛盾。权威结果只在同步状态行显示。
+      Text('版本 v' + APP_VERSION)
+        .fontSize(FONT.caption)
+        .lineHeight(LINE_HEIGHT.caption)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
 
       this.HintLine(this.platformLine)
       if (this.storageHint.length > 0) {

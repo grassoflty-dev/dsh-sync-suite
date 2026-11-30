@@ -11,7 +11,7 @@
  * 本模块把状态收敛成**五态互斥联合类型**，渲染是覆盖全部五种的 total function：
  * - `unconfigured` 未配置 + 点名缺项；
  * - `never` 已配置 · 尚未同步；
- * - `synced` 已同步 · HH:MM（只有最新尝试成功才可能出现）；
+ * - `synced` 上次同步 MM-DD HH:MM（持久化成功只报时间戳；实时首页成功另由 syncStatusStore 渲染）；
  * - `failed` 上次失败 · HH:MM · typed 原因（追加在同行，不弹 toast）；
  * - `blocked` 已配置（可见性阻断，禁止推送）· 最近尝试 HH:MM。
  *
@@ -20,7 +20,9 @@
  * 「成功时间 + 失败」在类型层面就不可能同时出现。
  * `lastSyncAt` / `lastSyncError` 只作为比较证据传入，永不参与文案插值。
  *
- * 零 SDK import、零 IO、零墙钟（时钟可注入），由 tools/tsconfig.json 编译后供 Node 单测直跑。
+ * 零 SDK import、零 IO；时钟由 `nowMs` 注入（未显式传入才取 Date.now()），
+ * 由 tools/tsconfig.json 编译后供 Node 单测直跑。
+ * mod-sync-truth（R2）：持久化成功在本渲染器也只报 `上次同步 MM-DD HH:MM`，不冒充当前态。
  */
 import type { PersistedOutcome } from './syncStatusPersist';
 import { bootSurface, normalizeAt } from './syncStatusPersist';
@@ -33,7 +35,7 @@ export const REPO_BLOCKED_TEXT: string = '已配置（可见性阻断，禁止�
 export type StatusLineState =
   | { kind: 'unconfigured'; reason: string }
   | { kind: 'never' }
-  | { kind: 'synced'; at: string }
+  | { kind: 'synced'; at: string; atMs: number }
   | { kind: 'failed'; at: string; reason: string }
   | { kind: 'blocked'; at: string };
 
@@ -75,21 +77,25 @@ export function statusStateOf(facts: StatusFacts): StatusLineState {
   if (latest.kind === 'failed') {
     return { kind: 'failed', at: at, reason: latest.reason };
   }
-  return { kind: 'synced', at: at };
+  // 没有绝对时刻就不给「已同步」或假日期：bootSurface 会回落中性面。
+  return { kind: 'synced', at: at, atMs: typeof latest.atMs === 'number' ? latest.atMs : 0 };
 }
 
 /**
  * 五态 → 用户可见文案的 total function。没有 default 兜底、没有第二个 if 链；
  * 新增一态时 TypeScript 会强制在 switch 里补分支。
  */
-export function syncStatusText(state: StatusLineState): string {
+export function syncStatusText(state: StatusLineState, nowMs: number = Date.now()): string {
   switch (state.kind) {
     case 'unconfigured':
       return state.reason;
     case 'never':
       return `已配置 · ${bootSurface(null, false).text}`;
     case 'synced':
-      return bootSurface({ kind: 'synced', at: state.at, reason: '' }, false).text;
+      // 持久化成功只报时间戳（R2）：绝不在这里拼 `已同步`。
+      return bootSurface(
+        { kind: 'synced', at: state.at, atMs: state.atMs, reason: '' }, false, nowMs
+      ).text;
     case 'failed': {
       const base: string = bootSurface(
         { kind: 'failed', at: state.at, reason: state.reason }, false
@@ -105,8 +111,8 @@ export function syncStatusText(state: StatusLineState): string {
 }
 
 /** 兼容既有调用点：事实 → 五态 → 文案，一步到位。 */
-export function syncStatusLineOf(facts: StatusFacts): string {
-  return syncStatusText(statusStateOf(facts));
+export function syncStatusLineOf(facts: StatusFacts, nowMs: number = Date.now()): string {
+  return syncStatusText(statusStateOf(facts), nowMs);
 }
 
 /** 本地 HH:MM 的两位补零，与 `syncStatusStore.hhmm()` 逐字同构。 */

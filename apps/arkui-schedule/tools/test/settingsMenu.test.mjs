@@ -59,11 +59,13 @@ test('M-04 syncRowSummary：文案只由权威最新尝试决定，旧 lastSyncA
     syncRowSummary(staleSuccess, '', { kind: 'failed', at: '16:26', reason: 'E_NO_MAIN' }),
     '上次失败 · 16:26 · E_NO_MAIN'
   );
-  assert.equal(
-    syncRowSummary(staleSuccess, '', { kind: 'synced', at: '09:05', reason: '' }),
-    '已同步 · 09:05'
-  );
-  assert.equal(syncRowSummary('', '', { kind: 'synced', at: '09:05', reason: '' }), '已同步 · 09:05');
+  const synced = { kind: 'synced', at: '09:05', atMs: new Date(2026, 10, 30, 9, 5, 0).getTime(), reason: '' };
+  const stamp = syncRowSummary(staleSuccess, '', synced);
+  assert.equal(stamp, '上次同步 11-30 09:05', '持久化的成功只报时间戳，不报当前态');
+  assert.equal(stamp.includes('已同步'), false);
+  assert.equal(syncRowSummary('', '', synced), stamp);
+  // 没有绝对时刻的老记录：中性面，绝不编造日期或成功态。
+  assert.equal(syncRowSummary('', '', { kind: 'synced', at: '09:05', reason: '' }), '尚未同步');
   assert.equal(syncRowSummary(staleSuccess, '旧错误', null), '已配置 · 尚未同步');
   assert.equal(syncRowSummary('', '', null), '已配置 · 尚未同步');
   assert.equal(syncRowSummary('garbage', '', null), '已配置 · 尚未同步');
@@ -86,7 +88,7 @@ test('M-06 apiRowSummary：服务 · 模型，缺失段用未配置占位', () =
   assert.equal(apiRowSummary('', ''), '未配置 · 未配置');
 });
 
-// mod-settings-sync-page：同步行摘要的「已同步·HH:MM / 失败：原因」口径必须落到真页面。
+// mod-settings-sync-page：同步行摘要的「上次同步 MM-DD HH:MM / 上次失败 · HH:MM · 原因」口径必须落到真页面。
 // 守卫同时读 pages/SettingsSync（真装配 / 状态 / 保存）与 SyncSection（presentational body），
 // 两者都钉住，避免页面换成薄壳或正文被掏空时能漏检。
 test('M-07 同步子页渲染真实正文：两个字段 + 诚实状态行 + 失败出口，无高级 / 手动同步', () => {

@@ -276,7 +276,7 @@ test('emptyStateIssue：显式无按钮但 detail 是已知占位符 → 报问�
 });
 
 test('emptyStateIssue：事实句含「没有」不被误伤（占位符按 exact match 比对，不做子串扫描）', () => {
-  const detail = '还没有配置仓库，回到本页即可看到同步结果。';
+  const detail = '还没有配置仓库，本页显示上次读取到的同步结果。';
   assert.equal(emptyStateIssue('还没有云端会话', '', false, detail), '',
     `含「没有」的事实句必须合规：${detail}`);
 });

@@ -17,6 +17,8 @@ const INDEX = readFileSync(new URL('pages/Index.ets', ETS), 'utf8');
 // 因 A2 拆分移动：上次同步行 / 重试入口现在分别渲染在 AboutSection 与页面的「更多」弹层里。
 // 断言关心的是「设置页整体有没有读写/渲染这些键」，锚点改成页面 + 五个 section 的合并源码。
 const SETTINGS_PAGE = readSettingsSources();
+// R4：关于组的旧状态拼串点单独钉住；权威同步结果只在同步状态行渲染。
+const ABOUT_SECTION = readFileSync(new URL('components/settings/AboutSection.ets', ETS), 'utf8');
 
 /** 取出所有 `const KEY_X: string = 'x';` 声明：常量名 → 存储键名。 */
 function keyConstants(source) {
@@ -148,12 +150,12 @@ describe('设置页：仓库地址可空保存，但同步/测试连接前强校
     assert.match(SETTINGS_PAGE, /if \(!repoCheck\.ok\) \{\s*this\.connectionText = `❌ 无法测试：\$\{repoCheck\.error\}`;/, '测试连接前必须拦住非法/空地址');
   });
 
-  test('同步区展示上次同步时间、上次错误与重试按钮', () => {
-    // A2：时间 + 动作 + 成败（describeLastSyncOutcome 内部仍调用 describeLastSync）
-    assert.match(
-      SETTINGS_PAGE,
-      /Text\(describeLastSyncOutcome\(this\.lastSyncAt, this\.lastSyncError, this\.lastSyncAction, nowIso\(\)\)\)/
-    );
+  test('关于组不再报上次同步/推送成败；同步区错误态与可重试方法仍在', () => {
+    // R4（old→new，不是放宽）：旧 describeLastSyncOutcome 行会拿 v1 遗留字段说「上次推送成功」，
+    // 与 v2 周期的真实结果矛盾；改为逐字钉住「没有该声明」且版本/平台信息仍渲染。
+    assert.doesNotMatch(ABOUT_SECTION, /describeLastSyncOutcome\(|上次推送成功|上次同步：/);
+    assert.match(ABOUT_SECTION, /Text\('版本 v' \+ APP_VERSION\)/);
+    assert.match(ABOUT_SECTION, /this\.HintLine\(this\.platformLine\)/);
     // A 批：单行「上次错误」Text 升级为结构化错误态 ErrorState
     //（三段式：发生了什么 / 为什么 / 下一步 + 可复制诊断 + 重试），见 docs/STATE-UI.md §4.3
     assert.match(
