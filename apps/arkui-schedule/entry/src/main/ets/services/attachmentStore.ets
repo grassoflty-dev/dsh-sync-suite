@@ -44,6 +44,16 @@ import type { Attachment } from '../model/types';
 import { describeError, scheduleStore } from './scheduleStore';
 import { GitSyncService } from './GitSyncService';
 
+/**
+ * 原子替换的侧文件中缀（临时文件 / 备份文件）。
+ *
+ * 与 `services/timelineWriteStore.ets`（TMP_INFIX / BAK_INFIX）以及 `model/syncUploadScope.ts` 导出的
+ * `TEMP_INFIX` / `BAK_INFIX` **同一字面量**：残留的 `<final>.tmp-*` / `<final>.bak-*` 会被上传口径
+ * `isTempLeftoverPath()` 判为「写入残留」而从提交集合里排除，所以即使清理失败也不会污染共享仓库。
+ */
+const TMP_INFIX: string = '.tmp-';
+const BAK_INFIX: string = '.bak-';
+
 /** 校验 sha256 形状（64 位十六进制），防止用非法文件名拼出目录穿越路径。 */
 export function isValidSha256(value: string): boolean {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value.trim().toLowerCase());
@@ -85,6 +95,12 @@ export interface SavedImage {
 }
 
 export class AttachmentStore {
+  /** 侧文件命名的实例标签（只用于命名，不读墙钟做数据；与 timelineWriteStore 同一写法）。 */
+  private instanceTag: string = Math.random().toString(36).slice(2, 10);
+
+  /** 侧文件命名的单调序号：同一毫秒内的两次写也拿到不同后缀。 */
+  private writeSeq: number = 0;
+
   /** 等待存储层就绪（页面进入时调用）。 */
   async ensureReady(context: object): Promise<void> {
     await scheduleStore.ensureReady(context);
@@ -453,16 +469,118 @@ export class AttachmentStore {
     }
   }
 
-  private writeFileSync(path: string, bytes: ArrayBuffer): void {
-    let file: fs.File | null = null;
+  /** 侧文件唯一后缀：实例标签 + 时间戳 + 单调序号（与 timelineWriteStore.uniqueSuffix() 同形）。 */
+  private sideSuffix(): string {
+    this.writeSeq += 1;
+    return `${this.instanceTag}-${Date.now()}-${this.writeSeq}`;
+  }
+
+  /** 关句柄（尽力而为：关不掉也不能覆盖掉要上报的原始错误）。 */
+  private closeQuietly(file: fs.File | null): void {
+    if (file === null) {
+      return;
+    }
     try {
-      file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.closeSync(file);
+    } catch {
+      // 关句柄失败不改变上报原因
+    }
+  }
+
+  /** 只删**侧文件**（tmp / backup），绝不用于正式文件；清理失败不阻塞主流程。 */
+  private removeSideQuietly(sidePath: string): void {
+    try {
+      if (this.fileExists(sidePath)) {
+        fs.unlinkSync(sidePath);
+      }
+    } catch {
+      // 清不掉也不阻塞：残留的 `<final>.tmp-*` 被 model/syncUploadScope.isTempLeftoverPath() 判为
+      // 写入残留，不进提交集合，不会推给共享仓库
+    }
+  }
+
+  /** 写附件失败的统一错误：与改造前同一句面（调用方看到的仍是「写入附件失败（path）：原因」）。 */
+  private mediaWriteError(path: string, detail: string): Error {
+    return new Error(`写入附件失败（${path}）：${detail}`);
+  }
+
+  /**
+   * 写一个字节文件（**原子**）：同目录临时文件 + rename 覆盖正式文件。
+   *
+   * 为什么必须原子（b25 登记的 P2-2）：旧实现直接
+   * `openSync(path, READ_WRITE | CREATE | TRUNC)` 写**正式路径**，写到一半被打断就留下截断的
+   * `timeline/<date>/media/<sha16>.jpg`；文件名由 sha16 决定、且「已存在即跳过」，所以下一轮同步会
+   * 把这份半截字节**永久提交**，之后所有设备都当它是完整的图（截断图无法自愈）。
+   *
+   * 采用的既有口径（不另立第二套）：`services/timelineWriteStore.ets` 的 `atomicWriteIn()`
+   * 与 `packages/dsh-dots/src/timeline/write.ts` 的 `atomicReplace()`——同目录 tmp → 覆盖式 rename →
+   * 失败时先把正式文件改名备份（**绝不 unlink 正式文件**）再让 tmp 顶上，成功后才删备份。
+   * 侧文件中缀 `.tmp-` / `.bak-` 与 `model/syncUploadScope.TEMP_INFIX / BAK_INFIX` 同一字面量，
+   * 残留因此被上传口径排除（见文件头部的 TMP_INFIX 注释）。
+   *
+   * 字节**原样**写入：整条链路只搬 `ArrayBuffer`，不做文本编解码，所以文件里既有的 UTF-8 BOM
+   * 等字节序原封不动（b25 的教训是改写文本路径时把 BOM 掉了；这里从不解码成字符串）。
+   *
+   * 失败语义（调用方必须仍然看到失败，绝不静默成功）：关句柄 → 尽力删 tmp → 抛出原始错误；
+   * 正式文件在被 rename 覆盖之前一个字节都没动，也绝不被 unlink。
+   */
+  private writeFileSync(path: string, bytes: ArrayBuffer): void {
+    const suffix: string = this.sideSuffix();
+    // 临时文件与正式文件**同目录**：跨卷 rename 不是原子操作，还可能直接抛错。
+    const tmpPath: string = `${path}${TMP_INFIX}${suffix}`;
+    const backupPath: string = `${path}${BAK_INFIX}${suffix}`;
+    let file: fs.File | null = null;
+    // ① 只往同目录临时文件里写字节；此刻正式文件未被打开、未被截断。
+    try {
+      file = fs.openSync(tmpPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       fs.writeSync(file.fd, bytes);
+      fs.closeSync(file);
+      file = null;
     } catch (error) {
-      throw new Error(`写入附件失败（${path}）：${describeError(error)}`);
-    } finally {
-      if (file !== null) {
-        fs.closeSync(file);
+      this.closeQuietly(file);
+      this.removeSideQuietly(tmpPath);
+      throw this.mediaWriteError(path, describeError(error));
+    }
+    // ② 首选：同目录覆盖式 rename（原子：读者要么看到旧的完整文件，要么看到新的完整文件）。
+    try {
+      fs.renameSync(tmpPath, path);
+      return;
+    } catch (primary) {
+      const reason: string = describeError(primary);
+      // ③ 回落：先把正式文件改名备份（**绝不 unlink 正式文件**），再让 tmp 顶上；任一步失败都恢复备份。
+      let hadOriginal: boolean = false;
+      if (this.fileExists(path)) {
+        hadOriginal = true;
+        try {
+          fs.renameSync(path, backupPath);
+        } catch (backupError) {
+          // 正式文件仍在原地且未截断：只清掉自己的 tmp 就上报。
+          this.removeSideQuietly(tmpPath);
+          throw this.mediaWriteError(path,
+            `覆盖式改名失败（${reason}），备份原文件失败（${describeError(backupError)}）`);
+        }
+      }
+      try {
+        fs.renameSync(tmpPath, path);
+      } catch (fallbackError) {
+        if (hadOriginal) {
+          try {
+            fs.renameSync(backupPath, path);
+          } catch (restoreError) {
+            // 唯一的例外分支：备份也还不回去（正式路径此刻空缺），此时**保留备份现场**而不是继续清理，
+            // 与 timelineWriteStore.atomicWriteIn()「任一步失败都保留现场」的口径一致，并给出人工恢复路径。
+            throw this.mediaWriteError(path,
+              `覆盖式改名失败（${reason}），回落失败（${describeError(fallbackError)}），` +
+                `备份恢复也失败（${describeError(restoreError)}）；请从 ${backupPath} 手工恢复`);
+          }
+        }
+        this.removeSideQuietly(tmpPath);
+        throw this.mediaWriteError(path,
+          `覆盖式改名失败（${reason}），回落失败（${describeError(fallbackError)}）；原文件已恢复`);
+      }
+      // ④ 新文件已就位，才删备份（唯一被删的是 backup，正式文件从未被 unlink）。
+      if (hadOriginal) {
+        this.removeSideQuietly(backupPath);
       }
     }
   }
