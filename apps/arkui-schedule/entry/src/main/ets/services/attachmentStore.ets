@@ -2,8 +2,10 @@
  * 手写截图附件存储。
  *
  * 契约（`docs/DATA-CONTRACT.md` §3、`docs/DATA-CONTRACT-v2.md` §5）：
- * - 手写页 JPEG 落 **共享时间线媒体**：`<filesDir>/git-repo/timeline/<date>/media/<sha16>.jpg`
- *   （`mediaRepoPath()`；媒体跟着记录走，随 v2 周期提交、其他设备能拉到）；
+ * - 手写页 JPEG **与手写板里插入的图片**都落 **共享时间线媒体**：
+ *   `<filesDir>/git-repo/timeline/<date>/media/<sha16>.jpg`（`mediaRepoPath()`；媒体跟着记录走，
+ *   随 v2 周期提交、其他设备能拉到）；插入图片由 `archiveImageRefs()` 在「完成」时复制过去，
+ *   并由记录的 `media[]` 索引（`mod-app-inserted-image-media`）；
  * - 本模块**不写 `devices/**`**：v1 的 `devices/<id>/attachments/<YYYY-MM-DD>.zip` /
  *   `<sha256>.png` 只保留**读**路径（`attachmentPath()` / `resolveImageUri()` 的旧 zip 回退），
  *   写侧一个入口都没有（mod-app-no-devices-media-write：`archiveImages()` 与
@@ -21,13 +23,22 @@ import type { PageShotRef } from '../model/attachments';
 import {
   attachmentFileName,
   buildArchivedAttachmentRefs,
-  dateKeyOfArchive,
+  buildImageAttachmentRefs,
   dayArchiveName,
   isLegacyAttachment,
   jpegFileName,
+  mediaDayKey,
   mediaFileName,
   TIMELINE_DIR_NAME
 } from '../model/attachments';
+import {
+  MEDIA_REASON_ATTACHMENT_ABSENT,
+  MEDIA_REASON_BRIDGE_UNREADY,
+  MEDIA_REASON_MISSING,
+  mediaViewMissing,
+  mediaViewReady
+} from '../model/mediaView';
+import type { MediaViewState } from '../model/mediaView';
 import { sha256Hex } from '../model/sha256';
 import type { Attachment } from '../model/types';
 import { describeError, scheduleStore } from './scheduleStore';
@@ -206,8 +217,9 @@ export class AttachmentStore {
    * `zipUpsert` 进 `devices/<id>/attachments/<date>.zip`。原 zip 本来就无人能读
    * （`image-<sha8>.<ext>` 不是 `model/attachments.parseZipEntryName()` 认的条目名，导出走的是
    * 自带 `<date>/<sha16>.jpg` 的 media.zip），删掉写侧不改变任何可观察行为。
-   * **已知边界（不在本模块假设内）**：插图的字节只在录制它的设备上，插入对象也没有跨设备
-   * 或重开记录后的重载路径 —— 这条「插图仍属设备本地」的限制由后续模块处理，别在这里假装已同步。
+   * mod-app-inserted-image-media：插图**由「完成」流程复制进共享媒体**
+   * （`archiveImageRefs()`：`timeline/<date>/media/<sha16>.jpg`，并由记录 `media[]` 索引），
+   * 所以这里仍只负责本机源图，不在插图当刻写仓库（用户可能取消整条记录）。
    */
   saveImageJpeg(bytes: ArrayBuffer, ext: string): SavedImage {
     if (!scheduleStore.isReady()) {
@@ -270,42 +282,130 @@ export class AttachmentStore {
   }
 
   /**
-   * 详情页取图：返回可直接给 `Image()` 的文件 URI。
+   * 旧接口：取图，失败**抛**中文错误（保留为兼容入口）。
    *
-   * 解析顺序（mod-app-handwriting-media-scope）：
-   * 1. 解压缓存 `cache/attachments/<sha>.jpg`（命中即用，不重复解压）；
-   * 2. **共享时间线媒体** `timeline/<date>/media/<sha16>.jpg`（v2 正路：本机新存的、以及其他设备
-   *    同步过来的手迹都在这里；`date` 由 `archive` 名反推，不额外存日期字段）；
-   * 3. 旧设备私有 zip `devices/<id>/attachments/<date>.zip`（只读兼容本机在本次改动前保存的记录）；
-   * 4. 两条都缺 → 抛中文错误，调用方按「媒体待迁移」形状降级，不返回破图 URI。
+   * 新调用方请用 `openMedia()`：同一个解析顺序，失败变成类型化原因，页面因此能显示
+   * `媒体待迁移` 占位而不是破图。**不要**再用本方法的返回值做「先渲染、失败再覆盖」的种子。
    */
   async resolveImageUri(item: Attachment): Promise<string> {
+    const state: MediaViewState = await this.openMedia(item, '');
+    if (!state.ok) {
+      throw new Error(`附件条目不存在（共享媒体与旧 zip 均缺失）：${item.archive}/${item.entry}`);
+    }
+    return state.uri;
+  }
+
+  /**
+   * 详情页 / 编辑页取图（**不抛异常**的版本）：可读给 URI，不可读给类型化原因。
+   *
+   * 解析顺序与 `resolveImageUri()` 完全相同（mod-app-handwriting-media-scope）：
+   * 1. 解压缓存 `cache/attachments/<sha>.jpg`（命中即用，不重复解压）；
+   * 2. **共享时间线媒体** `timeline/<date>/media/<sha16>.jpg`（v2 正路）；
+   * 3. 旧设备私有 zip `devices/<id>/attachments/<date>.zip`（只读兼容）。
+   *
+   * 区别（mod-app-media-missing-honest）：失败**不抛**，而是返回 `MediaViewState`（`ok:false` +
+   * `reason`），调用方据此渲染 `媒体待迁移` 占位，而不是一个会破图的 `file://` URI
+   * （契约 §5 P1-5：绝不显示破图、不触发重复加载）。
+   *
+   * - 旧数据（无 `archive`/`entry`）：只有本机散图一条路，文件在才算可读；
+   * - 新数据：日期先由 `archive` 名反推，反推不出来用 `dateKey`（记录自己的日期）兜底，
+   *   这样即使引用丢了 `archive`，共享媒体也还找得到；
+   * - 桥未就绪 → `media-bridge-unready`（不是文件缺失，重试可能就好）；条目不存在 → `media-missing`。
+   */
+  async openMedia(item: Attachment, dateKey: string): Promise<MediaViewState> {
+    const sha: string = typeof item.sha256 === 'string' ? item.sha256.trim().toLowerCase() : '';
+    if (!isValidSha256(sha)) {
+      return mediaViewMissing(MEDIA_REASON_ATTACHMENT_ABSENT);
+    }
     if (isLegacyAttachment(item) || item.archive === undefined || item.entry === undefined) {
-      return this.attachmentUri(item.sha256);
+      if (this.fileExists(this.attachmentPath(sha))) {
+        return mediaViewReady(this.attachmentUri(sha));
+      }
+      return mediaViewMissing(MEDIA_REASON_ATTACHMENT_ABSENT);
     }
-    const cached: string = `${this.cacheDir()}/${jpegFileName(item.sha256)}`;
+    const cached: string = `${this.cacheDir()}/${jpegFileName(sha)}`;
     if (this.fileExists(cached)) {
-      return `file://${cached}`;
+      return mediaViewReady(`file://${cached}`);
     }
-    const day: string = dateKeyOfArchive(item.archive);
+    const day: string = mediaDayKey(item.archive, dateKey);
     if (day.length > 0) {
-      const shared: string = this.mediaPath(day, item.sha256);
+      const shared: string = this.mediaPath(day, sha);
       if (this.fileExists(shared)) {
-        return `file://${shared}`;
+        return mediaViewReady(`file://${shared}`);
       }
     }
     const sync: GitSyncService | null = GitSyncService.active();
     if (sync === null) {
-      throw new Error('同步桥未就绪：无法解压附件');
+      return mediaViewMissing(MEDIA_REASON_BRIDGE_UNREADY);
     }
     const archivePath: string = `${this.attachmentsDir()}/${item.archive}`;
-    const bytes: Uint8Array | null = await sync.zipRead(archivePath, item.entry);
-    if (bytes === null) {
-      throw new Error(`附件条目不存在（共享媒体与旧 zip 均缺失）：${item.archive}/${item.entry}`);
+    let bytes: Uint8Array | null = null;
+    try {
+      bytes = await sync.zipRead(archivePath, item.entry);
+    } catch (error) {
+      // 桥抛错（非法 op / 桥已断）**不是**「文件不存在」：归到可重试的桥原因，且绝不让详情页出现浮空 rejection
+      console.info(`[store] zip read rejected: ${describeError(error)}`);
+      return mediaViewMissing(MEDIA_REASON_BRIDGE_UNREADY);
     }
-    this.ensureDir(this.cacheDir(), '创建解压缓存目录失败');
-    this.writeFileSync(cached, this.toArrayBuffer(bytes));
-    return `file://${cached}`;
+    if (bytes === null) {
+      return mediaViewMissing(MEDIA_REASON_MISSING);
+    }
+    try {
+      this.ensureDir(this.cacheDir(), '创建解压缓存目录失败');
+      this.writeFileSync(cached, this.toArrayBuffer(bytes));
+    } catch (error) {
+      // 解压缓存写不进：归到可重试的桥/IO 原因，**不**谎称「共享媒体与旧 zip 均缺失」
+      console.info(`[store] cache write failed: ${describeError(error)}`);
+      return mediaViewMissing(MEDIA_REASON_BRIDGE_UNREADY);
+    }
+    return mediaViewReady(`file://${cached}`);
+  }
+
+  /**
+   * 把**插入到页面里的图片**写进共享时间线媒体：`timeline/<date>/media/<sha16>.jpg`。
+   *
+   * 与 `archiveDay()` 同一落点、同一去重口径（目标已存在就不重写），区别只有一处：**不按页折叠**
+   * ——一页可以有多张插图（见 `model/attachments.buildImageAttachmentRefs()`）。字节来自本机源图
+   * `attachments-src/<sha>.jpg`（`saveImageJpeg()` 在插图时就已落盘）；源图缺失的条目跳过、
+   * 不阻塞其它条目，也不阻塞记录本身的保存。
+   *
+   * 返回的引用与页引用同形（带 `archive`/`entry`，只服务旧 zip 的读取回退）；记录里真正的媒体
+   * 位置按契约 §5 从 `timeline/<date>/media/` 推导，由 `media[]`（`sha256`）索引。
+   */
+  async archiveImageRefs(dateKey: string, images: PageShotRef[]): Promise<Attachment[]> {
+    const candidates: Attachment[] = buildImageAttachmentRefs(images, dateKey);
+    if (candidates.length === 0) {
+      return candidates;
+    }
+    if (!scheduleStore.isReady()) {
+      throw new Error('附件存储尚未初始化：请先调用 attachmentStore.ensureReady(context)');
+    }
+    const day: string = dayArchiveName(dateKey).slice(0, 10);
+    const dir: string = this.mediaDir(day);
+    const archived: Attachment[] = [];
+    let written: number = 0;
+    for (let index = 0; index < candidates.length; index++) {
+      const ref: Attachment = candidates[index];
+      const source: string = this.sourcePath(ref.sha256);
+      const target: string = this.mediaPath(day, ref.sha256);
+      const sourceExists: boolean = this.fileExists(source);
+      const targetExists: boolean = this.fileExists(target);
+      if (!sourceExists && !targetExists) {
+        // 字节不在这台设备上（源图被清理、共享媒体也没到）：**不返回**引用，
+        // 避免记录里多一条永远落不了地的 media[]（宁可少一条索引，也不写死引用）。
+        continue;
+      }
+      if (targetExists) {
+        archived.push(ref); // sha16 去重：同一张图重复完成只落一份
+        continue;
+      }
+      this.ensureDir(dir, '创建共享媒体目录失败');
+      this.writeFileSync(target, this.readSourceBytes(ref.sha256));
+      written += 1;
+      archived.push(ref);
+    }
+    console.info(`[hw] media ${day} images=${written} refs=${archived.length}/${candidates.length}`);
+    return archived;
   }
 
   // ------------------------------------------------------------------ 内部实现

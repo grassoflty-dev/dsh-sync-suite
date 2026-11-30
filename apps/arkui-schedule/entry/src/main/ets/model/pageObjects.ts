@@ -31,9 +31,9 @@ export interface PageObject {
   y: number;
   w: number;
   h: number;
-  /** 图片对象：内容摘要（zip 条目名里带前 8 位）。 */
+  /** 图片对象：内容摘要（也是它在共享媒体里的定位键，`media[].sha256`）。 */
   sha256?: string;
-  /** 图片对象：zip 内条目名（`image-<sha8>.<ext>`）。 */
+  /** 图片对象：旧 zip 条目名（`image-<sha8>.<ext>`）。**不是**位置声明，见 `imageEntryName()`。 */
   name?: string;
   /** 表格对象：行数（1..10）。 */
   rows?: number;
@@ -157,12 +157,13 @@ export function tableRect(): NormalizedRect {
 /**
  * 图片在**旧按天 zip** 里的条目名：`image-<sha256前8位>.<ext>`（扩展名只留字母数字）。
  *
- * 注意（REVIEW-b27 §I3 P2-2 / b29 delta）：那张 zip 自 `mod-app-no-devices-media-write` 之后
- * **没有任何写入方**，所以这个 `name` 不是「媒体位置声明」，也不是读者定位媒体的依据——v2 记录的
+ * 注意（REVIEW-b27 §I3 P2-2 / b29 delta / b30 决定）：那张 zip 自 `mod-app-no-devices-media-write`
+ * 之后**没有任何写入方**，所以这个 `name` 不是「媒体位置声明」，也不是读者定位媒体的依据——v2 记录的
  * 媒体位置恒由 `timeline/<date>/media/` 推导（契约 §5），`pageObjects[]` 只是 §3 的不透明扩展字段。
- * 契约 §5 的「不许第二份位置声明」只约束 `attachments[]` / `media[]` 两个索引字段；保留本函数是为了
- * 不把编辑器已经写在 `pageObjects` 字符串里的历史内容做逐字节重写（那会违反 §3）。下一步决策
- * （插图是否进入共享媒体）见 `docs/REVIEW-b27.md` §I3 P2-2。
+ * **b30 起插图确实进入共享媒体**（`mod-app-inserted-image-media`：完成时复制到
+ * `timeline/<date>/media/<sha16>.jpg` 并由记录 `media[].sha256` 索引），定位靠 `sha256`，
+ * 与本函数的条目名无关；保留本函数是为了不把编辑器已写在 `pageObjects` 字符串里的历史内容做
+ * 逐字节重写（那会违反 §3）。
  */
 export function imageEntryName(sha256: string, ext: string): string {
   const digest: string = typeof sha256 === 'string' ? sha256.trim().toLowerCase() : '';
@@ -234,6 +235,53 @@ export function pagePlaceholders(objects: PageObject[], pageNumber: number, incl
 
 /** 按页存对象：键是**稳定页 id**（`PageBook` 的 `p1/p2…`），值是该页对象（z 序）。 */
 export type ObjectsByPage = Record<string, PageObject[]>;
+
+/** 页面里一张插图的引用：内容摘要 + 所在页序（给共享媒体归档用，`mod-app-inserted-image-media`）。 */
+export interface ImageObjectRef {
+  sha256: string;
+  pageIndex: number;
+}
+
+/**
+ * 收集所有页里的**插图对象**（`kind === 'image'`），供完成流程把它们写进共享媒体。
+ *
+ * - `pageIds` 是页序（下标即 `pageIndex`），键是稳定页 id：插页/删页后 id 不漂移，页序以它为准；
+ * - 只认 `sha256` 是合法 64 位十六进制的插图（坏数据跳过，不猜、不写可疑文件名）；
+ * - 同一 `(sha256, pageIndex)` 只保留一条，输出按页序 + 摘要排序（稳定，便于测试与 diff）。
+ *
+ * 纯逻辑、无 IO；真正落盘由 `attachmentStore.archiveImageRefs()` 负责。
+ */
+export function imageObjectRefs(pages: ObjectsByPage, pageIds: string[]): ImageObjectRef[] {
+  const refs: ImageObjectRef[] = [];
+  const seen: Set<string> = new Set<string>();
+  const ids: string[] = Array.isArray(pageIds) ? pageIds : [];
+  for (let pageIndex = 0; pageIndex < ids.length; pageIndex++) {
+    const objects: PageObject[] = objectsOfPage(pages, ids[pageIndex]);
+    for (let index = 0; index < objects.length; index++) {
+      const object: PageObject = objects[index];
+      if (object.kind !== 'image') {
+        continue;
+      }
+      const sha256: string = typeof object.sha256 === 'string' ? object.sha256.trim().toLowerCase() : '';
+      if (!SHA256_RE.test(sha256)) {
+        continue;
+      }
+      const key: string = `${sha256}|${pageIndex}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      refs.push({ sha256: sha256, pageIndex: pageIndex });
+    }
+  }
+  refs.sort((left: ImageObjectRef, right: ImageObjectRef) => {
+    if (left.pageIndex !== right.pageIndex) {
+      return left.pageIndex - right.pageIndex;
+    }
+    return left.sha256 < right.sha256 ? -1 : left.sha256 > right.sha256 ? 1 : 0;
+  });
+  return refs;
+}
 
 /** v2 文档版本号（v1 = 旧的「单列表」）。 */
 export const PAGE_OBJECTS_VERSION: number = 2;

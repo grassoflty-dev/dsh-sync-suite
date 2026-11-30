@@ -108,15 +108,22 @@ test('HW-06 archiveDay 只写共享媒体（timeline media），不再 zipUpsert
     'mediaDir 必须落在 <filesDir>/git-repo/timeline/<date>/media');
 });
 
-test('HW-07 读取顺序：共享媒体优先，旧 zip 仅作兼容回退', () => {
+test('HW-07 读取顺序在 openMedia：解压缓存 → 共享媒体 → 旧 zip；resolveImageUri 只是兼容包装', () => {
   const source = SRC('services/attachmentStore.ets');
-  const at = source.indexOf('async resolveImageUri(');
-  const body = source.slice(at, source.indexOf('----', at) > 0 ? source.indexOf('----', at) : at + 3000);
+  const at = source.indexOf('async openMedia(');
+  assert.ok(at > 0, 'openMedia 必须存在（详情/编辑页的取图入口，b30 起失败不抛而是给类型化原因）');
+  const body = source.slice(at, source.indexOf('async archiveImageRefs(', at));
+  const cacheAt = body.indexOf('this.cacheDir()');
   const mediaAt = body.indexOf('this.mediaPath(');
   const zipAt = body.indexOf('sync.zipRead(');
-  assert.ok(mediaAt > 0, 'resolveImageUri 必须先看共享媒体');
-  assert.ok(zipAt > 0, 'resolveImageUri 必须保留旧 zip 回退（本机旧记录仍可看）');
-  assert.ok(mediaAt < zipAt, '顺序必须是 共享媒体 → 旧 zip');
+  assert.ok(cacheAt > 0, '必须先看解压缓存');
+  assert.ok(mediaAt > 0, '必须看共享媒体');
+  assert.ok(zipAt > 0, '必须保留旧 zip 回退（本机旧记录仍可看）');
+  assert.ok(cacheAt < mediaAt && mediaAt < zipAt, '顺序必须是 缓存 → 共享媒体 → 旧 zip');
+  // 单一实现（强化）：旧的 resolveImageUri 不得再自己走一遍解析，否则两份实现会漂移。
+  const legacy = source.slice(source.indexOf('async resolveImageUri('), at);
+  assert.ok(legacy.includes('this.openMedia('), 'resolveImageUri 必须委托 openMedia（唯一解析实现）');
+  assert.equal(legacy.includes('sync.zipRead('), false, 'resolveImageUri 不得再保留第二份解压实现');
 });
 
 test('HW-08 旧实现注释不再宣称「仓库里只允许出现按天的 zip」', () => {

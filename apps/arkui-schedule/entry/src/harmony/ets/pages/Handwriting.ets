@@ -94,8 +94,8 @@ import { toolbarMetrics } from '../model/toolbarMetrics';
 import type { ToolbarMetrics } from '../model/toolbarMetrics';
 import type { RegionBox } from '../model/types';
 import type { Attachment } from '../model/types';
-import { IMAGE_MAX_BYTES, IMAGE_MAX_SIDE, TABLE_DEFAULT_LINES, addEmptyPage, bringToFront, clampTableLines, countObjects, deleteObject, findObject, hitTest, imageEntryName, imageRectFor, makePageObject, moveObject, objectsOfPage, removePageObjects, replaceObject, resizeObject, serializePageObjects, setObjectsOfPage, tableRect } from '../model/pageObjects';
-import type { NormalizedRect, ObjectsByPage, PageObject } from '../model/pageObjects';
+import { IMAGE_MAX_BYTES, IMAGE_MAX_SIDE, TABLE_DEFAULT_LINES, addEmptyPage, bringToFront, clampTableLines, countObjects, deleteObject, findObject, hitTest, imageEntryName, imageObjectRefs, imageRectFor, makePageObject, moveObject, objectsOfPage, removePageObjects, replaceObject, resizeObject, serializePageObjects, setObjectsOfPage, tableRect } from '../model/pageObjects';
+import type { ImageObjectRef, NormalizedRect, ObjectsByPage, PageObject } from '../model/pageObjects';
 import { canOcrTable, objectsToMask, tableOcrEnabled, tablePlaceholder } from '../model/tableOcr';
 import { imageObjectFromSelection } from '../model/pageObjects';
 import type { SelectionImagePlan } from '../model/pageObjects';
@@ -782,18 +782,23 @@ struct Handwriting {
   }
 
   /**
-   * 把本次的附件写进**共享时间线媒体**（`timeline/<date>/media/<sha16>.jpg`），
+   * 把本次的**页截图与插入的图片**写进共享时间线媒体（`timeline/<date>/media/<sha16>.jpg`），
    * 并返回带 `archive/entry` 的兼容引用（`archive/entry` 只服务旧 zip 的读取回退）。
    *
    * - 日期取路由参数 `date`（Edit 侧传记录日期），读不到就退回今天；
-   * - 写不进共享媒体（桥未就绪 / 写失败）→ **不影响完成**：返回原散图引用 + toast 说明，
-   *   原图已经在 `attachments-src/`，下次完成时会再写一次（幂等、按 sha16 去重）。
+   * - 页截图先写、插图后写：插图**不按页折叠**（一页可以有多张，见
+   *   `model/attachments.buildImageAttachmentRefs()`），落点与去重口径与页截图完全相同；
+   * - 写不进共享媒体（桥未就绪 / 写失败）→ **不影响完成**：返回**已经归档成功的那些**引用
+   *   （页截图成功就带归档引用；失败的插图不会被引用，避免记录里出现落不了地的 `media[]`），
+   *   并 toast 说明失败。**不**承诺「下次完成会自动重试」——重开记录没有插图/页对象的重载路径，
+   *   这句承诺代码证明不了（REVIEW-b30 F5）。
    */
-  private async archiveAttachments(items: Attachment[]): Promise<Attachment[]> {
-    if (items.length === 0) {
+  private async archiveAttachments(items: Attachment[], images: ImageObjectRef[]): Promise<Attachment[]> {
+    if (items.length === 0 && images.length === 0) {
       return items;
     }
     const dateKey: string = this.resolveRecordDateKey();
+    let pages: Attachment[] = items;
     try {
       const packed: Attachment[] = await attachmentStore.archiveDay(
         dateKey,
@@ -802,11 +807,22 @@ struct Handwriting {
           return page;
         })
       );
-      return packed.length > 0 ? packed : items;
+      pages = packed.length > 0 ? packed : items;
+      if (images.length === 0) {
+        return pages;
+      }
+      const pictures: Attachment[] = await attachmentStore.archiveImageRefs(
+        dateKey,
+        images.map((image: ImageObjectRef) => {
+          const page: ArchivePage = { sha256: image.sha256, pageIndex: image.pageIndex };
+          return page;
+        })
+      );
+      return pages.concat(pictures);
     } catch (error) {
-      console.error(`[hw] archive day failed: ${describeError(error)}`);
-      promptAction.showToast({ message: '手迹已保存，共享媒体写入失败（下次完成时会再试）', duration: 3000 });
-      return items;
+      console.error(`[hw] archive media failed: ${describeError(error)}`);
+      promptAction.showToast({ message: '手迹已保存，共享媒体写入失败', duration: 3000 });
+      return pages;
     }
   }
 
@@ -1195,9 +1211,9 @@ struct Handwriting {
       this.insertImageAt(saved.sha256, saved.entry, width, height);
       console.info(`[hw] insert ok id=image-${saved.sha256.slice(0, 8)}`);
       // mod-app-no-devices-media-write：不再把插图 zipUpsert 进 devices/<id>/attachments/<date>.zip。
-      // 那张 zip 没有任何读者（条目名 image-<sha8>.<ext> 不被 parseZipEntryName 接受，导出走 media.zip），
-      // 而写它会让整个模块继续往「上传口径排除」的设备私有区写媒体。插图字节仍留在本机
-      // attachments-src/（本方法第 ⑤ 步），「插图只在本机可见」这条限制照实登记，不假装已同步。
+      // 那张 zip 没有任何读者（条目名 image-<sha8>.<ext> 不被 parseZipEntryName 接受，导出走 media.zip）。
+      // mod-app-inserted-image-media：插图字节先留在本机 attachments-src/（第 ⑤ 步），点「完成」时
+      // 由 `archiveAttachments()` 复制进共享媒体并被记录的 `media[]` 索引 —— 别的设备因此也能拿到。
     } finally {
       if (file !== null) {
         try {
@@ -1447,8 +1463,9 @@ struct Handwriting {
       const failedTables: TableOcrResult[] = result.tables.filter((item: TableOcrResult) => !item.ok);
       AppStorage.setOrCreate<string>('handwriting.result', body);
       AppStorage.setOrCreate<string>('handwriting.ocrText', result.rawText);
-      // 附件：优先打成「当天 zip」引用（仓库里只放 zip）；失败回退散图引用，不阻塞完成
-      const packed: Attachment[] = await this.archiveAttachments(result.attachments);
+      // 附件：页截图 + 插入的图片都写进共享媒体（`timeline/<date>/media/`）；失败回退原引用，不阻塞完成
+      const imageRefs: ImageObjectRef[] = imageObjectRefs(this.objectsByPage, ids);
+      const packed: Attachment[] = await this.archiveAttachments(result.attachments, imageRefs);
       AppStorage.setOrCreate<string>('handwriting.attachments', JSON.stringify(packed));
       // 插入对象（框/图片/表格）按页写入记录：v2 文档，键是稳定页 id
       const objectsJson: string = this.hasAnyObject() ? serializePageObjects(this.objectsByPage) : '';

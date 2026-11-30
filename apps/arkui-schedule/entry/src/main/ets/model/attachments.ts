@@ -3,8 +3,9 @@
  *
  * 契约：`docs/DATA-CONTRACT.md` §3.2 / `docs/DATA-CONTRACT-v2.md` §5
  * - 附件按 sha256 去重命名 `<sha256>.png`（旧散图）；
- * - **v2 共享媒体**：手写页 JPEG 落 `timeline/<date>/media/<sha16>.jpg`（`mediaRepoPath()`），
- *   跟着记录走、可上传、跨设备可见；旧 `devices/<id>/attachments/<date>.zip` 只保留读取兼容；
+ * - **v2 共享媒体**：手写页 JPEG **与手写板里插入的图片**都落 `timeline/<date>/media/<sha16>.jpg`
+ *   （`mediaRepoPath()`），跟着记录走、可上传、跨设备可见；旧 `devices/<id>/attachments/<date>.zip`
+ *   只保留读取兼容；
  * - 分页识别结果 0→N 一次性拼接、空页跳过；
  * - 表格/公式不做整页结构化，统一降级为 `STRUCTURED_PLACEHOLDER` 占位符 + 原始截图兜底。
  */
@@ -112,6 +113,22 @@ export function dateKeyOfArchive(archive: string): string {
     return '';
   }
   return value.slice(0, 10);
+}
+
+/**
+ * 媒体归属日：优先从 `archive` 名反推；反推不出来时用调用方给的**记录日期**兜底。
+ *
+ * 为什么需要兜底（`mod-app-media-missing-honest`）：旧引用 / 手工构造的 `Attachment` 可能没有
+ * `archive`（`parseAttachmentList()` 对非法条目名会丢掉 archive+entry），但记录的日期一定知道。
+ * 没有日期就不猜——返回空串，调用方不得拿它拼路径。
+ */
+export function mediaDayKey(archive: string, dateKey: string): string {
+  const fromArchive: string = dateKeyOfArchive(archive);
+  if (fromArchive.length > 0) {
+    return fromArchive;
+  }
+  const fallback: string = typeof dateKey === 'string' ? dateKey.trim() : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(fallback) ? fallback : '';
 }
 
 /**
@@ -248,6 +265,52 @@ export function buildArchivedAttachmentRefs(
     }
   }
   return result;
+}
+
+/**
+ * 由**插入到页面里的图片**生成共享媒体引用（`mod-app-inserted-image-media`）。
+ *
+ * 与 `buildArchivedAttachmentRefs()` 的**唯一区别**：不按 `pageIndex` 折叠。一页可以既有页截图、
+ * 又有多张插入图片，按页折叠（`Map<pageIndex, …>` 后写覆盖先写）会把其中一张的引用挤掉；
+ * 记录要保留全部引用。这里按 `(sha256, pageIndex)` 去重：同一张图插到两页会保留两条引用
+ * （契约 §5 允许同一个 `file` 被多处索引），内容仍只落一份（落盘侧按 sha16 去重）。
+ *
+ * 命名仍走 `zipEntryName()` / `mediaFileName()` 两个既有判定点，不新增第二套命名规则；
+ * `archive`/`entry` 与页引用同形，只服务旧 zip 的读取回退 —— 真实字节在
+ * `timeline/<date>/media/<sha16>.jpg`，位置按契约 §5 **推导**，不写进记录。
+ *
+ * 非法条目（sha256 不是 64 位十六进制）逐条跳过，不猜。
+ */
+export function buildImageAttachmentRefs(images: PageShotRef[], dateKey: string): Attachment[] {
+  const archive: string = dayArchiveName(dateKey);
+  const list: PageShotRef[] = Array.isArray(images) ? images : [];
+  const seen: Set<string> = new Set<string>();
+  const out: Attachment[] = [];
+  for (let index = 0; index < list.length; index++) {
+    const item: PageShotRef = list[index];
+    if (item === null || item === undefined) {
+      continue;
+    }
+    const sha256: string = typeof item.sha256 === 'string' ? item.sha256.trim().toLowerCase() : '';
+    if (!SHA256_RE.test(sha256)) {
+      continue;
+    }
+    const pageIndex: number = Number.isFinite(item.pageIndex) ? Math.max(0, Math.floor(item.pageIndex)) : 0;
+    const key: string = `${sha256}|${pageIndex}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const entry: string = zipEntryName(pageIndex, sha256);
+    out.push({ sha256: sha256, name: entry, pageIndex: pageIndex, archive: archive, entry: entry });
+  }
+  out.sort((left: Attachment, right: Attachment) => {
+    if (left.pageIndex !== right.pageIndex) {
+      return left.pageIndex - right.pageIndex;
+    }
+    return left.sha256 < right.sha256 ? -1 : left.sha256 > right.sha256 ? 1 : 0;
+  });
+  return out;
 }
 
 /**

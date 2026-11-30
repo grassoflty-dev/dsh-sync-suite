@@ -109,7 +109,8 @@ export struct RecordRow {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             if (this.attachmentCount() > 0) {
-              Text(`手迹 ${this.attachmentCount()}`)
+              // 「项」而不是「页」：附件里既有页截图也可能有一条记录里的插入图片（REVIEW-b30 F1）。
+              Text(`媒体 ${this.attachmentCount()} 项`)
                 .fontSize(FONT.caption)
                 .lineHeight(LINE_HEIGHT.caption)
                 .fontColor($r('app.color.brand'))
