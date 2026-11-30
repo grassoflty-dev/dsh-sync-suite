@@ -1,17 +1,21 @@
 /**
- * `dsh_dots`（手机端 DSH-dots 快照）测试：跨设备跨天聚合 + 只填可证字段的 DSH 状态。
+ * `dsh_dots`（手机端 DSH-dots 快照）测试：共享 v2 时间线的跨天聚合 + 只填可证字段的 DSH 状态。
  *
- * 用临时目录伪造 `devices/<id>/schedules/*.jsonl`（不需要 git），
+ * 用临时目录伪造 `timeline/<date>/records.json`（不需要 git），
  * 工具层那一组再用真实临时仓库（bare + 工作副本，`allowLocalRepo`）走一遍设置 → 工具 → 仓库。
  *
  * 覆盖验收项：
- *   - 单设备 3 天数据 → totals/days 正确（dateKey 倒序）；
- *   - 多设备同日合并（同 id 跨设备折叠，取较晚 ts，不重复计数）；
- *   - days 夹取：0 → 1、200 → 90、缺省 7；
+ *   - 单日数据 → totals/days 正确（dateKey 倒序）；
+ *   - days 夹取：0 → 1、200 → 90、缺省 7（实数据窗口）；
  *   - 坏行跳过且不崩，计入 totals.skipped（带行号定位，不静默）；
  *   - topTitles 未完成优先 + 按 ts 倒序 + 去重 + 最多 3 条；
  *   - DSH 状态取不到时 reachable:false + detail 可读，且不编造会话字段/版本；
  *   - 文件系统异常 → E_DOTS_IO；没有仓库 → 空数组、不报错。
+ *
+ * b31（R10）：v1 `devices/<id>/schedules/*.jsonl` 的跨设备聚合（`aggregateDots` /
+ * `collectDotsSnapshot` / `dotsSnapshotFromBridge`）已随 v1 读写栈删除；
+ * 原来跑在它们上面的三条不变式（窗口夹取、坏行不静默、E_DOTS_IO）改由**活**的
+ * `aggregateDotsV2` / `collectDotsSnapshotV2` 承担，断言逐条保留。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,7 +26,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { statePaths } from '../dist/engine/paths.js'
 import { defaultSettings, SettingsStore } from '../dist/engine/settings.js'
-import { buildRecordsText, FRESH_SCHEMA_TEXT } from '../dist/timeline/index.js'
+import { buildRecordsText, canonicalRecordLine, FRESH_SCHEMA_TEXT } from '../dist/timeline/index.js'
 import { NodeTimelineFs } from '../dist/timeline/write.js'
 import { GitRepoV2Port } from '../dist/sync/gitPort.js'
 import { NodeOutboxPort } from '../dist/sync/outbox.js'
@@ -31,10 +35,10 @@ import {
   DOTS_DEFAULT_DAYS,
   DOTS_MAX_DAYS,
   DOTS_MIN_DAYS,
-  aggregateDots,
+  aggregateDotsV2,
   buildDshStatus,
   clampDays,
-  collectDotsSnapshot,
+  collectDotsSnapshotV2,
   digestDay,
   emptyDotsSnapshot,
   recentDateKeys,
@@ -72,12 +76,9 @@ function record(overrides) {
   }
 }
 
-/** 写一天的文件；`lines` 里的对象自动 JSON 化，字符串原样写入（造坏行用）。 */
-async function writeDay(repoDir, deviceId, dateKey, lines) {
-  const dir = path.join(repoDir, 'devices', deviceId, 'schedules')
-  await mkdir(dir, { recursive: true })
-  const text = lines.map((line) => (typeof line === 'string' ? line : JSON.stringify(line))).join('\n')
-  await writeFile(path.join(dir, `${dateKey}.jsonl`), text === '' ? '' : `${text}\n`, 'utf8')
+/** v2 只读端口：真实文件系统 + 共享工作副本目录（`aggregateDotsV2` / `collectDotsSnapshotV2` 的入参）。 */
+function v2Ports(repoDir) {
+  return { repoDir, fs: new NodeTimelineFs(repoDir) }
 }
 
 /** v2 日文件：`timeline/<date>/records.json`，字节由共享序列化器产出（不是测试自造 JSONL）。 */
@@ -180,65 +181,6 @@ function registerTools(paths, ownDeviceId, ports) {
 /* 聚合                                                                        */
 /* -------------------------------------------------------------------------- */
 
-test('aggregateDots：单设备 3 天数据 → 每天 total/open/done 与 totals 正确（dateKey 倒序）', async (t) => {
-  const repo = await tempDir(t)
-  await writeDay(repo, 'pc-a', '2026-11-15', [
-    record({ id: 'd15-a', ts: `${DATE}T09:00:00+08:00`, title: '15 号未完成 1' }),
-    record({ id: 'd15-b', ts: `${DATE}T10:00:00+08:00`, title: '15 号已完成', done: true }),
-    record({ id: 'd15-c', ts: `${DATE}T11:00:00+08:00`, title: '15 号未完成 2' }),
-  ])
-  await writeDay(repo, 'pc-a', '2026-11-14', [
-    record({ id: 'd14-a', ts: '2026-11-14T20:00:00+08:00', title: '14 号已完成', done: true }),
-  ])
-  await writeDay(repo, 'pc-a', '2026-11-13', [
-    record({ id: 'd13-a', ts: '2026-11-13T08:00:00+08:00', title: '13 号未完成' }),
-    record({ id: 'd13-b', ts: '2026-11-13T09:00:00+08:00', title: '13 号已完成', done: true }),
-  ])
-
-  const aggregate = await aggregateDots({ repoDir: repo, deviceId: 'pc-a', now: NOW })
-  assert.equal(aggregate.generatedAt, NOW_ISO, 'generatedAt 用本地时区 ISO（与 ts 同形）')
-  assert.equal(aggregate.deviceId, 'pc-a')
-  assert.deepEqual(
-    aggregate.days.map((day) => day.dateKey),
-    ['2026-11-15', '2026-11-14', '2026-11-13'],
-    '只返回有记录的天，按 dateKey 倒序',
-  )
-  assert.deepEqual(
-    aggregate.days.map((day) => ({ total: day.total, open: day.open, done: day.done })),
-    [
-      { total: 3, open: 2, done: 1 },
-      { total: 1, open: 0, done: 1 },
-      { total: 2, open: 1, done: 1 },
-    ],
-  )
-  assert.deepEqual(aggregate.totals, { days: 3, records: 6, open: 3, done: 3, skipped: 0 })
-  assert.deepEqual(aggregate.skippedDetails, [])
-})
-
-test('aggregateDots：多设备同日合并，同 id 跨设备折叠取较晚 ts（不重复计数）', async (t) => {
-  const repo = await tempDir(t)
-  await writeDay(repo, 'pc-a', DATE, [
-    // 同一 id 的较晚版本：PC 上勾了完成并改了标题
-    record({ id: 'shared-1', ts: `${DATE}T12:00:00+08:00`, title: '开会（已完成）', done: true }),
-    record({ id: 'pc-only', ts: `${DATE}T09:00:00+08:00`, title: 'PC 自己的未完成' }),
-  ])
-  await writeDay(repo, 'pad-1', DATE, [
-    // 同一 id 的旧版本（平板还没同步到 PC 的修改）
-    record({ id: 'shared-1', ts: `${DATE}T10:00:00+08:00`, title: '开会（旧）', done: false }),
-    record({ id: 'pad-only', ts: `${DATE}T08:00:00+08:00`, title: '平板未完成' }),
-  ])
-
-  const aggregate = await aggregateDots({ repoDir: repo, deviceId: 'pc-a', now: NOW })
-  assert.equal(aggregate.days.length, 1)
-  const day = aggregate.days[0]
-  assert.equal(day.dateKey, DATE)
-  assert.equal(day.total, 3, '两个设备 4 行、同 id 折叠后 3 条')
-  assert.equal(day.open, 2)
-  assert.equal(day.done, 1, 'shared-1 取较晚 ts：已完成')
-  assert.deepEqual(day.topTitles, ['PC 自己的未完成', '平板未完成', '开会（已完成）'])
-  assert.deepEqual(aggregate.totals, { days: 1, records: 3, open: 2, done: 1, skipped: 0 })
-})
-
 test('days 夹取：0→1、200→90、缺省 7；窗口只取最近 N 天（跨月正确）', async (t) => {
   // 纯函数：边界与非法输入
   assert.equal(clampDays(0), DOTS_MIN_DAYS)
@@ -258,14 +200,14 @@ test('days 夹取：0→1、200→90、缺省 7；窗口只取最近 N 天（跨
     '2026-11-30',
   ])
 
-  // 实数据：92 天各 1 条 → days:200 只保留 90 天（从今天往回数 89 天）
+  // 实数据（v2 共享时间线）：92 天各 1 条 → days:200 只保留 90 天（从今天往回数 89 天）
   const repo = await tempDir(t)
   for (let offset = 0; offset < 92; offset += 1) {
     const date = new Date(NOW().getFullYear(), NOW().getMonth(), NOW().getDate() - offset)
     const key = dateKeyOf(date)
-    await writeDay(repo, 'pc-a', key, [record({ id: `day-${offset}`, ts: `${key}T09:00:00+08:00`, title: `第 ${offset} 天` })])
+    await writeV2Day(repo, key, [v2rec({ id: `day-${offset}`, ts: `${key}T09:00:00+08:00`, title: `第 ${offset} 天` })])
   }
-  const capped = await aggregateDots({ repoDir: repo, deviceId: 'pc-a', days: 200, now: NOW })
+  const capped = await aggregateDotsV2(v2Ports(repo), 'pc-a', { days: 200, now: NOW })
   assert.equal(capped.days.length, DOTS_MAX_DAYS, '200 天夹到 90 天')
   assert.equal(capped.totals.days, 90)
   assert.equal(capped.days[0].dateKey, '2026-11-15')
@@ -274,21 +216,34 @@ test('days 夹取：0→1、200→90、缺省 7；窗口只取最近 N 天（跨
   assert.equal(capped.days.some((day) => day.dateKey === dateKeyOf(new Date(NOW().getFullYear(), NOW().getMonth(), NOW().getDate() - 90))), false)
 
   // 只取最近 1 天
-  const single = await aggregateDots({ repoDir: repo, deviceId: 'pc-a', days: 0, now: NOW })
+  const single = await aggregateDotsV2(v2Ports(repo), 'pc-a', { days: 0, now: NOW })
   assert.equal(single.days.length, 1, '0 夹到 1 天')
   assert.equal(single.days[0].dateKey, '2026-11-15')
 })
 
-test('aggregateDots：坏行跳过且不崩，计入 totals.skipped 并带行号定位', async (t) => {
+test('aggregateDotsV2：坏行跳过且不崩，计入 totals.skipped 并带行号定位', async (t) => {
   const repo = await tempDir(t)
-  await writeDay(repo, 'pc-a', DATE, [
-    record({ id: 'ok-1', ts: `${DATE}T09:00:00+08:00`, title: '好行一' }),
-    '这不是 JSON{',
-    JSON.stringify({ id: 'bad-1', ts: `${DATE}T10:00:00+08:00`, title: '缺字段' }),
-    record({ id: 'ok-2', ts: `${DATE}T11:00:00+08:00`, title: '好行二', done: true }),
-  ])
+  const good = canonicalRecordLine(v2rec({ id: 'ok-1', ts: `${DATE}T09:00:00+08:00`, title: '好行一' }))
+  const good2 = canonicalRecordLine(
+    v2rec({ id: 'ok-2', ts: `${DATE}T11:00:00+08:00`, title: '好行二', closed_at: `${DATE}T11:30:00+08:00` }),
+  )
+  // 行号是断言的一部分：第 6 行不是合法 JSON、第 7 行是缺字段的对象。
+  const lines = [
+    '{',
+    `  "date": "${DATE}",`,
+    '  "open": ["ok-1"],',
+    '  "records": [',
+    `  ${good},`,
+    '  {oops},',
+    `  ${JSON.stringify({ id: 'bad-1', ts: `${DATE}T10:00:00+08:00`, title: '缺字段' })},`,
+    `  ${good2}`,
+    '  ]',
+    '}',
+  ]
+  await mkdir(path.join(repo, 'timeline', DATE), { recursive: true })
+  await writeFile(path.join(repo, 'timeline', DATE, 'records.json'), `${lines.join('\n')}\n`, 'utf8')
 
-  const aggregate = await aggregateDots({ repoDir: repo, deviceId: 'pc-a', now: NOW })
+  const aggregate = await aggregateDotsV2(v2Ports(repo), 'pc-a', { now: NOW })
   assert.equal(aggregate.days.length, 1)
   assert.equal(aggregate.days[0].total, 2, '两条好行照常统计')
   assert.equal(aggregate.days[0].open, 1)
@@ -296,9 +251,9 @@ test('aggregateDots：坏行跳过且不崩，计入 totals.skipped 并带行号
   assert.equal(aggregate.totals.skipped, 2, '坏行计数不丢')
   assert.equal(aggregate.totals.records, 2)
   assert.equal(aggregate.skippedDetails.length, 2)
-  assert.match(aggregate.skippedDetails[0], /devices\/pc-a\/schedules\/2026-11-15\.jsonl:2/)
+  assert.match(aggregate.skippedDetails[0], /timeline\/2026-11-15\/records\.json:6/)
   assert.match(aggregate.skippedDetails[0], /不是合法 JSON/)
-  assert.match(aggregate.skippedDetails[1], /:3 /)
+  assert.match(aggregate.skippedDetails[1], /:7 /)
   assert.match(aggregate.skippedDetails[1], /字段校验失败/)
 })
 
@@ -324,6 +279,16 @@ test('digestDay：topTitles 未完成优先、按 ts 倒序、去重、最多 3 
     record({ id: 'm4', ts: `${DATE}T21:00:00+08:00`, title: '完成 3', done: true }),
   ])
   assert.deepEqual(mixed.topTitles, ['唯一未完成', '完成 1', '完成 2'])
+
+  // 同 id 折叠：较晚 ts 的版本胜出（原 v1 `jsonl.ts` 的 foldById，b31 迁进 `dots.ts`；这一组是它的钉子）
+  const dup = digestDay(DATE, [
+    record({ id: 'dup', ts: `${DATE}T09:00:00+08:00`, title: '旧标题', done: true }),
+    record({ id: 'dup', ts: `${DATE}T12:00:00+08:00`, title: '新标题' }),
+  ])
+  assert.equal(dup.total, 1, '同 id 只算一条')
+  assert.equal(dup.open, 1, 'open/done 也按折叠后的集合算：较早版本的 done:true 不生效')
+  assert.equal(dup.done, 0)
+  assert.deepEqual(dup.topTitles, ['新标题'], 'topTitles 只留较晚版本的标题，旧标题不出现')
 
   assert.equal(digestDay(DATE, []), null, '空白天不进快照')
 })
@@ -356,7 +321,7 @@ test('DSH 状态：取不到时 reachable=false + detail 可读，不编造会�
     assert.equal(buildDshStatus({ gitBridge: true, version: '1.2.3' }).version, '1.2.3')
 
     // 快照层：空仓库也是"没有数据"，不是错误
-    const snapshot = await collectDotsSnapshot({ repoDir: repo, deviceId: 'pc-a', now: NOW })
+    const snapshot = await collectDotsSnapshotV2(v2Ports(repo), 'pc-a', { now: NOW })
     assert.deepEqual(snapshot.days, [])
     assert.deepEqual(snapshot.totals, { days: 0, records: 0, open: 0, done: 0, skipped: 0 })
     assert.equal(snapshot.dsh.reachable, false)
@@ -364,9 +329,7 @@ test('DSH 状态：取不到时 reachable=false + detail 可读，不编造会�
     assert.equal(snapshot.dsh.sessionCount, undefined)
 
     // 有探针（将来接 sessions 服务）时才出现会话字段
-    const probed = await collectDotsSnapshot({
-      repoDir: repo,
-      deviceId: 'pc-a',
+    const probed = await collectDotsSnapshotV2(v2Ports(repo), 'pc-a', {
       now: NOW,
       dsh: async () => ({
         reachable: true,
@@ -391,9 +354,7 @@ test('DSH 状态：取不到时 reachable=false + detail 可读，不编造会�
     })
 
     // 探针给出脏值：能证实的才留，其余丢掉（不把垃圾透传给手机）
-    const garbage = await collectDotsSnapshot({
-      repoDir: repo,
-      deviceId: 'pc-a',
+    const garbage = await collectDotsSnapshotV2(v2Ports(repo), 'pc-a', {
       now: NOW,
       dsh: () => ({ reachable: 'yes', mode: 'weird', sessionCount: -1, version: 'unknown' }),
     })
@@ -418,27 +379,40 @@ test('emptyDotsSnapshot：没有数据时日程为空数组、DSH 说明可读�
   assert.match(snapshot.dsh.detail, /没有可聚合的日程数据/)
 })
 
-test('aggregateDots：文件系统异常 → E_DOTS_IO（可读错误码，不吞）', async (t) => {
+test('aggregateDotsV2：文件系统异常 → E_DOTS_IO（可读错误码，不吞）', async (t) => {
   const repo = await tempDir(t)
-  // devices 是普通文件而不是目录 → readdir ENOTDIR
-  await writeFile(path.join(repo, 'devices'), 'not a directory\n', 'utf8')
+  // records.json 其实是目录而不是文件 → readFile EISDIR
+  await mkdir(path.join(repo, 'timeline', DATE, 'records.json'), { recursive: true })
   await assert.rejects(
-    () => aggregateDots({ repoDir: repo, deviceId: 'pc-a', now: NOW }),
+    () => aggregateDotsV2(v2Ports(repo), 'pc-a', { now: NOW }),
     (error) => {
       assert.equal(error.code, 'E_DOTS_IO', `应报 E_DOTS_IO，实际：${error.code} ${error.message}`)
-      assert.match(error.message, /devices\//)
+      assert.match(error.message, /timeline\/2026-11-15\/records\.json/)
       return true
     },
   )
 
-  // 当天的文件其实是目录 → readFile 失败也要 E_DOTS_IO
+  // 另一种读失败（权限/被占用等非 ENOENT 错误）同样只能变成 E_DOTS_IO，不许吞：
+  // 只有 ENOENT（"这天没有数据"）才允许降级成空。
+  // 注：Windows 上 `timeline/<date>` 是普通文件时 readFile 报 ENOENT（已被当作"没有数据"），
+  // 所以这里用端口注入一个非 ENOENT 的读错误来覆盖第二种形状。
   const repo2 = await tempDir(t)
-  await mkdir(path.join(repo2, 'devices', 'pc-a', 'schedules', `${DATE}.jsonl`), { recursive: true })
+  const denied = {
+    repoDir: repo2,
+    fs: {
+      async read(rel) {
+        if (rel === `timeline/${DATE}/records.json`) {
+          throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+        }
+        return null
+      },
+    },
+  }
   await assert.rejects(
-    () => aggregateDots({ repoDir: repo2, deviceId: 'pc-a', now: NOW }),
+    () => aggregateDotsV2(denied, 'pc-a', { now: NOW }),
     (error) => {
       assert.equal(error.code, 'E_DOTS_IO')
-      assert.match(error.message, /2026-11-15\.jsonl/)
+      assert.match(error.message, /2026-11-15\/records\.json/)
       return true
     },
   )
@@ -496,7 +470,7 @@ test('工具层：dsh_dots 注册、days 夹取、共享 v2 时间线快照字�
     assert.deepEqual(
       snapshot.days.map((day) => day.dateKey),
       ['2026-11-15', '2026-11-14'],
-      '跨设备（pc-a + pad-1）聚合，按 dateKey 倒序',
+      '共享时间线聚合，按 dateKey 倒序',
     )
     assert.deepEqual(snapshot.totals, { days: 2, records: 4, open: 2, done: 2, skipped: 0 })
     assert.deepEqual(snapshot.days[0].topTitles, ['PC 未完成', '平板未完成', 'PC 已完成'])

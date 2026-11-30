@@ -1,16 +1,22 @@
 /**
  * `dsh_dots` 的数据层：给手机端「DSH-dots」的一次性快照（全部日程聚合 + DSH 状态）。
  *
- * 契约（与 `docs/DATA-CONTRACT.md` §1、§3 的目录/JSONL 契约一致）：
+ * 契约（与 `docs/DATA-CONTRACT-v2.md` §1、§3 的时间线契约一致）：
  * ```
- * <repo>/devices/<deviceId>/schedules/<YYYY-MM-DD>.jsonl
+ * <repo>/timeline/<YYYY-MM-DD>/records.json   # 共享单时间线（+ deleted/restore 两本账本）
  * ```
- * 聚合口读取**所有**设备目录（跨设备），只扫最近 N 天的文件名，再按 `ts` 的本地日期归属过滤——
- * 与 `timeline_list` 一样不信文件名：记录属于哪一天由 `ts` 决定。
+ * 聚合口只读共享 v2 时间线：最近 N 天逐日 `parseTimelineDay` → `visibleRecords`（删除/撤销按账本
+ * 优先级过滤），记录属于哪一天由日文件与 `ts` 共同决定——与 `timeline_list` 同一套纯函数。
+ *
+ * v1 `devices/<deviceId>/schedules/*.jsonl` 的跨设备聚合（`aggregateDots` /
+ * `listDeviceDirs` / `dotsSnapshotFromBridge` 等）在 b31 / R10 随整条 v1 读写栈删除；
+ * 本文件只剩 v2 半边与两者共用的辅助函数（`DotsSnapshot` 形状、`digestDay`、`clampDays`、
+ * `buildDshStatus`、`emptyDotsSnapshot`）。
  *
  * 纪律：
- *   1. 只读：不写仓库、不 commit、不 push（拉取失败只降级成 `note`）；
- *   2. 同一天同一 id 跨设备折叠（`foldById`，取较晚 ts 的版本），避免一台设备改过、另一台还是旧版本时重复计数；
+ *   1. 只读：不写仓库、不 commit、不 push；
+ *   2. 同一天同一 id 折叠（取较晚 `ts` 的版本；v2 的折叠/字节序裁决由 `parseTimelineDay` 完成，
+ *      `digestDay` 仍按同一规则再折一次，对已折叠输入是幂等的）；
  *   3. 坏行跳过但**不静默**：计入 `totals.skipped`；
  *   4. 文件系统异常（除 ENOENT 外）抛 `E_DOTS_IO`；没有数据不是错误（空数组）；
  *   5. DSH 状态只填能证明的字段：数据通道（`mode`）与版本（`version`）可证，
@@ -21,18 +27,13 @@
  * （`ScheduleToolHostContext`）只注入 `tools`，没有 `sessions` 服务，
  * 所以默认实现不猜会话数/忙碌态/最近活动时间。
  */
-import { readdir, readFile } from 'node:fs/promises'
-import path from 'node:path'
 import { SyncError, errorMessage } from '../engine/errors.js'
 import { detectDshVersion } from '../engine/paths.js'
 import { parseLedger, parseTimelineDay, visibleRecords } from '../timeline/records.js'
 import type { TimelineRecord } from '../timeline/records.js'
 import { timelineDeletedPath, timelineRecordsPath, timelineRestorePath } from '../timeline/paths.js'
 import { localDateKey, nowIso } from './clock.js'
-import { foldById, parseJsonl, recordDateKey } from './jsonl.js'
-import { DEVICE_ID_RE } from './paths.js'
 import type { ScheduleRecord } from './types.js'
-import type { ScheduleBridge } from './bridge.js'
 
 /** 快照默认覆盖天数（`days` 缺省）。 */
 export const DOTS_DEFAULT_DAYS = 7
@@ -173,6 +174,40 @@ function byTsDesc(left: ScheduleRecord, right: ScheduleRecord): number {
   return tsValue(right.ts) - tsValue(left.ts)
 }
 
+/* -------------------------------------------------------------------------- */
+/* 折叠（原 v1 `jsonl.ts` 的 foldById；v2 只剩 digestDay 还需要它）             */
+/* -------------------------------------------------------------------------- */
+
+/** ts → 毫秒；非法返回 NaN。 */
+function tsMillis(ts: string): number {
+  const value = Date.parse(ts)
+  return Number.isNaN(value) ? Number.NaN : value
+}
+
+/** 稳定升序排序：ts 早的在前，ts 相同保持输入顺序（与 App / 原 v1 实现同规则）。 */
+function sortRecords(records: ScheduleRecord[]): ScheduleRecord[] {
+  const list = records.slice()
+  list.sort((left, right) => {
+    const a = tsMillis(left.ts)
+    const b = tsMillis(right.ts)
+    if (!Number.isNaN(a) && !Number.isNaN(b)) return a - b
+    if (left.ts < right.ts) return -1
+    if (left.ts > right.ts) return 1
+    return 0
+  })
+  return list
+}
+
+/**
+ * 按 id 折叠：先按 ts 稳定升序，再让后者覆盖前者（同 id 取较晚记录）。
+ * 输出顺序 = 各 id 首次出现的顺序，值为该 id 的最后一条记录。
+ */
+function foldById(records: ScheduleRecord[]): ScheduleRecord[] {
+  const folded = new Map<string, ScheduleRecord>()
+  for (const record of sortRecords(records)) folded.set(record.id, record)
+  return Array.from(folded.values())
+}
+
 /**
  * 把某一天（已合并多设备）的记录折成一天的摘要；没有记录返回 `null`（空白天不进快照）。
  *
@@ -208,57 +243,10 @@ export function digestDay(
 }
 
 /* -------------------------------------------------------------------------- */
-/* 读盘                                                                        */
+/* 跨天聚合的结果形状                                                          */
 /* -------------------------------------------------------------------------- */
 
-/**
- * 仓库里所有合法设备目录（按名字排序）；`devices/` 不存在 = 还没有任何设备数据，返回空数组。
- * 其它读盘失败 → `E_DOTS_IO`（可读，不吞）。
- */
-export async function listDeviceDirs(repoDir: string): Promise<string[]> {
-  let entries: Array<{ name: string; isDirectory(): boolean }> = []
-  try {
-    entries = await readdir(path.join(repoDir, 'devices'), { withFileTypes: true })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw new SyncError('E_DOTS_IO', `读取 devices/ 失败：${errorMessage(error)}`, { repoDir })
-  }
-  return entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .filter((name) => DEVICE_ID_RE.test(name))
-    .sort()
-}
-
-/** 读某个仓库相对路径；不存在返回空串（"没有数据"不是错误）。其它失败 → `E_DOTS_IO`。 */
-async function readTextIfExists(repoDir: string, relative: string): Promise<string> {
-  const absolute = path.join(repoDir, ...relative.split('/'))
-  try {
-    return await readFile(absolute, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
-    throw new SyncError('E_DOTS_IO', `读取日程文件失败：${relative}（${errorMessage(error)}）`, { path: relative })
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* 跨设备 / 跨天聚合                                                           */
-/* -------------------------------------------------------------------------- */
-
-export interface DotsScanOptions {
-  /** 仓库（工作副本）目录。 */
-  repoDir: string
-  /** 本机 deviceId（写进快照）。 */
-  deviceId: string
-  /** 最近天数；缺省 7，自动夹到 1..90。 */
-  days?: number
-  /** 注入"现在"（测试固定日期用）。 */
-  now?: () => Date
-  /** 只扫这些设备目录（缺省扫 `repoDir/devices/*`）。 */
-  deviceIds?: string[]
-}
-
-/** `aggregateDots` 的结果（不含 DSH 状态：那部分不读盘）。 */
+/** 聚合结果（不含 DSH 状态：那部分不读盘）。v2 `aggregateDotsV2` 与快照组装共用。 */
 export interface DotsAggregate {
   generatedAt: string
   deviceId: string
@@ -266,58 +254,6 @@ export interface DotsAggregate {
   totals: DotsTotals
   /** 坏行定位（最多 `DOTS_SKIPPED_DETAIL_LIMIT` 条；总数见 `totals.skipped`）。 */
   skippedDetails: string[]
-}
-
-/**
- * 跨设备聚合最近 N 天的日程。
- *
- * 只读：不做任何 git 操作（拉取由调用方决定，见 `dotsSnapshotFromBridge`）。
- * 坏行跳过并按行号记入 `skippedDetails`；`totals.skipped` 累加真实数量。
- */
-export async function aggregateDots(options: DotsScanOptions): Promise<DotsAggregate> {
-  const now = options.now ?? ((): Date => new Date())
-  const days = clampDays(options.days)
-  const dateKeys = recentDateKeys(now(), days)
-  const deviceIds =
-    options.deviceIds !== undefined
-      ? options.deviceIds.map((id) => String(id).trim()).filter((id) => DEVICE_ID_RE.test(id))
-      : await listDeviceDirs(options.repoDir)
-
-  const digests: DotsScheduleDigest[] = []
-  const skippedDetails: string[] = []
-  let skipped = 0
-
-  for (const dateKey of dateKeys) {
-    const records: ScheduleRecord[] = []
-    for (const deviceId of deviceIds) {
-      const relative = `devices/${deviceId}/schedules/${dateKey}.jsonl`
-      const text = await readTextIfExists(options.repoDir, relative)
-      if (text === '') continue
-      const parsed = parseJsonl(text)
-      for (const item of parsed.errors) {
-        skipped += 1
-        if (skippedDetails.length < DOTS_SKIPPED_DETAIL_LIMIT) {
-          skippedDetails.push(`${relative}:${item.line} ${item.message}`)
-        }
-      }
-      for (const record of parsed.records) {
-        // 与 `timeline_list` 同一规则：记录属于哪一天由 ts 决定，不信文件名。
-        if (recordDateKey(record.ts) !== dateKey) continue
-        records.push(record)
-      }
-    }
-    const digest = digestDay(dateKey, records)
-    if (digest !== null) digests.push(digest)
-  }
-
-  const totals: DotsTotals = { days: digests.length, records: 0, open: 0, done: 0, skipped }
-  for (const digest of digests) {
-    totals.records += digest.total
-    totals.open += digest.open
-    totals.done += digest.done
-  }
-
-  return { generatedAt: nowIso(now()), deviceId: options.deviceId, days: digests, totals, skippedDetails }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -402,66 +338,6 @@ function sanitizeProbedStatus(probed: DotsDshStatus): DotsDshStatus {
 /* 快照组装                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export interface DotsSnapshotOptions extends DotsScanOptions {
-  /** 覆盖 DSH 状态探测（将来接 `sessions` 服务 / 测试用）。 */
-  dsh?: DotsDshProbe
-  /** 覆盖版本探测结果；缺省 `detectDshVersion()`。 */
-  version?: string
-  /** 附加提示写进 `snapshot.note`。 */
-  note?: string
-}
-
-/** 用仓库目录造一份快照（不碰 git，测试与只读场景直接用）。 */
-export async function collectDotsSnapshot(options: DotsSnapshotOptions): Promise<DotsSnapshot> {
-  const aggregate = await aggregateDots(options)
-  const dsh =
-    options.dsh !== undefined
-      ? sanitizeProbedStatus(await options.dsh({ gitBridge: true, deviceId: aggregate.deviceId }))
-      : buildDshStatus({ gitBridge: true, version: options.version ?? detectDshVersion() })
-  const snapshot: DotsSnapshot = {
-    v: DOTS_SNAPSHOT_VERSION,
-    generatedAt: aggregate.generatedAt,
-    deviceId: aggregate.deviceId,
-    days: aggregate.days,
-    totals: aggregate.totals,
-    dsh,
-  }
-  if (options.note !== undefined && options.note !== '') snapshot.note = options.note
-  return snapshot
-}
-
-export interface DotsBridgeOptions {
-  /** 最近天数；缺省 7，自动夹到 1..90。 */
-  days?: number
-  now?: () => Date
-  /** 覆盖 DSH 状态探测（将来接 `sessions` 服务 / 测试用）。 */
-  dsh?: DotsDshProbe
-  /** 覆盖版本探测结果；缺省 `detectDshVersion()`。 */
-  version?: string
-}
-
-/**
- * 经 `ScheduleBridge` 造快照：先确保工作副本存在，再**尽力**拉一次（失败只写 `note`，读不因网络失败），
- * 然后跨设备聚合。只读：不写仓库、不 commit、不 push。
- */
-export async function dotsSnapshotFromBridge(
-  bridge: ScheduleBridge,
-  options: DotsBridgeOptions = {},
-): Promise<DotsSnapshot> {
-  await bridge.repo.ensureWorkTree()
-  const refresh = await bridge.refreshForRead()
-  const snapshot = await collectDotsSnapshot({
-    repoDir: bridge.repo.dir,
-    deviceId: bridge.deviceId,
-    ...(options.days !== undefined ? { days: options.days } : {}),
-    ...(options.now !== undefined ? { now: options.now } : {}),
-    ...(options.dsh !== undefined ? { dsh: options.dsh } : {}),
-    ...(options.version !== undefined ? { version: options.version } : {}),
-    ...(refresh.note !== undefined ? { note: refresh.note } : {}),
-  })
-  return snapshot
-}
-
 export interface EmptyDotsSnapshotOptions {
   /** 本机 deviceId；拿不到时给空串（快照仍然可用）。 */
   deviceId: string
@@ -501,7 +377,7 @@ export function emptyDotsSnapshot(options: EmptyDotsSnapshotOptions): DotsSnapsh
 }
 
 /* -------------------------------------------------------------------------- */
-/* v2 共享时间线聚合（mod-plugin-tools-v2；v1 函数原样保留，二者不互相调用）      */
+/* v2 共享时间线聚合（mod-plugin-tools-v2；b31 之后这是本文件唯一的聚合口）      */
 /* -------------------------------------------------------------------------- */
 
 /** 只需读能力：`V2SchedulePorts` 结构化满足，测试可用最小内存实现。 */

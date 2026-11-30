@@ -4,7 +4,7 @@
  * 职责边界（绑定决策 ②）：
  * - 本文件**只**通过 `./records.js` 的共享规范序列化器产出记录字节
  *   （`parseTimelineDay` / `buildRecordsText` / `canonicalRecordLine` / `openIdsOf`）；
- *   绝不另写一套 JSONL 编码器，也不碰 v1 `src/schedule/jsonl.ts`。
+ *   绝不另写一套 JSONL 编码器，也不碰 v1 JSONL 编解码（原 `src/schedule/jsonl.ts`，b31 / R10 已删）。
  * - IO 全部经 `TimelineFs` 注入：本文件本身不 import fs/promises 以外的写逻辑、
  *   不含 fetch / 网络调用；`NodeTimelineFs` 只是默认适配器。
  * - 与 App `services/timelineWriteStore.ets:509-570` 的 `atomicWriteIn` 同一纪律：

@@ -184,7 +184,6 @@ apps/arkui-schedule/
   entry/src/android/ets  Android 覆盖层
   entry/src/main/resources/rawfile/git  isomorphic-git + 文件/HTTP 桥
   tools/         tsc 类型检查、validate-app.mjs、纯逻辑测试
-devices/         同步仓库设备目录示例（pc-a / pc-b / phone-a）
 tools/           build.mjs / init-remote-repo.mjs
 ```
 

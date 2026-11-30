@@ -2,7 +2,8 @@
  * v2 写半侧的**生产接线点**（M1）：把迁移门禁、仓库外 outbox、真实 git 端口和
  * 同步周期组装成一个运行时，并从插件真实启动路径 `src/index.ts:apply()` 挂载。
  *
- * 这里刻意**不重连** v1 的 `timeline_*` 工具（`src/schedule/**` 原样保留）；
+ * 这里刻意**不重连** v1 的 `timeline_*` 工具（v1 `devices/**` 读写栈已在 b31 / R10 删除，
+ * 工具侧只剩 v2 `src/schedule/{tools,v2Bridge}.ts` 这一条活路径）；
  * 本模块只负责 v2 timeline 的首跑迁移与周期，失败一律 typed、零静默。
  *
  * 工作根由 `src/sync/repoRoot.ts` 按 `DSH_DOTS_REPO_ROOT` → `DSH_DOTS_APP_FILES_DIR`
@@ -291,7 +292,7 @@ export class V2SyncRuntime {
 }
 /**
  * 从 `apply()` 调用的挂载函数：fire-and-forget，失败只写 lastStatus，
- * 绝不让 v2 半侧影响配置同步 RPC 与 v1 日程工具的启动。
+ * 绝不让 v2 半侧影响配置同步 RPC 与日程工具（v2 工具）的启动。
  */
 export function mountV2Sync(ctx, options = {}, registerEffect = true) {
     // 宿主 logger 可选：工作根那一行只交给它，绝不直接写 stdout（凭据卫生守卫）。

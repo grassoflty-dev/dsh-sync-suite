@@ -14,8 +14,9 @@
  *   4. v1 `devices/**` 在读写两侧都不参与：不读、不迁移、不删除；
  *   5. 工具名与入参形状不变；`add()` 的返回键不变，仅语义随 v2 路径调整（见报告）。
  *
- * v1 `src/schedule/bridge.ts` 原样保留（`addSchedule` 等自由函数与历史测试仍用它），
- * 本模块是**工具专用**的替代桥，不改写、不删除 v1 的任何代码。
+ * b31（R10）：v1 `src/schedule/{bridge,jsonl,paths,index}.ts` 整条 `devices/<deviceId>/schedules/*.jsonl`
+ * 读写栈已删除（零调用方，v2 `timeline/**` 是唯一活路径）；本模块当时就没依赖它，
+ * 只有 `aiOptionsFromEnv` / `ScheduleAiOptions` 两个活符号搬到了 `./aiOptions.js`。
  */
 import path from 'node:path';
 import { SyncError, errorMessage } from '../engine/errors.js';
@@ -27,7 +28,7 @@ import { createDefaultMarkSynced, stampIfSynced } from '../sync/bootstrap.js';
 import { GitRepoV2Port } from '../sync/gitPort.js';
 import { NodeOutboxPort } from '../sync/outbox.js';
 import { ensureRepoRoot, resolveV2RepoDirDetailed } from '../sync/repoPath.js';
-import { aiOptionsFromEnv } from './bridge.js';
+import { aiOptionsFromEnv } from './aiOptions.js';
 import { localDateKey, newRecordId, nowIso } from './clock.js';
 import { BODY_PREVIEW_LIMIT } from './types.js';
 import { SUMMARY_SYSTEM_PROMPT, buildAiPrompt, buildDaySummaryPayload, currentTimeZone, } from './aiPayload.js';

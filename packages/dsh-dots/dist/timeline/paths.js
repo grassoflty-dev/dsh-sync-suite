@@ -1,9 +1,9 @@
 /**
  * v2 单时间线的仓库相对路径与日期键校验（只读层，零 fs 调用、零副作用）。
  *
- * 与 v1（`src/schedule/paths.ts` 的 `devices/<id>/schedules/<date>.jsonl`）**完全平行**：
- * 本文件不迁移、不删除、不改写任何 v1 路径，只提供契约
- * `docs/DATA-CONTRACT-v2.md` §2 的唯一布局：
+ * 与已删除的 v1 路径布局（`devices/<id>/schedules/<date>.jsonl`，原 `src/schedule/paths.ts`，
+ * b31 / R10 随整条 v1 读写栈删除）**完全平行**：本文件从不触碰 `devices/**`，
+ * 只提供契约 `docs/DATA-CONTRACT-v2.md` §2 的唯一布局：
  * ```
  * timeline/schema.json
  * timeline/<YYYY-MM-DD>/records.json

@@ -84,26 +84,13 @@ export interface AddScheduleResult {
   ts: string
   date: string
   deviceId: string
-  /** 相对仓库根的路径：`devices/<deviceId>/schedules/<date>.jsonl`。 */
+  /** 相对仓库根的落盘路径（v2：`timeline/<date>/records.json`）。 */
   path: string
   commit: string
   pushed: boolean
   rebased: boolean
   /** 本次提交涉及的仓库相对路径。 */
   files: string[]
-}
-
-/** 一次读取（列表 / 汇总共用）的结果。 */
-export interface ReadSchedulesResult {
-  date: string
-  deviceIds: string[]
-  records: ScheduleRecord[]
-  /** 是否成功从远端拉到最新（`false` 时内容可能不是最新）。 */
-  refreshed: boolean
-  /** `refreshed` 为 false 的原因，或其它需要告知用户的提示。 */
-  note?: string
-  /** 坏行（不是合法 JSON / 字段不合法）的定位信息，读取时跳过但不静默。 */
-  errors: string[]
 }
 
 /** `timeline_summary` 的结果：载荷 + 提示词 + 可选 AI 输出。 */

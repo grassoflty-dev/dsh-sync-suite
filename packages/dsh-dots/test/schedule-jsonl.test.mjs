@@ -1,32 +1,22 @@
 /**
- * 日程桥纯逻辑测试：JSONL 契约、折叠、id/ts 与 App 对齐、路径越界、AI 载荷。
+ * 日程纯逻辑测试：id/ts 与 App 对齐、AI 载荷、AI 请求、工具 schema 补齐。
  *
- * 参考实现是 App 的 `entry/src/main/ets/model/jsonl.ts` 与 `common/date.ts`；
+ * 参考实现是 App 的 `common/date.ts` 与 `model/aiPayload.ts`；
  * 这里断言的是"两端同形"，不是另起一套规则。
+ *
+ * b31（R10）：v1 `devices/<deviceId>/schedules/*.jsonl` 的 JSONL 编解码 / 折叠 / 路径越界用例
+ * 已随 `src/schedule/{jsonl,paths}.ts` 一起删除（被测对象不存在了）；
+ * 折叠与日期归属的不变式由活路径承担：`timeline_list` 的 `parseTimelineDay`
+ * （`plugin-timeline-v2.test.mjs`）与 `dsh_dots` 的 `digestDay`（`dots.test.mjs`）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  appendRecord,
-  encodeRecord,
-  foldById,
-  parseJsonl,
-  recordDateKey,
-  sortRecords,
-} from '../dist/schedule/jsonl.js'
 import { formatClock, localDateKey, newRecordId, nextTsSameDate, nowIso } from '../dist/schedule/clock.js'
-import {
-  assertDateKey,
-  assertDeviceId,
-  assertSchedulesScope,
-  resolveInsideRepo,
-  scheduleRelPath,
-} from '../dist/schedule/paths.js'
 import { buildAiPayload, buildAiPrompt, buildDaySummaryPayload } from '../dist/schedule/aiPayload.js'
 import { buildAiRequest, classifyAiError, parseAiReply } from '../dist/schedule/aiRequest.js'
 import { sealToolSchema } from '../dist/schedule/tools.js'
 
-/** 平板侧写的一行（带扩展字段与附件，PC 必须原样读得懂）。 */
+/** 平板侧形状的一条记录（含扩展字段与附件）；本文件只用到 aiPayload 关心的字段。 */
 const TABLET_ROW = {
   id: 'pad-row-1',
   ts: '2026-11-15T09:30:00+08:00',
@@ -66,104 +56,8 @@ test('clock：nextTsSameDate 保留原记录日期且严格大于原 ts', () => 
   const original = '2026-11-15T09:30:00+08:00'
   const later = nextTsSameDate(original, new Date('2026-11-16T10:00:00+08:00'))
   assert.equal(later.slice(0, 10), '2026-11-15', '记录不能被迁到别的日期文件')
-  assert.ok(Date.parse(later) > Date.parse(original), '新版本 ts 必须更晚，foldById 才能取到它')
+  assert.ok(Date.parse(later) > Date.parse(original), '新版本 ts 必须更晚，折叠才能取到它')
   assert.equal(formatClock('2026-11-15T09:30:00+08:00'), '09:30')
-})
-
-test('jsonl：编码字段顺序与契约一致，同一条记录永远产出同一行', () => {
-  const line = encodeRecord({
-    id: 'x-1',
-    ts: '2026-11-15T09:30:00+08:00',
-    title: '标题',
-    body: '正文',
-    author: '我',
-    done: false,
-    ai_processed: false,
-  })
-  assert.ok(line.endsWith('\n'))
-  // DATA-CONTRACT §3 的字段顺序：id, ts, title, body, author, done, ai_processed
-  assert.deepEqual(Object.keys(JSON.parse(line)), ['id', 'ts', 'title', 'body', 'author', 'done', 'ai_processed'])
-  assert.equal(
-    line,
-    encodeRecord({ id: 'x-1', ts: '2026-11-15T09:30:00+08:00', title: '标题', body: '正文', author: '我', done: false, ai_processed: false }),
-  )
-})
-
-test('jsonl：能读平板写入的行（含扩展字段不报错），坏行只记 error 不中断', () => {
-  const text = `${JSON.stringify(TABLET_ROW)}\nnot-json\n${JSON.stringify({ id: '', ts: '', title: 1 })}\n`
-  const parsed = parseJsonl(text)
-  assert.equal(parsed.records.length, 1)
-  assert.equal(parsed.errors.length, 2, '坏 JSON + 字段不合法各记一条')
-  const record = parsed.records[0]
-  assert.equal(record.mood, 'happy', '未知扩展字段必须原样保留')
-  assert.equal(record.ocr_text, '原始 OCR')
-  assert.equal(record.attachments.length, 1)
-  assert.deepEqual(parsed.errors.map((item) => item.line), [2, 3])
-})
-
-test('jsonl：appendRecord 逐字节保留历史行，只追加一条', () => {
-  const base = `${JSON.stringify(TABLET_ROW)}\n`
-  const next = {
-    id: 'pc-1',
-    ts: '2026-11-15T10:00:00+08:00',
-    title: 'PC 新建',
-    body: '',
-    author: '我',
-    done: false,
-    ai_processed: false,
-  }
-  const appended = appendRecord(base, next)
-  assert.ok(appended.startsWith(base), '历史字节必须原样保留（只追加，不重写）')
-  assert.equal(appended.length, base.length + encodeRecord(next).length)
-  assert.equal(appended.trimEnd().split('\n').length, 2)
-  // 末尾没有换行的文件也只补一个换行
-  const noNewline = appendRecord(base.trimEnd(), next)
-  assert.ok(noNewline.startsWith(base.trimEnd()))
-  assert.equal(noNewline.trimEnd().split('\n').length, 2)
-})
-
-test('jsonl：foldById 同 id 取较晚 ts，不同 id 全保留且按 ts 升序', () => {
-  const older = { ...TABLET_ROW, ts: '2026-11-15T09:30:00+08:00', title: '旧标题' }
-  const newer = { ...TABLET_ROW, ts: '2026-11-15T11:00:00+08:00', title: '新标题' }
-  const other = { ...TABLET_ROW, id: 'pad-row-2', ts: '2026-11-15T08:00:00+08:00', title: '更早' }
-  const folded = foldById([newer, other, older])
-  assert.equal(folded.length, 2)
-  const byId = new Map(folded.map((record) => [record.id, record]))
-  assert.equal(byId.get('pad-row-1').title, '新标题', '同 id 必须取较晚 ts 的那条')
-  assert.equal(byId.get('pad-row-2').title, '更早')
-  const sorted = sortRecords([newer, other, older])
-  assert.deepEqual(sorted.map((record) => record.ts), [
-    '2026-11-15T08:00:00+08:00',
-    '2026-11-15T09:30:00+08:00',
-    '2026-11-15T11:00:00+08:00',
-  ])
-})
-
-test('paths：只允许 devices/<deviceId>/schedules/<date>.jsonl，越界一律拒绝', () => {
-  assert.equal(scheduleRelPath('pc-a', '2026-11-15'), 'devices/pc-a/schedules/2026-11-15.jsonl')
-  // 非法 deviceId：路径分隔符、上跳、大写、空串
-  for (const bad of ['../evil', 'a/b', 'a\\b', 'PC-A', '', 'pad/../x', '-lead']) {
-    assert.throws(() => assertDeviceId(bad), /E_VALIDATION|deviceId/, `应拒绝 deviceId=${JSON.stringify(bad)}`)
-    assert.throws(() => scheduleRelPath(bad, '2026-11-15'))
-  }
-  // 非法日期：形状不对、日历上不存在
-  for (const bad of ['2026-1-5', '2026/11/15', '2026-13-01', '2026-02-31', '', '20261115']) {
-    assert.throws(() => assertDateKey(bad), /E_VALIDATION|日期/, `应拒绝 date=${JSON.stringify(bad)}`)
-  }
-  assert.equal(assertDateKey('2026-02-28'), '2026-02-28')
-
-  // 仓库内相对路径：逃出仓库根一律拒绝
-  const repoDir = process.platform === 'win32' ? 'C:\\repo' : '/repo'
-  assert.throws(() => resolveInsideRepo(repoDir, '../evil.jsonl'), /E_VALIDATION|越界/)
-  assert.throws(() => resolveInsideRepo(repoDir, 'devices/../../evil.jsonl'), /E_VALIDATION|越界/)
-  assert.ok(resolveInsideRepo(repoDir, 'devices/pc-a/schedules/2026-11-15.jsonl').includes('schedules'))
-
-  // 写入范围：别的设备目录、summaries/、.. 全部拒绝
-  assert.doesNotThrow(() => assertSchedulesScope('pc-a', 'devices/pc-a/schedules/2026-11-15.jsonl'))
-  assert.throws(() => assertSchedulesScope('pc-a', 'devices/pad-1/schedules/2026-11-15.jsonl'), /只允许写/)
-  assert.throws(() => assertSchedulesScope('pc-a', 'devices/pc-a/summaries/2026-11-15.json'), /只允许写/)
-  assert.throws(() => assertSchedulesScope('pc-a', 'devices/pc-a/schedules/../schedules/x.jsonl'), /不得包含 \.\./)
-  assert.throws(() => assertSchedulesScope('pc-a', 'devices/pc-a/schedules'), /不允许直接写/)
 })
 
 test('aiPayload：每日汇总全量载荷（含已处理记录），text 优先 body、为空退回 ocr_text', () => {
@@ -188,7 +82,15 @@ test('aiPayload：每日汇总全量载荷（含已处理记录），text 优先
   assert.ok(prompt.includes('记录条数：2'))
   assert.ok(prompt.includes('### 记录 1'))
   assert.ok(buildAiPrompt({ date: '2026-11-15', records: [] }, '2026-11-15T21:45:27+08:00', 'Asia/Shanghai').includes('当天没有需要整理的记录'))
-  assert.equal(recordDateKey('2026-11-15T23:30:00+08:00'), '2026-11-15')
+  // 日期归属只取 ts 的本地日期前缀（不换算 UTC）：23:30 的记录仍归当天。
+  // 原 v1 `recordDateKey()` 单测的同一条不变式，改由活消费者 `buildDaySummaryPayload` 承担。
+  assert.deepEqual(
+    buildDaySummaryPayload('2026-11-15', [
+      { ...TABLET_ROW, id: 'late', ts: '2026-11-15T23:30:00+08:00' },
+    ]).records.map((item) => item.id),
+    ['late'],
+    '23:30（+08:00）的记录必须仍归 2026-11-15',
+  )
 })
 
 test('aiRequest：端点拼接/请求体/错误文案/回复解析（不联网）', () => {
