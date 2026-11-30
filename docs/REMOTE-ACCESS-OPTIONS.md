@@ -373,3 +373,11 @@ VPN，beta），或自己构建（Go 核心能在鸿蒙上加载，已有人验�
 `RemoteSection` / `Settings` 源码里没有写死的旧局域网文案。
 
 > 仍 `unverified`：真机（平板）设置页的提示块渲染与截图 —— `hdc list targets` = `[Empty]`，本轮未连接设备。
+
+## 更新（2026-11-30）：`uu` 入口规则与证书指纹术语收口
+
+> 2026-11-30，App 侧 `uu` 槽位（第三方 TCP 隧道）的入口规则收口：裸 `host:port` 一律按 `https://` 打开，
+> 显式写成 `http://` 的入口直接拒绝并给出原因（证书指纹只在 TLS 下比对，且 DSH 远程监听只讲 TLS；
+> 明文入口没有 pin 校验，不是 TLS 路径的等价替代）。App 站点文案术语统一为「证书指纹（pin）」（首次提及）→「证书指纹」（其后）。
+> 本文早前「裸 `host:port` 通常明文 http / 按临时规则猜协议」的描述已作废，
+> 以本节与 `apps/arkui-schedule/entry/src/main/ets/model/remoteAccess.ts` 的 `uuEntranceWithScheme` 为准。
