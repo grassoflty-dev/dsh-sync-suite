@@ -37,6 +37,8 @@ import { PROMPT_CODE_BY_KEY, PROMPT_WORDING } from './remote/promptWording.js';
 // mod-plugin-v2-marksynced：v1 / v2 共用同一成功判据与落戳动作。
 // 依赖方向只允许 rpc → sync：bootstrap 只收回调，绝不反向 import rpc（保持 sync 层可独立测试）。
 import { stampIfSynced } from './sync/bootstrap.js';
+// b24 / R3+R7：把 in-process v2 运行时结论投影成安全失败文案（唯一判定点在 sync/panelStatus.ts）。
+import { v2FailureTextOf } from './sync/panelStatus.js';
 /**
  * mod-plugin-askpass-error-surface：typed 码 → 横幅码（`state.json` 的 `status.repoBlockCode`）
  * 的**唯一判定点**。
@@ -241,9 +243,19 @@ export function createRpcService(options = {}) {
      * - `lastSyncAt`：状态文件里的最近一次成功同步时间；
      * - `error`：只填本地读取错误（工作副本损坏等）。网络不可达**不是**错误。
      * - `chatExportLine`：只从注入的 V2SyncRuntime 投影取得，空串 = 本轮无 chat 发布结果。
+     * - `v2Failure`：最新 v2 运行结论的失败投影（typed 原因 + 下一步，无路径 / 无凭据）；
+     *   非空时面板优先于陈旧的 `lastSyncAt` 显示它。无注入端口 / 最新成功 ⇒ 空串，行为不变。
      */
     async function getState() {
         const settings = store.readSettings();
+        // 端口是外部注入的惰性 getter：它的异常也必须降级成「没有结论」，绝不让 getState 变红。
+        let v2Failure = '';
+        try {
+            v2Failure = v2FailureTextOf(options.v2Status?.());
+        }
+        catch {
+            v2Failure = '';
+        }
         const status = {
             reachable: stateStore.readReachable(),
             branch: settings.branch,
@@ -257,6 +269,8 @@ export function createRpcService(options = {}) {
             repoBlockCode: stateStore.readRepoError(),
             // P1-1：面板那一行在这里拿到唯一生产者的文本；没有注入 = 空串 = 不渲染。
             chatExportLine: asString(options.chatExportStatusLine?.()),
+            // b24/R3+R7：失败优先于 lastSyncAt；投影只在 sync/panelStatus.ts 发生，这里不读 message 原文。
+            v2Failure,
         };
         const snapshotList = snapshots.list();
         if (settings.repoUrl === '') {

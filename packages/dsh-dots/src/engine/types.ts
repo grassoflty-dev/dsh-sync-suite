@@ -109,6 +109,13 @@ export interface SyncStatus {
    * 空串 = 本轮没有发布结果，面板不渲染那一行；非空一定是 typed 安全文案，绝不代表按钮。
    */
   chatExportLine?: string
+  /**
+   * 最近一次 in-process v2 运行时结论的失败投影（b24 / R3 + R7）。
+   * 非空 = typed 原因 + 下一步 + 「本轮未同步」的安全文案，面板据此压过陈旧的
+   * `lastSyncAt`；空串 = 最新结论成功，或旧宿主未注入 v2Status 端口（行为与之前一致）。
+   * 只由 rpc.ts 从 `v2FailureTextOf()` 写入，绝不读运行时 `message` 原文。
+   */
+  v2Failure?: string
 }
 
 /** getState 的 settings 额外带 hasToken（BRIEF §2.4）。 */

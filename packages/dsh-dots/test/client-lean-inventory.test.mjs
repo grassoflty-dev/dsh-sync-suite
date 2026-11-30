@@ -453,9 +453,11 @@ test('d2：手动覆盖不可用 → 回落自动并明说；下拉回到真实�
   assert.equal(after.some((c) => c.action === 'remoteSaveSettings'), false, '精简面板不再写端口 / 令牌设置')
 })
 
-test('清单：状态行是唯一状态面，用 App 语义（已同步 · HH:MM）', async () => {
+test('清单：状态行是唯一状态面，持久化成功只报时间戳（R2-1）', async () => {
   const { nodes } = await renderReal()
-  assert.equal(statusLine(nodes, 'sync-status'), '已同步 · 08:30', '复用 App 的「已同步 · HH:MM」')
+  const line = statusLine(nodes, 'sync-status')
+  assert.equal(line, '上次同步 01-01 08:30', '复用 App 的时间戳声明，不宣称当前「已同步」')
+  assert.equal(line.includes('已同步'), false, '重启后的旧成功不得渲染成当前态')
 })
 
 test('反向守卫：任何高级控件复现即失败（禁词 + 结构）', async () => {

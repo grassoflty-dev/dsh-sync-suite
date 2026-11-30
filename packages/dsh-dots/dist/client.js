@@ -10,8 +10,12 @@
  * 精简口径（用户定版）：高级控件（同步范围复选框、平台 / 认证方式 / 设备标识 /
  * 分支、预览 / 应用 / 回滚 / 快照、插件清单 MERGE 计划、逐步说明段落）**入口已删除**，
  * 不是藏进开关。引擎能力零删除，这些功能在 UI 层 dormant（清单见 docs/MODULES.md §2）。
- * 状态行只有一条：已同步 · HH:MM / 失败：<原因> / 未配置：缺少<字段> /
- * 已配置（可见性阻断，禁止推送）/ 尚未同步 / 同步中…（沿用 App 语义）。
+ * 状态行只有一条（沿用 App 语义）：本地错误 / `status.v2Failure` 优先；
+ * 持久化成功只报时间戳 `上次同步 MM-DD HH:MM`（key `lean.status.lastSynced`）；
+ * 无戳 / 非法戳则中性 `尚未同步`（key `lean.status.never`）；
+ * 另有未配置 `未配置：缺少<字段>` / 阻断 `已配置（可见性阻断，禁止推送）` / 同步中…。
+ * `已同步 · HH:MM` 仍逐字留在内置 zh/en 字典的 `lean.status.synced` key（英文 `Synced · {time}`），
+ * 但本面板**已不再渲染它**：重启后的旧成功不能冒充当前态（R2-1）。
  * mod-plugin-dormant-panel-removal: 旧 SettingsPanel / RemotePanel 及其专用 helper / 文案已删除；
  *
  * Transport: same-origin POST /dsh-dots/rpc
@@ -102,8 +106,12 @@ window.__ModuleLoader__.load({
       "lean.missing.token": "访问令牌",
       "lean.actions.save": "保存",
       "lean.status.synced": "已同步 · {time}",
+      // R2-1：持久化成功只报时间戳，不宣称当前状态（与平板 syncFreshness 同一口径）。
+      "lean.status.lastSynced": "上次同步 {stamp}",
       "lean.status.syncing": "同步中…",
       "lean.status.failed": "失败：{reason}",
+      // b24/R3+R7：最近一次 v2 结论失败时专用的一行——明说「未完成」，绝不冒充已同步。
+      "lean.status.v2failed": "同步未完成：{reason}",
       "lean.status.unconfigured": "未配置：缺少{missing}",
       "lean.status.blocked": "已配置（可见性阻断，禁止推送）",
       "lean.status.never": "尚未同步",
@@ -226,8 +234,12 @@ window.__ModuleLoader__.load({
       "lean.missing.token": "access token",
       "lean.actions.save": "Save",
       "lean.status.synced": "Synced · {time}",
+      // R2-1: a persisted success may only render a timestamp claim, never a state claim.
+      "lean.status.lastSynced": "Last synced {stamp}",
       "lean.status.syncing": "Syncing…",
       "lean.status.failed": "Failed: {reason}",
+      // b24/R3+R7: dedicated line for an incomplete latest v2 outcome; never claims success.
+      "lean.status.v2failed": "Sync did not complete: {reason}",
       "lean.status.unconfigured": "Not configured: missing {missing}",
       "lean.status.blocked": "Configured (visibility blocked, push forbidden)",
       "lean.status.never": "Never synced",
@@ -906,6 +918,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 持久化成功的时间戳声明（R2-1）：本机 `MM-DD HH:MM`。
+     * 缺戳 / 非法戳 / 未来戳一律空串，调用方退回中性 `尚未同步`。
+     *
+     * 这不是「唯一判定点」：浏览器半侧是单文件 bundle，不能 import 宿主 TS，
+     * 所以这里是 `src/sync/panelStatus.ts::persistedPanelText`（:114；规则体 :114-118）
+     * 的**有意镜像**——唯一差别只是入参形状：本函数收 `lastSyncAt` 的 ISO 字符串，
+     * TS 那侧收 epoch 毫秒；未来戳 / 合法性 / `MM-DD HH:MM` 口径一致。
+     * 两边不会自动同步；一致的唯一守卫是
+     * `test/panel-status-truth.test.mjs` 的 PT-08（:268 起）对拍同一夹具。改任一侧都要一起改 PT-08。
+     */
+    function fmtStamp(value, nowMs) {
+      if (typeof value !== 'string' || value === '') return ''
+      const at = new Date(value)
+      const t = at.getTime()
+      if (isNaN(t) || t <= 0) return ''
+      if (typeof nowMs === 'number' && Number.isFinite(nowMs) && t > nowMs) return ''
+      const mm = String(at.getMonth() + 1).padStart(2, '0')
+      const dd = String(at.getDate()).padStart(2, '0')
+      const hh = String(at.getHours()).padStart(2, '0')
+      const mi = String(at.getMinutes()).padStart(2, '0')
+      return mm + '-' + dd + ' ' + hh + ':' + mi
+    }
+
+    /**
      * 登录名只读派生（mod-plugin-git-username）。浏览器半侧是单文件 bundle、不能 import
      * host 的 TS，所以这里保留一份**纯展示**镜像；规则与 `engine/gitUsername.ts::inferGitUsername`
      * 逐字一致，并由 `test/git-username.test.mjs` 的 G01 对拍表钉住，防止两边漂移。
@@ -973,9 +1009,14 @@ window.__ModuleLoader__.load({
 
     /**
      * 唯一状态行：复用 App 的语义与字面——
-     *   `已同步 · HH:MM` / `失败：<原因>` / `未配置：缺少<字段>` /
+     *   `上次同步 MM-DD HH:MM` / `失败：<原因>` / `未配置：缺少<字段>` /
      *   `已配置（可见性阻断，禁止推送）` / `尚未同步` / `同步中…`。
-     * 不新增第二套措辞，也不把「保存成功」冒充「已同步」。
+     * b24/R3+R7 的 `同步未完成：<typed 原因 + 下一步>` 来自 getState 投影的
+     * `status.v2Failure`，优先于陈旧的 `lastSyncAt`。R2-1 把持久化成功从当前态声明
+     * `已同步 · HH:MM` 降为时间戳声明 `上次同步 MM-DD HH:MM`：重启后没有本进程
+     * 实时成功的证据。`lean.status.synced` 的字面保留给 live-ok，但本面板 payload
+     * 没有 live 信号（`v2Failure === ''` 同时表示最新成功与未注入端口），故此处不渲染它。
+     * 不新增按钮，也不把「保存成功」冒充「已同步」。
      * `tokenPresent` 必须来自 leanStateView 的权威归一（不读不存在的持久化字段）。
      */
     function leanStatusText(translate, settings, status, tokenPresent, busy, failure) {
@@ -994,7 +1035,13 @@ window.__ModuleLoader__.load({
         asText(failure) ||
         (typeof st.error === 'string' ? st.error : asText(st.error && st.error.message))
       if (errText) return translate('lean.status.failed', { reason: errText })
-      if (st.lastSyncAt) return translate('lean.status.synced', { time: fmtClock(st.lastSyncAt) })
+      // b24/R3+R7：失败压过陈旧成功。v2Failure 由 getState 从 in-process v2 结论投影而来，
+      // 成功 / 没有注入端口时是空串 ⇒ 走到下面的持久化时间戳声明。
+      const v2Failure = asText(st.v2Failure)
+      if (v2Failure) return translate('lean.status.v2failed', { reason: v2Failure })
+      // R2-1（优先级 3）：持久化成功只是历史事件，只报时间戳，绝不宣称当前「已同步」。
+      const stamp = fmtStamp(st.lastSyncAt, Date.now())
+      if (stamp) return translate('lean.status.lastSynced', { stamp })
       return translate('lean.status.never')
     }
 
@@ -1724,6 +1771,8 @@ window.__ModuleLoader__.load({
     DotsPanel.leanModeHint = leanModeHint
     DotsPanel.leanModeHintKey = leanModeHintKey
     DotsPanel.LEAN_MODE_HINT_KEYS = LEAN_MODE_HINT_KEYS
+    // b24/R3+R7：纯渲染接缝（与上面同级）——用真实 zh/en 文案逐条钉住「失败压过陈旧成功」。
+    DotsPanel.leanStatusText = leanStatusText
 
     // ------------------------------------------------------------------
     // Plugin body

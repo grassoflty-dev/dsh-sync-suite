@@ -79,8 +79,10 @@ import type {
 // mod-plugin-v2-marksynced：v1 / v2 共用同一成功判据与落戳动作。
 // 依赖方向只允许 rpc → sync：bootstrap 只收回调，绝不反向 import rpc（保持 sync 层可独立测试）。
 import { stampIfSynced } from './sync/bootstrap.js'
-import type { MarkSyncedFn } from './sync/bootstrap.js'
+import type { MarkSyncedFn, V2RuntimeStatus } from './sync/bootstrap.js'
 import type { CycleResult } from './sync/cycle.js'
+// b24 / R3+R7：把 in-process v2 运行时结论投影成安全失败文案（唯一判定点在 sync/panelStatus.ts）。
+import { v2FailureTextOf } from './sync/panelStatus.js'
 
 /** 注入的远端响应头（只需 get，便于测试塞假实现）。 */
 export interface RemoteFetchHeadersLike {
@@ -210,6 +212,12 @@ export interface RpcServiceOptions {
    * 不注入时返回空串（面板就不渲染那一行），绝不在这里臆造「已同步」。
    */
   chatExportStatusLine?: () => string
+  /**
+   * b24 / R3+R7：`status.v2Failure` 的**唯一**生产者——由 index.ts 从 V2SyncRuntime
+   * 惰性取 `status`。可选：旧宿主 / 既有测试不注入时 `v2Failure` 恒为空串，面板行为不变。
+   * 端口只暴露 in-process 状态，不联网、不新增按钮、不改 ctx.effect 数量。
+   */
+  v2Status?: () => V2RuntimeStatus | null | undefined
 }
 
 export interface RpcService {
@@ -432,9 +440,18 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
    * - `lastSyncAt`：状态文件里的最近一次成功同步时间；
    * - `error`：只填本地读取错误（工作副本损坏等）。网络不可达**不是**错误。
    * - `chatExportLine`：只从注入的 V2SyncRuntime 投影取得，空串 = 本轮无 chat 发布结果。
+   * - `v2Failure`：最新 v2 运行结论的失败投影（typed 原因 + 下一步，无路径 / 无凭据）；
+   *   非空时面板优先于陈旧的 `lastSyncAt` 显示它。无注入端口 / 最新成功 ⇒ 空串，行为不变。
    */
   async function getState(): Promise<GetStateData> {
     const settings = store.readSettings()
+    // 端口是外部注入的惰性 getter：它的异常也必须降级成「没有结论」，绝不让 getState 变红。
+    let v2Failure = ''
+    try {
+      v2Failure = v2FailureTextOf(options.v2Status?.())
+    } catch {
+      v2Failure = ''
+    }
     const status: SyncStatus = {
       reachable: stateStore.readReachable(),
       branch: settings.branch,
@@ -448,6 +465,8 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
       repoBlockCode: stateStore.readRepoError(),
       // P1-1：面板那一行在这里拿到唯一生产者的文本；没有注入 = 空串 = 不渲染。
       chatExportLine: asString(options.chatExportStatusLine?.()),
+      // b24/R3+R7：失败优先于 lastSyncAt；投影只在 sync/panelStatus.ts 发生，这里不读 message 原文。
+      v2Failure,
     }
     const snapshotList: SnapshotMeta[] = snapshots.list()
     if (settings.repoUrl === '') {

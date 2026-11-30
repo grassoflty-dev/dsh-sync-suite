@@ -111,6 +111,9 @@ export function apply(ctx, config = {}) {
         // 每次调用都从 ctx 现取：服务晚到 / 未挂载都不影响插件启动，缺席 ⇒ E_SESSION_UNAVAILABLE。
         promptSessionController: () => ctx.sessionController ?? null,
         chatExportStatusLine: () => v2Runtime?.status?.chatExportLine ?? '',
+        // b24/R3+R7：同一惰性接缝投影最近一次 v2 结论；v2Runtime 在 apply 末尾才赋值，
+        // 这里按调用时现取，晚到 / 未挂载都只是空串。不新增 ctx.effect（数量被既有测试钉住）。
+        v2Status: () => v2Runtime?.status ?? null,
     });
     const handler = createHttpHandler(service, ctx.connection);
     ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: RPC_PATH, handler }), 'dsh-dots: /dsh-dots/rpc');

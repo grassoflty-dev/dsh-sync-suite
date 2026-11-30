@@ -120,6 +120,10 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
     // 下面三行是新增的逐行文案 key，逐条点名而不是靠计数放行。
     'lean.remote.live.since', 'lean.remote.live.watching', 'lean.remote.live.more',
     'lean.status.failed', 'lean.status.synced', 'lean.status.never',
+    // b24/R3+R7：最新 v2 结论失败的专用行，逐条点名（失败压过陈旧成功的唯一文案）。
+    'lean.status.v2failed',
+    // R2-1：持久化成功只报时间戳（`lean.status.synced` 字面保留给 live-ok，不删）。
+    'lean.status.lastSynced',
     // retarget（mod-plugin-chat-export-auto）：常驻诚实声明与三条失败/部分发布文案，
     // 逐条点名（不靠计数代替），改名会当场失败。
     'lean.chatExport.honesty', 'lean.chatExport.scope', 'lean.chatExport.paused',
@@ -146,9 +150,11 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   // `lean.remote.live.more`（还有 {n} 个）三个逐行文案 key → **89**；
   // retarget（mod-plugin-chat-export-auto，locale.test.mjs:144）：新增诚实声明
   // `lean.chatExport.honesty`、范围声明 `lean.chatExport.scope`
-  // 与暂停 / 部分发布 / 跳过不完整会话三条文案 → **94**。
+  // 与暂停 / 部分发布 / 跳过不完整会话三条文案 → **94**；
+  // b24/R3+R7：新增 `lean.status.v2failed`（同步未完成：<typed 原因 + 下一步>）→ **95**。
+  // R2-1：新增 `lean.status.lastSynced`（上次同步 {stamp} / Last synced {stamp}）→ **96**。
   // 精确计数同时阻止整批复活与误删；新 key 还必须在上面逐条点名，改名会当场失败。
-  assert.equal(Object.keys(en).length, 94, `locale 应恰好 94 个 shipped key，实际 ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 96, `locale 应恰好 96 个 shipped key，实际 ${Object.keys(en).length}`)
   // 点名（不靠计数代替）：这一句两边都必须真的有翻译，照抄英文也算没做。
   assert.equal(typeof en['lean.remote.autostarted'], 'string')
   assert.equal(typeof zh['lean.remote.autostarted'], 'string')
@@ -180,6 +186,15 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
     assert.ok(dict['lean.remote.live.since'].includes('{n}'), `${lang}.lean.remote.live.since 必须含 {n} 占位符`)
     assert.ok(dict['lean.remote.live.more'].includes('{n}'), `${lang}.lean.remote.live.more 必须含 {n} 占位符`)
   }
+  // R2-1：持久化时间戳声明必须带 {stamp} 占位符、中英各自翻译；
+  // 精确钉住中英字面，防止退回「已同步」当前态声明或照抄英文。
+  for (const [lang, dict] of [['en', en], ['zh', zh]]) {
+    assert.ok(dict['lean.status.lastSynced'].includes('{stamp}'), `${lang}.lean.status.lastSynced 必须含 {stamp} 占位符`)
+    assert.ok(!dict['lean.status.lastSynced'].includes('已同步'), `${lang}.lean.status.lastSynced 不得宣称当前「已同步」`)
+  }
+  assert.equal(zh['lean.status.lastSynced'], '上次同步 {stamp}')
+  assert.equal(en['lean.status.lastSynced'], 'Last synced {stamp}')
+  assert.notEqual(en['lean.status.lastSynced'], zh['lean.status.lastSynced'], '中英文案必须各自翻译，不许照抄')
   assert.equal(zh['lean.remote.audit.title'], '当前连接', '标题必须是「当前连接」，旧历史文案不得复活')
   assert.equal(zh['lean.remote.audit.empty'], '当前没有设备连接', '空态必须是「当前没有设备连接」')
 })
