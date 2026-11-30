@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 页面对象模型：把「框」升级成通用可调矩形（框 / 图片 / 表格共用一套交互）。
  *
  * 契约：
@@ -154,7 +154,16 @@ export function tableRect(): NormalizedRect {
   return centerRect(TABLE_DEFAULT_WIDTH_RATIO, TABLE_DEFAULT_HEIGHT_RATIO);
 }
 
-/** 图片在 zip 里的条目名：`image-<sha256前8位>.<ext>`（扩展名只留字母数字）。 */
+/**
+ * 图片在**旧按天 zip** 里的条目名：`image-<sha256前8位>.<ext>`（扩展名只留字母数字）。
+ *
+ * 注意（REVIEW-b27 §I3 P2-2 / b29 delta）：那张 zip 自 `mod-app-no-devices-media-write` 之后
+ * **没有任何写入方**，所以这个 `name` 不是「媒体位置声明」，也不是读者定位媒体的依据——v2 记录的
+ * 媒体位置恒由 `timeline/<date>/media/` 推导（契约 §5），`pageObjects[]` 只是 §3 的不透明扩展字段。
+ * 契约 §5 的「不许第二份位置声明」只约束 `attachments[]` / `media[]` 两个索引字段；保留本函数是为了
+ * 不把编辑器已经写在 `pageObjects` 字符串里的历史内容做逐字节重写（那会违反 §3）。下一步决策
+ * （插图是否进入共享媒体）见 `docs/REVIEW-b27.md` §I3 P2-2。
+ */
 export function imageEntryName(sha256: string, ext: string): string {
   const digest: string = typeof sha256 === 'string' ? sha256.trim().toLowerCase() : '';
   if (!SHA256_RE.test(digest)) {

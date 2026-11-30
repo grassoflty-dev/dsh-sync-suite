@@ -252,6 +252,61 @@ export function canonicalRecordLine(record: TimelineRecord): string {
   return JSON.stringify(out);
 }
 
+/**
+ * v1 记录字段里**不得写进 v2 记录**的名单（`mod-app-record-no-dangling-ref`）。
+ *
+ * 为什么只有一项且必须显式列名：v2 记录的媒体索引是 `media[{file,sha256,pageIndex}]`，
+ * 而「文件在哪」由契约 §5 直接规定为 `timeline/<date>/media/<sha256[0:16]>.jpg` ——
+ * **位置是推导出来的，不落盘**。v1 的 `attachments[{…,archive:'<date>.zip',entry:'…'}]`
+ * 因此是第二个、并且是指向「没人会再写的按天 zip」的**死引用**（`archiveDay()` 现在写共享媒体）。
+ * 契约 §3 要求「未知字段原样保留」，所以这一条例外必须点名而不是靠通配抹掉：
+ * 除本名单外的未知扩展字段仍然逐字节尾随（有单测 VDR-04）。
+ */
+export const V1_ONLY_RECORD_FIELDS: string[] = ['attachments'];
+
+/** 该键是否为「v1 遗留、禁止进入 v2 记录」的字段（写入侧唯一判定点）。 */
+export function isV1OnlyRecordField(key: string): boolean {
+  return V1_ONLY_RECORD_FIELDS.indexOf(key) >= 0;
+}
+
+/**
+ * 从**任意一行**（不只是本次进站的那条）去掉 v1 遗留字段，返回新对象、绝不改入参。
+ *
+ * 为什么需要第二个入口（REVIEW-b27 §I3 P1-1）：`planUpsert()` / `planRemove()` 与 union 合并
+ * （`model/syncProtocol`）都会把当日**所有**行重新规范化，而 `canonicalRecordLine()` 按契约 §3
+ * 对未知字段「原样尾随」。只在「v1 → v2 进站映射」处过滤（`timelineWriteStore.toTimelineRecord`）
+ * 时，一条**已落盘的旧行**会随着每次追加被重新持久化，`attachments[{archive,entry}]` 因此一直在。
+ * 因此 `buildRecordsText()` 在写字节前对每一行再剔除一次该名单：append / union / 导入三条写路径
+ * 都经由它产出 records.json 字节。删掉的是**没有任何读者**的字段（v2 的媒体索引是必填 `media[]`，
+ * `parseTimelineDay()` 要求它是数组），因此既不丢可见数据，也不会改写其它字段；
+ * 契约 §3 的唯一命名例外就是它，其余未知扩展字段一个不动（VDR-04 继续钉住）。
+ */
+export function withoutV1OnlyFields(record: TimelineRecord): TimelineRecord {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) {
+    return record;
+  }
+  const source = record as unknown as Record<string, unknown>;
+  const keys: string[] = Object.keys(source);
+  let dirty: boolean = false;
+  for (let i = 0; i < keys.length; i += 1) {
+    if (isV1OnlyRecordField(keys[i])) {
+      dirty = true;
+      break;
+    }
+  }
+  if (!dirty) {
+    return record;
+  }
+  const out: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i += 1) {
+    if (isV1OnlyRecordField(keys[i])) {
+      continue;
+    }
+    out[keys[i]] = source[keys[i]];
+  }
+  return out as unknown as TimelineRecord;
+}
+
 /** 写入排序：ts 升序，同 ts 按 id 升序（与迁移工具 byTsId 同口径）。不改入参。 */
 export function sortRecordsForWrite(records: TimelineRecord[]): TimelineRecord[] {
   const sorted = records.slice();

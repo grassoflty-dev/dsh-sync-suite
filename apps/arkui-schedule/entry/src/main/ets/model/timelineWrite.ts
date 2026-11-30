@@ -20,7 +20,7 @@
  *   保证「绝不吐出解析不了的文本」。
  * - 不变量：纯函数、同输入两次得到相同字节、不读取系统当前时间或墙钟；所有时间戳由调用方传入。
  */
-import { canonicalRecordLine, sortRecordsForWrite, parseTimelineDay } from './timeline';
+import { canonicalRecordLine, sortRecordsForWrite, parseTimelineDay, withoutV1OnlyFields } from './timeline';
 import type { TimelineRecord, LedgerEntry } from './timeline';
 
 /** 写计划：ok=false 时 text 恒为 ''，调用方必须停止写盘。 */
@@ -138,12 +138,21 @@ export function openIdsOf(records: TimelineRecord[]): string[] {
 /**
  * 构造一日的 records.json 全文（§3 字节形状）。非法日期 / 任一记录非法 / 自检失败 → 返回 ''。
  * 注意：不做 id 折叠，折叠是上游语义；这里只保证「给出什么就规范地写出什么」。
+ *
+ * 写字节前，**每一行**（含此前落盘的旧行，不只是本次 upsert 的那条）都会过一遍
+ * `withoutV1OnlyFields()`：append（planUpsert）/ union 合并（`model/syncProtocol`）/ 导入
+ * （`model/exportImport.buildV2RecordsText`）都经由本函数产出 records.json，因此「旧行被重新
+ * 规范化时把 v1 死引用再持久化一次」不再可能（REVIEW-b27 §I3 P1-1 / 契约 §5）。
  */
 export function buildRecordsText(date: string, records: TimelineRecord[]): string {
   if (!isCalendarDate(date)) {
     return '';
   }
-  const sorted: TimelineRecord[] = sortRecordsForWrite(records);
+  const cleaned: TimelineRecord[] = [];
+  for (let index = 0; index < records.length; index += 1) {
+    cleaned.push(withoutV1OnlyFields(records[index]));
+  }
+  const sorted: TimelineRecord[] = sortRecordsForWrite(cleaned);
   const lines: string[] = [];
   lines.push('{');
   lines.push(`  "date": ${JSON.stringify(date)},`);

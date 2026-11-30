@@ -33,7 +33,7 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { timelineStore } from './timelineStore';
-import { parseTimelineDay, parseLedger, visibleRecords, timelineDayPath } from '../model/timeline';
+import { parseTimelineDay, parseLedger, visibleRecords, timelineDayPath, isV1OnlyRecordField } from '../model/timeline';
 import type { TimelineRecord, TimelineMedia } from '../model/timeline';
 import type { ScheduleRecord, Attachment } from '../model/types';
 import { decideFreshStart, FRESH_SCHEMA_TEXT, freshDayText } from '../model/freshStart';
@@ -391,12 +391,18 @@ export class TimelineWriteStore {
     }
     // 未知字段原样尾随：src 与 record 是同一对象，借 TimelineRecord 的声明形状逐键搬运；
     // 用显式字段名集合替代被 ArkTS 禁用的 in / hasOwnProperty.call（只枚举自有可枚举键）。
+    //
+    // mod-app-record-no-dangling-ref：v1 的 `attachments[]` 是**死引用**（其中的
+    // `archive:'<date>.zip'` 指向 `archiveDay()` 不再写的按天 zip，`entry` 也不是合法 zip 条目名），
+    // 而它在 v2 里的唯一含义（哪张图）已经完整由 `media[]` 承载、位置由契约 §5 推导。
+    // 因此按 `model/timeline.isV1OnlyRecordField()` 显式排除；其余未知扩展字段继续尾随（契约 §3）。
     const tailSource: TimelineRecord = record as TimelineRecord;
     const written: Set<string> = this.writtenFieldNames(out);
     for (const key of Object.keys(tailSource)) {
-      if (!written.has(key)) {
-        out[key] = tailSource[key];
+      if (written.has(key) || isV1OnlyRecordField(key)) {
+        continue;
       }
+      out[key] = tailSource[key];
     }
     return out;
   }
