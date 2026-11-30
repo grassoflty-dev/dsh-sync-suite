@@ -25,7 +25,7 @@ import { settingsStore } from './settingsStore';
 import type { ScheduleSettings } from './settingsStore';
 import { BRIDGE_NOT_READY_MESSAGE, PullGate } from '../model/syncGuard';
 import type { PullGateDecision } from '../model/syncGuard';
-import { DEFAULT_BRANCH, normalizeBranchName } from '../model/syncError';
+import { DEFAULT_BRANCH, normalizeBranchName, redactSecrets } from '../model/syncError';
 import { normalizeGitPlatform } from '../model/gitAuth';
 // mod-config-persistence-wiring：版本信封接线（判定全在 configSchema 纯层，这里只编排 IO）。
 import { CONFIG_ENVELOPE_KEY, encodeEnvelope } from '../model/configSchema';
@@ -230,7 +230,8 @@ class SyncController {
     if (this.service === null) {
       return BRIDGE_NOT_READY_MESSAGE;
     }
-    const reason: string = this.service.bridgeFailure();
+    // mod-app-redaction-truth：这一行会直接渲染给用户，桥给的原文必须先脱敏。
+    const reason: string = redactSecrets(this.service.bridgeFailure());
     return reason.length > 0 ? reason : BRIDGE_NOT_READY_MESSAGE;
   }
 
@@ -239,9 +240,9 @@ class SyncController {
     this.bridgeReason = reason;
   }
 
-  /** 桥失败原因（空串表示没失败过）。 */
+  /** 桥失败原因（空串表示没失败过）。返回已脱敏文本：它只用于界面说明行。 */
   bridgeFailure(): string {
-    return this.bridgeReason;
+    return redactSecrets(this.bridgeReason);
   }
 
   /**

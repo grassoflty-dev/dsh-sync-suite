@@ -28,6 +28,7 @@ import { encodeRecord, foldById, parseJsonl, recordDateKey, sortRecords } from '
 import type { ScheduleRecord } from '../model/types';
 import { withoutDeleted } from '../model/undoDelete';
 import { localDateKey } from '../common/date';
+import { describeUserError } from '../model/userText';
 import { DEFAULT_DEVICE_ID, normalizeDeviceId, settingsStore } from './settingsStore';
 
 const ROOT_DIR_NAME: string = 'git-repo';
@@ -47,12 +48,16 @@ const DEVICE_ID_RE: RegExp = /^[a-z0-9][a-z0-9-]{0,31}$/;
  */
 export type RecordAppendHook = (record: ScheduleRecord) => void;
 
-/** 把异常转成可展示的中文文本。 */
+/**
+ * 把异常转成可展示的中文文本（**平台异常 → 用户文案的唯一格式化点**）。
+ *
+ * mod-app-redaction-truth：`showToast({ message: ...describeError(e)... })` 这类
+ * 「把原始异常原样贴给用户」的调用点有几十处，逐处打码既容易漏、又会反复回归；
+ * 因此收敛到 `model/userText.describeUserError()`（已脱敏、可被 Node 单测真实执行），
+ * 用户永远看不到 token、带账号 URL 或本机绝对路径。日志仍可用 `String(error)` 取原文。
+ */
 export function describeError(error: object): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
+  return describeUserError(error);
 }
 
 /** 新记录 id：毫秒时间戳 + 随机后缀（全局唯一，跨设备折叠键）。 */

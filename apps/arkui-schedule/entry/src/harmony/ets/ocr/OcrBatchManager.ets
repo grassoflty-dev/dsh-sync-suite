@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 手写页 OCR 批处理（**仅 HarmonyOS**）。
  *
  * 本文件是薄适配层：真实 SDK 能力注入给纯逻辑 `model/pageCapture.ts` 的 `runPageCaptureBatch`，
@@ -505,7 +505,8 @@ export class OcrBatchManager {
    * 顺带校验 store 计算出的 sha256 与阶段 A 计算值一致，避免附件名与内容错位。
    */
   private savePageAttachment(sha256: string, bytes: Uint8Array, pageIndex: number): void {
-    // 落 **JPEG 源图**（`attachments-src/<sha>.jpg`）；仓库里只放按天 zip（见 attachmentStore.archiveDay）
+    // 落 **JPEG 源图**（`attachments-src/<sha>.jpg`）；仓库里只放共享媒体
+    // `timeline/<date>/media/<sha16>.jpg`（见 attachmentStore.archiveDay），不写任何按天 zip。
     const attachment: Attachment = this.options.store.savePageJpeg(this.toArrayBuffer(bytes), pageIndex);
     if (attachment.sha256 !== sha256) {
       throw new Error(

@@ -782,11 +782,12 @@ struct Handwriting {
   }
 
   /**
-   * 把本次的附件打包成「当天 zip」并返回带 `archive/entry` 的引用。
+   * 把本次的附件写进**共享时间线媒体**（`timeline/<date>/media/<sha16>.jpg`），
+   * 并返回带 `archive/entry` 的兼容引用（`archive/entry` 只服务旧 zip 的读取回退）。
    *
    * - 日期取路由参数 `date`（Edit 侧传记录日期），读不到就退回今天；
-   * - 打不进 zip（桥未就绪 / 写失败）→ **不影响完成**：返回原散图引用 + toast 提示，
-   *   原图已经在 `attachments-src/`，下次完成或同步时会再次尝试打包（幂等、同名覆盖）。
+   * - 写不进共享媒体（桥未就绪 / 写失败）→ **不影响完成**：返回原散图引用 + toast 说明，
+   *   原图已经在 `attachments-src/`，下次完成时会再写一次（幂等、按 sha16 去重）。
    */
   private async archiveAttachments(items: Attachment[]): Promise<Attachment[]> {
     if (items.length === 0) {
@@ -804,7 +805,7 @@ struct Handwriting {
       return packed.length > 0 ? packed : items;
     } catch (error) {
       console.error(`[hw] archive day failed: ${describeError(error)}`);
-      promptAction.showToast({ message: '手迹已保存，打包当天压缩包失败（下次同步会重试）', duration: 3000 });
+      promptAction.showToast({ message: '手迹已保存，共享媒体写入失败（下次完成时会再试）', duration: 3000 });
       return items;
     }
   }
@@ -1121,8 +1122,8 @@ struct Handwriting {
    * 正确做法：`fs.openSync(uri)` 拿 **fd** → `createImageSource(fd)` 解码；
    * 需要原始字节时也从**同一个 fd** 读，避免"解码走 uri、读字节走路径"两套语义混用。
    *
-   * 失败回滚：已落盘的源图/临时文件清掉，zip 条目本轮未写入（`archiveImages` 只在成功路径调用），
-   * 因此不会留下半成品。
+   * 失败回滚：已落盘的源图/临时文件清掉；插图不再写任何仓库内 zip
+   * （`archiveImages` 已删除，见 mod-app-no-devices-media-write），因此不会留下半成品。
    */
   private async insertImageFromUri(uri: string): Promise<void> {
     let file: fs.File | null = null;
@@ -1193,13 +1194,10 @@ struct Handwriting {
       taken = true;
       this.insertImageAt(saved.sha256, saved.entry, width, height);
       console.info(`[hw] insert ok id=image-${saved.sha256.slice(0, 8)}`);
-      // ⑦ 打进当天 zip（失败不回滚插入：原图已在本地源目录，完成时会再打包一次）
-      try {
-        await attachmentStore.archiveImages(this.resolveRecordDateKey(), [saved]);
-        console.info(`[hw] save zip ok name=${saved.entry}`);
-      } catch (error) {
-        console.info(`[hw] insert=image archive deferred reason=${describeError(error)}`);
-      }
+      // mod-app-no-devices-media-write：不再把插图 zipUpsert 进 devices/<id>/attachments/<date>.zip。
+      // 那张 zip 没有任何读者（条目名 image-<sha8>.<ext> 不被 parseZipEntryName 接受，导出走 media.zip），
+      // 而写它会让整个模块继续往「上传口径排除」的设备私有区写媒体。插图字节仍留在本机
+      // attachments-src/（本方法第 ⑤ 步），「插图只在本机可见」这条限制照实登记，不假装已同步。
     } finally {
       if (file !== null) {
         try {

@@ -1,10 +1,13 @@
-﻿/**
+/**
  * 手写截图附件存储。
  *
  * 契约（`docs/DATA-CONTRACT.md` §3、`docs/DATA-CONTRACT-v2.md` §5）：
  * - 手写页 JPEG 落 **共享时间线媒体**：`<filesDir>/git-repo/timeline/<date>/media/<sha16>.jpg`
  *   （`mediaRepoPath()`；媒体跟着记录走，随 v2 周期提交、其他设备能拉到）；
- * - 旧 `devices/<id>/attachments/<YYYY-MM-DD>.zip` / `<sha256>.png` **只读兼容**，不再新写；
+ * - 本模块**不写 `devices/**`**：v1 的 `devices/<id>/attachments/<YYYY-MM-DD>.zip` /
+ *   `<sha256>.png` 只保留**读**路径（`attachmentPath()` / `resolveImageUri()` 的旧 zip 回退），
+ *   写侧一个入口都没有（mod-app-no-devices-media-write：`archiveImages()` 与
+ *   `savePageAttachment()` 已删除，后者连调用方都没有）；
  * - 按 sha256 去重命名，同一张图重复保存只落一份；
  * - 手写板每页在 OCR **之前** 就先落盘，OCR 失败也能凭截图人工补录；
  * - 读取返回 `ArrayBuffer`（详情页预览与二次校验都用它）。
@@ -29,7 +32,6 @@ import { sha256Hex } from '../model/sha256';
 import type { Attachment } from '../model/types';
 import { describeError, scheduleStore } from './scheduleStore';
 import { GitSyncService } from './GitSyncService';
-import type { ZipEntryInput } from './GitSyncService';
 
 /** 校验 sha256 形状（64 位十六进制），防止用非法文件名拼出目录穿越路径。 */
 export function isValidSha256(value: string): boolean {
@@ -65,13 +67,7 @@ export function parseAttachmentList(json: string): Attachment[] {
   return list;
 }
 
-/** 待归档的插图条目（sha256 + zip 条目名）。 */
-export interface ArchiveImageEntry {
-  sha256: string;
-  entry: string;
-}
-
-/** 保存插图后的返回值（sha256 + zip 条目名）。 */
+/** 保存插图后的返回值（sha256 + 页面对象上的条目名）。 */
 export interface SavedImage {
   sha256: string;
   entry: string;
@@ -121,40 +117,7 @@ export class AttachmentStore {
     return this.fileExists(this.attachmentPath(sha256));
   }
 
-  /**
-   * 保存一页截图并返回附件引用（按 sha256 去重；已存在则不重复写盘）。
-   * 同步落盘：返回时文件已可被 OCR / 预览读取。
-   */
-  savePageAttachment(bytes: ArrayBuffer, pageIndex: number): Attachment {
-    if (!scheduleStore.isReady()) {
-      throw new Error('附件存储尚未初始化：请先调用 attachmentStore.ensureReady(context)');
-    }
-    if (bytes === undefined || bytes === null || bytes.byteLength === 0) {
-      throw new Error('截图内容为空，无法保存附件');
-    }
-    const sha256 = sha256Hex(new Uint8Array(bytes));
-    const name = attachmentFileName(sha256);
-    const path = this.attachmentPath(sha256);
-    if (!this.fileExists(path)) {
-      try {
-        fs.mkdirSync(scheduleStore.attachmentsDir(), true);
-      } catch (error) {
-        // 目录已存在时 mkdirSync 会抛错，这里只在目录确实不可用时才向上抛
-        if (!this.fileExists(scheduleStore.attachmentsDir())) {
-          throw new Error(`创建附件目录失败：${describeError(error)}`);
-        }
-      }
-      this.writeFileSync(path, bytes);
-    }
-    return { sha256: sha256, name: name, pageIndex: pageIndex };
-  }
-
-  /** 单页保存的便捷入口（pageIndex 固定 0，适合非分页场景）。 */
-  async saveAttachment(bytes: ArrayBuffer): Promise<Attachment> {
-    return this.savePageAttachment(bytes, 0);
-  }
-
-  /** 读取附件字节（不存在或读失败抛中文错误）。 */
+  /** 读取附件字节（只读兼容路径：`devices/<id>/attachments/<sha256>.png`；不存在抛中文错误）。 */
   readAttachment(sha256: string): Promise<ArrayBuffer> {
     return Promise.resolve(this.readAttachmentSync(sha256));
   }
@@ -235,43 +198,16 @@ export class AttachmentStore {
   }
 
   /**
-   * 把「插入的原始图片」也打进当天 zip（条目名 `image-<sha8>.<ext>`）。
-   *
-   * **已知不入共享媒体**：本方法仍写旧 `devices/<id>/attachments/<date>.zip`（设备私有区、
-   * 上传口径排除），因此插图目前只在录制它的设备上可见——登记为后续模块，不在本次改动里假装已同步。
-   * 与 `archiveDay()` 分开：页 JPEG 走共享媒体，插图仍用 zip，两者条目名不同。
-   */
-  async archiveImages(dateKey: string, images: ArchiveImageEntry[]): Promise<number> {
-    if (images.length === 0) {
-      return 0;
-    }
-    const sync: GitSyncService | null = GitSyncService.active();
-    if (sync === null) {
-      throw new Error('同步桥未就绪：无法打包插图');
-    }
-    const archivePath: string = `${this.attachmentsDir()}/${dayArchiveName(dateKey)}`;
-    const entries: ZipEntryInput[] = [];
-    for (let index = 0; index < images.length; index++) {
-      const item = images[index];
-      const source: string = this.sourcePath(item.sha256);
-      if (!this.fileExists(source)) {
-        continue; // 源图缺失：跳过，不阻塞其它条目
-      }
-      const bytes: ArrayBuffer = this.readSourceBytes(item.sha256);
-      entries.push({ name: item.entry, chunks: this.toChunks(bytes) });
-    }
-    if (entries.length === 0) {
-      return 0;
-    }
-    await sync.zipUpsert(archivePath, entries);
-    console.info(`[hw] archive images=${entries.length} file=${dayArchiveName(dateKey)}`);
-    return entries.length;
-  }
-
-  /**
-   * 保存一张「插入的图片」（JPEG 字节）到本地源目录，返回 sha256 与 zip 条目名。
+   * 保存一张「插入的图片」（JPEG 字节）到本地源目录，返回 sha256 与页面对象上的条目名。
    *
    * 与 `savePageJpeg` 同一条落盘链路（按 sha256 去重），区别只在条目命名（`image-…`）。
+   *
+   * mod-app-no-devices-media-write：本方法**只写本机 `attachments-src/`**，不再把插图
+   * `zipUpsert` 进 `devices/<id>/attachments/<date>.zip`。原 zip 本来就无人能读
+   * （`image-<sha8>.<ext>` 不是 `model/attachments.parseZipEntryName()` 认的条目名，导出走的是
+   * 自带 `<date>/<sha16>.jpg` 的 media.zip），删掉写侧不改变任何可观察行为。
+   * **已知边界（不在本模块假设内）**：插图的字节只在录制它的设备上，插入对象也没有跨设备
+   * 或重开记录后的重载路径 —— 这条「插图仍属设备本地」的限制由后续模块处理，别在这里假装已同步。
    */
   saveImageJpeg(bytes: ArrayBuffer, ext: string): SavedImage {
     if (!scheduleStore.isReady()) {
@@ -391,18 +327,6 @@ export class AttachmentStore {
       fs.closeSync(file);
     }
     return buffer;
-  }
-
-  /** 把字节切成 ≤192KB 原始 / 块的 base64 分块（与桥的 ZIP_CHUNK_BYTES 一致）。 */
-  private toChunks(bytes: ArrayBuffer): string[] {
-    const raw: Uint8Array = new Uint8Array(bytes);
-    const chunkBytes: number = 192 * 1024;
-    const chunks: string[] = [];
-    for (let offset = 0; offset < raw.length; offset += chunkBytes) {
-      const end: number = Math.min(offset + chunkBytes, raw.length);
-      chunks.push(GitSyncService.encodeBase64(raw.subarray(offset, end)));
-    }
-    return chunks;
   }
 
   private toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
