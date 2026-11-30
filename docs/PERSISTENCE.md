@@ -22,7 +22,7 @@
 | sync-baseline.json（git-repo 之外） | filesDir 根 | 保留 | GitSyncService.ets:2030-2032 → :2055-2056 |
 | sync-quarantine/ | filesDir 根 | 保留 | GitSyncService.ets:2157 → 未确认 |
 | drafts/<key>.json | filesDir/drafts | 保留 | draftStore.ets:87-88 → :76-78 |
-| timeline/**、devices/**、chats/**、git-merge/**、exports/、attachments-src/、cache/attachments | filesDir 下（数据 / 快照 / 派生） | **不承诺**（clone 派生，静默重建归 mod-sync-silent-autoinit） | GitSyncService.ets:1474-1480；gitMerge.ets:142,496 |
+| timeline/**、devices/**、chats/**、git-merge/**、exports/、attachments-src/、cache/attachments | filesDir 下（数据 / 快照 / 派生） | **不承诺**（clone 派生，静默重建归 mod-sync-silent-autoinit） | GitSyncService.ets:1474-1480；gitMerge.ets:142,496（该服务已于 b31 / 2026-12-01 删除：v1 devices 合并路径不再存在） |
 | timeline.sync.state / reason / pending / lastAt | **仅内存**（AppStorage，非持久） | 不保留 | syncStatusStore.ets:34-37,105-115 → :68-87 |
 | settings.lastExportAt / lastImportAt | **仅内存**（AppStorage） | 不保留 | Settings.ets:79-80 → SettingsExportImport.ets:181,306,399 |
 | home.includeOtherDevices | **仅内存**（AppStorage） | 不保留 | SettingsSync.ets:195 → :850 |
@@ -45,7 +45,7 @@
 
 ## 结构问题速答
 
-- **访问器非单一**：显式 preferences 2 个（`schedule_settings`、`git_sync_extras`），PersistentStorage 键 2 个；每个 filesDir 存储各自开文件（outboxStore / draftStore / GitSyncService / timelineWriteStore / chatStore / gitMerge 等）。
+- **访问器非单一**：显式 preferences 2 个（`schedule_settings`、`git_sync_extras`），PersistentStorage 键 2 个；每个 filesDir 存储各自开文件（outboxStore / draftStore / GitSyncService / timelineWriteStore / chatStore 等）。
 - **版本标记无**（风险 2）；**rawfile/ 或仅仓库写入无缺陷**（风险 4）；**改名兼容路径无**（风险 3）。
 - **aboutToAppear 写默认覆盖：未发现**。各页均 init→load→apply（EntryAbility.ets:93-105；SettingsHost.ets:251-268；SettingsSync.ets:150-168；SettingsApi.ets:124-133；Settings.ets:64-84）。唯一在 aboutToAppear 的写入是 `instanceStore.ensureSeeded`（InstancesPane.ets:120-138），但内容相等则不写（instanceStore.ets:117-124）。次级风险：`gitExtrasStore.save()` 先置 cache 后写盘（syncController.ets:135 vs 137），且 `load()` 失败返回 defaults 而不置 cache（:107-110），IO 失败后用户保存可能以默认值写回——边界情况，未确认是否可触发。
 

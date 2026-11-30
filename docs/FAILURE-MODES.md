@@ -13,7 +13,7 @@
 
 | 批次 | 目录 / 文件 | 关注点 |
 | --- | --- | --- |
-| 同步 | `apps/arkui-schedule/entry/src/main/ets/services/GitSyncService.ets`、`services/syncController.ets`、`services/gitMerge.ets`、`model/syncGuard.ts`、`model/syncError.ts` | fetch/clone/push 的超时、busy 复位、迟到回执 |
+| 同步 | `apps/arkui-schedule/entry/src/main/ets/services/GitSyncService.ets`、`services/syncController.ets`、`services/gitMerge.ets`（该服务已于 b31 / 2026-12-01 删除：v1 devices 合并路径不再存在）、`model/syncGuard.ts`、`model/syncError.ts` | fetch/clone/push 的超时、busy 复位、迟到回执 |
 | 桥 | `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js`（2283 行） | `createHttp()`、`HTTP_TIMEOUT_MS`、`readFile` 空串歧义 |
 | AI | `services/deepseek.ets`、`services/aiFallbackRunner.ets`、`services/summaryStore.ets`、`model/aiFallback.ts`、`model/aiRequest.ts`、`model/aiProvider.ts` | 超时链、重试、无流式 |
 | 远程 | `pages/RemoteControl.ets`、`components/settings/RemoteSection.ets`、`packages/dsh-dots/src/remote/listener.ts`、`remote/probe.ts` | `-173`、`isMainFrame` 过滤、101 反代 |
@@ -155,7 +155,7 @@ node -e $js
 | `apps/arkui-schedule/entry/src/main/ets/services/draftStore.ets:137` | 草稿写不进去 | `writeTextSync` 抛 `` `写入草稿失败（${path}）` ``（`:136-137`），调用方 toast | 已加固（明确报错；证据：`:137`） | P2：无需改 |
 | `apps/arkui-schedule/entry/src/main/ets/services/exportService.ets:296` | 导出写文件失败 | `return failed(`写入导出文件失败：${describeError(error)}`)`（`:295-297`），面板把 `ok:false` 的 reason 显示出来（`Settings.ets:1049-1051`） | 已加固（明确报错；证据：`:296`） | P2：无需改 |
 | `apps/arkui-schedule/entry/src/main/ets/services/attachmentStore.ets:397` | 截图/插图写不进去 | `writeFileSync` 抛 `` `写入附件失败（${path}）` ``（`:396-397`） | 已加固（明确报错；证据：`:397`） | P2：无需改 |
-| `apps/arkui-schedule/entry/src/main/ets/services/attachmentStore.ets:43` | 手写页回传的附件清单 JSON 坏了 → **附件静默消失**（`parseAttachmentList`，同族纯逻辑在 `model/attachmentMerge.ts`） | `parseAttachmentList` 解析失败 `catch { return list; }`（`:41-45`），返回空数组；调用方拿到 `[]` 当「本来就没有附件」处理，**没有任何提示** | 未加固（静默丢数据：用户看到的记录少了截图，且无从得知） | P1：返回值加 `{ list, dropped }`，`dropped > 0` 时在记录详情页显示「N 个附件解析失败」，并保留原始 JSON 到 `filesDir/quarantine` |
+| `apps/arkui-schedule/entry/src/main/ets/services/attachmentStore.ets:43` | 手写页回传的附件清单 JSON 坏了 → **附件静默消失**（`parseAttachmentList`，同族纯逻辑在 `model/attachmentMerge.ts`；该模块已于 b31 / 2026-12-01 删除：v1 devices 合并路径不再存在） | `parseAttachmentList` 解析失败 `catch { return list; }`（`:41-45`），返回空数组；调用方拿到 `[]` 当「本来就没有附件」处理，**没有任何提示** | 未加固（静默丢数据：用户看到的记录少了截图，且无从得知） | P1：返回值加 `{ list, dropped }`，`dropped > 0` 时在记录详情页显示「N 个附件解析失败」，并保留原始 JSON 到 `filesDir/quarantine` |
 | `apps/arkui-schedule/entry/src/main/ets/services/GitSyncService.ets:1160` | 权限/读错误时，桥把「读失败」当成「空文件」 | `readFileBase64` 的 `catch` 里 `return ''`（`:1159-1160`），与「空文件」不可区分；桥侧靠「再查一次存在性」区分（`git-bridge.js:873-879`），但**文件存在却读不出来**（权限/句柄耗尽）时，isomorphic-git 会把空内容写进 blob → 提交里出现被清空的文件 | 半加固（关口：只有「exists 为真 + 读失败」这一组合才中招；会污染提交内容，且不报错） | P1：`readFileBase64` 失败时返回 `null`（或抛 `E_FS`），桥侧把 `null` 一律转 `EACCES`，宁可不提交 |
 | `apps/arkui-schedule/entry/src/main/ets/services/scheduleStore.ets:354` | 派生索引失败 | `notifyAppend` 显式 `catch { }`（`:353-356`），注释写明「索引是派生数据，失败由下次自愈重建」，日志由钩子自己打 | 已加固（有意静默，且有自愈路径；证据：`:348-357` 注释 + `openIndexStore.reconcile`） | P2：无需改 |
 | `apps/arkui-schedule/entry/src/main/ets/components/GitBridgeHost.ets:38` | 隐藏 Web 永远不触发 `onPageEnd` 时，同步永久不可用 | 只有 `onPageEnd`（`:38-45`，且 `delivered` 只许一次）和 `onErrorReceive`（`:46-48`）两个出口，**没有超时看门狗** → 页面卡在加载中时 `syncController.isReady()` 永远 false，设置页按钮永远灰着（文案是「同步内核尚未就绪」） | 半加固（状态可解释、不崩，但没有自动重试，用户只能重启 App） | P1：`GitBridgeHost` 挂 10s 看门狗，超时后 `onFail('同步内核加载超时')` 并允许一次 `refresh()` 重试 |
@@ -174,8 +174,8 @@ pages/Settings.ets:932                  pages/Settings.ets:1506
 pages/Settings.ets:1526                 services/aiFallbackRunner.ets:232
 services/aiFallbackRunner.ets:289       services/chatStore.ets:93
 services/deepseek.ets:317               services/deepseek.ets:622
-services/draftStore.ets:64              services/gitMerge.ets:233
-services/gitMerge.ets:256               services/gitMerge.ets:283
+services/draftStore.ets:64              services/gitMerge.ets:233（文件已于 b31 删除）
+services/gitMerge.ets:256（文件已于 b31 删除）  services/gitMerge.ets:283（文件已于 b31 删除）
 services/GitSyncService.ets:697         services/GitSyncService.ets:820
 services/GitSyncService.ets:884         services/GitSyncService.ets:941
 services/GitSyncService.ets:1165        services/GitSyncService.ets:1189
@@ -215,7 +215,7 @@ schedule/aiPayload.ts:105               schedule/aiRequest.ts:79
 
 按性质分三类（不是每条都要改）：
 - **有意静默**（派生数据 / 清理 / 关闭句柄）：`scheduleStore.ets:354`、`openIndexStore.ets:180`、`draftStore.ets:64`、`GitSyncService.ets:1165/1189/1218`、`deepseek.ets:317`、`aiFallbackRunner.ets:289/232`、`syncController.ets:139/268`、`Settings.ets:932/1506/1526`、`Index.ets:597` —— 这些在 §7 各表里已按「明确报错 / 有意降级」判过。
-- **需要复查**（吞掉后用户侧无任何反馈，且不是清理类）：`pages/Index.ets:597`（AI 失败后重读旧汇总再失败）、`RecordEditorView.ets:184`（读作者名）、`model/exportImport.ts:998`、`gitMerge.ets:233/256/283`、`GitSyncService.ets:820/884/941/1363/1500/1683/1720/1796/1974/2057/2078`。这批统一 P2 复核：不是「改掉 catch」，而是确认每条都在上游有等价的可读提示。
+- **需要复查**（吞掉后用户侧无任何反馈，且不是清理类）：`pages/Index.ets:597`（AI 失败后重读旧汇总再失败）、`RecordEditorView.ets:184`（读作者名）、`model/exportImport.ts:998`、`gitMerge.ets:233/256/283`（这三个指针已失效：文件已于 b31 删除，无需复查）、`GitSyncService.ets:820/884/941/1363/1500/1683/1720/1796/1974/2057/2078`。这批统一 P2 复核：不是「改掉 catch」，而是确认每条都在上游有等价的可读提示。
 - **`packages/dsh-dots/src` 40 处**：属于 PC 侧插件（Node 进程），不在本次「App 稳定性批」的修复范围，故只登记行号、本轮不判处理（P2 交插件批次）。
 
 > 追加说明：除空 `catch` 外，还有一类**非空但静默降级**更危险——`attachmentStore.ets:41-45` 的 `catch { return list; }`（§7 第 5 行）。这类不满足「空方法体」的扫描口径，只能靠人工读，建议下一轮补一条 ESLint/结构测试规则：`catch` 块里只允许 `return` 常量或重抛。

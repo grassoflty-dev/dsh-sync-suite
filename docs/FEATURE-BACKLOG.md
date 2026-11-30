@@ -94,7 +94,7 @@
 | 9 | 月视图（42 格 + 每日完成度点） | 整月分布一眼看完，现在只能一天天翻 | 纯读侧；网格逻辑已存在，成本在取每日计数 | 新 `pages/Calendar.ets` + `components/MonthGrid.ets`、新 `model/monthSummary.ts`、`main_pages.json` | 2–3 天 | 中 | P2 |
 | 10 | 周视图（7 列扫一眼） | 安排一周比翻 7 次更接近真实用法 | 纯读侧，7 次 `readDay` | 与 #9 同页第二 tab；`model/calendar.ts` 加 `weekDatesOf` | 1 天 | 低 | P2 |
 | 11 | 导出入口（Wave 3 只补用户侧入口） | 周报/备份有个明白的按钮，而不是找 CLI | 无 schema 变更；导出是派生视图 | `pages/Settings.ets`、新 `model/exportMarkdown.ts`、`services/exportStore.ets` | 1 天 | 中 | P2 |
-| 12 | 冲突可视化（合并统计 + 两侧选边） | 同步后"另一台改了什么"不再静默 | 读侧要接 `mergeAllAfterPull` 进 pull 流程；写侧**会重写当日 JSONL**（append-only 的唯一例外），须先修 P0-2 | `services/syncController.ets`、`services/gitMerge.ets`、`pages/Settings.ets`、新 `components/MergeConflictSheet.ets` | 2–3 天 | 高 | P2 |
+| 12 | 冲突可视化（合并统计 + 两侧选边）**（已随 b31 删除）** | 同步后"另一台改了什么"不再静默 | 读侧要接 `mergeAllAfterPull` 进 pull 流程；写侧**会重写当日 JSONL**（append-only 的唯一例外），须先修 P0-2 | `services/syncController.ets`、`services/gitMerge.ets`、`pages/Settings.ets`、新 `components/MergeConflictSheet.ets` | 2–3 天 | 高 | P2 |
 | 13 | 语音输入（鸿蒙 CoreSpeechKit，离线中文） | 走路上也能记一条 | 无 schema 变更；只在 harmony 覆盖层实现（Android 无 hms kit） | `harmony/ets/voice/VoiceInput.ets`、`common/features.ts`、`module.json5`（加 MICROPHONE） | 2–3 天 | 高（**未验证**） | P3 |
 
 > 排序口径：性价比 ≈ (价值 × 覆盖人数) / (工作量 × 风险)。#1–#3 都是"现有链路的最后一公里"，
@@ -326,7 +326,7 @@
   说明 ArkUI-X 侧**设计上**支持，但没有本仓真机证据（Android 产物里是否落实现未知）→
   入口按平台能力显示，失败时降级为"写到自己目录 + toast 路径"；导出上百条时字符串拼接要分块，别一次 `join` 到内存爆。
 
-### 12. 冲突可视化（合并统计 + 两侧选边） —— 2–3 天 / P2
+### 12. 冲突可视化（合并统计 + 两侧选边） —— 2–3 天 / P2 —— 本条**已随 b31 删除**：依据的 v1 合并层代码已不存在（见下）
 
 - **现状（比"UI 没暴露"更严重）**：`model/recordMerge.ts` 的 `MergeStats`
   （`localOnly/remoteOnly/conflicts/errors/duplicates`，`:50-67`）和 `services/gitMerge.ets` 的
@@ -334,6 +334,10 @@
   `applyMergeChoice()`（`:697`）、`mergeAllAfterPull()`（`:1024`）在 `entry/src` 里**零调用点**
   （只有 gitMerge.ets 内部互相调用）；`syncController.pullNow()`（`:256-284`）只调
   `service.pullOnStartup()`。也就是**合并层目前是死代码**，只有单测在跑它。
+  （b31 / 2026-12-01 补记：`services/gitMerge.ets` 连同原先只被它引用的 `model/attachmentMerge.ts` 已整段删除，
+  上面的 `captureBeforePull` / `mergeAfterPull` / `applyMergeChoice` / `mergeAllAfterPull` 在树内既无定义、
+  也无调用点，v1 devices 合并路径不再存在；`model/recordMerge.ts` 仍在。`docs/DATA-CONTRACT-v2.md:329,342`
+  已把 per-device union 合并策略判为废除，本条不再作为可执行待办。）
 - **数据影响**：读侧 —— 要把合并接进 `syncController.pullNow()`，顺序 `captureBeforePull → pull → mergeAllAfterPull`，
   并把 `MergeAllResult.records.summary` 抛给页面。写侧 —— `applyMergeChoice` 会**重写当日 JSONL**
   （压缩同 id 多版本），这是 append-only 契约唯一合法例外（`model/recordMerge.ts:26-28` 已论证：
@@ -459,7 +463,7 @@
 | 提醒已删 + 旧方案成本 | `docs/UI-DESIGN.md:118,177`、`docs/ARCHITECTURE.md:78`、`docs/CONTRACT.md:414-415`、`docs/VERIFICATION.md:229`、`pages/Index.ets:16` |
 | 不做后台定时器 | `pages/Index.ets:21-24`、`services/syncController.ets:12-15` |
 | 月网格逻辑已存在且已测 | `model/calendar.ts:237-276`、`components/CalendarPicker.ets`、`tools/test/calendar.test.mjs` |
-| 合并层有统计但零调用点 | `model/recordMerge.ts:50-67`、`services/gitMerge.ets:501,569,697,1024`、`services/syncController.ets:256-284` |
+| 合并层有统计但零调用点 | `model/recordMerge.ts:50-67`、`services/gitMerge.ets:501,569,697,1024`（该服务已于 b31 / 2026-12-01 删除：v1 devices 合并路径不再存在）、`services/syncController.ets:256-284` |
 | ArkUI-X 双端编译约束（规则 4/8） | `tools/validate-app.mjs:405-449`、`docs/CONTRACT.md §3.1` |
 | 鸿蒙离线语音识别能力 | `D:\A-DevEco\DevEco Studio\sdk\default\hms\ets\kits\@kit.CoreSpeechKit.d.ts`、`…\hms\ets\api\@hms.ai.speechRecognizer.d.ts:10-14,112-132,262-303` |
 | 文件选择器（导出用） | `D:\A-DevEco\DevEco Studio\sdk\default\openharmony\ets\api\@ohos.file.picker.d.ts:628`（`class DocumentViewPicker`，`@since 9`、`@crossplatform [since 12]`）`:721`（`save(option?: DocumentSaveOptions)`） |
