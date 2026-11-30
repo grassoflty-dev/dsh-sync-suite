@@ -46,8 +46,8 @@ import type { GitPort, CycleOutcome, DayRead, DayWriteTexts, WritePort } from '.
 // 只挡「推」这一步；公共 / 无法确认的判定 sticky，状态由 syncStatusStore 单线呈现。
 import { repoVisibilityChecker } from './repoVisibilityChecker';
 // mod-settings-configured-state：与设置页共用同一个「已配置」判据，缓存每次入周期前冷读刷新。
-import { repoCycleGuard } from '../model/repoConfigured';
-import type { RepoConfigInput, RepoCycleGuardResult } from '../model/repoConfigured';
+import { repoCycleGuard, configReadFailure } from '../model/repoConfigured';
+import type { RepoConfigInput, RepoCycleGuardResult, ConfigReadFailure } from '../model/repoConfigured';
 import { settingsStore } from './settingsStore';
 import type { ScheduleSettings } from './settingsStore';
 // mod-app-pending-upload-diagnosis：周期需要「git 实测的脏路径」才能把「写入器已落盘、
@@ -305,9 +305,17 @@ export class SyncProtocolStore {
     let repoConfig: RepoConfigInput;
     try {
       repoConfig = await this.configReader();
-    } catch {
-      // 读盘失败 ⇒ 没有可证明的配置 ⇒ 未配置（typed 点名缺项），不伪造成功。
-      repoConfig = { repoUrl: '', token: '' };
+    } catch (error) {
+      // 读盘失败是真实的 typed 原因，不是「未配置」：保留脱敏后的原始原因 + 下一步，
+      // 直接进 CycleResult.message（状态行原样展示），绝不折叠成「缺少字段」误导用户。
+      const failure: ConfigReadFailure = configReadFailure(this.errorText(error));
+      const parkedRead: OutboxEntry[] = this.filesDir.length === 0 ? [] : this.readOutbox();
+      const readFailed: CycleResult = {
+        ok: false, code: failure.code, message: failure.message,
+        days: 0, conflicts: 0, added: 0, dropped: [],
+        pending: this.pendingCount(parkedRead), failed: this.failedCount(parkedRead), attempts: 0
+      };
+      return readFailed;
     }
     const repoGuard: RepoCycleGuardResult = repoCycleGuard(repoConfig);
     if (!repoGuard.start) {

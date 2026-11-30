@@ -13,6 +13,7 @@
  */
 import { decodeEnvelope } from './configSchema';
 import { REPO_BLOCKED_TEXT } from './syncStatusLine';
+import { redactSecrets } from './syncError';
 
 /** 判定所需的配置切片（不依赖 ScheduleSettings，便于服务层 / 页面 / 单测复用）。 */
 export interface RepoConfigInput {
@@ -41,6 +42,43 @@ export interface RepoCycleGuardResult {
 export const REPO_MISSING_URL: string = '仓库地址';
 export const REPO_MISSING_TOKEN: string = '访问令牌';
 export const E_REPO_UNCONFIGURED: string = 'E_UNCONFIGURED';
+
+/**
+ * 周期入口「配置读取失败」的 typed 码（mod-app-config-read-cause）。
+ * 读 preferences / IO 抛错是有原因的真实失败，绝不能塌缩成 E_UNCONFIGURED 的「未配置」。
+ * 与 E_REPO_UNCONFIGURED 同源登记在 repoConfigured.ts，不另立第二份码表。
+ */
+export const E_CONFIG_READ_FAILED: string = 'E_CONFIG_READ_FAILED';
+
+/** 配置读取失败的可展示结果：code/message 由 syncProtocolStore 原样透进 CycleResult。 */
+export interface ConfigReadFailure {
+  code: string;
+  message: string;
+}
+
+/** 原始原因的最大展示长度（避免把整段栈 / HTML 错误页塞进状态行）。 */
+const CONFIG_CAUSE_MAX_LENGTH: number = 200;
+
+/**
+ * 把「读配置时抛出的异常文本」收敛成 typed 失败原因（纯函数、零 IO、零墙钟）。
+ *
+ * 硬约束：原文先过 redactSecrets（token / Basic / Bearer / ghp_ / sk- 一律打码），
+ * 再抹掉绝对路径；对外只给「原因 + 下一步」，由调用方原样透进 CycleResult.message →
+ * syncStatusStore 的失败行。空原因也不许退化成「未配置」，只写「原因未知」。
+ */
+export function configReadFailure(rawCause: string): ConfigReadFailure {
+  const normalized: string = typeof rawCause === 'string' ? rawCause.replace(/\s+/g, ' ').trim() : '';
+  const redacted: string = redactSecrets(normalized);
+  // 双重保险：redactSecrets 管凭据，这里再抹掉可能带用户目录名的绝对路径。
+  const noPaths: string = redacted.replace(
+    /(?:[A-Za-z]:[\\/]|[\\/](?:data|storage|sdcard|Users|home|var|tmp)[\\/])[^\s"'，。；;]*/g,
+    '路径已隐藏'
+  );
+  const cause: string = noPaths.length === 0 ? '原因未知' : noPaths.slice(0, CONFIG_CAUSE_MAX_LENGTH);
+  const message: string = `${E_CONFIG_READ_FAILED}：读取本机同步配置失败（${cause}）；`
+    + '请到设置页重新保存仓库地址与访问令牌，再返回首页触发同步';
+  return { code: E_CONFIG_READ_FAILED, message: message };
+}
 
 /** 已配置判据涉及的偏好键（服务层与测试共用，杜绝键名漂移）。 */
 export const REPO_KEY_URL: string = 'repoUrl';
