@@ -37,6 +37,8 @@ import { parseTimelineDay, parseLedger, visibleRecords, timelineDayPath } from '
 import type { TimelineRecord, TimelineMedia } from '../model/timeline';
 import type { ScheduleRecord, Attachment } from '../model/types';
 import { decideFreshStart, FRESH_SCHEMA_TEXT, freshDayText } from '../model/freshStart';
+// 媒体文件名与落盘方（attachmentStore.archiveDay → timeline/<date>/media/）共用同一判定点。
+import { mediaFileName } from '../model/attachments';
 import {
   planUpsert, planRemove, ledgerDeleteLine, ledgerRestoreLine,
   tsMillis, isValidTsShape, isNewerSummaryText, canPurge
@@ -454,7 +456,8 @@ export class TimelineWriteStore {
       const lower: string = sha.toLowerCase();
       const page: number = item.pageIndex;
       const pageIndex: number = typeof page === 'number' && Number.isInteger(page) && page >= 0 ? page : 0;
-      out.push({ file: `${lower.slice(0, 16)}.jpg`, sha256: lower, pageIndex: pageIndex });
+      // 文件名与落盘方共用同一个判定点（model/attachments.mediaFileName），不许两边各自 slice(0,16)。
+      out.push({ file: mediaFileName(lower), sha256: lower, pageIndex: pageIndex });
     }
     return out;
   }

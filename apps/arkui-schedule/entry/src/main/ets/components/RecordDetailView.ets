@@ -17,6 +17,8 @@ import { buildAiPayload } from '../model/aiPayload';
 import type { Attachment, ScheduleRecord } from '../model/types';
 import { cloneRecord } from '../model/types';
 import { describeError, scheduleStore } from '../services/scheduleStore';
+// mod-app-record-open-v2：v2 时间线是唯一写入路径，详情页必须先从它读记录，再退回 v1 设备目录。
+import { timelineStore } from '../services/timelineStore';
 import { recordWriter } from '../services/recordWriter';
 import { settingsStore } from '../services/settingsStore';
 import { attachmentStore } from '../services/attachmentStore';
@@ -119,7 +121,12 @@ export struct RecordDetailView {
     }
     let record: ScheduleRecord | null = null;
     try {
-      record = scheduleStore.findByIdAny(this.recordId);
+      // v2 优先（本机与**其他设备**的记录都只在 timeline/**），查不到才退回 v1 设备目录兼容查询。
+      // 旧实现只查 v1，导致任何 v2 记录的详情页都报「记录不存在」，手迹自然也无从显示。
+      record = timelineStore.findById(this.recordId);
+      if (record === null) {
+        record = scheduleStore.findByIdAny(this.recordId);
+      }
     } catch (error) {
       this.raw = null;
       this.loaded = false;

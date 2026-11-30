@@ -39,6 +39,8 @@ import type { EditorDraft, EditorText } from '../model/editorDraft';
 import { SAVED_MARKER_KEY, encodeSavedMarker } from '../model/homeRefresh';
 import type { SavedMarker } from '../model/homeRefresh';
 import { newRecordId, resolveRecordDate, scheduleStore, describeError } from '../services/scheduleStore';
+// mod-app-record-open-v2：编辑器读现有记录同样先查 v2 时间线，再退回 v1 设备目录。
+import { timelineStore } from '../services/timelineStore';
 import { recordWriter } from '../services/recordWriter';
 import { settingsStore } from '../services/settingsStore';
 import { attachmentStore, parseAttachmentList } from '../services/attachmentStore';
@@ -322,7 +324,11 @@ export struct RecordEditorView {
   private loadRecord(): void {
     let record: ScheduleRecord | null = null;
     try {
-      record = scheduleStore.findByIdAny(this.recordId);
+      // v2 优先（见 RecordDetailView 同一处说明）；退回 v1 只为本机旧设备目录做只读兼容。
+      record = timelineStore.findById(this.recordId);
+      if (record === null) {
+        record = scheduleStore.findByIdAny(this.recordId);
+      }
     } catch (error) {
       this.statusText = `读取记录失败：${describeError(error)}`;
       return;

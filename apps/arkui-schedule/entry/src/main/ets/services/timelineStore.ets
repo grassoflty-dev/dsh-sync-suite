@@ -28,8 +28,9 @@ import {
   timelineDayPath
 } from '../model/timeline';
 import { decideFreshStart } from '../model/freshStart';
-import type { TimelineDay, TimelineRecord, LedgerEntry } from '../model/timeline';
-import type { ScheduleRecord } from '../model/types';
+import { attachmentsFromMedia } from '../model/attachments';
+import type { TimelineDay, TimelineRecord, LedgerEntry, TimelineMedia } from '../model/timeline';
+import type { ScheduleRecord, Attachment } from '../model/types';
 
 const ROOT_DIR_NAME: string = 'git-repo';
 const SCHEMA_FILE_NAME: string = 'schema.json';
@@ -146,7 +147,7 @@ export class TimelineStore {
         console.info('[tl] ' + date + ' 的 records.json 无法解析，返回空');
         return [];
       }
-      return this.asScheduleRecords(visibleRecords(day.day, day.deleted, day.restored));
+      return this.asScheduleRecords(visibleRecords(day.day, day.deleted, day.restored), date);
     } catch (error) {
       console.info('[tl] 读 ' + date + ' 失败：' + this.errorText(error));
       return [];
@@ -189,7 +190,7 @@ export class TimelineStore {
           continue;
         }
         for (const record of openRecords(loaded.day, loaded.deleted, loaded.restored)) {
-          open.push(this.asScheduleRecord(record));
+          open.push(this.asScheduleRecord(record, date));
         }
       }
       open.sort((left: ScheduleRecord, right: ScheduleRecord): number => this.compareTs(left.ts, right.ts));
@@ -269,17 +270,57 @@ export class TimelineStore {
    * 原样带出 v2 记录的全部字段（包括未知字段），只做类型视图转换，不拷贝、不裁剪。
    * TimelineRecord 结构上是 ScheduleRecord 的扩展（同名同类型字段 + 额外字段），
    * 因此可直接按结构赋值；返回同一个对象引用，未知字段原样随对象带出。
+   *
+   * mod-app-record-open-v2：v2 记录只有 `media[]`，页面视图吃的是 `attachments[]`。这里把
+   * `media[]` 一次性映射成 `Attachment[]`（`attachmentsFromMedia`，读侧唯一转换点），
+   * 使跨设备同步来的手迹在详情/编辑页可见，且保存时 `mediaOf()` 能原样映射回 `<sha16>.jpg`。
+   * 记录若已带 `attachments[]`（本机旧字段）则不覆盖。
    */
-  private asScheduleRecord(record: TimelineRecord): ScheduleRecord {
-    return record;
-  }
-
-  private asScheduleRecords(records: TimelineRecord[]): ScheduleRecord[] {
-    const out: ScheduleRecord[] = [];
-    for (const record of records) {
-      out.push(this.asScheduleRecord(record));
+  private asScheduleRecord(record: TimelineRecord, date: string): ScheduleRecord {
+    const out: ScheduleRecord = record;
+    const media: TimelineMedia[] = Array.isArray(record.media) ? record.media : [];
+    if (out.attachments === undefined && media.length > 0) {
+      const refs: Attachment[] = attachmentsFromMedia(media, date);
+      if (refs.length > 0) {
+        out.attachments = refs;
+      }
     }
     return out;
+  }
+
+  private asScheduleRecords(records: TimelineRecord[], date: string): ScheduleRecord[] {
+    const out: ScheduleRecord[] = [];
+    for (const record of records) {
+      out.push(this.asScheduleRecord(record, date));
+    }
+    return out;
+  }
+
+  /**
+   * 按 id 查一条可见记录：详情页 / 编辑页的 v2 读入口。
+   *
+   * 逐日走 `readDay()`（已套用账本与 §4 折叠），命中即返回；任何异常都收敛成 null，
+   * 与 readDay 的「只记日志、不外抛」一致。页面在 null 时才退回 v1 设备目录兼容查询。
+   */
+  findById(id: string): ScheduleRecord | null {
+    if (!this.isReady() || typeof id !== 'string' || id.length === 0) {
+      return null;
+    }
+    try {
+      const dates: string[] = this.listDates();
+      for (let index = 0; index < dates.length; index++) {
+        const day: ScheduleRecord[] = this.readDay(dates[index]);
+        for (let record = 0; record < day.length; record++) {
+          if (day[record].id === id) {
+            return day[record];
+          }
+        }
+      }
+      return null;
+    } catch (error) {
+      console.info('[tl] 按 id 读记录失败：' + this.errorText(error));
+      return null;
+    }
   }
 
   /** ts 比较：可解析按时刻，否则字符串序（与 model/timeline.ts 同口径）。 */
