@@ -149,7 +149,8 @@ test('联调：uu 有公网入口时 showLink 成功并带令牌；没入口时�
 
   const link = await service.handleRpc({ action: 'remoteShowLink' })
   assert.equal(link.ok, true, JSON.stringify(link))
-  assert.match(link.data.url, /^http:\/\/abc\.uuyc\.com:12345\/\?token=/)
+  // retarget：裸 host:port 现在按 https 打开（与平板一致），不再是 http://
+  assert.match(link.data.url, /^https:\/\/abc\.uuyc\.com:12345\/\?token=/)
   assert.ok(link.data.qr.size >= 21, '二维码仍然照常生成')
 
   const tokenRecord = JSON.parse(await readFile(mod.paths.tokenFile, 'utf8'))
@@ -160,6 +161,26 @@ test('联调：uu 有公网入口时 showLink 成功并带令牌；没入口时�
     const res = await service.handleRpc({ action })
     assert.equal(JSON.stringify(res).includes(tokenRecord.token), false, `${action} 响应里出现了 token 明文`)
   }
+})
+
+test('联调：uu 的 http:// 入口可原样落盘，但 showLink 必须按 TLS 规则拒绝且不回显令牌', async (t) => {
+  const { service, mod } = await makeRpc(t)
+  const S = '公网入口不可用：入口写成了 http://，本方式只接受 TLS；请去掉协议只填 host:port（按 https 打开）'
+
+  // 持久化刻意保持宽容：与平板 normalizeRemoteAccessConfig 一致，显式 http:// 也能存下。
+  const saved = await service.handleRpc({
+    action: 'remoteSaveSettings',
+    settings: { enabled: false, mode: 'uu', manualUrl: 'http://abc.uuyc.com:12345' },
+  })
+  assert.equal(saved.ok, true, JSON.stringify(saved))
+  assert.equal(saved.data.settings.manualUrl, 'http://abc.uuyc.com:12345', '入口逐字原样保存，不替用户猜协议')
+
+  const tokenRecord = JSON.parse(await readFile(mod.paths.tokenFile, 'utf8'))
+  const link = await service.handleRpc({ action: 'remoteShowLink' })
+  assert.equal(link.ok, false, '显式 http:// 不得产出链接')
+  assert.equal(link.error.code, 'E_INTERNAL')
+  assert.ok(link.error.message.includes(S), `失败原因必须逐字含 S（实际：${link.error.message}）`)
+  assert.equal(JSON.stringify(link).includes(tokenRecord.token), false, '失败响应不得回显令牌')
 })
 
 test('联调：「访问令牌（可选）」落盘 → getState 只有 tokenSet/tokenMasked，showLink 用粘贴的令牌', async (t) => {

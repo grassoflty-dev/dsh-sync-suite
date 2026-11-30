@@ -14,8 +14,9 @@
  *   5. 零 npm 依赖，只用 `node:` 内置（`node:net` / `node:os` / `node:child_process`）；
  *      **不** import `accessMode.ts`（并行开发中，避免耦合），需要的最小常量在本文件内联。
  *
- * 与 `types.ts` 的关系：只 import 类型契约；不 import 任何运行时实现（`src/remote/**`
- * 其它文件、`src/engine/**`、`src/schedule/**`），保证本模块可单独编译、单独被测。
+ * 与 `types.ts` 的关系：类型只从 `types.ts` import；唯一的运行时依赖是 `urls.ts` 的
+ * `urlForMode`（`urls.ts` 只 import `./types.js` 的类型，无循环），用来判 uu 入口能否
+ * 真的产出 https 链接；仍不 import `accessMode.ts` / `src/engine/**` / `src/schedule/**`。
  */
 import { execFile } from 'node:child_process'
 import { connect as netConnect } from 'node:net'
@@ -28,6 +29,7 @@ import type {
   RemoteProbeResult,
   RemoteSettings,
 } from './types.js'
+import { urlForMode } from './urls.js'
 
 /** 各 probe 的超时（毫秒）。回环最快，公网/系统命令给宽一点。 */
 const LOOPBACK_TIMEOUT_MS = 1500
@@ -1523,27 +1525,41 @@ export async function runProbe(
               'uu-entry',
               'fail',
               '还没填第三方隧道的公网入口',
-              '在隧道客户端把 DSH 端口映射成公网 host:port，复制它打印的公网入口，粘到「公网入口」；不要填 127.0.0.1 的地址。',
+              '在隧道客户端把 DSH 端口映射成公网 host:port，复制它打印的公网入口，粘到「公网入口」（裸地址按 https 打开，写成 http:// 会被拒绝）；不要填 127.0.0.1 的地址。',
             ),
           )
         } else {
-          add(chk('uu-entry', 'ok', `已填公网入口：${entry.length} 个字符`, ''))
-          add(
-            chk(
-              'uu-reachable',
-              'unknown',
-              '本机无法自证这个公网入口在外网可打开',
-              '用平板（关掉 Wi-Fi、走流量）打开该公网 host:port 确认；打不开就检查隧道是否还在转发。若隧道改写或终止 TLS，配对时记下的证书 pin 就对不上，这个地址不能用。',
-            ),
-          )
-          add(
-            chk(
-              'uu-ws-upgrade',
-              'unknown',
-              '隧道是否原样放行 WebSocket upgrade 只能实测',
-              '在内嵌页看是否出现「连接异常，刷新重试」，或抓 hilog 的 ERR_WS_UPGRADE。',
-            ),
-          )
+          // 入口能否拼出链接交给 urlForMode('uu') 判（裸 host:port 补 https、显式 http:// 拒绝），
+          // 与平板同一套规则：拼不出链接的入口不能报「已填」，否则各表面说法又对不上。
+          const built = urlForMode('uu', settings, { lanAddress: null, dshPort: deps.dshPort ?? 0 })
+          if (!built.ok) {
+            add(
+              chk(
+                'uu-entry',
+                'fail',
+                built.reason,
+                '请把入口改成裸 host:port 或 https://…；入口一律按 https 打开，写成 http:// 会被拒绝。',
+              ),
+            )
+          } else {
+            add(chk('uu-entry', 'ok', `已填公网入口：${entry.length} 个字符`, ''))
+            add(
+              chk(
+                'uu-reachable',
+                'unknown',
+                '本机无法自证这个公网入口在外网可打开',
+                '用平板（关掉 Wi-Fi、走流量）打开该公网入口（一律按 https:// 打开，写成 http:// 会被拒绝）确认它能否从外网访问；打不开就检查隧道是否还在转发。若隧道改写或终止 TLS，配对时记下的证书 pin 就对不上，这个地址不能用。',
+              ),
+            )
+            add(
+              chk(
+                'uu-ws-upgrade',
+                'unknown',
+                '隧道是否原样放行 WebSocket upgrade 只能实测',
+                '在内嵌页看是否出现「连接异常，刷新重试」，或抓 hilog 的 ERR_WS_UPGRADE。',
+              ),
+            )
+          }
         }
         break
       }

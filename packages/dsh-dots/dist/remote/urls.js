@@ -260,20 +260,22 @@ function normalizeManualUrl(raw) {
     return urlOk(parsed.toString());
 }
 /**
- * 第三方 TCP 隧道「公网入口」归一。
+ * 第三方 TCP 隧道「公网入口」归一（**只接受 TLS**）。
  *
  * 用户从隧道客户端/控制台复制出来的地址，形态可能长这样：
  * `abc.example.com:12345`（裸 host:port）、`abc.example.com`（纯域名）、或已经是 `https://…`。
- * 规则（渲染期容错，落盘校验仍以 accessMode.ts 为准；**只改这一处**）：
- *   - 已带协议 → 原样保留（只校验是 http/https）；
- *   - 不带协议且文本里**含 `/`**（看起来是域名/带路径）→ 补 `https://`；
- *   - 否则（看起来是裸 `host:port`）→ 补 `http://`（本方式是唯一接受裸 host:port 的方式，
- *     manual 仍要求带协议）。
+ * 平板端对同一个入口应用**完全相同**的规则，因此这里不能比平板更宽松（渲染期容错，
+ * 落盘校验仍以 accessMode.ts 为准；**只改这一处**）：
+ *   - 显式写了 `http://`（大小写不敏感）→ 在补协议之前 fail-closed，给出逐字中文改法；
+ *   - 已带其它协议（如 `ftp://`）→ fail-closed，原因只说 https，因为 http:// 已在上一条被拒；
+ *   - 不带协议（裸 `host:port`，或带路径的 `abc.example.com/dsh` 这类域名入口）→ 一律补 `https://`。
  *
- * 为什么先这么定：带域名的入口常由隧道/反代终结 TLS，补 http 会打不开；裸 `host:port`
- * 形态几乎只可能是原样转发的明文 TCP 端口。两个方向都可能判错，所以这里只做"最可能打开"
- * 的猜测；是否真的可用、隧道有没有改写或终止 TLS（改写会让配对时记下的证书 pin 对不上，
- * 这个地址就不能用），只能逐会话实测，见 uu 的 `steps` 里那一步 SHA-256 叶证书比对。
+ * 为什么只接受 TLS：DSH 的远程监听**只说 TLS**，远程页也**只在 TLS 下做证书 pin 校验**；
+ * 显式 `http://` 的入口既没有 pin 可校，也无法与监听握手（中途若有 TLS 终止的中继，
+ * 只会把连接悄悄降级成明文）。所以裸地址一律补 `https://`，显式 `http://` 直接拒绝——
+ * 平板端就是这样做的，插件端若放行就会让同一入口在电脑侧能出链接、在平板侧却被拒。
+ * 是否真的可用、隧道有没有改写或终止 TLS（改写会让证书 pin 对不上，这个地址就不能用），
+ * 只能逐会话实测，见 uu 的 `steps` 里那一步 SHA-256 叶证书比对。
  *
  * 不在这里追加 token：token 由 `appendAccessToken` / `showLink` 统一负责。
  */
@@ -281,11 +283,10 @@ function normalizeUuEntry(raw) {
     const text = raw.trim();
     if (text === '')
         return urlFail('还没填第三方隧道的公网入口');
-    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text)
-        ? text
-        : text.includes('/')
-            ? `https://${text}`
-            : `http://${text}`;
+    if (/^http:\/\//i.test(text)) {
+        return urlFail('公网入口不可用：入口写成了 http://，本方式只接受 TLS；请去掉协议只填 host:port（按 https 打开）');
+    }
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
     let parsed;
     try {
         parsed = new URL(withScheme);
@@ -294,7 +295,7 @@ function normalizeUuEntry(raw) {
         return urlFail('公网入口不可用：地址解析失败，请检查是否拼错（例如少了主机名或多了空格）');
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return urlFail('公网入口不可用：只支持 http:// 或 https:// 开头的地址');
+        return urlFail('公网入口不可用：只支持 https:// 开头的地址（本方式只接受 TLS）');
     }
     if (parsed.hostname === '')
         return urlFail('公网入口不可用：地址里缺少主机名');

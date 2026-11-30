@@ -246,7 +246,7 @@ export const REMOTE_MODES = {
                 key: 'manualUrl',
                 label: '公网入口',
                 placeholder: 'abc.example.com:12345',
-                hint: '只填 host:port，不用带 http:// 或 https://；只有本方式接受这种裸地址',
+                hint: '只填 host:port，不用带 http:// 或 https://；只有本方式接受这种裸地址。裸地址按 https 打开，写成 http:// 会被拒绝',
                 required: true,
             },
             {
@@ -334,10 +334,14 @@ function maskTokenInUrl(text) {
  * - `manual`：必须是带协议的 http/https 完整地址。与 `urls.urlForMode('manual', …)` 的容错
  *   （缺协议自动补 http://）刻意不同：落盘时严格，免得把 `example.com` 这种半成品存进去；
  *   渲染时容错，是为了兼容用户在别处粘贴的短地址。
- * - `uu`：**允许缺协议**——这个槽位现在是通用第三方 TCP 隧道，隧道控制台打印的多是
- *   `abc.example.com:12345` 这种裸 `host:port`（见 `fields.manualUrl.placeholder`）。这里只证明
- *   "它能被解析成一个有主机名的 http(s) 地址"，具体补 https 还是 http 由 `urls.ts` 的
- *   `urlForMode('uu')` 决定——落盘不该替用户猜协议，也不该把用户原样粘来的东西判成非法。
+ * - `uu`：**允许缺协议、也不拒绝显式 `http://`**——这个槽位现在是通用第三方 TCP 隧道，
+ *   隧道控制台打印的多是 `abc.example.com:12345` 这种裸 `host:port`（见 `fields.manualUrl.placeholder`）。
+ *   这里只证明"它能被解析成一个有主机名的 http(s) 地址"，落盘不该替用户猜协议，也不该把
+ *   用户原样粘来的东西判成非法。协议规则只在渲染期生效：`urls.ts` 的 `urlForMode('uu')`
+ *   一律补 `https://` 并拒绝显式 `http://`，与平板端一致。
+ *
+ *   刻意**不**在落盘时加协议拒绝：平板的 `normalizeRemoteAccessConfig` 也把 manualUrl 逐字存下、
+ *   只在拼链接时拒绝 `http://`；插件若收紧保存，既会打断已存配置，也会破坏两端的一致性。
  *
  * 两处的判定理由都写在这里，避免以后被当成 bug 改掉。
  */

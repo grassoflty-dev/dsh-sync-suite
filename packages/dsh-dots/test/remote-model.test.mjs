@@ -598,17 +598,17 @@ test('urlForMode: manual 透传（缺协议补 http://）', () => {
   assert.ok(badScheme.reason.includes('http'))
 })
 
-test('urlForMode: uu 用隧道给出的公网入口（缺协议按"含 / 补 https、否则 host:port 补 http"归一）', () => {
+test('urlForMode: uu 用隧道给出的公网入口（只接受 TLS：裸 host:port 补 https、显式 http:// 拒绝）', () => {
   const empty = urlForMode('uu', baseSettings(), CTX)
   assert.equal(empty.ok, false)
   assert.equal(empty.url, '')
   assert.equal(empty.reason, '还没填第三方隧道的公网入口')
   assert.equal(/UU|uuyc|图形化端口映射/.test(empty.reason), false, '失败原因不得再点名 UU 专属说法')
 
-  // host:port 形态（第三方隧道最常见的复制结果）→ 补 http://
+  // host:port 形态（第三方隧道最常见的复制结果）→ 一律补 https://（retarget：原断言钉的是 http://）
   const hostPort = urlForMode('uu', baseSettings({ manualUrl: 'abc.uuyc.com:12345' }), CTX)
   assert.equal(hostPort.ok, true)
-  assert.equal(hostPort.url, 'http://abc.uuyc.com:12345/')
+  assert.equal(hostPort.url, 'https://abc.uuyc.com:12345/')
 
   // 含 `/` → 视为域名入口，补 https://
   const domain = urlForMode('uu', baseSettings({ manualUrl: 'abc.uuyc.com/dsh' }), CTX)
@@ -626,6 +626,10 @@ test('urlForMode: uu 用隧道给出的公网入口（缺协议按"含 / 补 htt
   assert.equal(badScheme.url, '')
   assert.ok(badScheme.reason.includes('http'))
   assert.ok(badScheme.reason.startsWith('公网入口不可用'), '失败原因要用第三方隧道的公网入口措辞')
+  // 其它协议 fail-closed 的原因只说 https：http:// 已在上一条被拒，不能再宣称它受支持
+  assert.equal(badScheme.reason, '公网入口不可用：只支持 https:// 开头的地址（本方式只接受 TLS）')
+  assert.equal(badScheme.reason.includes('只支持 http://'), false, '原因不得宣称支持 http://')
+  assert.ok(badScheme.reason.includes('https://'), '原因必须点明只接受 https://')
 
   // 解析不出主机名（例如端口越界）也是 fail-closed，且带同一前缀
   const badPort = urlForMode('uu', baseSettings({ manualUrl: 'abc.uuyc.com:999999' }), CTX)
@@ -640,8 +644,41 @@ test('urlForMode: uu 用隧道给出的公网入口（缺协议按"含 / 补 htt
   assert.equal(noToken.url.includes('token='), false, 'urlForMode 不得自行追加 token')
   assert.equal(
     appendAccessToken(noToken.url, 'rt_plain_0123456789'),
-    'http://abc.uuyc.com:12345/?token=rt_plain_0123456789',
+    'https://abc.uuyc.com:12345/?token=rt_plain_0123456789',
   )
+})
+
+test('urlForMode: uu 显式 http:// 一律拒绝，原因逐字固定且不回显令牌', () => {
+  const S = '公网入口不可用：入口写成了 http://，本方式只接受 TLS；请去掉协议只填 host:port（按 https 打开）'
+  for (const entry of [
+    'http://h:1',
+    'http://abc.uuyc.com:12345',
+    'HTTP://ABC.EXAMPLE.COM:12345',
+    'Http://ABC.EXAMPLE.COM:12345',
+  ]) {
+    const result = urlForMode('uu', baseSettings({ manualUrl: entry, token: 'rt_secret_0123456789' }), CTX)
+    assert.equal(result.ok, false, `入口 ${entry} 必须被拒绝`)
+    assert.equal(result.url, '', `被拒的入口不得产出半成品地址（${entry}）`)
+    assert.equal(result.reason, S, `原因必须逐字等于 S（${entry}）`)
+    assert.equal(result.reason.includes('rt_secret_0123456789'), false, '失败原因不得回显令牌')
+  }
+})
+
+test('urlForMode: uu 所有被接受的入口都产出 https:// 地址', () => {
+  for (const entry of [
+    'https://abc.uuyc.com:12345/',
+    'HTTPS://ABC.UUYC.COM:12345',
+    'abc.uuyc.com:12345',
+    '  abc.uuyc.com:12345  ',
+    'abc.uuyc.com/dsh',
+    'abc.uuyc.com',
+    'https://abc.uuyc.com:9/p',
+  ]) {
+    const result = urlForMode('uu', baseSettings({ manualUrl: entry }), CTX)
+    assert.equal(result.ok, true, `入口 ${entry} 应被接受：${result.reason}`)
+    assert.equal(result.url.startsWith('https://'), true, `入口 ${entry} 必须以 https:// 开头`)
+    assert.equal(result.url.startsWith('http://'), false, `入口 ${entry} 不得产出 http://`)
+  }
 })
 
 test('withToken 幂等、只留一个 token、保留其它参数与 fragment', () => {

@@ -686,6 +686,7 @@ test('uu：没填公网入口 → fail；填了 → entry ok + 可达性/WS 恒 
   assert.match(entry.message, /还没填第三方隧道的公网入口/)
   assert.match(entry.hint, /隧道/)
   assert.match(entry.hint, /公网 host:port/)
+  assert.match(entry.hint, /裸地址按 https 打开/, '空入口提示也要说明裸地址按 https 打开')
   assert.equal(/UU|uuyc|图形化端口映射|免费版/.test(entry.hint), false, '提示不得再点名 UU 专属说法或承诺免费额度')
   assert.equal(empty.level, 'fail')
   assert.match(empty.verdict, /还不能用/)
@@ -694,10 +695,24 @@ test('uu：没填公网入口 → fail；填了 → entry ok + 可达性/WS 恒 
   assert.equal(checkOf(filled, 'uu-entry').level, 'ok')
   assert.equal(checkOf(filled, 'uu-reachable').level, 'unknown')
   assert.ok(checkOf(filled, 'uu-reachable').hint.includes('证书 pin'), '可达性提示要带 TLS 改写 → pin 对不上的证伪检查')
+  assert.match(checkOf(filled, 'uu-reachable').hint, /一律按 https:\/\/ 打开/, '可达性提示要说明入口按 https 打开')
+  assert.match(checkOf(filled, 'uu-reachable').hint, /写成 http:\/\/ 会被拒绝/, '可达性提示要说明 http:// 被拒绝')
   assert.equal(checkOf(filled, 'uu-ws-upgrade').level, 'unknown')
   assert.equal(filled.level, 'unknown', 'unknown 不得被降级成 ok')
   assert.equal(idsOf(filled).includes('uu-unsupported'), false, '旧「不可用」断言必须消失')
   assert.equal(/UU|图形化端口映射|免费版/.test(filled.verdict), false, '总判定不得再点名 UU 专属说法')
+})
+
+test('uu：显式 http:// 入口 → uu-entry fail、原因逐字、总判定 fail', async () => {
+  const S = '公网入口不可用：入口写成了 http://，本方式只接受 TLS；请去掉协议只填 host:port（按 https 打开）'
+  const { deps } = makeDeps()
+  const result = await runProbe('uu', settings({ mode: 'uu', manualUrl: 'http://abc.uuyc.com:12345' }), deps)
+  const entry = checkOf(result, 'uu-entry')
+  assert.equal(entry.level, 'fail')
+  assert.ok(entry.message.includes(S), `消息必须逐字含 S（实际：${entry.message}）`)
+  assert.match(entry.hint, /裸 host:port 或 https:\/\//, '提示要给出可粘贴的入口形态')
+  assert.match(entry.hint, /写成 http:\/\/ 会被拒绝/, '提示要说明 http:// 被拒绝')
+  assert.equal(result.level, 'fail', '拼不出链接的入口必须把总判定压到 fail')
 })
 
 test('聚合顺序：fail 压过 unknown；unknown 压过 warn', async () => {
