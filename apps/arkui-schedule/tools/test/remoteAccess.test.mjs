@@ -5,7 +5,7 @@
 //
 // 这个文件与插件侧 `packages/dsh-dots/src/remote/accessMode.ts` / `urls.ts`
 // 共用同一套字段语义（`docs/REMOTE-ACCESS-OPTIONS.md` §3 是唯一事实来源），因此断言里有
-// 不少「逐字文案」：方式可用性、uu 的「图形化端口映射」准备项、tailscale 的卓易通提醒、
+// 不少「逐字文案」：方式可用性、uu 的「第三方隧道（公网地址）」准备项、tailscale 的卓易通提醒、
 // 字段键名与顺序。
 // 改文案就是改契约，必须两端一起改——测试就是这条契约的钉子。
 //
@@ -110,7 +110,7 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
     modes.length = 0;
     assert.equal(listRemoteModes().length, 6, 'listRemoteModes 每次都要返回完整的新数组');
     assert.equal(REMOTE_MODE_ORDER[0], 'lan', '默认方式 lan 必须排第一');
-    assert.equal(REMOTE_MODE_ORDER[5], 'uu', 'uu 排最后（要用户先在 UU 远程里建映射，最不推荐）');
+    assert.equal(REMOTE_MODE_ORDER[5], 'uu', 'uu 排最后（要用户先在电脑上跑隧道客户端，最不推荐）');
   });
 
   test('lan / manual = ready（本仓库可直接落地）', () => {
@@ -129,34 +129,38 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
     assert.equal(REMOTE_AVAILABILITY_NEEDS_SETUP, 'needs-setup');
   });
 
-  test('uu = needs-setup（官方图形化端口映射，免费版含）：字段复用 manualUrl + token，5 步', () => {
+  test('uu = needs-setup（第三方隧道，公网 host:port）：字段复用 manualUrl + token，5 步', () => {
     const spec = REMOTE_MODES[REMOTE_MODE_UU];
-    // 结论订正：官方 blog（2026-11-10）明确「图形化端口映射」并提供给开发者（免费版包含），
-    // 所以 uu 不再是 unsupported，也没有「不产生端口/虚拟网卡」这类原因。
+    // 第二次订正（2026-11-29）：厂商文档证明「端口映射」是主控端本地端口转发（出口是主控端的
+    // `127.0.0.1:<本地端口>`），且主控端与被控端均仅支持 Windows / macOS 电脑端；上一版把本槽位
+    // 写成 UU 专属能力的结论按 `docs/TRANSPORT-PROPOSAL.md` §5.5.5 全部撤回，改为厂商中立文案。
     assert.equal(spec.availability, REMOTE_AVAILABILITY_NEEDS_SETUP);
     assert.equal(spec.availability, 'needs-setup');
     assert.equal(spec.unavailableReason, '', 'uu 可用，unavailableReason 必须是空串');
     // mod-uu-hint-device：方式级说明不再挂在 spec.description 上（那是真机 UU 文案
     // 停住的第二渲染路径）；UU 的说明只能从 REMOTE_MODE_HINTS 查表得到。
     assert.equal('description' in spec, false, 'spec 不得再携带 description（第二条渲染路径的根因）');
-    assert.match(remoteModeHint(REMOTE_MODE_UU), /「端口映射」/);
+    assert.match(remoteModeHint(REMOTE_MODE_UU), /第三方 TCP 隧道客户端/);
+    assert.match(remoteModeHint(REMOTE_MODE_UU), /公网 host:port/);
     assert.deepEqual(spec.requires, [
-      '电脑装 UU 远程并登录（免费版含端口映射）',
-      '在 UU 远程 →「图形化端口映射」里把内部端口设为 DSH 端口'
+      '电脑上运行 TCP 隧道客户端（如花生壳 / cpolar / 自建 frp），把 DSH 端口映射出去',
+      '隧道必须给出公网 host:port——不是 127.0.0.1:<端口>，也不是只能浏览器打开的 HTTPS 网址',
+      '隧道必须原样转发 TCP 流；一旦它改写或终止 TLS，配对时记下的证书指纹就对不上，这个地址不能用'
     ]);
-    // 复用两个既有存储字段，不新增字段：manualUrl（对外入口）+ token（可选）
+    // 复用两个既有存储字段：manualUrl（公网入口）+ token（可选）
     assert.deepEqual(
       spec.fields.map((field) => field.key),
       ['manualUrl', 'token'],
       'uu 必须复用 manualUrl + token 两个既有字段'
     );
-    assert.equal(spec.fields[0].label, '对外入口地址');
-    assert.equal(spec.fields[0].placeholder, '从 UU 远程复制，如 abc.uuyc.com:12345 或 https://…');
-    assert.equal(spec.fields[0].hint, 'UU远程 → 图形化端口映射 → 内部端口填 DSH 端口 → 复制生成的对外入口');
+    assert.equal(spec.fields[0].label, '公网入口');
+    assert.equal(spec.fields[0].placeholder, 'abc.example.com:12345');
+    assert.equal(spec.fields[0].hint, '粘隧道打印的 host:port，不用带 http:// 或 https://；带协议的完整地址也接受');
     assert.equal(spec.fields[1].label, '访问令牌（可选）');
     assert.equal(spec.steps.length, 5, 'uu 要给 5 步操作步骤');
     assert.ok(spec.steps[0].includes('启动 DSH'), '第 1 步是启动 DSH 记端口');
-    assert.ok(spec.steps.join('|').includes('图形化端口映射'), '步骤里必须点明「图形化端口映射」');
+    assert.ok(spec.steps.join('|').includes('TCP 隧道客户端'), '步骤里必须点明第三方 TCP 隧道客户端');
+    assert.ok(spec.steps.join('|').includes('host:port'), '步骤里必须点明公网 host:port');
     assert.ok(spec.steps[4].includes('平板打开'), '最后一步是平板打开入口');
     // `unsupported` 语义仍然保留给未来的方式，但当前没有任何方式使用它
     assert.equal(REMOTE_AVAILABILITY_UNSUPPORTED, 'unsupported');
@@ -165,6 +169,21 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
       [],
       '当前没有 unsupported 方式（uu 已订正为 needs-setup）'
     );
+  });
+
+  test('uu 的用户可见文案不得再出现 UU 专属承诺（免费版 / 图形化 / 厂商名）', () => {
+    const spec = REMOTE_MODES[REMOTE_MODE_UU];
+    const visible = JSON.stringify({
+      label: spec.label,
+      requires: spec.requires,
+      steps: spec.steps,
+      fields: spec.fields,
+      hint: remoteModeHint(REMOTE_MODE_UU)
+    });
+    assert.equal(/免费版|图形化|网易|uuyc|UU 远程/.test(visible), false, `uu 用户可见文案仍含 UU 专属说法：${visible}`);
+    assert.match(visible, /公网 host:port/);
+    assert.match(visible, /原样转发 TCP/);
+    assert.match(visible, /证书指纹/);
   });
 
   test('方式字段与 §3 表逐字对齐（键名 + 顺序 + 标签）', () => {
@@ -187,11 +206,11 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
     assert.equal(labelOf(REMOTE_MODE_IPV6, 'ipv6Address'), 'IPv6 地址');
     assert.equal(labelOf(REMOTE_MODE_LAN, 'port'), '端口');
     assert.equal(labelOf(REMOTE_MODE_LAN, 'token'), '访问令牌（可选）');
-    // 同一个键名 `manualUrl` 在两种方式下标签不同：手填 = 完整地址，uu = 对外入口地址
+    // 同一个键名 `manualUrl` 在两种方式下标签不同：手填 = 完整地址，uu = 公网入口
     assert.equal(labelOf(REMOTE_MODE_MANUAL, 'manualUrl'), '完整地址');
-    assert.equal(labelOf(REMOTE_MODE_UU, 'manualUrl'), '对外入口地址');
+    assert.equal(labelOf(REMOTE_MODE_UU, 'manualUrl'), '公网入口');
     assert.equal(REMOTE_MODES[REMOTE_MODE_LAN].label, '局域网直连');
-    assert.equal(REMOTE_MODES[REMOTE_MODE_UU].label, '网易 UU 远程');
+    assert.equal(REMOTE_MODES[REMOTE_MODE_UU].label, '第三方隧道（公网地址）');
   });
 
   test('tailscale：requires 必含鸿蒙原生客户端（HarmoTail，需侧载），且提醒卓易通不可用', () => {
@@ -240,7 +259,7 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
     assert.equal(remoteModeUsable('ipv6'), true, 'needs-setup 仍然「可用」，只是要用户先准备');
     assert.equal(remoteModeUsable('cloudflare'), true);
     assert.equal(remoteModeUsable('tailscale'), true);
-    assert.equal(remoteModeUsable('uu'), true, 'needs-setup（要先在 UU 远程里建映射）仍然可用，不做假开关');
+    assert.equal(remoteModeUsable('uu'), true, 'needs-setup（要先在电脑上跑隧道客户端）仍然可用，不做假开关');
     assert.equal(remoteModeUsable('zzz'), false, '未知方式 fail-closed');
     assert.equal(remoteModeUsable(''), false);
   });
@@ -310,30 +329,30 @@ describe('buildRemoteAccessUrl：六种方式各拼一条地址', () => {
     assertUrlFailed(configOf({ mode: 'manual', manualUrl: 'ftp://example.com' }), '只支持 http:// 或 https://');
   });
 
-  test('uu → 按 manualUrl（对外入口）拼地址：三种入口形态各自的默认协议', () => {
+  test('uu → 按 manualUrl（公网入口）拼地址：三种入口形态各自的默认协议', () => {
     // 已带协议：原样（交给 normalizeRemoteUrl，不擅自升级 http -> https）
     assertUrl(configOf({ mode: 'uu', manualUrl: 'https://x.com' }), 'https://x.com');
     assertUrl(configOf({ mode: 'uu', manualUrl: 'http://h:1' }), 'http://h:1');
-    // 没协议 + host:port：补 http://（UU 映射出来的端口通常直接是明文 HTTP）
-    assertUrl(configOf({ mode: 'uu', manualUrl: 'abc.uuyc.com:12345' }), 'http://abc.uuyc.com:12345');
+    // 没协议 + host:port：补 http://（第三方隧道常见形态是明文 TCP）
+    assertUrl(configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345' }), 'http://abc.example.com:12345');
     // 没协议 + 含 `/`（像域名入口）：补 https://
-    assertUrl(configOf({ mode: 'uu', manualUrl: 'abc.uuyc.com/dsh' }), 'https://abc.uuyc.com/dsh');
+    assertUrl(configOf({ mode: 'uu', manualUrl: 'abc.example.com/dsh' }), 'https://abc.example.com/dsh');
     // 粘贴时带首尾空白要能容错（trim 后同一条规则）
-    assertUrl(configOf({ mode: 'uu', manualUrl: '  abc.uuyc.com:12345  ' }), 'http://abc.uuyc.com:12345');
+    assertUrl(configOf({ mode: 'uu', manualUrl: '  abc.example.com:12345  ' }), 'http://abc.example.com:12345');
   });
 
   test('uu：入口留空 → ok:false +「还没填」；入口非法 → ok:false（fail-closed）', () => {
-    assertUrlFailed(configOf({ mode: 'uu', manualUrl: '' }), '还没填 UU 远程生成的对外入口');
-    assertUrlFailed(configOf({ mode: 'uu', manualUrl: '   ' }), '还没填 UU 远程生成的对外入口');
+    assertUrlFailed(configOf({ mode: 'uu', manualUrl: '' }), '还没填第三方隧道打印的公网入口');
+    assertUrlFailed(configOf({ mode: 'uu', manualUrl: '   ' }), '还没填第三方隧道打印的公网入口');
     assertUrlFailed(configOf({ mode: 'uu', manualUrl: 'ftp://x.com' }), '只支持 http:// 或 https://');
-    assertUrlFailed(configOf({ mode: 'uu', manualUrl: 'abc.uuyc.com:999999' }), '对外入口不可用');
+    assertUrlFailed(configOf({ mode: 'uu', manualUrl: 'abc.example.com:999999' }), '公网入口不可用');
   });
 
   test('uu：令牌非空时与其它三种方式一样追加 ?token=', () => {
     const token = 'AbCdEf0123456789';
     assertUrl(
-      configOf({ mode: 'uu', manualUrl: 'abc.uuyc.com:12345', token: token }),
-      `http://abc.uuyc.com:12345?token=${token}`
+      configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345', token: token }),
+      `http://abc.example.com:12345?token=${token}`
     );
     assertUrl(
       configOf({ mode: 'uu', manualUrl: 'https://x.com', token: token }),
@@ -462,16 +481,16 @@ describe('missingFields：报必填字段；端口在 lan/ipv6/tailscale 下也�
     assert.deepEqual(missingFields('manual', configOf({ mode: 'manual', manualUrl: 'https://x.example.com/' })), []);
   });
 
-  test('uu 报 manualUrl（对外入口必填），令牌可选；未知方式归一成 lan（不抛）', () => {
+  test('uu 报 manualUrl（公网入口必填），令牌可选；未知方式归一成 lan（不抛）', () => {
     assert.deepEqual(missingFields('uu', configOf({ mode: 'uu' })), ['manualUrl']);
     assert.deepEqual(missingFields('uu', configOf({ mode: 'uu', manualUrl: '   ' })), ['manualUrl'], '只有空格不算填');
     assert.deepEqual(
-      missingFields('uu', configOf({ mode: 'uu', manualUrl: 'abc.uuyc.com:12345' })),
+      missingFields('uu', configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345' })),
       [],
-      '填了对外入口就不缺（令牌可选）'
+      '填了公网入口就不缺（令牌可选）'
     );
     assert.deepEqual(
-      missingFields('uu', configOf({ mode: 'uu', manualUrl: 'abc.uuyc.com:12345', token: 'AbCdEf012345' })),
+      missingFields('uu', configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345', token: 'AbCdEf012345' })),
       []
     );
     assert.deepEqual(missingFields('nope', configOf({ mode: 'nope' })), ['lanAddress'], '未知方式归一成 lan');
@@ -508,10 +527,10 @@ describe('访问令牌（可选）：字段表、校验、拼装、打码', () =
       const keys = REMOTE_MODES[mode].fields.map((field) => field.key);
       assert.equal(keys.indexOf('token'), keys.indexOf('port') + 1, `${mode} 的 token 必须紧跟端口（端口之后）`);
     }
-    // uu 复用同一个 token 字段（它没有端口字段，令牌紧跟对外入口）
+    // uu 复用同一个 token 字段（它没有端口字段，令牌紧跟公网入口）
     assert.equal(hasToken(REMOTE_MODE_UU), true, 'uu 也走 token 字段（映射出的入口可能仍要令牌校验）');
     const uuKeys = REMOTE_MODES[REMOTE_MODE_UU].fields.map((field) => field.key);
-    assert.equal(uuKeys.indexOf('token'), uuKeys.indexOf('manualUrl') + 1, 'uu 的 token 紧跟对外入口');
+    assert.equal(uuKeys.indexOf('token'), uuKeys.indexOf('manualUrl') + 1, 'uu 的 token 紧跟公网入口');
     for (const mode of [REMOTE_MODE_CLOUDFLARE, REMOTE_MODE_MANUAL]) {
       assert.equal(hasToken(mode), false, `${mode} 不该有 token 字段`);
     }

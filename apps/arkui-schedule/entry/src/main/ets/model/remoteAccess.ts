@@ -16,11 +16,12 @@
  * 3. **归一不抛异常**：`normalizeRemoteAccessConfig` 吃坏 JSON / 未知 mode / 负端口时回落默认值
  *    （App 的设置读盘路径，抛异常会把设置页整页搞崩）；插件侧落盘校验更严格是刻意的差异。
  *
- * `uu` 的**结论订正**（2026-11）：网易 UU 远程官方 blog
- * （`https://uuyc.163.com/blog/20261117dewhjg.html`，2026-11-10）明确它面向开发者提供
- * **图形化端口映射**、**免费版包含**：用户在界面上把「内部服务端口」与「对外入口」对上，
- * 再把生成的入口发给对方即可。上一版「UU 是画面串流、不产生端口/虚拟网卡、App 打不开网址」
- * 的结论**是错的**，已改为 `needs-setup`（要用户先在 UU 远程里建映射），`unavailableReason` 清空。
+ * `uu` 的**第二次订正**（2026-11-29，证据见 `docs/TRANSPORT-PROPOSAL.md` §5.5.5）：网易 UU 远程的
+ * 「端口映射」是**主控端本地端口转发**——厂商原文的出口是主控端的 `127.0.0.1:<本地端口>`，且
+ * 「主控端和被控端均仅支持 Windows、macOS 电脑端」，鸿蒙/安卓平板既不能发起、也拿不到可打开的
+ * 公网地址。因此本槽位（mode id 仍是 `uu`，不变）改为**厂商中立**的「第三方隧道（公网地址）」：
+ * 用户在电脑上跑任意 TCP 隧道客户端，把 DSH 端口映射成公网 `host:port`，App 只负责保存与打开。
+ * 上一版把本槽位写成 UU 专属能力的结论按上述证据**全部撤回**（同 §5.5.5）。
  *
  * 与插件侧的**刻意差异**（都在 §3 的「补充约定」里有据）：
  * - 插件侧 `port: 0` = 由服务层解析 `ctx.webServer.port` 后传具体值；App 侧**拿不到** DSH 的端口，
@@ -44,8 +45,8 @@ export const REMOTE_MODE_CLOUDFLARE: string = 'cloudflare';
 /** 手动填完整地址：App 只做归一与保存，不代管监听。 */
 export const REMOTE_MODE_MANUAL: string = 'manual';
 /**
- * 网易 UU 远程：**可用（需准备）** —— 官方「图形化端口映射」（免费版含）把本机 DSH 端口
- * 映射成对外入口，用户在 App 里粘那个入口即可。
+ * 第三方隧道（公网地址）：**需准备** —— 电脑上跑任意 TCP 隧道客户端（花生壳 / cpolar / 自建 frp 等），
+ * 把 DSH 端口映射成公网 `host:port`，用户在 App 里粘那个入口即可；本方式不指向任何具体厂商。
  */
 export const REMOTE_MODE_UU: string = 'uu';
 
@@ -276,30 +277,31 @@ export const REMOTE_MODES: Record<string, RemoteModeSpec> = {
   },
   'uu': {
     mode: REMOTE_MODE_UU,
-    label: '网易 UU 远程',
+    label: '第三方隧道（公网地址）',
     availability: REMOTE_AVAILABILITY_NEEDS_SETUP,
-    // 可用（需准备）：官方 blog 明确「图形化端口映射」免费版包含，故不再有不可用原因。
+    // 第三方隧道要用户自己准备，所以是 needs-setup（没有可显示的禁用理由，必须为空串）。
     unavailableReason: '',
     requires: [
-      '电脑装 UU 远程并登录（免费版含端口映射）',
-      '在 UU 远程 →「图形化端口映射」里把内部端口设为 DSH 端口'
+      '电脑上运行 TCP 隧道客户端（如花生壳 / cpolar / 自建 frp），把 DSH 端口映射出去',
+      '隧道必须给出公网 host:port——不是 127.0.0.1:<端口>，也不是只能浏览器打开的 HTTPS 网址',
+      '隧道必须原样转发 TCP 流；一旦它改写或终止 TLS，配对时记下的证书指纹就对不上，这个地址不能用'
     ],
-    // 复用既有字段：对外入口地址（`manualUrl`）+ 可选令牌（`token`），不新增存储字段。
+    // 复用既有字段：公网入口（`manualUrl`）+ 可选令牌（`token`），不新增存储字段。
     fields: [
       {
         key: 'manualUrl',
-        label: '对外入口地址',
-        placeholder: '从 UU 远程复制，如 abc.uuyc.com:12345 或 https://…',
-        hint: 'UU远程 → 图形化端口映射 → 内部端口填 DSH 端口 → 复制生成的对外入口'
+        label: '公网入口',
+        placeholder: 'abc.example.com:12345',
+        hint: '粘隧道打印的 host:port，不用带 http:// 或 https://；带协议的完整地址也接受'
       },
       tokenField()
     ],
     steps: [
       '在电脑上启动 DSH，记下「设置 → 远程访问」里显示的端口（如 3080）。',
-      '打开 UU 远程 →「图形化端口映射」，新增一条映射，内部端口填上面那个 DSH 端口。',
-      '映射生效后，复制 UU 远程生成的对外入口地址。',
-      '把入口粘到「对外入口地址」；带不带 https:// 都可以，入口形态以实测为准。',
-      '平板打开这个入口；打不开时回 UU 远程确认映射还在生效。'
+      '在电脑上运行 TCP 隧道客户端（花生壳 / cpolar / 自建 frp 等），把上面那个 DSH 端口映射出去。',
+      '从隧道控制台复制它打印的公网 host:port，不要复制 127.0.0.1 的地址。',
+      '把公网入口粘到「公网入口」；隧道必须原样转发 TCP，改写或终止 TLS 会让证书指纹对不上。',
+      '用平板打开这个入口；打不开时回隧道客户端看映射是否还在生效，并核对证书指纹。'
     ]
   }
 };
@@ -324,7 +326,7 @@ export const REMOTE_MODE_HINTS: Record<string, string> = {
   'cloudflare': '电脑侧 cloudflared 隧道已启动，填分配的 *.trycloudflare.com（或自定义域名）地址。',
   'ipv6': '电脑有公网 IPv6 且防火墙放行该端口，填 [地址]:端口；平板需支持 IPv6。',
   'manual': '填完整可访问地址（含协议）；地址与令牌会被校验，失败原因见红字。',
-  'uu': '电脑与平板都安装并登录 网易UU远程；在 UU 客户端里把电脑上的 DSH 端口做「端口映射」，再把 UU 给出的入口地址填到这里；不是同一局域网（也不用在路由器上做端口映射）。'
+  'uu': '在电脑上运行第三方 TCP 隧道客户端，把 DSH 端口映射成公网 host:port，粘它打印的入口（别填 127.0.0.1）；不是同一局域网（也不用在路由器上做端口映射）。隧道必须原样转发 TCP：改写或终止 TLS，配对时记下的证书指纹就对不上。'
 };
 
 /**
@@ -733,15 +735,15 @@ function stripBrackets(text: string): string {
 }
 
 /**
- * 给 UU 远程生成的「对外入口」补默认协议（**入口形态待实测**，理由见 `buildRemoteAccessUrl` 的 uu 分支）。
+ * 给第三方隧道打印的「公网入口」补默认协议（**入口形态不固定**，理由见 `buildRemoteAccessUrl` 的 uu 分支）。
  *
  * 判定顺序：
  * 1. 空串 → 空串（调用方自己给「还没填」的原因）；
  * 2. 已写 `scheme://` → **原样**返回，交给 `normalizeRemoteUrl` 判是不是 http(s)（`ftp://` 会被它拒）；
- * 3. 没写协议但含 `/`（`abc.uuyc.com/dsh` 这类带路径的入口）→ 补 `https://`（像域名入口，默认走 TLS）；
- * 4. 其余（`abc.uuyc.com:12345` 这类 host:port）→ 补 `http://`（映射出来的端口通常直接是明文 HTTP）。
+ * 3. 没写协议但含 `/`（`abc.example.com/dsh` 这类带路径的入口）→ 补 `https://`（像域名入口，默认走 TLS）；
+ * 4. 其余（`abc.example.com:12345` 这类 host:port）→ 补 `http://`（隧道映射出来的端口通常是明文 HTTP）。
  *
- * 这是**临时默认**：实测出 UU 入口的真实形态后，只改这里与 uu 分支，别在页面里另写一份同义规则。
+ * 这是**临时默认**：入口真实形态确定后，只改这里与 uu 分支，别在页面里另写一份同义规则。
  */
 function uuEntranceWithScheme(text: string): string {
   if (text.length === 0) {
@@ -765,8 +767,7 @@ function uuEntranceWithScheme(text: string): string {
  * - `tailscale`  → `http://<tailscaleHost>:<port>/`；
  * - `cloudflare` → `https://<cloudflareHost>/`（隧道对外恒 443，端口不参与）；
  * - `manual`     → 复用 `normalizeRemoteUrl`（补 `http://`、校验 scheme/host/端口、识别 token）；
- * - `uu`         → 复用 `manualUrl`（UU 远程生成的对外入口），按 `uuEntranceWithScheme` 补默认协议
- *                  后再过 `normalizeRemoteUrl`；空入口 → `ok:false` +「还没填 UU 远程生成的对外入口」。
+ * - `uu`         → 复用 `manualUrl`（第三方隧道给出的公网入口），按 `uuEntranceWithScheme` 补默认协议后再过 `normalizeRemoteUrl`；空入口 → `ok:false` +「还没填第三方隧道打印的公网入口」。
  *
  * 令牌（`config.token`，可选）对 `lan` / `ipv6` / `tailscale` / `uu` 生效：非空时在拼好的地址后
  * 追加 `?token=<encodeURIComponent(值)>`（已有 query 用 `&`，且落在 `#` 之前）；空串不加任何参数。
@@ -780,17 +781,17 @@ export function buildRemoteAccessUrl(config: RemoteAccessConfig): RemoteAccessUr
   const port: number = normalizeRemotePort(config.port);
 
   if (mode === REMOTE_MODE_UU) {
-    // UU 远程：用户在「图形化端口映射」里把内部 DSH 端口映射成对外入口，再把入口粘进来。
-    // **入口形态待实测**：官方只说「复制生成的对外入口」，没写死一定带协议，所以这里按形状补
+    // 第三方隧道：用户在电脑上的隧道客户端里把 DSH 端口映射成公网 host:port，再把入口粘进来。
+    // **入口形态不固定**：没有厂商文档把入口形状写死，所以这里按形状补
     // 默认协议（含 `/` → https，纯 host:port → http，已带协议则原样交给 normalizeRemoteUrl）。
-    // 实测后只改 `uuEntranceWithScheme` 这一处（入口形态的规则只存在于那里）。
+    // 如需调整只改 `uuEntranceWithScheme` 这一处（入口形态的规则只存在于那里）。
     const entrance: string = readText(config.manualUrl);
     if (entrance.length === 0) {
-      return urlFailed('还没填 UU 远程生成的对外入口');
+      return urlFailed('还没填第三方隧道打印的公网入口');
     }
     const check: RemoteUrlCheck = normalizeRemoteUrl(uuEntranceWithScheme(entrance));
     if (!check.ok) {
-      return urlFailed(`对外入口不可用：${check.reason}`);
+      return urlFailed(`公网入口不可用：${check.reason}`);
     }
     return withRemoteToken(check.url, config);
   }

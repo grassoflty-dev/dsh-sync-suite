@@ -1,7 +1,7 @@
 // mod-remote-hints：「远程控制」前置条件提示按访问方式唯一（keyed-hint）守卫。
 //
 // 背景 bug：`RemoteSection.ets` 曾把「平板需与电脑在同一局域网；地址含 token，只存本机」
-// 写死在方式选择器下方——选了「网易 UU 远程」也照样显示局域网前提，是错误且误导的。
+// 写死在方式选择器下方——选了「第三方隧道（公网地址）」也照样显示局域网前提，是错误且误导的。
 // 现在唯一的文案来源是 `model/remoteAccess.ts` 的 `REMOTE_MODE_HINTS` 表，
 // 组件只做 `remoteModeHint(this.remoteMode)` 查表渲染。
 //
@@ -49,15 +49,15 @@ const EXPECTED = {
   cloudflare: '电脑侧 cloudflared 隧道已启动，填分配的 *.trycloudflare.com（或自定义域名）地址。',
   ipv6: '电脑有公网 IPv6 且防火墙放行该端口，填 [地址]:端口；平板需支持 IPv6。',
   manual: '填完整可访问地址（含协议）；地址与令牌会被校验，失败原因见红字。',
-  uu: '电脑与平板都安装并登录 网易UU远程；在 UU 客户端里把电脑上的 DSH 端口做「端口映射」，再把 UU 给出的入口地址填到这里；不是同一局域网（也不用在路由器上做端口映射）。'
+  uu: '在电脑上运行第三方 TCP 隧道客户端，把 DSH 端口映射成公网 host:port，粘它打印的入口（别填 127.0.0.1）；不是同一局域网（也不用在路由器上做端口映射）。隧道必须原样转发 TCP：改写或终止 TLS，配对时记下的证书指纹就对不上。'
 };
 
 /**
  * 每种方式的**正向**特征短语（只出现在自己的文案里）。
  *
- * 注意 UU 文案逐字含有「不是同一局域网（也不用在路由器上做端口映射）」——局域网与**路由器**端口映射
- * 在 UU 里是**否定**语义（UU 客户端内仍要做端口映射），所以 LAN 的特征短语取更具体的
- * 「同一 Wi-Fi/局域网」，避免把 UU 的否定句误判成串味；UU 自己的否定语义另有一条断言专门钉住。
+ * 注意 uu 文案逐字含有「不是同一局域网（也不用在路由器上做端口映射）」——局域网与**路由器**端口映射
+ * 在 uu 槽位是**否定**语义（映射由隧道客户端完成，不是路由器），所以 LAN 的特征短语取更具体的
+ * 「同一 Wi-Fi/局域网」，避免把 uu 的否定句误判成串味；uu 自己的否定语义另有一条断言专门钉住。
  */
 const SIGNATURE = {
   lan: '同一 Wi-Fi/局域网',
@@ -65,7 +65,7 @@ const SIGNATURE = {
   cloudflare: 'trycloudflare.com',
   ipv6: '公网 IPv6',
   manual: '填完整可访问地址',
-  uu: '网易UU远程'
+  uu: '第三方 TCP 隧道客户端'
 };
 
 /** 模拟组件渲染结果：查表为空就不渲染（与 `else if (remoteModeHint(...).length > 0)` 同口径）。 */
@@ -121,10 +121,13 @@ describe('mod-remote-hints：前置条件提示表按方式唯一（纯函数）
     assert.equal(uu.includes('填完整可访问地址'), false);
     assert.equal(renderedHint('lan').includes('tailnet'), false);
     assert.equal(renderedHint('tailscale').includes('局域网'), false);
+    assert.equal(/免费版|图形化|网易|uuyc/.test(uu), false, 'UU 槽位的提示不得再承诺厂商专属能力');
+    assert.ok(uu.includes('公网 host:port'), '提示必须点明公网 host:port');
+    assert.ok(uu.includes('原样转发 TCP'), '提示必须点明隧道要原样转发 TCP');
   });
 
   test('UU 的否定语义逐字保留：不是同一局域网，也不需要端口映射', () => {
-    assert.ok(renderedHint('uu').includes('不是同一局域网（也不用在路由器上做端口映射）'), 'UU 必须明确否认局域网前提，并说明 UU 侧仍需端口映射');
+    assert.ok(renderedHint('uu').includes('不是同一局域网（也不用在路由器上做端口映射）'), 'uu 槽位必须明确否认局域网前提，并说明不用在路由器上做端口映射（映射由隧道客户端完成）');
   });
 
   test('未知/非字符串方式返回空串（fail-closed，绝不继承别的方式的提示）', () => {
