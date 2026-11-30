@@ -983,11 +983,14 @@ describe('完成流程：对象遮罩、占位符与完成反馈', () => {
     assert.equal(/识别完成：/.test(finish), false, '旧的「识别完成：…」文案必须去掉');
   });
 
-  test('编辑页同时显示「手迹 N 页」（正文行 + 附件区）', () => {
+  test('编辑页同时显示「媒体 N 项」（正文行 + 附件区；b30 起附件含插入图片，按「页」计数会多算）', () => {
     const editorPath = join(here, '..', '..', 'entry', 'src', 'main', 'ets', 'components', 'RecordEditorView.ets');
     const editor = readFileSync(editorPath, 'utf8');
-    const hits = [...editor.matchAll(/手迹 \$\{this\.attachments\.length\} 页/g)];
-    assert.ok(hits.length >= 2, `正文行与附件区都应有「手迹 N 页」，实际 ${hits.length} 处`);
+    const hits = [...editor.matchAll(/媒体 \$\{this\.attachments\.length\} 项/g)];
+    assert.ok(hits.length >= 2, `正文行与附件区都应有「媒体 N 项」，实际 ${hits.length} 处`);
+    // 强化：同一份列表里既有页截图也有插图，不得再按「页」计数（mod-app-inserted-image-media）。
+    assert.equal(/手迹 \$\{this\.attachments\.length\} 页/.test(editor), false,
+      '插图也进同一份媒体列表，按「页」计数会把插图算成页');
   });
 
   // 回归：新建记录若不传 draftKey，手写板回退到固定 'default' 键，会把上一次验收/上一条记录的

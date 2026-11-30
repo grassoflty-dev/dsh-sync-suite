@@ -22,6 +22,8 @@ import { timelineStore } from '../services/timelineStore';
 import { recordWriter } from '../services/recordWriter';
 import { settingsStore } from '../services/settingsStore';
 import { attachmentStore } from '../services/attachmentStore';
+import { MEDIA_PLACEHOLDER, mediaPlaceholderLineOf } from '../model/mediaView';
+import type { MediaViewState } from '../model/mediaView';
 import { deviceTimeZone, summarize } from '../services/deepseek';
 import { loadingText, toastMsFor } from '../common/copy';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
@@ -53,8 +55,15 @@ export struct RecordDetailView {
   @State aiText: string = '';
   @State attachments: Attachment[] = [];
   @State previewSha: string = '';
-  /** 与 `attachments` 等长的图片 URI：新数据从按天 zip 解出、旧数据走散图（见 `resolveImages`）。 */
+  /** 与 `attachments` 等长的图片 URI：可读才有值（缺媒体时为空串，见 `resolveImages`）。 */
   @State imageUris: string[] = [];
+  /** 与 `attachments` 等长的类型化原因：空串 = 可读；非空 = 缺媒体（`MEDIA_REASON_*`）。 */
+  @State imageReasons: string[] = [];
+  /**
+   * 第一轮解析是否已完成。**首帧（false）不渲染任何占位**：那时还不知道有没有图，
+   * 直接写「媒体待迁移」是假消息（REVIEW-b30-r2 N1）；解析完仍没有 URI 才显示占位。
+   */
+  @State mediaResolved: boolean = false;
   /** 大图预览用的 URI（解压后可能不是散图路径）。 */
   @State previewUri: string = '';
   @State statusText: string = '';
@@ -150,37 +159,71 @@ export struct RecordDetailView {
     this.attachments = record.attachments === undefined ? [] : record.attachments;
     this.loaded = true;
     this.statusText = '';
-    this.resolveImages();
+    // 解析是异步的、且失败必须只影响占位（不影响「记录已载入」）：确认 rejection 不会变成浮空错误
+    this.resolveImages().catch((error: Error) => {
+      console.info(`[hw] resolve media failed: ${describeError(error)}`);
+      this.mediaResolved = true;
+    });
   }
 
   /**
-   * 解析每页附件 URI（新数据 → zip 解压到 cache；旧数据 → 散图）。
+   * 解析每页媒体（`mod-app-media-missing-honest`）：走 `openMedia()`，**失败不渲染图片**。
    *
-   * 失败的那一页回退到散图 URI（`attachments/<sha>.png`），保证旧数据与异常情况都能显示。
+   * 旧实现先给一个 `attachmentUri(sha)`（`devices/<id>/attachments/<sha>.png`，v2 起没有任何写入方）
+   * 当种子，失败就保持那个 URI —— 于是缺媒体的记录显示破图，而契约 §5 P1-5 要求显示
+   * 类型化占位 `媒体待迁移`（REVIEW-b25 §C P2-3）。现在：可读才写 URI，不可读写类型化原因，
+   * 由 `AttachmentStrip()` 渲染占位并通过点击把原因说出来。
    */
   private async resolveImages(): Promise<void> {
+    this.mediaResolved = false;
+    // 先清空上一轮结果（与编辑页同一形状）：否则重载/换记录期间旧原因会把这一刻可读的媒体标成「媒体待迁移」，
+    // 旧 URI 也可能指向已经消失的文件（REVIEW-b30-r3 N6）。
+    this.imageUris = [];
+    this.imageReasons = [];
     const uris: string[] = [];
+    const reasons: string[] = [];
+    const day: string = recordDateKey(this.ts);
     for (let index = 0; index < this.attachments.length; index++) {
       const item: Attachment = this.attachments[index];
-      let uri: string = attachmentStore.attachmentUri(item.sha256);
-      try {
-        uri = await attachmentStore.resolveImageUri(item);
-      } catch (error) {
-        console.info(`[hw] resolve attachment failed (page ${item.pageIndex + 1}): ${describeError(error as object)}`);
+      const state: MediaViewState = await attachmentStore.openMedia(item, day);
+      uris.push(state.ok ? state.uri : '');
+      reasons.push(state.ok ? '' : state.reason);
+      if (!state.ok) {
+        console.info(`[hw] media missing (page ${item.pageIndex + 1}): ${state.reason}`);
       }
-      uris.push(uri);
     }
     this.imageUris = uris;
+    this.imageReasons = reasons;
+    this.mediaResolved = true;
     this.previewUri = '';
+    this.previewSha = '';
   }
 
-  /** 第 index 页的图片 URI：已解析的优先，否则回退到散图（`attachments/<sha>.png`）。 */
+  /** 是否渲染占位：已知缺媒体，或解析完仍没有 URI；解析中（首帧）返回 false，不提前说「待迁移」。 */
+  private showMediaPlaceholder(index: number): boolean {
+    if (this.reasonAt(index).length > 0) {
+      return true;
+    }
+    return this.mediaResolved && this.uriAt(index).length === 0;
+  }
+
+  /** 是否渲染图片：解析出 URI 且没有原因。 */
+  private showMediaImage(index: number): boolean {
+    return this.reasonAt(index).length === 0 && this.uriAt(index).length > 0;
+  }
+
+  /** 第 index 页的可读 URI（不可读时为空串，调用方必须先看 `imageReasons`）。 */
   private uriAt(index: number): string {
-    if (index >= 0 && index < this.imageUris.length && this.imageUris[index].length > 0) {
+    if (index >= 0 && index < this.imageUris.length) {
       return this.imageUris[index];
     }
-    if (index >= 0 && index < this.attachments.length) {
-      return attachmentStore.attachmentUri(this.attachments[index].sha256);
+    return '';
+  }
+
+  /** 第 index 页缺媒体的原因（空串 = 可读）。 */
+  private reasonAt(index: number): string {
+    if (index >= 0 && index < this.imageReasons.length) {
+      return this.imageReasons[index];
     }
     return '';
   }
@@ -377,7 +420,7 @@ export struct RecordDetailView {
   @Builder
   AttachmentStrip() {
     Column({ space: SPACING.sm }) {
-      Text(`手迹附件（${this.attachments.length} 页）`)
+      Text(`媒体（${this.attachments.length} 项）`)
         .fontSize(FONT.caption)
         .lineHeight(LINE_HEIGHT.caption)
         .fontColor($r('app.color.text_secondary'))
@@ -389,16 +432,40 @@ export struct RecordDetailView {
           (item: Attachment, index: number) => {
             ListItem() {
               Column({ space: SPACING.xs }) {
-                Image(this.uriAt(index))
+                if (this.showMediaPlaceholder(index)) {
+                  // 已知缺媒体（或解析完仍没有 URI）：诚实占位（契约 §5 P1-5「绝不显示破图」）。
+                  // 有类型化原因时点一下把原因说出来；解析完仍无原因时只说占位标题，不编原因。
+                  Column() {
+                    Text(MEDIA_PLACEHOLDER)
+                      .fontSize(FONT.caption)
+                      .lineHeight(LINE_HEIGHT.caption)
+                      .fontColor($r('app.color.text_secondary'))
+                      .textAlign(TextAlign.Center)
+                  }
                   .width(THUMB)
                   .height(THUMB)
-                  .borderRadius(RADIUS.none)
-                  .objectFit(ImageFit.Cover)
+                  .justifyContent(FlexAlign.Center)
                   .backgroundColor($r('app.color.page_background'))
+                  .borderRadius(RADIUS.none)
                   .onClick(() => {
-                    this.previewSha = item.sha256;
-                    this.previewUri = this.uriAt(index);
+                    const reason: string = this.reasonAt(index);
+                    promptAction.showToast({
+                      message: reason.length > 0 ? mediaPlaceholderLineOf(reason) : MEDIA_PLACEHOLDER,
+                      duration: toastMsFor(false)
+                    });
                   })
+                } else if (this.showMediaImage(index)) {
+                  Image(this.uriAt(index))
+                    .width(THUMB)
+                    .height(THUMB)
+                    .borderRadius(RADIUS.none)
+                    .objectFit(ImageFit.Cover)
+                    .backgroundColor($r('app.color.page_background'))
+                    .onClick(() => {
+                      this.previewSha = item.sha256;
+                      this.previewUri = this.uriAt(index);
+                    })
+                }
                 Text(`第 ${item.pageIndex + 1} 页`)
                   .fontSize(FONT.caption)
                   .lineHeight(LINE_HEIGHT.caption)
@@ -547,9 +614,9 @@ export struct RecordDetailView {
       .width('100%')
       .height('100%')
 
-      if (this.previewSha.length > 0) {
+      if (this.previewSha.length > 0 && this.previewUri.length > 0) {
         Column() {
-          Image(this.previewUri.length > 0 ? this.previewUri : attachmentStore.attachmentUri(this.previewSha))
+          Image(this.previewUri)
             .width('100%')
             .height('82%')
             .objectFit(ImageFit.Contain)

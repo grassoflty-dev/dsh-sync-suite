@@ -86,15 +86,20 @@ test('DWP-02 attachmentsDir()（devices/<id>/attachments 的路径来源）只�
 
 test('DWP-03 attachmentPath()/attachmentUri() 只做读取：attachmentStore 内调用点都在只读方法里', () => {
   const store = byRel('main/ets/services/attachmentStore.ets');
-  // attachmentPath 的定义 + 只读消费点（attachmentUri / hasAttachment / readAttachmentSync）
+  // attachmentPath 的定义 + 只读消费点（attachmentUri / hasAttachment / readAttachmentSync / openMedia）
   const pathCalls = linesOf(store, 'this.attachmentPath(');
-  assert.equal(pathCalls.length, 3, `attachmentPath 的消费点应为 3 处（attachmentUri/hasAttachment/readAttachmentSync），实际 ${pathCalls.join(',')}`);
-  for (const method of ['attachmentUri(', 'hasAttachment(', 'readAttachmentSync(']) {
+  assert.equal(pathCalls.length, 4, `attachmentPath 的消费点应为 4 处（attachmentUri/hasAttachment/readAttachmentSync/openMedia），实际 ${pathCalls.join(',')}`);
+  for (const method of ['attachmentUri(', 'hasAttachment(', 'readAttachmentSync(', 'openMedia(']) {
     assert.ok(store.code.includes(method), `只读方法不见了：${method}`);
   }
-  // 关键：attachmentUri 仍被详情页用作「破图前的兜底种子」，删掉会改渲染行为。
+  // b30：详情/编辑页不再拿 attachmentUri 当「破图前的兜底种子」——缺媒体要渲染「媒体待迁移」占位。
   const detail = byRel('main/ets/components/RecordDetailView.ets');
-  assert.ok(detail.code.includes('attachmentUri('), 'RecordDetailView 仍以 attachmentUri 作为初始 seed');
+  assert.ok(detail.code.includes('openMedia('), 'RecordDetailView 必须走 openMedia（可读/不可读同一分支）');
+  assert.equal(detail.code.includes('attachmentUri('), false,
+    'RecordDetailView 不得再把 attachmentUri 当初始 seed（那正是一个会破图的 file:// URI）');
+  const editor = byRel('main/ets/components/RecordEditorView.ets');
+  assert.ok(editor.code.includes('openMedia('), 'RecordEditorView 的缩略图也必须走 openMedia');
+  assert.equal(editor.code.includes('attachmentUri('), false, '编辑页不得再直接渲染 attachmentUri（一排破图）');
 });
 
 test('DWP-04 devices/** 下的按天 zip 名不再被任何服务层代码构造（只剩 .slice(0,10) 取日期）', () => {
@@ -229,13 +234,16 @@ test('DWP-11 手迹媒体写侧仍只有共享媒体（timeline/<date>/media/）
   }
 });
 
-test('DWP-12 「插图只在本机」这条限制照实写出来（不许假装已同步）', () => {
+test('DWP-12 插图改走共享媒体后，注释必须说「跟随记录」而不是「只在本机」（b30 改写口径）', () => {
   const store = byRel('main/ets/services/attachmentStore.ets');
-  assert.ok(/插图/.test(store.raw) && /本机/.test(store.raw),
-    'attachmentStore 的注释必须点名「插图仍属设备本地」这一已知边界');
+  assert.ok(/插图/.test(store.raw) && /共享媒体/.test(store.raw),
+    'attachmentStore 必须写明插图也落共享媒体（mod-app-inserted-image-media）');
+  assert.equal(store.raw.includes('插图仍属设备本地'), false,
+    '旧口径（插图仍属设备本地）已被本批推翻，不得保留');
   const page = byRel('harmony/ets/pages/Handwriting.ets');
-  assert.ok(page.raw.includes('插图') && page.raw.includes('本机'),
-    'Handwriting 的插图路径也要如实登记该边界');
+  assert.ok(page.raw.includes('插图') && page.raw.includes('共享媒体'),
+    'Handwriting 的插图路径也要如实写「完成时进共享媒体」');
+  assert.equal(page.raw.includes('插图只在本机可见'), false, '不得再声称插图只在本机可见');
 });
 
 // ---------------------------------------------------------------- 4. 唯一剩下的 devices/** 媒体写入方是死代码，且必须是死的

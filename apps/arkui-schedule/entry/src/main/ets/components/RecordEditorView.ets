@@ -44,6 +44,8 @@ import { timelineStore } from '../services/timelineStore';
 import { recordWriter } from '../services/recordWriter';
 import { settingsStore } from '../services/settingsStore';
 import { attachmentStore, parseAttachmentList } from '../services/attachmentStore';
+import { MEDIA_PLACEHOLDER, mediaPlaceholderLineOf } from '../model/mediaView';
+import type { MediaViewState } from '../model/mediaView';
 import { draftStore } from '../services/draftStore';
 import { loadingText, toastMsFor } from '../common/copy';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
@@ -130,6 +132,12 @@ export struct RecordEditorView {
   @State attachments: Attachment[] = [];
   /** 手写板插入对象（v2 按页文档 JSON；来自 AppStorage handwriting.pageObjects）。 */
   @State pageObjectsJson: string = '';
+  /** 附件缩略图（与 `attachments` 等长）：可读才有值；缺媒体时为空串（见 `refreshAttachmentThumbs`）。 */
+  @State attachmentUris: string[] = [];
+  /** 附件缺媒体的类型化原因（与 `attachments` 等长，空串 = 可读）。 */
+  @State attachmentReasons: string[] = [];
+  /** 首轮缩略图解析是否完成：首帧（false）不渲染占位，避免对可读图片误报「媒体待迁移」。 */
+  @State attachmentResolved: boolean = false;
   @State handwritingAvailable: boolean = false;
   @State ready: boolean = false;
   @State statusText: string = '';
@@ -352,6 +360,75 @@ export struct RecordEditorView {
     this.originalAiStructured = record.ai_structured === undefined ? '' : record.ai_structured;
     this.originalAiProcessed = record.ai_processed;
     this.loaded = true;
+    // 附件缩略图：缺媒体时渲染占位而不是破图（日期已由原 ts 算好）
+    this.refreshAttachmentThumbs();
+  }
+
+  /**
+   * 解析附件缩略图（与详情页同一个 `attachmentStore.openMedia()`）：可读给 URI，缺文件给类型化原因。
+   *
+   * 旧实现直接 `Image(attachmentStore.attachmentUri(sha))` —— 那条 `devices/<id>/attachments/<sha>.png`
+   * 自 v2 起没有任何写入方，于是每条 v2 记录的编辑页都显示一排破图；契约 §5 P1-5 要求缺媒体时
+   * 显示 `媒体待迁移` 占位。日期用 `formDate`（记录自己的日期）给共享媒体兜底。
+   */
+  private refreshAttachmentThumbs(): void {
+    this.attachmentResolved = false;
+    const day: string = parseDateKey(this.formDate) !== null ? this.formDate : localDateKey(new Date());
+    const list: Attachment[] = this.attachments.slice();
+    const uris: string[] = [];
+    const reasons: string[] = [];
+    for (let index = 0; index < list.length; index++) {
+      uris.push('');
+      reasons.push('');
+    }
+    this.attachmentUris = uris;
+    this.attachmentReasons = reasons;
+    this.resolveAttachmentThumbs(list, day).catch((error: Error) => {
+      console.info(`[editor] thumb resolve failed: ${describeError(error)}`);
+      this.attachmentResolved = true;
+    });
+  }
+
+  private async resolveAttachmentThumbs(list: Attachment[], day: string): Promise<void> {
+    const uris: string[] = [];
+    const reasons: string[] = [];
+    for (let index = 0; index < list.length; index++) {
+      const state: MediaViewState = await attachmentStore.openMedia(list[index], day);
+      uris.push(state.ok ? state.uri : '');
+      reasons.push(state.ok ? '' : state.reason);
+    }
+    this.attachmentUris = uris;
+    this.attachmentReasons = reasons;
+    this.attachmentResolved = true;
+  }
+
+  /** 是否渲染占位：已知缺媒体，或解析完仍没有 URI；解析中返回 false（不提前说「待迁移」）。 */
+  private showAttachmentPlaceholder(index: number): boolean {
+    if (this.attachmentReasonAt(index).length > 0) {
+      return true;
+    }
+    return this.attachmentResolved && this.attachmentUriAt(index).length === 0;
+  }
+
+  /** 是否渲染缩略图：解析出 URI 且没有原因。 */
+  private showAttachmentImage(index: number): boolean {
+    return this.attachmentReasonAt(index).length === 0 && this.attachmentUriAt(index).length > 0;
+  }
+
+  /** 第 index 个附件的可读 URI（不可读时为空串）。 */
+  private attachmentUriAt(index: number): string {
+    if (index >= 0 && index < this.attachmentUris.length) {
+      return this.attachmentUris[index];
+    }
+    return '';
+  }
+
+  /** 第 index 个附件缺媒体的原因（空串 = 可读）。 */
+  private attachmentReasonAt(index: number): string {
+    if (index >= 0 && index < this.attachmentReasons.length) {
+      return this.attachmentReasons[index];
+    }
+    return '';
   }
 
   /**
@@ -388,6 +465,8 @@ export struct RecordEditorView {
         applied = true;
       }
       AppStorage.setOrCreate<string>('handwriting.attachments', '');
+      // 回填后重算缩略图：新存的页截图/插图在共享媒体里可读，缺的仍显示占位
+      this.refreshAttachmentThumbs();
     }
     this.notifyDirty();
     // 手写板回填也是「刚从手写板回来」的未保存输入：立刻按去抖规则落盘，别等用户再敲键
@@ -608,8 +687,12 @@ export struct RecordEditorView {
       promptAction.showToast({ message: '当前平台不支持手写板' });
       return;
     }
-    // 记录日期透传给手写板：决定附件打哪一天的 zip（`attachments/<YYYY-MM-DD>.zip`）
-    const dateParam: string = this.defaultDate.length === 10 ? this.defaultDate : localDateKey(new Date());
+    // 记录日期透传给手写板：决定共享媒体落在 `timeline/<日期>/media/`（页截图与插图的媒体都跟着这条记录）。
+    // 已有记录必须用**记录自己的日期**（`formDate` 由原 `ts` 派生），不能用首页选中的 `defaultDate`：
+    // 传错日期会把媒体写进别的日目录，别的设备按记录日期推导路径时找不到这些字节。
+    const dateParam: string = parseDateKey(this.formDate) !== null
+      ? this.formDate
+      : (parseDateKey(this.defaultDate) !== null ? this.defaultDate : localDateKey(new Date()));
     const params: Record<string, string> = { 'date': dateParam, 'draftKey': this.writingDraftKey() };
     router.pushUrl({ url: route, params: params }).catch((error: Error) => {
       promptAction.showToast({ message: `打开手写板失败：${describeError(error)}` });
@@ -747,8 +830,9 @@ export struct RecordEditorView {
   @Builder
   AttachmentPreview() {
     Column({ space: SPACING.sm }) {
-      // 用户报的「完成后编辑页没有任何反馈」：这里明确写「手迹 N 页」（不是附件 N 个）
-      Text(`手迹 ${this.attachments.length} 页`)
+      // 用户报的「完成后编辑页没有任何反馈」：这里明确写「媒体 N 项」（不是附件 N 个）
+      // 用「项」而不是「页」：附件里除了页截图，还可能有一条记录里的插入图片（mod-app-inserted-image-media）。
+      Text(`媒体 ${this.attachments.length} 项`)
         .fontSize(FONT.caption)
         .lineHeight(LINE_HEIGHT.caption)
         .fontColor($r('app.color.text_secondary'))
@@ -757,15 +841,39 @@ export struct RecordEditorView {
       List({ space: SPACING.sm }) {
         ForEach(
           this.attachments,
-          (item: Attachment) => {
+          (item: Attachment, index: number) => {
             ListItem() {
               Column({ space: SPACING.xs }) {
-                Image(attachmentStore.attachmentUri(item.sha256))
+                if (this.showAttachmentPlaceholder(index)) {
+                  // 已知缺媒体（或解析完仍没有 URI）：诚实占位（契约 §5 P1-5「绝不显示破图」）。
+                  // 有类型化原因时点一下把原因说出来；解析完仍无原因时只说占位标题，不编原因。
+                  Column() {
+                    Text(MEDIA_PLACEHOLDER)
+                      .fontSize(FONT.caption)
+                      .lineHeight(LINE_HEIGHT.caption)
+                      .fontColor($r('app.color.text_secondary'))
+                      .textAlign(TextAlign.Center)
+                  }
                   .width(THUMB)
                   .height(THUMB)
-                  .borderRadius(RADIUS.none)
-                  .objectFit(ImageFit.Cover)
+                  .justifyContent(FlexAlign.Center)
                   .backgroundColor($r('app.color.page_background'))
+                  .borderRadius(RADIUS.none)
+                  .onClick(() => {
+                    const reason: string = this.attachmentReasonAt(index);
+                    promptAction.showToast({
+                      message: reason.length > 0 ? mediaPlaceholderLineOf(reason) : MEDIA_PLACEHOLDER,
+                      duration: toastMsFor(false)
+                    });
+                  })
+                } else if (this.showAttachmentImage(index)) {
+                  Image(this.attachmentUriAt(index))
+                    .width(THUMB)
+                    .height(THUMB)
+                    .borderRadius(RADIUS.none)
+                    .objectFit(ImageFit.Cover)
+                    .backgroundColor($r('app.color.page_background'))
+                }
                 Text(`第 ${item.pageIndex + 1} 页`)
                   .fontSize(FONT.caption)
                   .lineHeight(LINE_HEIGHT.caption)
@@ -917,9 +1025,9 @@ export struct RecordEditorView {
                 .fontSize(FONT.caption)
                 .lineHeight(LINE_HEIGHT.caption)
                 .fontColor($r('app.color.text_secondary'))
-              // 完成后给明确反馈：「手迹 N 页」（用户报过「写完以为白写了」）
+              // 完成后给明确反馈：「媒体 N 项」（用户报过「写完以为白写了」）
               if (this.attachments.length > 0) {
-                Text(`手迹 ${this.attachments.length} 页`)
+                Text(`媒体 ${this.attachments.length} 项`)
                   .fontSize(FONT.caption)
                   .lineHeight(LINE_HEIGHT.caption)
                   .maxLines(1)
