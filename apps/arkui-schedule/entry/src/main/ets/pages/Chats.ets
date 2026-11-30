@@ -29,8 +29,9 @@
  * - **无匹配**（有会话但搜索词没命中）：提示清空搜索词，与「空态」区分开。
  *
  * 旋转/切页：数据全在 `@State` 里，`aboutToAppear()` 读一次；`onPageShow()` 每次页面显示再 `reload()` 一次；
- * 下拉 `onRefreshing()` 走 `pullAndReload()`——先按需 `syncController.pullNow()`，再 `reload()`。两处都只读本地
- * `chats/index.jsonl` 投影，不承诺时效性；若本页发起的 pull 仍在飞行，回到本页时这次读取可能早于其落地，
+ * 下拉 `onRefreshing()` 走 `pullAndReload()`——先跑与自动周期同一条 v2 周期（单飞协调器
+ * `globalRefreshCoordinator` + `syncProtocolStore.runConfiguredCycle()`），再 `reload()`。两次读取都只读本地
+ * `chats/index.jsonl` 投影，不承诺时效性；若本页发起的周期仍在飞行，回到本页时这次读取可能早于其落地，
  * 因此空态只陈述读到的是上次结果，不承诺回到本页就能看到最新数据，也不写「最近一次」。
  */
 import { promptAction, router } from '@kit.ArkUI';
@@ -46,8 +47,12 @@ import type { DiagnosticsInput } from '../model/stateView';
 import { chatStore } from '../services/chatStore';
 import type { ChatListResult, HideOutcome } from '../services/chatStore';
 import { describeError } from '../services/scheduleStore';
-import { syncController } from '../services/syncController';
-import type { SyncOutcome } from '../services/syncController';
+// mod-app-refresh-v2-path：下拉与自动周期共用同一把单飞闸（不再走 v1 syncController.pullNow）。
+import { globalRefreshCoordinator } from '../model/homeGlobalRefresh';
+import type { RefreshCycleResult } from '../model/homeGlobalRefresh';
+import { syncProtocolStore } from '../services/syncProtocolStore';
+import { bindBridgeRunner } from '../services/gitRunner';
+import { syncStatusStore } from '../services/syncStatusStore';
 import { ActionButton } from '../components/ActionButton';
 import { PageLayout } from '../components/PageLayout';
 import { EmptyState } from '../components/state/EmptyState';
@@ -178,20 +183,30 @@ struct Chats {
   }
 
   /**
-   * 下拉刷新：先尝试一次 Git 拉取（拿到电脑上刚导出的会话），再重读本地文件。
+   * 下拉刷新：跑一次与自动周期**同一条** v2 周期（fetch → 门禁 → 并集 → 落盘 → commit → push），
+   * 然后重读本地会话索引。
    *
-   * 桥没就绪（没配仓库 / 还没加载同步内核）时**不报错**、也不 toast，只读本地已有内容——
-   * 列表页不能因为「同步没配好」就整页不可用。
+   * mod-app-refresh-v2-path：旧实现调 v1 `syncController.pullNow()`（GitSyncService），那条通道只拉
+   * 设备私有目录、不做 union / commit / push，电脑上刚导出的 `chats/**` 并不由它收敛——页面拿到的
+   * 「成功」和它显示的列表不是同一条链。现复用 `globalRefreshCoordinator.runOnce`（与冷启动 /
+   * 回前台 / 首页下拉同一把单飞闸），下拉不会与首页周期撞车，也不会起第二个 commit。
+   *
+   * 桥没就绪 / 仓库没配置时**不报错**、也不弹第二个 toast：周期自己返回 typed 结果（由三态行显示），
+   * 本页只重读本地已有内容——列表页不能因为「同步没配好」就整页不可用。
    */
   private async pullAndReload(): Promise<void> {
     try {
-      if (syncController.isReady()) {
-        const outcome: SyncOutcome = await syncController.pullNow();
-        if (!outcome.ok && !outcome.skipped && !this.disposed) {
-          promptAction.showToast({ message: `同步失败：${outcome.message}`, duration: 3000 });
+      bindBridgeRunner(getContext(this) as common.UIAbilityContext);
+      await globalRefreshCoordinator.runOnce({
+        markSyncing: (): void => {
+          syncStatusStore.setSyncing();
+        },
+        runCycle: async (): Promise<RefreshCycleResult | null> => {
+          return await syncProtocolStore.runConfiguredCycle();
         }
-      }
+      });
     } catch (error) {
+      // 只有协调器自身抛错（配置判据 / 钩子）才走到这里；周期失败是 typed 结果，不在这里 toast。
       if (!this.disposed) {
         promptAction.showToast({ message: `同步失败：${describeError(error)}`, duration: 3000 });
       }

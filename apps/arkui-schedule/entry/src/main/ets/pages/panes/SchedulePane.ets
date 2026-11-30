@@ -73,18 +73,19 @@
  *
  * 「静默」= 配置完成后软件自己跑周期，用户不需要、也没有手动同步控件。本面板的
  * SyncStatusRow() 是唯一的只读状态面；失败意图的复位能力（retrySync）保留给支持排障，
- * 但不再由任何 UI handler 调用。当前五类触发的真实状态（不臆造、只登记事实）：
- *   ① 冷启动：present —— Home.aboutToAppear → homeStartupSync → 单飞协调器；
+ * 但不再由任何 UI handler 调用。当前六类触发的真实状态（不臆造、只登记事实）：
+ *   ① 冷启动：present —— Home.aboutToAppear → homeStartupSync → 协调器（'cold-launch'，Home.ets:215）；
  *   ② 保存成功：present —— services/recordWriter.ets 的 triggerSync()；
- *   ③ 回到前台：MISSING —— Home.onPageShow 只推进 showTick 重读列表，进程内一次性启动配额
- *      已被冷启动消费，不再跑第二个周期；
- *   ④ 网络恢复：MISSING —— 全树无 @kit.NetworkKit 连接监听接入同步周期；
- *   ⑤ 首页下拉手势：present —— Home.onGlobalPull / 本面板 onPullRefresh 共用单飞协调器。
+ *   ③ 回到前台：present —— Home.onPageShow → maybeForegroundSync（Home.ets:314，5 分钟冷却）；
+ *   ④ 网络恢复：present —— Home.subscribeNetworkRegain（Home.ets:322/387，2 s 防抖）；
+ *   ⑤ 下拉手势：present —— Home.onGlobalPull（:443）/ Index.onPullRefresh / 本面板 onPullRefresh，
+ *      三者共用同一个单飞协调器（model/homeGlobalRefresh.ts），不各起一个周期；
+ *   ⑥ 桥就绪启动：present —— Index.onBridgeReady / 本面板 onBridgeReady 都走同一个 v2 周期
+ *      （mod-app-refresh-v2-path：v1 `pullOnStartup()` 已从这两处移除）。
  *
  * 可观测性：本面板 onPullRefresh 的 runCycle 回调里有一行
  * `console.info('[sync-trigger] pull')`——协调器只对 leader 执行一次 runCycle，
- * 所以一次尝试恰好一行日志，无载荷 / 无 token / 无 URL。其余四类触发的日志接线属缺口，
- * 待 Lead 排期（不在 PHASE A 实现新触发）。
+ * 所以一次尝试恰好一行日志，无载荷 / 无 token / 无 URL。
  */
 import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
@@ -123,7 +124,6 @@ import { deviceTimeZone, summarize } from '../../services/deepseek';
 import { PageLayout } from '../../components/PageLayout';
 import { GitBridgeHost } from '../../components/GitBridgeHost';
 import { syncController } from '../../services/syncController';
-import type { SyncOutcome } from '../../services/syncController';
 import { webview } from '@kit.ArkWeb';
 import { RecordDetailView } from '../../components/RecordDetailView';
 import { RecordEditorView } from '../../components/RecordEditorView';
@@ -326,20 +326,18 @@ export struct SchedulePane {
     this.pendingTombstone = null;
   }
 
-  /** 隐藏桥就绪：启动自动 pull（节流；失败只提示，不阻塞任何 UI）。 */
+  /** 隐藏桥就绪：走一次与自动周期同一条 v2 周期（不再跑 v1 pull）。 */
   private onBridgeReady(controller: webview.WebviewController): void {
     syncController.ensureStarted(controller).then(() => {
       if (!syncController.isReady()) {
         // 桥没真正就绪（注册失败等）：不做同步，只记录原因
-        console.info('[sync] bridge not ready, skip startup pull');
+        console.info('[sync] bridge not ready, skip startup cycle');
         return;
       }
-      syncController.pullOnStartup().then((outcome: SyncOutcome) => {
-        console.info(`[sync] startup pull ok=${outcome.ok} elapsed=${outcome.elapsedMs}ms skipped=${outcome.skipped}`);
-        if (!outcome.ok && !outcome.skipped) {
-          promptAction.showToast({ message: `同步失败：${outcome.message}`, duration: 3000 });
-        }
-      });
+      // mod-app-refresh-v2-path：这里原先调 v1 `syncController.pullOnStartup()`，只拉设备私有目录、
+      // 不做 union / commit / push，和自动周期是两条通道。现统一走 onPullRefresh() 的 v2 周期；
+      // 单飞协调器保证冷启动配额与下拉 / 回前台不会各起一个周期。
+      this.onPullRefresh();
     });
   }
 

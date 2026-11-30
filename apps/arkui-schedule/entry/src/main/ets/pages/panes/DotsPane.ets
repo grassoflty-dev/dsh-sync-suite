@@ -24,8 +24,8 @@
  * 第三句按触发那一刻的本地索引说真话「本页显示上次读取到的同步结果」，不承诺结果时效性；
  * 重读只有三处：首次挂载 aboutToAppear()（兼 chatStore.prepare）、@Watch('onGlobalRefreshTick') 收到 tick 变化（Home 把 dotsRefreshTick 传入，Home.ets:540）、错误态用户按「重试」；
  * tick 两处推进：周期 settle 后的 globalRefreshCoordinator.reloadDots +1（Home.ets:172-177）、d90c75e 起 Home.onPageShow() 每次从其他页面返回首页（页级返回，Home.ets:256-263）无条件把 dots / cloudChat 两个 chat tick +1 → @Watch → 本地索引重读；页内切段（rail 分段来回切，Home.selectSection / Home.ets:499-502 只赋 section / drawerOpen）不推进 tick，保活面板不重读；旧注释把页级返回与页内切段混作一句话，对页内切段仍成立、对页级返回自 d90c75e 起不再成立，错在所指事件本身而非文案陈旧；
- * 重读只是 chatStore.listChats() 读本地会话索引，不跑网络 / 第二个周期 / 定时器 / toast；第三句保留是因为 Chats 页下拉 pullAndReload() → syncController.pullNow() 绕过协调器，
- * 回首页时该 pull 可能仍在飞行、落地晚于本次读取，面板仍是上次结果；没有谁订阅稍后的落地，下一次触发才反映；`pages/Chats.ets` 页面 onPageShow 真会重读、保留自己的句子，本面板不照抄。
+ * 重读只是 chatStore.listChats() 读本地会话索引，不跑网络 / 第二个周期 / 定时器 / toast；第三句保留是因为 Chats 页下拉 pullAndReload() 跑的是 v2 周期（mod-app-refresh-v2-path：与自动周期同一把单飞闸），
+ * 回首页时该周期可能仍在飞行、落地晚于本次读取，面板仍是上次结果；没有谁订阅稍后的落地，下一次触发才反映；`pages/Chats.ets` 页面 onPageShow 真会重读、保留自己的句子，本面板不照抄。
  *
  * 历史锚点（守卫按源码文本钉住，勿当作现行语义）：
  * scaffold 原因旧值「dots 尚未接线」与禁用输入框 `输入给 dots 的指令…` 已随真列表移除，

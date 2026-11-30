@@ -57,12 +57,16 @@ import { formatDiagnostics } from '../model/stateView';
 import type { DiagnosticsInput } from '../model/stateView';
 import { SAVED_MARKER_KEY, decodeSavedMarker, containsRecordVersion } from '../model/homeRefresh';
 import type { SavedMarker } from '../model/homeRefresh';
+// mod-app-refresh-v2-path：下拉 / 启动 / 回前台共用的唯一单飞协调器（与 SchedulePane 同一个实例）。
+import { globalRefreshCoordinator } from '../model/homeGlobalRefresh';
+import type { RefreshCycleResult } from '../model/homeGlobalRefresh';
 import { redactSecrets } from '../model/syncError';
 import { TEXT_RETRY_NEXT } from '../model/syncFreshness';
 import { describeError, scheduleStore } from '../services/scheduleStore';
 import { timelineStore } from '../services/timelineStore';
 import { recordWriter } from '../services/recordWriter';
 import { syncProtocolStore } from '../services/syncProtocolStore';
+import type { CycleResult } from '../services/syncProtocolStore';
 import { bridgeGitRunner } from '../services/gitRunner';
 import { bindBridgeRunner } from '../services/gitRunner';
 import { syncStatusStore } from '../services/syncStatusStore';
@@ -74,7 +78,6 @@ import { deviceTimeZone, summarize } from '../services/deepseek';
 import { PageLayout } from '../components/PageLayout';
 import { GitBridgeHost } from '../components/GitBridgeHost';
 import { syncController } from '../services/syncController';
-import type { SyncOutcome } from '../services/syncController';
 import { webview } from '@kit.ArkWeb';
 import { RecordDetailView } from '../components/RecordDetailView';
 import { RecordEditorView } from '../components/RecordEditorView';
@@ -250,20 +253,18 @@ struct Index {
     this.pendingTombstone = null;
   }
 
-  /** 隐藏桥就绪：启动自动 pull（节流；失败只提示，不阻塞任何 UI）。 */
+  /** 隐藏桥就绪：启动一次与自动周期**同一条** v2 周期（不再跑 v1 pull）。 */
   private onBridgeReady(controller: webview.WebviewController): void {
     syncController.ensureStarted(controller).then(() => {
       if (!syncController.isReady()) {
         // 桥没真正就绪（注册失败等）：不做同步，只记录原因
-        console.info('[sync] bridge not ready, skip startup pull');
+        console.info('[sync] bridge not ready, skip startup cycle');
         return;
       }
-      syncController.pullOnStartup().then((outcome: SyncOutcome) => {
-        console.info(`[sync] startup pull ok=${outcome.ok} elapsed=${outcome.elapsedMs}ms skipped=${outcome.skipped}`);
-        if (!outcome.ok && !outcome.skipped) {
-          promptAction.showToast({ message: `同步失败：${outcome.message}`, duration: 3000 });
-        }
-      });
+      // mod-app-refresh-v2-path：桥就绪后的启动拉取不再是 v1 `GitSyncService.pullOnStartup()`。
+      // 那条 v1 通道只拉设备私有目录、不做 union / commit / push，会和自动周期各说一套；
+      // 现改为复用下拉刷新的同一个 v2 周期入口（单飞协调器内部去重，冷启动不会起第二个周期）。
+      this.onPullRefresh();
     });
   }
 
@@ -275,19 +276,44 @@ struct Index {
    * 三态行经 `syncStatusStore` 更新，失败原因原样保留，不弹第二个「同步失败」toast。
    */
   private async onPullRefresh(): Promise<void> {
-    try {
-      bindBridgeRunner(getContext(this) as common.UIAbilityContext);
-      syncStatusStore.setSyncing();
-      const result = await syncProtocolStore.runConfiguredCycle();
-      this.syncStatus = result !== null
-        ? syncStatusStore.fromCycle(result, new Date())
-        : syncStatusStore.snapshot();
-    } catch (error) {
-      this.syncStatus = syncStatusStore.setFailed(
-        error instanceof Error ? error.message : String(error));
+    // mod-app-refresh-v2-path：与自动周期共用同一把单飞闸 / 同一份在飞 Promise
+    // （`model/homeGlobalRefresh.ts`）。旧实现直接调 `runConfiguredCycle()`，绕开协调器，
+    // 冷启动 / 回前台 / 下拉三路同时到达时会起第二个 commit；现在只有协调器的 leader 跑周期。
+    const outcome = await globalRefreshCoordinator.runOnce({
+      markSyncing: (): void => {
+        syncStatusStore.setSyncing();
+      },
+      runCycle: async (): Promise<RefreshCycleResult | null> => {
+        bindBridgeRunner(getContext(this) as common.UIAbilityContext);
+        return await syncProtocolStore.runConfiguredCycle();
+      },
+      reloadSchedule: (): void => {
+        this.reload();
+        this.loadSummary();
+      },
+      commitStatus: (cycle: RefreshCycleResult | null): void => {
+        // 纯层结果与服务的 CycleResult 是两个 interface：ArkTS 要求显式逐字段构成服务层值。
+        if (cycle !== null) {
+          const result: CycleResult = {
+            ok: cycle.ok, code: cycle.code, message: cycle.message, days: cycle.days,
+            conflicts: cycle.conflicts, added: cycle.added, dropped: cycle.dropped,
+            pending: cycle.pending, failed: cycle.failed, attempts: cycle.attempts
+          };
+          this.syncStatus = syncStatusStore.fromCycle(result, new Date());
+        } else {
+          this.syncStatus = syncStatusStore.snapshot();
+        }
+      },
+      reportFailure: (reason: string): void => {
+        this.syncStatus = syncStatusStore.setFailed(reason);
+      }
+    });
+    // 跟随者（另一个手势 / 启动入口已在飞）没有执行上面的读回钩子：这里补一次重读，
+    // 保证任何一次手势结束后列表都是最新的；leader 已经按固定顺序读过，不重复读。
+    if (!outcome.leader) {
+      this.reload();
+      this.loadSummary();
     }
-    this.reload();
-    this.loadSummary();
   }
 
   /** 从编辑页/设置页返回时重新加载（追加写语义下必须重读）。 */

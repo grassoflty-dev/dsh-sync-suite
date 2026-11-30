@@ -563,13 +563,17 @@ function detectShowChatReadback(source) {
 
 test('HGR-15 冷却窗口内返回首页仍重读两个 chat 面板（规则守卫：真实树 + 红探针同探测器）', async () => {
   // 三条件在同一处构造：周期已完成 + 冷却中 + 返回；断言表达的是规则，不是字面量化石。
-  // (a) 周期已完成：数据已在磁盘 / Chats 页拉取已落地。
-  //     homeGlobalRefresh.ts:296-301 的 reloadDots / reloadCloudChat 只在协调器周期内推进 tick；
-  //     pages/Chats.ets:185-199 的 pullAndReload() → syncController.pullNow() 绕过协调器，
-  //     那条路径落地的新数据不会推进 dotsRefreshTick / cloudChatRefreshTick ⇒ 面板可能陈旧。
+  // (a) 周期已完成：数据已在磁盘。mod-app-refresh-v2-path 之后，Chats 页下拉也走同一个单飞协调器
+  //     （不再是绕过协调器的 v1 pullNow），所以那条路径周期内的读回钩子会推进 tick；
+  //     但下拉可能发生在首页不可见时、或返回首页时前台周期仍被 5 分钟冷却挡住 ⇒ 返回首页必须
+  //     无条件再推进一次 tick，面板才必然重读。旧断言钉的是「Chats 走 pullNow」这一**已不成立**的事实，
+  //     现改为钉住新事实（同强度：两条精确匹配，一条都不删）。
   const CHATS = stripComments(readEts('main/ets/pages/Chats.ets'))
   assert.match(CHATS, /pullAndReload\(\): Promise<void>/)
-  assert.match(CHATS, /syncController\.pullNow\(\)/, 'Chats 页拉取走 pullNow（不经协调器）')
+  assert.match(CHATS, /globalRefreshCoordinator\.runOnce\(\{/,
+    'Chats 页下拉必须经单飞协调器（与自动周期同一条路径）')
+  assert.doesNotMatch(CHATS, /syncController\s*\.\s*(pullNow|pullOnStartup)\s*\(/,
+    'Chats 页不得再跑 v1 pull（绕过协调器）')
   const appear = memberBody(HOME, 'aboutToAppear')
   assert.match(appear,
     /reloadDots: \(\)(:\s*void)? => \{[\s\S]{0,160}dotsRefreshTick = this\.dotsRefreshTick \+ 1;/,

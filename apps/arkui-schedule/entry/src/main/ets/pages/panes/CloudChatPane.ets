@@ -14,8 +14,8 @@
  * 不渲染同步 / 导出形状的按钮（旧「刷新」按钮出路已作废）。
  * 第三句按触发那一刻的本地索引说真话，不承诺时效性；重读只有三处：aboutToAppear()（兼 chatStore.prepare）、@Watch('onGlobalRefreshTick') 收到 tick 变化（Home 把 cloudChatRefreshTick 传入，Home.ets:557）、错误态用户按「重试」；
  * tick 两处推进：周期 settle 后的 globalRefreshCoordinator.reloadCloudChat +1（Home.ets:172-177）、d90c75e 起 Home.onPageShow() 每次从其他页面返回首页（页级返回，Home.ets:256-263）无条件把 dots / cloudChat 两个 chat tick +1 → @Watch → 本地索引重读；页内切段（rail 分段来回切，Home.selectSection / Home.ets:499-502 只赋 section / drawerOpen）不推进 tick，保活面板不重读；旧注释把页级返回与页内切段混作一句话，对页内切段仍成立、对页级返回自 d90c75e 起不再成立，错在所指事件本身而非文案陈旧；
- * 重读只是 chatStore.listChats() 读本地会话索引，不跑网络 / 第二个周期 / 定时器 / toast；第三句保留是因为 Chats 页下拉 pullAndReload() → syncController.pullNow() 绕过协调器，
- * 回首页时该 pull 可能仍在飞行、落地晚于本次读取，面板仍是上次结果；无后续订阅，下一次触发才反映；`pages/Chats.ets` 页面 onPageShow 真会重读并保留自己的句子，本面板不照抄。
+ * 重读只是 chatStore.listChats() 读本地会话索引，不跑网络 / 第二个周期 / 定时器 / toast；第三句保留是因为 Chats 页下拉 pullAndReload() 跑的是 v2 周期（mod-app-refresh-v2-path：与自动周期同一把单飞闸），
+ * 回首页时该周期可能仍在飞行、落地晚于本次读取，面板仍是上次结果；无后续订阅，下一次触发才反映；`pages/Chats.ets` 页面 onPageShow 真会重读并保留自己的句子，本面板不照抄。
  *
  * 历史锚点（mod-cloud-chat-no-config-note 的守卫按源码文本钉住，勿删）：
  * 旧占位原因 REASON_CLOUD 与「会话列表与只读详情即将迁入」只保留在本注释里作迁移记录，
