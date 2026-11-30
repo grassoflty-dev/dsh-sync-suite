@@ -62,20 +62,17 @@ const CONFIG_CAUSE_MAX_LENGTH: number = 200;
 /**
  * 把「读配置时抛出的异常文本」收敛成 typed 失败原因（纯函数、零 IO、零墙钟）。
  *
- * 硬约束：原文先过 redactSecrets（token / Basic / Bearer / ghp_ / sk- 一律打码），
- * 再抹掉绝对路径；对外只给「原因 + 下一步」，由调用方原样透进 CycleResult.message →
+ * 硬约束：原文先过 `redactSecrets`（**唯一**脱敏点：认证头 / key=value / GitHub 令牌 /
+ * 带账号 URL / 绝对路径全部打码，见 `model/syncError.ts`），本模块不再自带第二份正则表
+ * （此前那份只认盘符和固定根目录，`/opt/…` 与 UNC 会漏——mod-app-redaction-truth 的根因）。
+ * 对外只给「原因 + 下一步」，由调用方原样透进 CycleResult.message →
  * syncStatusStore 的失败行。空原因也不许退化成「未配置」，只写「原因未知」。
  */
 export function configReadFailure(rawCause: string): ConfigReadFailure {
   const normalized: string = typeof rawCause === 'string' ? rawCause.replace(/\s+/g, ' ').trim() : '';
-  const redacted: string = redactSecrets(normalized);
-  // 双重保险：redactSecrets 管凭据，这里再抹掉可能带用户目录名的绝对路径。
-  const noPaths: string = redacted.replace(
-    /(?:[A-Za-z]:[\\/]|[\\/](?:data|storage|sdcard|Users|home|var|tmp)[\\/])[^\s"'，。；;]*/g,
-    '路径已隐藏'
-  );
-  const cause: string = noPaths.length === 0 ? '原因未知' : noPaths.slice(0, CONFIG_CAUSE_MAX_LENGTH);
-  const message: string = `${E_CONFIG_READ_FAILED}：读取本机同步配置失败（${cause}）；`
+  const cause: string = redactSecrets(normalized).slice(0, CONFIG_CAUSE_MAX_LENGTH);
+  const shown: string = cause.length === 0 ? '原因未知' : cause;
+  const message: string = `${E_CONFIG_READ_FAILED}：读取本机同步配置失败（${shown}）；`
     + '请到设置页重新保存仓库地址与访问令牌，再返回首页触发同步';
   return { code: E_CONFIG_READ_FAILED, message: message };
 }

@@ -16,8 +16,17 @@
  * 证书错误会点明「应用不会跳过证书校验」），而不是把原始异常原样抛给用户。
  *
  * 两条硬约束（有单测）：
- * 1. **绝不回显凭据**：message 先过 `redactSecrets()`，`Basic xxx` / `Bearer xxx` /
- *    `x-access-token:xxx` / `token=xxx` / `ghp_…` / `sk-…` 一律打码；
+ * 1. **用户可见文案只出脱敏后的文本**：message 先过 `redactSecrets()`，它打码的范围**恰好**是
+ *    下面五类（有单测逐类覆盖，`tools/test/redactionSurface.test.mjs`）：
+ *    ① 认证头 `Basic xxx` / `Bearer xxx` / `x-access-token:xxx`；
+ *    ② `key=value` 形凭据（`token=` / `secret=` / `password=` / `client_secret=` / `api_key=`
+ *       等，值可带引号）；
+ *    ③ GitHub 令牌三族：`ghp_` / `gho_` / `ghu_` / `ghs_` / `ghr_` 与细粒度 `github_pat_`，
+ *       以及 `sk-` 形密钥；
+ *    ④ 带内嵌账号的 URL `scheme://user:pass@host`（只留主机，账号密码打码）；
+ *    ⑤ 绝对路径 / 文件 URI：Windows `C:\…` / `C:/…`、UNC `\\server\share\…`、POSIX `/opt/…`、
+ *       家目录 `~/…`、`file://…` → `路径已隐藏`（形状与**已知边界**逐条写在 `PATH_PATTERNS` 注释里）。
+ *    不在上述五类里的文本一律原样保留（`HTTP 401`、`请先「拉取」`、`a/b`、无凭据 URL 都不动）。
  * 2. 幂等：同一输入永远得到同一结果（纯函数，无时间/随机/全局状态）。
  */
 
@@ -59,15 +68,141 @@ export interface SyncErrorInfo {
 /** detail 的最大长度（超出截断，避免把整份 HTML 错误页塞进界面）。 */
 const MAX_DETAIL_LENGTH: number = 300;
 
-/** 凭据打码规则（顺序敏感：先长前缀，再裸 token 形态）。 */
+/**
+ * 凭据打码规则（顺序敏感：先认证头，再 key=value，最后裸令牌形态）。
+ *
+ * 每条都是「保留前缀 + 只换值」，因此文案仍能读（`token=***` / `Basic ***`）。
+ * 新增前缀时**必须**在 `tools/test/redactionSurface.test.mjs` 补一条对抗用例，
+ * 否则「用户可见文案不含凭据」这句话就又变成无证据的声明（mod-app-redaction-truth）。
+ */
 const SECRET_PATTERNS: RegExp[] = [
   /(Basic\s+)[A-Za-z0-9+/=._~-]{8,}/g,
   /(Bearer\s+)[A-Za-z0-9+/=._~-]{8,}/g,
   /(x-access-token:)[^\s"',;]+/g,
-  /((?:token|secret|password|access_token|api[_-]?key|aiKey)=)[^\s"'&,;]+/gi,
-  /\bgh[pousr]_[A-Za-z0-9]{16,}\b/g,
-  /\bsk-[A-Za-z0-9_-]{16,}\b/g
+  // key=value：值可带引号（`token="a b"` 也要连引号一起换掉）。键名表是「语义绑定」，不靠形状猜。
+  /((?:token|secret|password|passwd|pwd|client[_-]?secret|access[_-]?token|refresh[_-]?token|api[_-]?key|aiKey|credential|authorization|cookie|session|sig|signature)=)("[^"]*"|'[^']*'|[^\s"'&,;]+)/gi,
+  // GitHub 令牌：ghp_/gho_/ghu_/ghs_/ghr_ 与细粒度 github_pat_（长度下限按真实最短形态，不要求 16）。
+  // 前缀必须**捕获**：替换回调的第 2 个参数在无捕获组时是「匹配偏移量」，会把 `13***` 这种
+  // 假前缀写进用户文案（本批修掉的既有缺陷）。
+  /\b(gh[pousr]_)[A-Za-z0-9]{8,}\b/g,
+  /\b(github_pat_)[A-Za-z0-9_]{8,}/g,
+  /\b(sk-)[A-Za-z0-9_-]{16,}\b/g
 ];
+
+/**
+ * 带内嵌账号的 URL：`scheme://user:pass@host` → `scheme://***@host`。
+ *
+ * 只抹 userinfo、保留主机与路径，因此「连不上哪个仓库」仍然可读；
+ * 无凭据的 `https://example.com/u/r.git` 不匹配、必须原样保留（有单测）。
+ */
+const URL_CREDENTIAL_RE: RegExp = /([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@"'）)，,;；]*@/g;
+
+/** 一条路径段：不含分隔符 / 空白 / 引号 / 右括号 / 中文标点。 */
+const PATH_SEG: string = `[^\\\\/\\s"'\u0029\uff09\uff1b;，。]+`;
+
+/**
+ * 中间段允许空格：空格**只有该段后面还有分隔符**时才算路径的一部分，
+ * 因此 `C:\Users\John Smith\AppData\token.txt` 能整段命中，而 `C:\x\y.txt timed out` 的
+ * `timed out` 不会被吞掉（不吞掉才保住 `classifySyncError` 的超时判定）。
+ */
+const PATH_SEG_SPACED: string = `${PATH_SEG}(?:[ \\t]${PATH_SEG})*`;
+
+/** 零个或多个「(可带空格的)段 + 分隔符」。 */
+const PATH_MORE: string = `(?:${PATH_SEG_SPACED}[\\\\/])*`;
+
+/** 末段：优先「带空格但被引号 / 右括号封口」的形态（`'C:\Users\John Smith'`），否则只认无空格段。 */
+const PATH_TAIL: string = `(?:${PATH_SEG}(?:[ \\t]${PATH_SEG})*(?=["'\u0029\\]\uff09\uff3d])|${PATH_SEG})`;
+
+/**
+ * 路径前一个字符：只要不是「路径 / 单词还会继续写下去」的字符（字母数字、`.`、`_`、`-`、`/`、`\`、`~`）即可。
+ *
+ * 为什么不再用白名单（旧实现只认「开头 / 空白 / 引号 / 全角括号 / 逗号 / 等号」）：评审实测
+ * `open:/opt/…`、`error [/opt/…]`、`读取/opt/…`、`file:///…`、`~/…` 全部漏网（REVIEW-b27 §I3 P2-1）。
+ * 为什么仍需前导捕获而不是直接 `/\S+/`：否则 `https://host/a/b`、`a/b`、`1/2`、`2026/12` 会被误伤，
+ * 而「误伤」会让 `classifySyncError` 读不到真正的原因；不用 lookbehind 是因为 ArkTS/ArkCompiler 的
+ * RegExp 实现不保证支持，改用捕获组保前缀。
+ */
+const PATH_LEAD: string = `(^|[^A-Za-z0-9._\\/~-])`;
+
+/** 盘符前导额外允许 `/`（`file:///C:/…`），但仍排除字母数字 —— `https:` 的 `s:` 永不算盘符。 */
+const PATH_LEAD_DRIVE: string = `(^|[^A-Za-z0-9])`;
+
+/** 一条路径规则：`pattern` 第 1 组是前导字符、第 2 组是要抹掉的部分；`kind` 决定重建文案的方式。 */
+interface PathPattern {
+  pattern: RegExp;
+  kind: 'file' | 'path' | 'home';
+}
+
+/**
+ * 路径打码规则：整段替换为 `路径已隐藏`（保留前导字符与少量标识，句子仍通顺）。
+ *
+ * 覆盖（逐条有对抗用例 RS-06…RS-09 / RS-16…RS-21）：
+ * - Windows 盘符 `C:\…` / `C:/…`（中间段可含空格）；
+ * - UNC `\\server\share\…`；
+ * - POSIX `/根/段/…`（**至少两段**：单段 `/opt` 不抹，与旧实现同口径）；
+ * - 家目录 `~/…` → `~/路径已隐藏`；
+ * - `file://…` 文件 URI → `file://路径已隐藏`。
+ *
+ * **已知边界（RS-21 逐字钉住，不要读成「任何形状都整段抹」）**：未加引号、末段自带空格、后面又没有
+ * 分隔符的路径只抹到第一个空格前（`C:\Users\John Smith failed` → `路径已隐藏 Smith failed`）；
+ * 被引号 / 右括号封口的同形状路径（`'C:\Users\John Smith'`）是整段抹掉的。
+ *
+ * 紧贴路径的中文说明（`config.json失败`）不当路径吞掉：末段去掉尾部中日韩字符后仍有 ASCII 内容时，
+ * 尾部汉字留给句子（`路径已隐藏失败`）；否则整段抹除（`C:\用户\文档` 不会漏出中文目录名）。
+ */
+const PATH_PATTERNS: PathPattern[] = [
+  // file:// URI：保留 scheme，路径整段抹掉。
+  { pattern: new RegExp(`${PATH_LEAD}(file:\\/\\/)[^\\s"'\u0029\uff09\uff1b;，。]*`, 'gi'), kind: 'file' },
+  // Windows 盘符路径：C:\… / C:/…
+  { pattern: new RegExp(`${PATH_LEAD_DRIVE}([A-Za-z]:[\\\\/]${PATH_MORE}${PATH_TAIL})`, 'g'), kind: 'path' },
+  // UNC：\\server\share\…
+  { pattern: new RegExp(`${PATH_LEAD}(\\\\\\\\${PATH_SEG}[\\\\/]${PATH_MORE}${PATH_TAIL})`, 'g'), kind: 'path' },
+  // POSIX 绝对路径：至少两段，避免吃掉 a/b、1/2、HTTP 401、2026/12。
+  { pattern: new RegExp(`${PATH_LEAD}(\\/[A-Za-z0-9._-]+\\/${PATH_MORE}${PATH_TAIL})`, 'g'), kind: 'path' },
+  // 家目录：~/…
+  { pattern: new RegExp(`${PATH_LEAD}(~\\/${PATH_MORE}${PATH_TAIL})`, 'g'), kind: 'home' }
+];
+
+/** 尾部中日韩说明文字（含全角标点）：只用于把「紧贴路径的中文说明」还给句子。 */
+const CJK_TAIL_RE: RegExp = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff01-\uff65]+$/;
+
+/** 中日韩字符（任意位置）：末段里出现即认为该段仍是路径内容，不切尾巴。 */
+const CJK_ANY_RE: RegExp = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+
+/** 取路径最后一段（最后一个分隔符之后）。 */
+function lastPathSegment(path: string): string {
+  const cut: number = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return path.slice(cut + 1);
+}
+
+/**
+ * 紧贴路径尾部的中文说明；不属于「说明」时返回空串（判据逐条见 PATH_PATTERNS 注释末段）。
+ * 只有「去掉尾部中日韩字符后、最后一段仍非空且不含中日韩字符」才切；否则整段仍按路径抹掉。
+ */
+function cjkProseTail(path: string): string {
+  const matched: RegExpExecArray | null = CJK_TAIL_RE.exec(path);
+  if (matched === null) {
+    return '';
+  }
+  const head: string = path.slice(0, path.length - matched[0].length);
+  const segment: string = lastPathSegment(head);
+  if (segment.length === 0 || CJK_ANY_RE.test(segment)) {
+    return '';
+  }
+  return matched[0];
+}
+
+/** 普通路径命中 → `前导 + 占位 + (可选的尾部中文说明)`。 */
+function pathReplacement(lead: string, path: string): string {
+  const tail: string = cjkProseTail(path);
+  if (tail.length === 0) {
+    return `${lead}${PATH_PLACEHOLDER}`;
+  }
+  return `${lead}${PATH_PLACEHOLDER}${tail}`;
+}
+
+/** 路径被抹掉后的占位（与 repoConfigured 既有文案同一句，测试按它断言）。 */
+const PATH_PLACEHOLDER: string = '路径已隐藏';
 
 /** 已知 HTTP 状态码集合（只在 message 里认这些，避免把「60 秒」误判成状态码）。 */
 const HTTP_STATUSES: number[] = [
@@ -78,22 +213,59 @@ const HTTP_STATUSES: number[] = [
 const SYNC_ACTIONS: string[] = ['pull', 'push', 'status'];
 
 /**
- * 把凭据打码：保留 «标识前缀»，其余替换成 `***`。
+ * 用户可见文本的**唯一**脱敏点：凭据打码 + 带账号 URL 打码 + 绝对路径抹除。
+ *
+ * 保留 «标识前缀»（`token=***` / `Basic ***` / `scheme://***@host`），其余替换成占位符，
+ * 使文案仍然可读、可操作；绝对路径整段换成 `路径已隐藏`（不带目录名、不带盘符）。
  *
  * 与 `rawfile/git/git-bridge.js` 的 `sanitizeMessage()` 同一思路（这里是 ArkTS 侧的第二道防线：
- * 即使桥把 token 拼进了 message，界面与日志也只会看到 `***`）。
+ * 即使桥/系统异常把 token 或用户目录拼进了 message，界面与状态行也只会看到 `***` / `路径已隐藏`）。
+ *
+ * 调用方：`classifySyncError()`（内部 `cleanMessage()`）、`configReadFailure()`、
+ * `describeLastSyncOutcome()` 的错误尾巴、`SettingsSection` 的原始 detail、
+ * `GitSyncService` 的失败文案、`describeError()`（平台异常 → 用户文案的唯一格式化点）。
+ * 任何新增的「把原始异常给用户看」的路径都必须走这里，`tools/test/redactionSurface.test.mjs`
+ * 会对整棵源码树做一次清单扫描，漏掉即红。
  */
 export function redactSecrets(raw: string): string {
   if (typeof raw !== 'string' || raw.length === 0) {
     return '';
   }
   let text: string = raw;
+  // ① 凭据：保留标识前缀，只换值。
   for (let index = 0; index < SECRET_PATTERNS.length; index++) {
-    text = text.replace(SECRET_PATTERNS[index], (matched: string, prefix: string): string => {
-      if (matched === undefined || prefix === undefined) {
+    text = text.replace(SECRET_PATTERNS[index], (_matched: string, prefix: string): string => {
+      if (prefix === undefined) {
         return '***';
       }
       return `${prefix}***`;
+    });
+  }
+  // ② URL 内嵌账号：只抹 userinfo，主机与路径保留。
+  text = text.replace(URL_CREDENTIAL_RE, (_matched: string, scheme: string): string => {
+    if (scheme === undefined) {
+      return '***@';
+    }
+    return `${scheme}***@`;
+  });
+  // ③ 绝对路径 / 文件 URI：整段抹成占位符（保留前导字符，句子不断）。
+  for (let index = 0; index < PATH_PATTERNS.length; index++) {
+    const rule: PathPattern = PATH_PATTERNS[index];
+    text = text.replace(rule.pattern, (_matched: string, lead: string, part: string): string => {
+      if (lead === undefined) {
+        return PATH_PLACEHOLDER;
+      }
+      if (part === undefined) {
+        return `${lead}${PATH_PLACEHOLDER}`;
+      }
+      if (rule.kind === 'file') {
+        // `part` 是 scheme（`file://`）：保留它，路径整段抹掉。
+        return `${lead}${part}${PATH_PLACEHOLDER}`;
+      }
+      if (rule.kind === 'home') {
+        return `${lead}~/${PATH_PLACEHOLDER}`;
+      }
+      return pathReplacement(lead, part);
     });
   }
   return text;
@@ -751,7 +923,7 @@ export function describeSyncStatus(view: SyncStatusView): string {
   parts.push(describeChangedCount(view.changedCount, view.uploadState, view.notUploadableCount));
   parts.push(`冲突 ${view.conflicts}`);
   parts.push(`远端 ${view.remoteConfigured === true ? '已配置' : '未配置'}`);
-  const message: string = trimText(view.lastCommitMessage);
+  const message: string = trimText(redactSecrets(view.lastCommitMessage));
   if (message.length > 0) {
     parts.push(`最近提交 ${message.length > 40 ? message.substring(0, 40) + '…' : message}`);
   }
@@ -791,7 +963,8 @@ export function describeLastSyncOutcome(
   const base: string = describeLastSync(lastSyncAt, nowIso);
   const action: string = normalizeSyncAction(lastSyncAction);
   const label: string = action.length > 0 ? syncActionLabel(action) : '同步';
-  const error: string = trimText(lastSyncError);
+  // 错误尾巴是原文直出，必须先过唯一脱敏点（mod-app-redaction-truth：任何进入用户文案的原文都要打码）。
+  const error: string = trimText(redactSecrets(lastSyncError));
   if (error.length > 0) {
     const detail: string = error.length > 80 ? error.substring(0, 80) + '…' : error;
     return `${base} · 上次${label}失败：${detail}`;
