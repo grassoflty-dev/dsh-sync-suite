@@ -13,7 +13,8 @@
  *    `restrict` 抛错（前四种 → `E_CHAT_TOOLS_NOT_ISOLATED`，最后一种 → `E_CHAT_DENY_FAILED`）；
  * 5. 白名单里的工具没注册 → **不报错**，只在 `missing` 里记录；
  * 6. `chatPresetInfo` 只交 `presetId`/`allow`/`rationale`（+可选计数），不再交静态名单；
- * 7. `cordis.patch.yml` 的 preset 声明保持不变（两个 insert 块、不挂任何 `tool-*`）。
+ * 7. `cordis.patch.yml` 的 preset 声明保持不变（三个 insert 块：dots 插件行 / preset-chat /
+ *    preset-dots；preset 行不挂任何 `tool-*`）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -451,7 +452,7 @@ test('RPC chatPresetInfo：ok:true 且 data 与 chatPresetInfo() 逐字段一致
 test('cordis.patch.yml：preset 声明在独立 insert 块里，id 与常量一致', () => {
   const patch = readFileSync(path.join(pkgDir, 'cordis.patch.yml'), 'utf8')
   const blocks = patch.split(/^-\s+insert:/m).slice(1)
-  assert.equal(blocks.length, 2, 'README 2.2：一个 insert 块只放一行插件，这里是 2 块')
+  assert.equal(blocks.length, 3, 'README 2.2：一个 insert 块只放一行插件，这里是 3 块（dots 行 / preset-chat / preset-dots）')
   const presetBlock = blocks[1]
   assert.ok(presetBlock.includes(`id: ${CHAT_PRESET_LOADER_ID}`), `Loader 行 id 必须是 ${CHAT_PRESET_LOADER_ID}`)
   assert.ok(presetBlock.includes("name: '@deepseek-ai/dsh-agent-preset'"))
@@ -461,7 +462,10 @@ test('cordis.patch.yml：preset 声明在独立 insert 块里，id 与常量一�
 
 test('cordis.patch.yml：preset 的 plugins 只列纯对话插件，没有任何 tool-* 行', () => {
   const patch = readFileSync(path.join(pkgDir, 'cordis.patch.yml'), 'utf8')
-  const presetBlock = patch.split(/^-\s+insert:/m).slice(2).join('')
+  const blocks = patch.split(/^-\s+insert:/m).slice(1)
+  // 按内容找 chat 块，不依赖位置：新增 preset-dots 后 .slice(2) 会静默指向错误的块。
+  const presetBlock = blocks.find((block) => block.includes(`id: ${CHAT_PRESET_LOADER_ID}`))
+  assert.ok(presetBlock !== undefined, `必须按内容找到 id: ${CHAT_PRESET_LOADER_ID} 的 insert 块，不能依赖位置`)
   assert.ok(!/name:\s*'@deepseek-ai\/dsh-tool-/.test(presetBlock), 'preset 里不许出现 tool-* 插件')
   assert.ok(!/tool-fs|tool-bash|tool-pwsh|tool-jobs|tool-web|tool-subagent/.test(presetBlock))
   assert.ok(presetBlock.includes("name: '@deepseek-ai/dsh-persona'"), 'persona 必须在')

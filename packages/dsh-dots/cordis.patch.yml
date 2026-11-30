@@ -55,3 +55,42 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
+
+# ── dots 助手（日程对话）：随插件分发 dots preset ───────────────────────────────
+#
+# dots = 对话 + 按需调整用户的日程 / 定时任务（见 docs/CLOUD-CHAT-AND-DOTS.md §1）。
+# 宿主全局注册的 timeline_list / timeline_add / timeline_summary 在本会话里可见，
+# preset 的 plugins 摘不掉全局工具，所以 prefix 不写 chat 那种"没有任何工具"的承诺，
+# 只要求如实报告：没做的不能说做过，没有对应工具就不声称读过文件 / 运行过命令。
+# README 2.2：一个 `insert:` 块只放一行插件，因此这里是独立的第三个 insert 块。
+- insert:
+    - id: preset-dots
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dots
+        name: Dots
+        description: dots 模式：对话并可按需读取和调整用户的日程与定时任务，所有操作以实际执行结果为准。
+        order: 5
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are the user's schedule (dots) assistant. You may read and update the
+                user's schedule with the timeline tools when the user asks you to. Never
+                claim to have done anything you did not actually do, and never claim to
+                have read, written, or modified a local file or run a command unless a
+                tool for that is actually available in this conversation.
+              includeRuntimeContext: false
+          # 上下文压缩不碰文件系统，长对话需要它；组合方式与随 DSH 发布的 minimal preset
+          # 一致（<ASAR>/dsh-web-app/presets/minimal.patch.yml:24-33）。
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
