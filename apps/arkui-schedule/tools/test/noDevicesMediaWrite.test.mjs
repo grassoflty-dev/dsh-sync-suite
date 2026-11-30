@@ -246,38 +246,55 @@ test('DWP-12 插图改走共享媒体后，注释必须说「跟随记录」而�
   assert.equal(page.raw.includes('插图只在本机可见'), false, '不得再声称插图只在本机可见');
 });
 
-// ---------------------------------------------------------------- 4. 唯一剩下的 devices/** 媒体写入方是死代码，且必须是死的
+// ---------------------------------------------------------------- 4. v1 devices/** 媒体写入方已整体删除，且不许重建
 
 /**
- * `services/gitMerge.ets` 是 v1 的「拉取后合并」服务：它会把合并结果写回
- * `devices/<id>/attachments/<date>.zip`（`liveArchivePath()` → `writeBytesFile()`）。
- * 它**零 importer**（`grep` 全树只有 `model/attachmentMerge.ts` 的注释提到它），
- * 因此不是活路径；但它确实是一段「能让 `devices/**` 媒体写入复活」的代码，
- * 所以这里把它钉成**必须保持不可达**：一旦有人 import 它，本测试立刻红，
- * 迫使那次改动要么删掉它，要么按 §5 迁到 `timeline/<date>/media/`。
+ * b27 时这里的钉子还是「`services/gitMerge.ets`（唯一还写着 devices/** 媒体的文件）
+ * 必须保持零 importer」；b31 R10 把这段死代码连同只服务于它的 `model/attachmentMerge.ts`
+ * 一起删除了，于是本段从「钉住它不可达」升级成「钉住它不存在 + 不许重建」：
+ *
+ * - `services/gitMerge.ets` = v1「拉取后合并」服务，会把合并结果写回
+ *   `devices/<id>/attachments/<date>.zip`（`liveArchivePath()` → `writeBytesFile()`），
+ *   自 v2（`timeline/<date>/records.json` + `timeline/<date>/media/`）起就是零 importer；
+ * - `model/attachmentMerge.ts` = 它专用的纯逻辑（汇总 / open.jsonl / 按天 zip 合并），
+ *   唯一 importer 就是上面那个服务，所以随之删除。
+ *
+ * 现在三种复发形状都会立刻变红：文件回来 / 有人 import 回来 / `devices/**` 写盘原语回来。
+ * 那次改动要么别做，要么按契约 §5 把媒体迁到 `timeline/<date>/media/`。
  */
-const DEAD_DEVICES_MEDIA_WRITER = 'main/ets/services/gitMerge.ets';
+const DEAD_V1_MERGE_FILES = ['main/ets/services/gitMerge.ets', 'main/ets/model/attachmentMerge.ts'];
 
-test('DWP-13 gitMerge（唯一还写着 devices/** 媒体的文件）必须保持零 importer', () => {
+test('DWP-13 v1 gitMerge 合并链已删除：文件不存在、零 importer、devices/** 写盘原语不许回来', () => {
+  const resurrected = SOURCES
+    .filter((item) => DEAD_V1_MERGE_FILES.includes(item.rel))
+    .map((item) => item.rel);
+  assert.deepEqual(resurrected, [],
+    `v1 合并链（最后一段会写 devices/** 媒体的代码）又出现在源码树里：${resurrected.join(', ')}`);
   const importers = SOURCES
-    .filter((item) => item.rel !== DEAD_DEVICES_MEDIA_WRITER)
-    .filter((item) => /from\s+['"][^'"]*gitMerge['"]/.test(item.code) || /import\s*\(\s*['"][^'"]*gitMerge/.test(item.code))
+    .filter((item) =>
+      /from\s+['"][^'"]*gitMerge['"]/.test(item.code) ||
+      /import\s*\(\s*['"][^'"]*gitMerge/.test(item.code) ||
+      /from\s+['"][^'"]*attachmentMerge['"]/.test(item.code) ||
+      /import\s*\(\s*['"][^'"]*attachmentMerge/.test(item.code))
     .map((item) => item.rel);
   assert.deepEqual(importers, [],
-    `gitMerge 被接回活图了 —— 它会把设备私有 attachments zip 写回来：${importers.join(', ')}`);
-  // 只引用类型 / 注释不算接通，但也必须是零（当前就是零）。
-  assert.equal(byRel(DEAD_DEVICES_MEDIA_WRITER).code.includes('writeBytesFile('), true,
-    '该文件仍应包含它那段写盘代码（若已被整体删除，请连同本断言一起删并更新本模块登记）');
+    `有源文件 import 了已删除的 v1 合并模块（等于把 dead 路径接回活图）：${importers.join(', ')}`);
+  // v1 那对写盘原语：`liveArchivePath()` 拼 devices/<id>/attachments/<date>.zip 路径，
+  // `writeBytesFile()` 把字节写进去。两个名字在整棵源码树里必须一个不剩。
+  // （`attachmentsDir()` 仍有只读兼容用法，由 DWP-02 管；「路径构造器 + 写盘」的组合由 DWP-14 管。）
+  for (const symbol of ['liveArchivePath(', 'writeBytesFile(']) {
+    const offenders = SOURCES.filter((item) => item.code.includes(symbol)).map((item) => item.rel);
+    assert.deepEqual(offenders, [],
+      `${symbol} 是 v1 devices/** 媒体写入原语，不得回归：${offenders.join(', ')}`);
+  }
 });
 
-test('DWP-14 除该死文件外，任何「写盘 + devices 路径构造器」的组合都算活写入', () => {
+test('DWP-14 任何「写盘 + devices 路径构造器」的组合都算活写入（不再有豁免文件）', () => {
   const builders = ['liveAttachmentsDir(', 'liveArchivePath(', 'attachmentsDir(', 'attachmentPath(', 'dayArchiveName('];
   const writeApis = ['writeBytesFile(', 'writeFileSync(', 'writeBytes(', 'zipUpsert(', 'zipWriteBundle('];
   const offenders = [];
   for (const item of SOURCES) {
-    if (item.rel === DEAD_DEVICES_MEDIA_WRITER) {
-      continue;
-    }
+    // b31：v1 gitMerge 已删除，本用例的豁免文件随之取消 —— 每个源文件都要过。
     const lines = item.code.split('\n');
     for (let index = 0; index < lines.length; index += 1) {
       if (!writeApis.some((api) => lines[index].includes(api))) {

@@ -10,7 +10,7 @@
 // 改文案就是改契约，必须两端一起改——测试就是这条契约的钉子。
 //
 // `remoteAccess.ts` 运行期 import `./remoteUrl`（无扩展名），Node 的 ESM 不做扩展名推断，
-// 这里只为测试进程补 `.js` 后缀（与 attachmentMerge.test.mjs 同一套写法）。
+// 这里只为测试进程补 `.js` 后缀（与 handwritingMediaScope.test.mjs 同一套写法）。
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { describe, test } from 'node:test';

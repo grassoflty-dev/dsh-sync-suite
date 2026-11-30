@@ -9,7 +9,7 @@
 // - 非法输入一律 **fail-closed**：`ok:false` + 中文原因，或进 `invalid` 且不进 `toAppend`。
 //
 // `exportImport.ts` 运行期 import `./calendar` / `./jsonl`（无扩展名），Node 的 ESM 不做扩展名
-// 推断，这里只为测试进程补 `.js` 后缀（与 remoteAccess.test.mjs / attachmentMerge.test.mjs 同一套写法）。
+// 推断，这里只为测试进程补 `.js` 后缀（与 remoteAccess.test.mjs / handwritingMediaScope.test.mjs 同一套写法）。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
