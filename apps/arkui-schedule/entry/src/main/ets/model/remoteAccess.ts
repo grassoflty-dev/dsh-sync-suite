@@ -284,7 +284,7 @@ export const REMOTE_MODES: Record<string, RemoteModeSpec> = {
     requires: [
       '电脑上运行 TCP 隧道客户端（如花生壳 / cpolar / 自建 frp），把 DSH 端口映射出去',
       '隧道必须给出公网 host:port——不是 127.0.0.1:<端口>，也不是只能浏览器打开的 HTTPS 网址',
-      '隧道必须原样转发 TCP 流；一旦它改写或终止 TLS，配对时记下的证书指纹就对不上，这个地址不能用'
+      '隧道必须原样转发 TCP 流；一旦它改写或终止 TLS，配对时记下的证书指纹（pin）就对不上，这个地址不能用'
     ],
     // 复用既有字段：公网入口（`manualUrl`）+ 可选令牌（`token`），不新增存储字段。
     fields: [
@@ -292,7 +292,7 @@ export const REMOTE_MODES: Record<string, RemoteModeSpec> = {
         key: 'manualUrl',
         label: '公网入口',
         placeholder: 'abc.example.com:12345',
-        hint: '粘隧道打印的 host:port，不用带 http:// 或 https://；带协议的完整地址也接受'
+        hint: '只填 host:port，不用带 http:// 或 https://；只有本方式接受这种裸地址。裸地址按 https 打开，写成 http:// 会被拒绝'
       },
       tokenField()
     ],
@@ -301,7 +301,7 @@ export const REMOTE_MODES: Record<string, RemoteModeSpec> = {
       '在电脑上运行 TCP 隧道客户端（花生壳 / cpolar / 自建 frp 等），把上面那个 DSH 端口映射出去。',
       '从隧道控制台复制它打印的公网 host:port，不要复制 127.0.0.1 的地址。',
       '把公网入口粘到「公网入口」；隧道必须原样转发 TCP，改写或终止 TLS 会让证书指纹对不上。',
-      '用平板打开这个入口；打不开时回隧道客户端看映射是否还在生效，并核对证书指纹。'
+      '用平板打开这个入口；打不开时先回隧道客户端确认映射还在生效。若页面报「证书指纹与配对记录不一致」，说明隧道改写了 TLS，这个地址不能用。'
     ]
   }
 };
@@ -326,7 +326,7 @@ export const REMOTE_MODE_HINTS: Record<string, string> = {
   'cloudflare': '电脑侧 cloudflared 隧道已启动，填分配的 *.trycloudflare.com（或自定义域名）地址。',
   'ipv6': '电脑有公网 IPv6 且防火墙放行该端口，填 [地址]:端口；平板需支持 IPv6。',
   'manual': '填完整可访问地址（含协议）；地址与令牌会被校验，失败原因见红字。',
-  'uu': '在电脑上运行第三方 TCP 隧道客户端，把 DSH 端口映射成公网 host:port，粘它打印的入口（别填 127.0.0.1）；不是同一局域网（也不用在路由器上做端口映射）。隧道必须原样转发 TCP：改写或终止 TLS，配对时记下的证书指纹就对不上。'
+  'uu': '在电脑上运行第三方 TCP 隧道客户端，把 DSH 端口映射成公网 host:port，粘它打印的入口（别填 127.0.0.1）；不是同一局域网（也不用在路由器上做端口映射）。隧道必须原样转发 TCP：改写或终止 TLS，配对时记下的证书指纹就对不上。裸 host:port 按 https 打开，写成 http:// 会被拒绝。'
 };
 
 /**
@@ -735,15 +735,33 @@ function stripBrackets(text: string): string {
 }
 
 /**
+ * 第三方隧道「公网入口」的致命问题（在 `normalizeRemoteUrl` 之前挡下，fail-closed）。
+ *
+ * 返回空串 = 可以继续归一；否则是**完整原因的后半段**（调用方前缀「公网入口不可用：」）。
+ * 只挡一种情况：用户显式写了 `http://`（大小写不敏感）。本方式只接受 TLS——远程页只在 TLS 下
+ * 做证书 pin 校验，DSH 监听只说 TLS，明文既没有 pin 校验也无法握手，所以给可执行的改法，
+ * 而不是拼出一条「看起来能用、实际打不开」的明文地址。
+ */
+function uuEntranceProblem(text: string): string {
+  if (/^http:\/\//i.test(text)) {
+    return '入口写成了 http://，本方式只接受 TLS；请去掉协议只填 host:port（按 https 打开）';
+  }
+  return '';
+}
+
+/**
  * 给第三方隧道打印的「公网入口」补默认协议（**入口形态不固定**，理由见 `buildRemoteAccessUrl` 的 uu 分支）。
+ *
+ * 为什么裸地址一律按 https 打开（而不是 http）：App 的远程页**只在 TLS 下做证书 pin 校验**，
+ * DSH 的远程监听**只说 TLS**；明文入口既没有 pin 校验，也无法与监听握手（中途若有 TLS 终止的
+ * 中继，只会把我们悄悄降级成明文）。所以裸 `host:port` 必须补 `https://`，绝不补 `http://`。
  *
  * 判定顺序：
  * 1. 空串 → 空串（调用方自己给「还没填」的原因）；
  * 2. 已写 `scheme://` → **原样**返回，交给 `normalizeRemoteUrl` 判是不是 http(s)（`ftp://` 会被它拒）；
- * 3. 没写协议但含 `/`（`abc.example.com/dsh` 这类带路径的入口）→ 补 `https://`（像域名入口，默认走 TLS）；
- * 4. 其余（`abc.example.com:12345` 这类 host:port）→ 补 `http://`（隧道映射出来的端口通常是明文 HTTP）。
- *
- * 这是**临时默认**：入口真实形态确定后，只改这里与 uu 分支，别在页面里另写一份同义规则。
+ *    显式的 `http://` 已由 `uuEntranceProblem` 在调用前挡下，不会走到这里；
+ * 3. 没写协议但含 `/`（`abc.example.com/dsh` 这类带路径的入口）→ 补 `https://`（沿用原规则）；
+ * 4. 其余（`abc.example.com:12345` 这类 host:port）→ 补 `https://`（远程页只校验证书 pin，明文无 pin 可校）。
  */
 function uuEntranceWithScheme(text: string): string {
   if (text.length === 0) {
@@ -755,7 +773,7 @@ function uuEntranceWithScheme(text: string): string {
   if (text.indexOf('/') >= 0) {
     return `https://${text}`;
   }
-  return `http://${text}`;
+  return `https://${text}`;
 }
 
 /**
@@ -767,7 +785,7 @@ function uuEntranceWithScheme(text: string): string {
  * - `tailscale`  → `http://<tailscaleHost>:<port>/`；
  * - `cloudflare` → `https://<cloudflareHost>/`（隧道对外恒 443，端口不参与）；
  * - `manual`     → 复用 `normalizeRemoteUrl`（补 `http://`、校验 scheme/host/端口、识别 token）；
- * - `uu`         → 复用 `manualUrl`（第三方隧道给出的公网入口），按 `uuEntranceWithScheme` 补默认协议后再过 `normalizeRemoteUrl`；空入口 → `ok:false` +「还没填第三方隧道打印的公网入口」。
+ * - `uu`         → 复用 `manualUrl`（第三方隧道给出的公网入口）：裸地址一律补 `https://`（远程页只在 TLS 下做证书 pin 校验，DSH 监听只说 TLS，明文既无 pin 校验也无法握手），显式的 `http://` 直接拒绝；再过 `normalizeRemoteUrl`；空入口 → `ok:false` +「还没填第三方隧道打印的公网入口」。
  *
  * 令牌（`config.token`，可选）对 `lan` / `ipv6` / `tailscale` / `uu` 生效：非空时在拼好的地址后
  * 追加 `?token=<encodeURIComponent(值)>`（已有 query 用 `&`，且落在 `#` 之前）；空串不加任何参数。
@@ -782,12 +800,16 @@ export function buildRemoteAccessUrl(config: RemoteAccessConfig): RemoteAccessUr
 
   if (mode === REMOTE_MODE_UU) {
     // 第三方隧道：用户在电脑上的隧道客户端里把 DSH 端口映射成公网 host:port，再把入口粘进来。
-    // **入口形态不固定**：没有厂商文档把入口形状写死，所以这里按形状补
-    // 默认协议（含 `/` → https，纯 host:port → http，已带协议则原样交给 normalizeRemoteUrl）。
-    // 如需调整只改 `uuEntranceWithScheme` 这一处（入口形态的规则只存在于那里）。
+    // 远程页只在 TLS 下做证书 pin 校验，DSH 监听也只说 TLS；明文入口既没有 pin 校验也无法握手，
+    // 所以裸地址一律按 https 打开，显式的 http:// 直接拒绝（由 uuEntranceProblem 在归一前挡下）。
+    // 已带协议（https 等）原样交给 normalizeRemoteUrl；规则只在 uuEntranceWithScheme 一处，别在页面另写。
     const entrance: string = readText(config.manualUrl);
     if (entrance.length === 0) {
       return urlFailed('还没填第三方隧道打印的公网入口');
+    }
+    const problem: string = uuEntranceProblem(entrance);
+    if (problem.length > 0) {
+      return urlFailed(`公网入口不可用：${problem}`);
     }
     const check: RemoteUrlCheck = normalizeRemoteUrl(uuEntranceWithScheme(entrance));
     if (!check.ok) {

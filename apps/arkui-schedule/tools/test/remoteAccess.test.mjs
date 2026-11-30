@@ -145,7 +145,7 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
     assert.deepEqual(spec.requires, [
       '电脑上运行 TCP 隧道客户端（如花生壳 / cpolar / 自建 frp），把 DSH 端口映射出去',
       '隧道必须给出公网 host:port——不是 127.0.0.1:<端口>，也不是只能浏览器打开的 HTTPS 网址',
-      '隧道必须原样转发 TCP 流；一旦它改写或终止 TLS，配对时记下的证书指纹就对不上，这个地址不能用'
+      '隧道必须原样转发 TCP 流；一旦它改写或终止 TLS，配对时记下的证书指纹（pin）就对不上，这个地址不能用'
     ]);
     // 复用两个既有存储字段：manualUrl（公网入口）+ token（可选）
     assert.deepEqual(
@@ -155,13 +155,18 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
     );
     assert.equal(spec.fields[0].label, '公网入口');
     assert.equal(spec.fields[0].placeholder, 'abc.example.com:12345');
-    assert.equal(spec.fields[0].hint, '粘隧道打印的 host:port，不用带 http:// 或 https://；带协议的完整地址也接受');
+    assert.equal(spec.fields[0].hint, '只填 host:port，不用带 http:// 或 https://；只有本方式接受这种裸地址。裸地址按 https 打开，写成 http:// 会被拒绝');
     assert.equal(spec.fields[1].label, '访问令牌（可选）');
     assert.equal(spec.steps.length, 5, 'uu 要给 5 步操作步骤');
     assert.ok(spec.steps[0].includes('启动 DSH'), '第 1 步是启动 DSH 记端口');
     assert.ok(spec.steps.join('|').includes('TCP 隧道客户端'), '步骤里必须点明第三方 TCP 隧道客户端');
     assert.ok(spec.steps.join('|').includes('host:port'), '步骤里必须点明公网 host:port');
     assert.ok(spec.steps[4].includes('平板打开'), '最后一步是平板打开入口');
+    assert.equal(
+      spec.steps[4],
+      '用平板打开这个入口；打不开时先回隧道客户端确认映射还在生效。若页面报「证书指纹与配对记录不一致」，说明隧道改写了 TLS，这个地址不能用。',
+      'F-2 失败读法逐字：先查隧道映射，再给出「证书指纹与配对记录不一致」的判读'
+    );
     // `unsupported` 语义仍然保留给未来的方式，但当前没有任何方式使用它
     assert.equal(REMOTE_AVAILABILITY_UNSUPPORTED, 'unsupported');
     assert.deepEqual(
@@ -184,6 +189,9 @@ describe('方式元数据表：六种方式、可用性、字段键名', () => {
     assert.match(visible, /公网 host:port/);
     assert.match(visible, /原样转发 TCP/);
     assert.match(visible, /证书指纹/);
+    // F-4 术语：（pin）只在首次出现处（requires[2]）出现一次，后续一律用「证书指纹」
+    assert.equal(visible.includes('证书指纹（pin）'), true, '术语首次出现要带（pin）');
+    assert.equal(visible.split('证书指纹（pin）').length - 1, 1, '（pin）在本方式文案里只能出现一次');
   });
 
   test('方式字段与 §3 表逐字对齐（键名 + 顺序 + 标签）', () => {
@@ -329,16 +337,56 @@ describe('buildRemoteAccessUrl：六种方式各拼一条地址', () => {
     assertUrlFailed(configOf({ mode: 'manual', manualUrl: 'ftp://example.com' }), '只支持 http:// 或 https://');
   });
 
-  test('uu → 按 manualUrl（公网入口）拼地址：三种入口形态各自的默认协议', () => {
-    // 已带协议：原样（交给 normalizeRemoteUrl，不擅自升级 http -> https）
+  test('uu → 按 manualUrl（公网入口）拼地址：裸地址一律 https，已带协议原样（显式 http 除外）', () => {
+    // 已带 https：原样交给 normalizeRemoteUrl（不擅自改写）
     assertUrl(configOf({ mode: 'uu', manualUrl: 'https://x.com' }), 'https://x.com');
-    assertUrl(configOf({ mode: 'uu', manualUrl: 'http://h:1' }), 'http://h:1');
-    // 没协议 + host:port：补 http://（第三方隧道常见形态是明文 TCP）
-    assertUrl(configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345' }), 'http://abc.example.com:12345');
-    // 没协议 + 含 `/`（像域名入口）：补 https://
+    // 没协议 + host:port：补 https://（远程页只在 TLS 下做证书 pin 校验，DSH 监听只说 TLS）
+    assertUrl(configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345' }), 'https://abc.example.com:12345');
+    // 没协议 + 含 `/`（像域名入口）：沿用原规则，补 https://
     assertUrl(configOf({ mode: 'uu', manualUrl: 'abc.example.com/dsh' }), 'https://abc.example.com/dsh');
     // 粘贴时带首尾空白要能容错（trim 后同一条规则）
-    assertUrl(configOf({ mode: 'uu', manualUrl: '  abc.example.com:12345  ' }), 'http://abc.example.com:12345');
+    assertUrl(configOf({ mode: 'uu', manualUrl: '  abc.example.com:12345  ' }), 'https://abc.example.com:12345');
+  });
+
+  test('uu（F-3 pin）：裸 host:port 精确等于 https://<host:port>，不回落明文 http://', () => {
+    const built = buildRemoteAccessUrl(configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345' }));
+    assert.equal(built.ok, true, built.reason);
+    assert.equal(built.url, 'https://abc.example.com:12345', '裸地址必须按 https 打开（F-3 明文默认已修）');
+    assert.equal(built.url.startsWith('http://'), false, '绝不能是明文 http://');
+    assert.equal(built.reason, '', '成功时 reason 必须为空串');
+  });
+
+  // 与模型里 uuEntranceProblem 的后半段拼接后，必须逐字等于这条完整原因。
+  const UU_HTTP_REASON = '公网入口不可用：入口写成了 http://，本方式只接受 TLS；请去掉协议只填 host:port（按 https 打开）';
+
+  test('uu（F-3）：显式 http://（含大写）一律拒绝，原因逐字、url 空串、不带令牌', () => {
+    for (const entrance of [
+      'http://h:1',
+      'http://abc.example.com:12345',
+      'HTTP://ABC.EXAMPLE.COM:12345',
+      'Http://ABC.EXAMPLE.COM:12345'
+    ]) {
+      const built = buildRemoteAccessUrl(configOf({ mode: 'uu', manualUrl: entrance, token: 'AbCdEf0123456789' }));
+      assert.equal(built.ok, false, `应拒绝明文入口：${entrance}`);
+      assert.equal(built.url, '', '失败时 url 必须是空串（fail-closed）');
+      assert.equal(built.reason, UU_HTTP_REASON, '拒绝原因必须逐字等于 TLS-only 文案');
+      assert.equal(built.reason.includes('AbCdEf0123456789'), false, '失败原因不得回显令牌');
+    }
+  });
+
+  test('uu（F-3 invariant）：多种被接受的入口形态，url 一律以 https:// 开头且不是 http://', () => {
+    for (const entrance of [
+      'abc.example.com:12345',
+      '  abc.example.com:12345  ',
+      'abc.example.com/dsh',
+      'abc.example.com',
+      'https://x.com:9/p'
+    ]) {
+      const built = buildRemoteAccessUrl(configOf({ mode: 'uu', manualUrl: entrance }));
+      assert.equal(built.ok, true, `入口应可用：${entrance}（reason=${built.reason}）`);
+      assert.equal(built.url.startsWith('https://'), true, `入口 ${entrance} 的 url 必须以 https:// 开头`);
+      assert.equal(built.url.startsWith('http://'), false, `入口 ${entrance} 的 url 不得是明文 http://`);
+    }
   });
 
   test('uu：入口留空 → ok:false +「还没填」；入口非法 → ok:false（fail-closed）', () => {
@@ -352,7 +400,7 @@ describe('buildRemoteAccessUrl：六种方式各拼一条地址', () => {
     const token = 'AbCdEf0123456789';
     assertUrl(
       configOf({ mode: 'uu', manualUrl: 'abc.example.com:12345', token: token }),
-      `http://abc.example.com:12345?token=${token}`
+      `https://abc.example.com:12345?token=${token}`
     );
     assertUrl(
       configOf({ mode: 'uu', manualUrl: 'https://x.com', token: token }),

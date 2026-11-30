@@ -58,7 +58,7 @@ export type VerifyOutcome = VerifyOk | VerifyFail;
 
 /** 固定拒绝文案（集中定义，便于逐字 pin 住测试）。 */
 export const PIN_REFUSAL_WORDING: Record<PinnedRefusalCode, string> = {
-  'E_NO_PIN': '没有可用的证书 pin，已拒绝请求（未发送任何凭证）',
+  'E_NO_PIN': '没有可用的证书指纹（pin），已拒绝请求（未发送任何凭证）',
   'E_HOST_MISMATCH': '连接的主机与预置白名单不一致，已拒绝请求（未发送任何凭证）',
   'E_IP_MISMATCH': '连接的地址与预置白名单不一致，已拒绝请求（未发送任何凭证）',
   'E_LEAF_ORDER_UNPROVEN': '证书链的 leaf 顺序尚未真机证实，已拒绝请求（未发送任何凭证）',
@@ -66,7 +66,7 @@ export const PIN_REFUSAL_WORDING: Record<PinnedRefusalCode, string> = {
   'E_CHAIN_AMBIGUOUS': '证书链的两种表示互相矛盾，无法唯一确定 leaf，已拒绝请求（未发送任何凭证）',
   'E_LEAF_UNREADABLE': '无法读取 leaf 证书 DER，已拒绝请求（未发送任何凭证）',
   'E_VERIFY_EXCEPTION': '证书校验过程异常，已拒绝请求（未发送任何凭证）',
-  'E_PIN_MISMATCH': '证书 pin 不匹配：这个地址返回的证书与配对时固定的指纹不同（可能是中转/隧道改写了 TLS，或电脑重新配对过）。已拒绝请求，未发送任何凭证',
+  'E_PIN_MISMATCH': '证书指纹不匹配：这个地址返回的证书与配对时固定的指纹不同（可能是中转/隧道改写了 TLS，或电脑重新配对过）。已拒绝请求，未发送任何凭证',
   'E_REDIRECT_REFUSED': '服务器要求跳转，已拒绝（未跟随跳转、未发送任何凭证）',
   'E_REDIRECT_LIMIT': '服务器跳转次数超过上限，已拒绝（未跟随跳转、未发送任何凭证）',
   'E_PIN_REJECTED': '证书校验失败，请求已被平台拒绝（可能是中转/隧道改写了 TLS，或电脑重新配对过）；未发送任何凭证，错误码 2300060',
