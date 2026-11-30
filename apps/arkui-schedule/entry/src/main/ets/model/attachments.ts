@@ -1,12 +1,15 @@
 /**
  * 手写附件与 OCR 文本整理（纯逻辑）。
  *
- * 契约：`docs/CONTRACT.md` §3.2
- * - 附件按 sha256 去重命名 `<sha256>.png`；
+ * 契约：`docs/DATA-CONTRACT.md` §3.2 / `docs/DATA-CONTRACT-v2.md` §5
+ * - 附件按 sha256 去重命名 `<sha256>.png`（旧散图）；
+ * - **v2 共享媒体**：手写页 JPEG 落 `timeline/<date>/media/<sha16>.jpg`（`mediaRepoPath()`），
+ *   跟着记录走、可上传、跨设备可见；旧 `devices/<id>/attachments/<date>.zip` 只保留读取兼容；
  * - 分页识别结果 0→N 一次性拼接、空页跳过；
  * - 表格/公式不做整页结构化，统一降级为 `STRUCTURED_PLACEHOLDER` 占位符 + 原始截图兜底。
  */
 import type { Attachment, RegionBox } from './types';
+import type { TimelineMedia } from './timeline';
 import { regionsToPlaceholders } from './regions';
 
 /** 公式/图表在 AI 结构化文本中的占位符（原文仍可从 OCR 与截图查看）。 */
@@ -72,6 +75,83 @@ export function dayArchiveName(dateKey: string): string {
     throw new Error(`日期不合法（需 YYYY-MM-DD）：${String(dateKey)}`);
   }
   return `${value}${ATTACHMENT_ARCHIVE_EXT}`;
+}
+
+/** 仓库内共享时间线目录名（与 `model/syncUploadScope.ts` / 桥侧白名单同一个字面量）。 */
+export const TIMELINE_DIR_NAME: string = 'timeline';
+
+/**
+ * v2 共享媒体文件名：`<sha256 前 16 位小写>.jpg`（`docs/DATA-CONTRACT-v2.md` §5）。
+ *
+ * 这是**唯一**判定点：记录里的 `media[].file` 与仓库里的实际文件名都从这里来，
+ * 不允许调用方各自 `slice(0, 16)` 拼第二份。
+ */
+export function mediaFileName(sha256: string): string {
+  return `${normalizeSha256(sha256).slice(0, 16)}${ATTACHMENT_IMAGE_EXT}`;
+}
+
+/**
+ * v2 共享媒体的仓库相对路径：`timeline/<YYYY-MM-DD>/media/<sha16>.jpg`（契约 §5/§13）。
+ *
+ * 媒体跟着记录走（同一天的目录），因此它在可上传范围内、会随周期提交并被其他设备拉到；
+ * 旧 `devices/<id>/attachments/` 是设备私有区，v2 上传口径明确排除（`model/syncUploadScope.ts`）。
+ * 日期先过 `dayArchiveName()` 校验，非法日期抛错而不是拼出可疑路径。
+ */
+export function mediaRepoPath(dateKey: string, sha256: string): string {
+  const date: string = dayArchiveName(dateKey).slice(0, 10);
+  return `${TIMELINE_DIR_NAME}/${date}/media/${mediaFileName(sha256)}`;
+}
+
+/**
+ * 从按天 zip 名反推日期（`2026-11-15.zip` → `2026-11-15`）；不是合法 zip 名返回空串。
+ * 读侧据此把旧记录里的 `attachment.archive` 映射到共享媒体目录，不额外存第二个日期字段。
+ */
+export function dateKeyOfArchive(archive: string): string {
+  const value: string = typeof archive === 'string' ? archive.trim() : '';
+  if (!ARCHIVE_RE.test(value)) {
+    return '';
+  }
+  return value.slice(0, 10);
+}
+
+/**
+ * v2 记录的 `media[]` → 页面既有的 `Attachment[]` 视图（**读侧唯一转换点**）。
+ *
+ * 为什么需要：v2 记录只写 `media[{file,sha256,pageIndex}]`（契约 §5），而详情/编辑页吃的仍是
+ * `attachments[]`。不映射的话，跨设备同步过来的记录会显示「0 页手迹」，并且编辑保存时
+ * `timelineWriteStore.mediaOf()` 会把媒体引用整段丢掉。
+ *
+ * `archive/entry` 由**记录所在日**派生（`<date>.zip` / `<sha16>.jpg`）：
+ * `archive` 只用于让 `resolveImageUri()` 反推日期去读 `timeline/<date>/media/<sha16>.jpg`，
+ * `entry` 与共享媒体文件名一致，两条读路径（共享媒体 / 旧 zip）都不会拿到错名字。
+ * 非法条目（sha256 非 64 位十六进制、文件名不是 `<sha16>.jpg`、日期非法）逐条跳过，不猜。
+ */
+export function attachmentsFromMedia(media: TimelineMedia[], dateKey: string): Attachment[] {
+  const refs: Attachment[] = [];
+  const list: TimelineMedia[] = Array.isArray(media) ? media : [];
+  const date: string = typeof dateKey === 'string' ? dateKey.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return refs;
+  }
+  const archive: string = dayArchiveName(date);
+  for (let index = 0; index < list.length; index++) {
+    const item: TimelineMedia = list[index];
+    if (item === null || item === undefined) {
+      continue;
+    }
+    const sha256: string = typeof item.sha256 === 'string' ? item.sha256.trim().toLowerCase() : '';
+    if (!SHA256_RE.test(sha256)) {
+      continue;
+    }
+    const file: string = typeof item.file === 'string' ? item.file.trim() : '';
+    if (file !== mediaFileName(sha256)) {
+      continue; // 文件名必须与「唯一判定点」一致，否则宁可跳过也不指向可能不存在的图
+    }
+    const pageIndex: number = Number.isFinite(item.pageIndex) ? Math.max(0, Math.floor(item.pageIndex)) : 0;
+    refs.push({ sha256: sha256, name: file, pageIndex: pageIndex, archive: archive, entry: file });
+  }
+  refs.sort((left: Attachment, right: Attachment) => left.pageIndex - right.pageIndex);
+  return refs;
 }
 
 /** zip 内条目名：`page-<pageIndex>-<sha256 前 8 位>.jpg`（页号 0 起，负数按 0）。 */

@@ -1,7 +1,10 @@
 ﻿/**
- * 手写截图附件存储：`<filesDir>/git-repo/devices/<deviceId>/attachments/<sha256>.png`。
+ * 手写截图附件存储。
  *
- * 契约（`docs/DATA-CONTRACT.md` §3、BRIEF §3.2）：
+ * 契约（`docs/DATA-CONTRACT.md` §3、`docs/DATA-CONTRACT-v2.md` §5）：
+ * - 手写页 JPEG 落 **共享时间线媒体**：`<filesDir>/git-repo/timeline/<date>/media/<sha16>.jpg`
+ *   （`mediaRepoPath()`；媒体跟着记录走，随 v2 周期提交、其他设备能拉到）；
+ * - 旧 `devices/<id>/attachments/<YYYY-MM-DD>.zip` / `<sha256>.png` **只读兼容**，不再新写；
  * - 按 sha256 去重命名，同一张图重复保存只落一份；
  * - 手写板每页在 OCR **之前** 就先落盘，OCR 失败也能凭截图人工补录；
  * - 读取返回 `ArrayBuffer`（详情页预览与二次校验都用它）。
@@ -15,9 +18,12 @@ import type { PageShotRef } from '../model/attachments';
 import {
   attachmentFileName,
   buildArchivedAttachmentRefs,
+  dateKeyOfArchive,
   dayArchiveName,
   isLegacyAttachment,
-  jpegFileName
+  jpegFileName,
+  mediaFileName,
+  TIMELINE_DIR_NAME
 } from '../model/attachments';
 import { sha256Hex } from '../model/sha256';
 import type { Attachment } from '../model/types';
@@ -83,6 +89,22 @@ export class AttachmentStore {
 
   attachmentsDir(): string {
     return scheduleStore.attachmentsDir();
+  }
+
+  /**
+   * 共享时间线媒体目录（仓库内、可上传）：`<filesDir>/git-repo/timeline/<date>/media`。
+   *
+   * 这是 v2 手写媒体的唯一落点；日期先校验形状，绝不把调用方字符串直接拼进路径。
+   */
+  mediaDir(dateKey: string): string {
+    // dayArchiveName() 会校验 YYYY-MM-DD 形状并在非法时抛错。
+    const day: string = dayArchiveName(dateKey).slice(0, 10);
+    return `${scheduleStore.getFilesDir()}/git-repo/${TIMELINE_DIR_NAME}/${day}/media`;
+  }
+
+  /** 共享媒体的绝对路径：`timeline/<date>/media/<sha16>.jpg` 的沙箱落点。 */
+  mediaPath(dateKey: string, sha256: string): string {
+    return `${this.mediaDir(dateKey)}/${mediaFileName(sha256)}`;
   }
 
   /** 附件的绝对沙箱路径。 */
@@ -192,8 +214,9 @@ export class AttachmentStore {
   /**
    * 保存一页 **JPEG** 到本地源图目录（按 sha256 去重）。
    *
-   * 只落本地：仓库里只允许出现按天的 zip（见 `archiveDay`），散图不进 git。
-   * 返回的引用还没有 `archive/entry`，由 `archiveDay()` 补齐后再写进 JSONL。
+   * 源图只落本地（`attachments-src`，不进 git）；进仓库的是 `archiveDay()` 写出的共享媒体
+   * `timeline/<date>/media/<sha16>.jpg`（v2 媒体，随记录同步）。返回的引用还没有 `archive/entry`，
+   * 由 `archiveDay()` 补齐后再写进记录。
    */
   savePageJpeg(bytes: ArrayBuffer, pageIndex: number): Attachment {
     if (!scheduleStore.isReady()) {
@@ -214,8 +237,9 @@ export class AttachmentStore {
   /**
    * 把「插入的原始图片」也打进当天 zip（条目名 `image-<sha8>.<ext>`）。
    *
-   * 与 `archiveDay()` 分开：页 JPEG 用 `page-<N>-<sha8>.jpg`，插图用 `image-<sha8>.<ext>`，
-   * 两者共用同一个 zip（合并写、同名覆盖），因此可以分开调用、互不覆盖。
+   * **已知不入共享媒体**：本方法仍写旧 `devices/<id>/attachments/<date>.zip`（设备私有区、
+   * 上传口径排除），因此插图目前只在录制它的设备上可见——登记为后续模块，不在本次改动里假装已同步。
+   * 与 `archiveDay()` 分开：页 JPEG 走共享媒体，插图仍用 zip，两者条目名不同。
    */
   async archiveImages(dateKey: string, images: ArchiveImageEntry[]): Promise<number> {
     if (images.length === 0) {
@@ -271,43 +295,53 @@ export class AttachmentStore {
   }
 
   /**
-   * 把某一天的附件打包进 `devices/<deviceId>/attachments/<YYYY-MM-DD>.zip`（合并写，同名覆盖）。
+   * 把某一天的手写页 JPEG 写进**共享时间线媒体**：`timeline/<date>/media/<sha16>.jpg`。
    *
-   * 桥（JSZip）不可用或写入失败时抛错 —— 调用方据此回退到「散图引用」，不丢手迹。
+   * 媒体跟着记录走：该路径在 `model/syncUploadScope.ts` 的可上传范围内（`timeline/<日期>/**`），
+   * 因此会随 v2 周期提交、被其他设备拉到。旧 `devices/<id>/attachments/<date>.zip` 是**设备私有区**，
+   * 上传口径明确排除它——那正是「手迹只在录制它的那台设备上可见」的根因。
+   *
+   * 按 sha16 去重（已存在不重写）；源图缺失的页跳过、不阻塞其它页。返回的 refs 仍是记录里
+   * 要写的 `Attachment[]`（`archive/entry` 只用于读取旧 zip 时的兼容回退）。
    */
   async archiveDay(dateKey: string, pages: PageShotRef[]): Promise<Attachment[]> {
     const refs: Attachment[] = buildArchivedAttachmentRefs(pages, dateKey);
     if (refs.length === 0) {
       return refs;
     }
-    const sync: GitSyncService | null = GitSyncService.active();
-    if (sync === null) {
-      throw new Error('同步桥未就绪：无法打包当日 zip');
+    if (!scheduleStore.isReady()) {
+      throw new Error('附件存储尚未初始化：请先调用 attachmentStore.ensureReady(context)');
     }
-    const archivePath: string = `${this.attachmentsDir()}/${dayArchiveName(dateKey)}`;
-    const entries: ZipEntryInput[] = [];
+    const day: string = dayArchiveName(dateKey).slice(0, 10);
+    const dir: string = this.mediaDir(day);
+    let written: number = 0;
     for (let index = 0; index < refs.length; index++) {
-      const ref = refs[index];
+      const ref: Attachment = refs[index];
       const source: string = this.sourcePath(ref.sha256);
       if (!this.fileExists(source)) {
-        continue; // 源图缺失（被清理过）：跳过该页，不阻塞其它页打包
+        continue; // 源图缺失（被清理过）：跳过该页，不阻塞其它页
       }
-      const bytes: ArrayBuffer = this.readSourceBytes(ref.sha256);
-      entries.push({ name: ref.entry === undefined ? ref.name : ref.entry, chunks: this.toChunks(bytes) });
+      const target: string = this.mediaPath(day, ref.sha256);
+      if (this.fileExists(target)) {
+        continue; // sha16 去重：同一页重复保存只落一份
+      }
+      this.ensureDir(dir, '创建共享媒体目录失败');
+      this.writeFileSync(target, this.readSourceBytes(ref.sha256));
+      written += 1;
     }
-    if (entries.length === 0) {
-      return refs;
-    }
-    await sync.zipUpsert(archivePath, entries);
-    console.info(`[hw] archive ${dayArchiveName(dateKey)} entries=${entries.length}`);
+    console.info(`[hw] media ${day} pages=${written}`);
     return refs;
   }
 
   /**
    * 详情页取图：返回可直接给 `Image()` 的文件 URI。
    *
-   * - 新格式（有 `archive` + `entry`）：从 zip 解到 `cache/attachments/<sha>.jpg`，**命中不重复解压**；
-   * - 旧格式（无 `archive`）：直接读散图 `attachments/<name>`（PNG），不迁移、不报错。
+   * 解析顺序（mod-app-handwriting-media-scope）：
+   * 1. 解压缓存 `cache/attachments/<sha>.jpg`（命中即用，不重复解压）；
+   * 2. **共享时间线媒体** `timeline/<date>/media/<sha16>.jpg`（v2 正路：本机新存的、以及其他设备
+   *    同步过来的手迹都在这里；`date` 由 `archive` 名反推，不额外存日期字段）；
+   * 3. 旧设备私有 zip `devices/<id>/attachments/<date>.zip`（只读兼容本机在本次改动前保存的记录）；
+   * 4. 两条都缺 → 抛中文错误，调用方按「媒体待迁移」形状降级，不返回破图 URI。
    */
   async resolveImageUri(item: Attachment): Promise<string> {
     if (isLegacyAttachment(item) || item.archive === undefined || item.entry === undefined) {
@@ -317,6 +351,13 @@ export class AttachmentStore {
     if (this.fileExists(cached)) {
       return `file://${cached}`;
     }
+    const day: string = dateKeyOfArchive(item.archive);
+    if (day.length > 0) {
+      const shared: string = this.mediaPath(day, item.sha256);
+      if (this.fileExists(shared)) {
+        return `file://${shared}`;
+      }
+    }
     const sync: GitSyncService | null = GitSyncService.active();
     if (sync === null) {
       throw new Error('同步桥未就绪：无法解压附件');
@@ -324,7 +365,7 @@ export class AttachmentStore {
     const archivePath: string = `${this.attachmentsDir()}/${item.archive}`;
     const bytes: Uint8Array | null = await sync.zipRead(archivePath, item.entry);
     if (bytes === null) {
-      throw new Error(`附件条目不存在：${item.archive}/${item.entry}`);
+      throw new Error(`附件条目不存在（共享媒体与旧 zip 均缺失）：${item.archive}/${item.entry}`);
     }
     this.ensureDir(this.cacheDir(), '创建解压缓存目录失败');
     this.writeFileSync(cached, this.toArrayBuffer(bytes));
