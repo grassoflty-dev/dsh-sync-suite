@@ -2447,3 +2447,157 @@ clone 初始 git status = 干净
 - 这说明 DSH 在 **20:48:39** 换成新进程（令牌已轮换）之后，**平板用原配对直接可用**：与 N 的结论一致 —— 平板 URL 里的 token 是**插件自有的长期令牌**，上游身份由插件按请求刷新，所以重启不需要重新扫码。
 - 判定：`autoStart`（自动恢复监听）与「重启后免重扫」两条**都在真实重启路径上通过**。
 - 仍未验：**D 监听失败通道**（需要在面板里制造一次监听级失败：先「停止接受连接」再占用 44996 后点启动，或临时移走 TLS 材料）。这一步要 GUI 操作或破坏性动作，未执行，保持 `unverified`。
+
+### 15.23 b32 真机验收（2026-12-01）：当前树构建 / 签名 / 装机 + 同步状态行 / 云端对话·dots 空态 / 媒体占位
+
+> 只追加，不改写 §15.1–§15.22。三条车道：`lane1`（构建 / 签名 / 装机）、`lane-a`（a 同步状态行）、`lane-bc`（b/c 空态与媒体），路由 `dsh-opencode-go/deepseek-v4.1-flash/high`。所有中文均从 UTF-8 的 dump/parsed 文件用 `read` 读出，未经 PowerShell 控制台转述。
+
+#### 15.23.1 环境与结论
+
+| 项 | 值 | 证据 |
+| --- | --- | --- |
+| 设备 | hdc 目标 `192.168.1.11:33023`（网络地址目标，无线调试） | `.tmp/b32/lane-a/REPORT.md`、`.tmp/b32/lane-bc/REPORT.md` |
+| 屏幕 | 1600×2560 竖屏（root 节点 `bounds="[0,0][1600,2560]"`） | `.tmp/b32/lane1/b32-layout.json`、`.tmp/b32/lane-a/b32a-boot-3.json` |
+| 应用 | `com.itwill.schedule`，`abilityName=EntryAbility`，`pagePath=pages/Home` / `pages/Settings` / `pages/SettingsSync` | 同上各 dump |
+| 仓库 | HEAD `3a77a55`（2026-12-01 07:20:55 +0800，`[mod-doc-review-b31]`）；工作树构建前后均干净 | `git log -1`；`.tmp/b32/lane1/git-status-after-build.out`（0 B） |
+| 锁屏 | 全程 App 前台，dump 里没有锁屏 / 密码界面；锁屏状态本身未单独记录 | dump 序列 |
+
+| 项 | 判定 | 一句话 |
+| --- | --- | --- |
+| a 同步状态行（b24 `0c1bbc8`） | **前半 PASS / 后半 `unverified`** | 首帧是「上次同步 12-01 19:12」这类时间戳形，从不是「已同步」；失败形在本构建上不可达（被仓库可见性门禁挡在保存之前） |
+| b 云端对话 / dots 空态（b24 `5d6fdd8` + b30） | **PASS** | 两个面板的标题与正文与源码字面量逐字相等，旧措辞全 0 命中 |
+| c 媒体占位（b30 `c783732`） | **`unverified`** | 设备上没有任何带媒体的记录，占位的前置条件无法由产品自身产生 |
+
+#### 15.23.2 构建 / 签名 / 装机（含证明）
+
+**构建**（日志 `apps/arkui-schedule/.build-logs/build-20261201-185324.log`，104,251 B，mtime 19:07:01）：
+
+- `Finished :entry:default@CompileArkTS... after 5 min 16 s 509 ms` —— 是 **EXECUTED**，不是 UP-TO-DATE（`CompileArkTS_UPTO_DATE_COUNT=0`）；
+- `BUILD SUCCESSFUL in 10 min 2 s 465 ms`；`42 tasks in total: 40 executed, 2 up-to-date`；
+- 大写 `ERROR` 命中 **0**（`build-log-errorcheck.txt`：`=== case-SENSITIVE \bERROR\b (uppercase only) === COUNT=0`）；大小写不敏感只有 1 条，是 daemon 的 `WARN: ... This should be an error while initializing hvigor daemon.`；另有 2 行 `hvigor build failed`，来自包装器在子进程被杀后的收尾（见下方偏差 (iii)），不是编译报错；
+- `node tools/verify-hap.mjs` → `✓ 产物验收通过`（`6060965 B，16 个条目，模式 harmony`）；
+- 构建后覆盖层 `applied=false` / `orphans=0`，`git status` 空（`overlay-after-build.out`、`git-status-after-build.out`）。
+
+| 产物 | 字节 | SHA256 | mtime |
+| --- | --- | --- | --- |
+| 未签名 `apps/arkui-schedule/entry/build/default/outputs/default/entry-default-unsigned.hap` | 6,060,965 | `73048BF31F74C19E8E6A84D6C74649D7E7A3A8A5C473DDD5CAFB968BD95FCAA9` | 2026-12-01 19:04:53 |
+| 已签名 `apps/arkui-schedule/dist-harmony/arkui-schedule-harmony-debug-signed.hap` | 6,125,636 | `6766E79BFBB4917A06BF9D58E8F1A240EB8C0493959838A55126F664A6FDFAA6` | 2026-12-01 19:07:35 |
+
+**签名**（`sign-console.out`）：`hap-sign-tool`（DevEco SDK `toolchains/lib/hap-sign-tool.jar` + JDK17）用 `signing/itwill-debug.p12`（alias `debugkey`）、`signing/itwill-debug.cer`、`signing/itwill-debug.p7b`，profile type `debug`；输出 `Sign Hap success!` 与 `verify-app success`（`Verify success`，`Digest verify result: true, DigestAlgorithm: SHA-256`）。
+
+- 用的是**遗留 v1 调试密钥**（`-AllowLegacyV1Key`），工具自己打警告：`using LEAKED v1 signing key (compromised private key) - reproduce-only, never ship or publish with this key`；v2 的 `.cer` / `.p7b` 仍缺，本批没有补。
+- 口令运行时从 `signing/README.md` 取到 `$env:SIGN_PASS`，任何输出里都没有口令字样（控制台只有 `Try to load it with given passwd`）。
+- 签名产物先落在 `entry/build/.../entry-default-unsigned-signed.hap`，再交付为 `dist-harmony/arkui-schedule-harmony-debug-signed.hap`（6,125,636 B，同一 SHA256）。
+
+**装机**：`hdc -t 192.168.1.11:33023 install -r "<signed>"` → `install bundle successfully`（`install.out`）。证明来自 `bm dump -n com.itwill.schedule` 前后对比（`bm-before.txt` / `bm-after.txt`）：
+
+| 字段 | 装前 | 装后 |
+| --- | --- | --- |
+| `versionCode` | 1000014 | 1000014（**未变**） |
+| `firstInstallTime` | 1794719972407 | 1794719972407 |
+| `installTime` | 1794720327159 | 1794720327159 |
+| `updateTime` | 1795854100001（2026-11-28 16:21:40） | **1796123270063（2026-12-01 19:07:50）** |
+
+设备时间 `date` = `Tue Dec  1 19:07:57 CST 2026`（`device-date-after.txt`），比 `updateTime` 晚 7 s，落在同一次装机里。因此 **`versionCode` 不能区分构建**（`AppScope/app.json5` 仍是 `1000014`，本批没 bump），判别依据只能是 `updateTime` 加上 HAP 的 mtime / SHA256。
+
+**三处 harness 偏差（照实记）**：
+
+1. 包装脚本需要进程级 `-ExecutionPolicy Bypass` —— PS 5.1 把仓库脚本当未签名脚本拒跑；
+2. 18:33 的第一次构建报 `UP-TO-DATE …CompileArkTS` 且没有产出新 HAP（自 b31 构建后源码未变）；删掉被 gitignore 的 `entry\build` 重编，才拿到真正的编译；
+3. hvigor 以 **no-daemon** 跑（日志里 `Failed to start hvigor daemon. The build will be started in no-daemon mode.`），在 `BUILD SUCCESSFUL` **之后**没有自行退出，包装器最后打印 `overlay(finally): applied=false（已断言）` 与 `Exit code: 1`。`build-console-r2.out` 里**没有**任何 timeout / kill 行，只有到 19:07:02 的轮询行、上面那条 overlay 断言和这个 `Exit code: 1`；因为日志已经写着 `BUILD SUCCESSFUL`，这个 1 **与编译无关**，但那个 no-daemon 子进程**为什么没有自己退出，本批没有查明**（它复现了两次：18:33 那次与 19:07 这次）。构建成功的依据仍是日志三行 + `verify-hap` 通过 + 新 HAP 的 mtime。
+
+#### 15.23.3 a. 同步状态行（b24 `0c1bbc8`）—— 前半 PASS，后半 `unverified`
+
+**首帧（两次独立启动）读到的都是时间戳形，从不是「已同步」**：
+
+- `上次同步 12-01 19:12`，bounds `[608,669][1562,716]`（`b32a-boot-2a` / `b32a-boot-2b` 的 `.txt`+`.json`，dump mtime 19:13:35 / 19:13:36，两次都是这一句）；
+- `上次同步 12-01 19:13`，同 bounds（`b32a-boot-3.txt/.json` + `b32a-boot-3.png`，dump mtime 19:14:06）。
+
+口径说明：当前 shell 冷启动落在 **dots** 段，而这条行归 日程 pane，所以要先点一下「日程」；上面两帧都是在**同一次启动**里先点「日程」、再 dump 得到的（时间以上面各 dump 文件的 mtime 为准）。第一次尝试（`b32a-boot-1`，dump mtime 19:12:14）只有 dots 段，根本没有这条行。**从点击到 dump 的确切间隔只是操作者的估计，没有任何 artefact 测量过**（早前报告里写的 +1.4 s / +2.8 s / +3.4 s / +1.6 s 是估计值，其中一个还与 `b32a-boot-1.json` 的 mtime 对不上，本表不再采用）。
+
+**落定态**：冷启动周期结束后是 `已同步 · 19:14`（`b32a-settled-3.txt/.json/.png`，同 bounds）—— 这是 b24 允许的**进程内活成功**形。
+
+**失败注入：BLOCKED**（被应用自己的可见性门禁挡在保存之前）。两次拒绝，逐字：
+
+1. 仓库地址 `https://127.0.0.1:1/b32-probe.git` → 「不支持自动校验该仓库的可见性。请改用 Gitee 或 GitHub 的私有仓库；本应用不会把无法校验的仓库当作私有」（顶部横幅 `[133,208]` + 行内 `[57,1510]`，`b32a-save3a.txt/.json/.png`）；
+2. Gitee 主机 + 不存在的路径 `https://gitee.com/ding_haoran/b32-probe-does-not-exist.git` → 「仓库不存在：请检查地址（owner/repo）后重试」（`b32a-gsave-a.txt/.json/.png`）。
+
+**没有写入任何同步配置（有证据）**：重开页面仓库地址仍是 `https://gitee.com/ding_haoran/dsh-dots-test.git`（`b32a-reopen3.txt`）；设置根行仍是 `gitee.com · 上次同步 12-01 19:14`（`b32a-root2.txt`）。访问令牌字段全程只渲染掩码 `********************************`，没有任何写入（掩码不变 ⇒ 未被覆盖）；字段里**真正的值从未被读取**，关于凭据处理本批不作更多断言。
+
+因此真机上「上次失败 · HH:MM」（持久化）与「失败：<reason>」（活体）两种形**未观测**，`unverified`；brief 引的「同步未完成：…」在本构建上**不可能出现** —— `grep` `apps/arkui-schedule/entry/src` 命中 0（本批复核仍为 0）。
+
+#### 15.23.4 b. 云端对话 / dots 空态（b24 `5d6fdd8` + b30）—— PASS
+
+| 面板 | 标题（逐字） | 正文（逐字） | bounds | 证据 |
+| --- | --- | --- | --- | --- |
+| dots | 「还没有 dots 对话」 | 「先在设置里配置仓库；dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果。」 | 标题 `[646,1338][1524,1395]`、正文 `[646,1414][1524,1555]` | `b32bc-02-dots.png` / `.json` / `.txt` |
+| 云端对话 | 「还没有云端对话」 | 「先在设置里配置仓库；云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果。」 | 标题 `[646,1225][1524,1282]`、正文 `[646,1301][1524,1442]` | `b32bc-03-cloud.png` / `.json` / `.txt` |
+
+- 标题与正文都和源码字面量**字符串相等**（各 1 个节点命中；`b32bc-scan-oldwording.txt` 的 `exact=1`）。
+- 两段正文都以「本页显示上次读取到的同步结果。」结尾：末字符 `。`（U+3002），前一个标点是 `；`（U+FF1B）；dots 正文 60 字、云端 57 字。
+- 两段正文都点明在电脑上新建：dots 含 `以 Dots 模式新建`，云端含 `以 Chat 模式新建`。
+
+旧措辞扫描（两个 dump 的**每一个**文本节点；dots 24 个、云端 21 个）：
+
+| needle | dots | 云端 |
+| --- | --- | --- |
+| 「自动出现」 | 0 | 0 |
+| 「接管」 | 0 | 0 |
+| 「回到本页即可看到」 | 0 | 0 |
+| 「可查看实例并对会话发指令」 | 0 | 0 |
+| 「本页只读查看」 | 0 | 0 |
+
+dots 面板上的 2 处 `发指令` 是**另一个控件**，不是被删掉的那句：`发指令（请先选择一个已配对的实例）`（`[958,957][1562,1052]`，`enabled=false`，禁用态）与副标题 `dots 只读查看会话，暂不能发指令。`（`[608,1083][1562,1130]`，只读权限说明）。
+
+#### 15.23.5 c. 媒体占位（b30 `c783732`）—— `unverified`
+
+路径：日程 → 「未完成」→ 「未完成 19 条（v2 时间线，自动同步）」（`b32bc-06-incomplete.txt/.png`）→ 逐条打开 8 条记录（dump → 点标题行 → 详情 dump → `keyEvent Back`）。
+
+**8 条详情页里没有一条出现 `媒体（N 项）` 条，也没有任何节点包含 `媒体` 二字**（连 `媒体待迁移` 都不可能被渲染）：
+
+| # | 记录标题 | 媒体条 | 占位 |
+| --- | --- | --- | --- |
+| 1 | 测试 | 无 | 无 |
+| 2 | 测试 | 无 | 无 |
+| 3 | 测试 | 无 | 无 |
+| 4 | 测试 | 无 | 无 |
+| 5 | 测试 | 无 | 无 |
+| 6 | 自测：插件 v2 同步验证（可删除） | 无 | 无 |
+| 7 | 自测2：推送与三方对齐（可删除） | 无 | 无 |
+| 8 | DSH Git 双端同步验收 | 无 | 无 |
+
+（明细 `b32bc-media-survey.txt`，单条 dump `b32bc-d1..d8.json/.txt`；每条 `mediaStripNodes=0`、`placeholderNodes=0`、`anyNodeContainingMedia=0`。）
+
+**原因**：媒体条只在记录**带媒体**时才渲染（`components/RecordDetailView.ets:583` 的 `if (this.attachments.length > 0)`），而设备上每条记录都是 `media: []` —— 共享仓库的克隆 `C:\Users\GWL\.dsh\dots\repos\83b24a6a05769119\git-repo`（HEAD `1774be5`，`main...origin/main`，工作树干净）里 6 个 `timeline/<date>/records.json` 共 **19 条记录，全部 `"media": []`**（带媒体引用的 0 条），且 `timeline/**/media/` 目录 **0 个**。所以「记录有媒体、字节缺失」这个前置**无法由产品自身的 UI 产生**（b30 之后的写入器总把字节写下去）；要造出来只能往已同步的仓库里塞假数据 —— 超出本批范围，也违反「不伪造数据」的纪律，未做。
+
+因此「媒体待迁移」占位与点击后的 toast 都是**设备未观测**，`unverified`；当前只有源码契约：`model/mediaView.ts:19`（`MEDIA_PLACEHOLDER` = `媒体待迁移`）、`:31` / `:34` / `:37`（三种原因行）、`:84-86`（拼接 `媒体待迁移：<原因>`），以及 `RecordDetailView.ets:435-456`（占位方块的 `onClick` → `promptAction.showToast`）。
+
+#### 15.23.6 本批未验证 / 边界
+
+- 同步状态行的**失败形**（持久化 `上次失败 · HH:MM`、活体 `失败：<reason>`）—— 见 §15.23.3。
+- 媒体占位方块与它的 toast —— 见 §15.23.5。
+- 跨设备媒体可见性（只有一台设备，没有第二端）。
+- 横屏布局（本批全程竖屏，未旋转）。
+- 任何没有 dumpLayout 文本节点支撑的渲染断言（颜色、字号、省略号、图标形状）。
+- v2 签名材料仍缺：本批只用了泄露的 v1 调试密钥，这个包不可对外分发。
+
+#### 15.23.7 设备状态
+
+- 仓库地址输入框被输入过，但**没有保存**：重开页面与设置根行两处都证明仍是原值（§15.23.3）。
+- 访问令牌字段全程只渲染掩码 `********************************`，没有发生写入（掩码不变 ⇒ 未被覆盖）；字段里的真实内容从未被读取，除这一条外不对凭据处理作任何断言。
+- 没有新建 / 编辑 / 删除任何记录（8 条详情页只用返回键退出）。
+- 系统 IME 弹窗「是否保存账号和密码？」出现**两次**（`b32a-root2.txt`，dump mtime 19:27:02，帧里能看到 `保存密码` / `下次再说` 两个按钮）；两次都用「下次再说」关掉；关闭后的 `b32a-reopen3.txt`（19:27:29）已不再显示该弹窗，且 仓库地址 仍是原值。系统密码保险箱里是否真的存进了一条，**没有查**，所以这里的结论只到「没有写入任何同步配置」。
+- `/data/local/tmp` 的清理分两段：lane-a 的 `b32a-*` 与 lane-bc 的 `b32bc-*` 由各自车道删除；19:50 收尾时设备上仍有 lane1 的 `b32-launch.png`、`b32-home.png`、`b32-layout.json`（`.tmp/b32/designer/tmp-listing-before.txt`），随后一并删除；19:57 复核 `ls -la /data/local/tmp/ | grep -i b32 | wc -l` 返回 `0`（`.tmp/b32/designer/tmp-listing-after.txt`）。
+- 设备最终停在 日程 首页（「当日全部日程」段，`2026-12-01 周二`），状态行 `已同步 · 19:34`（`b32bc-09-final-home.png/.json`，19:39）；收尾帧 `.tmp/b32/designer/final.json` / `final.png`（19:50）仍是同一状态（日程 首页、`已同步 · 19:34`、无弹窗无 IME）；lane-a 的收尾帧是 `已同步 · 19:14`（`b32a-final-home.png/.json`）。
+
+#### 15.23.8 证据索引
+
+全部在 `C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite\.tmp\b32\` 下；`.tmp/` 已 gitignore，这些是**本机临时证据**，不入库。
+
+| 目录 | 文件 | 覆盖 |
+| --- | --- | --- |
+| `lane1/` | `hash-both.txt`、`install.out`、`bm-before.txt`、`bm-after.txt`、`device-date-after.txt`、`build-log-evidence.txt`、`build-log-errorcheck.txt`、`verify-hap.out`、`overlay-after-build.out`、`git-status-after-build.out`、`sign-console.out`、`build-console-r2.out`、`screencap-console.out`、`aa-start.out`、`ps-after-launch.out`、`b32-launch.png`、`b32-home.png`、`b32-layout.json` | 构建 / 签名 / 装机 |
+| `lane-a/` | `b32a-boot-1`、`b32a-boot-2a`、`b32a-boot-2b`、`b32a-boot-3`（各含 `.json`/`.txt`，boot-3 另有 `.png`）、`b32a-settled-1`、`b32a-settled-3`、`b32a-save3a`、`b32a-gsave-a`、`b32a-reopen3`、`b32a-root2`、`b32a-final-home`、`b32a-syncpage`、`b32a-badurl*`、`REPORT.md` | a 项 |
+| `lane-bc/` | `b32bc-01-boot-dots`、`b32bc-02-dots`、`b32bc-03-cloud`、`b32bc-04-launch`、`b32bc-05-sched`、`b32bc-06-incomplete`、`b32bc-09-final-home`、`b32bc-d1..d8`、`b32bc-scan-oldwording.txt`、`b32bc-media-survey.txt`、`REPORT.md` | b/c 项 |
+| `prep/` | `prep-notes.md` | 派发前的静态勘察（`媒体（N 项）` / `媒体待迁移` 的源码行号、仓库克隆路径） |
+| `designer/` | `tmp-listing-before.txt`、`tmp-listing-after.txt`、`final.json`、`final.png` | 收尾核对：19:50 的 `/data/local/tmp` 清单、19:57 的复核计数 `0`、收尾帧（`已同步 · 19:34`） |
