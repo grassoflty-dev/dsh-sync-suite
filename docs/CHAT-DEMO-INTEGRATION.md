@@ -170,7 +170,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 - **能力逻辑**：日程、平板本地定时任务、远程控制（以及授权行）的状态与动作全部留在 ArkUI（入口见 §3.3）。外壳里出现它们只能是一个标签 + 一次 `openCapability` 回调；任何实现代码迁进去，等于让平板出现第二个 DSH 控制面与第二个授权表。
 - **preset 谓词**：准入只信 `sessionPresetOf(chats/<id>/session.jsonl)` + `filterChatPreset`（`model/chatList.ts:526-592`；写口复核 `services/chatStore.ets:332-335`）；今天是 `'chat' | 'other'`（`:47,526-528`），计划加 `dots`（§1）。demo 不得按标题 / 工作区 / `index.kind` 猜，也不得自己判定「这是不是云端 / dots 会话」。
 - **隐藏/删除写通道**：唯一写口是 `chatStore.hideChat(id)` 的 tmp 写 + 回读 + rename + commit + push 四阶段（`services/chatStore.ets:294-384`、`model/chatHide.ts:59-97`），四句文案在 `model/chatHide.ts:99-106`。demo 只能发意图；不得写 `chats/index.jsonl`、不得产出 `unarchive`、不得碰 `chats/<id>/**`。
-- **待/请求行**：「待创建」条与 `chat-requests/<id>.json` / `.ack.json` 是已定形状但**尚未实现**的模块（`docs/HANDOFF-2026-11-28.md:51-66`；源码里 `chat-requests` 0 命中）。外壳不得自己画一条「已请求」行，也不得缓存「待确认」状态；要显示也只能显示 ArkUI 给的只读文本。
+- **待/请求行**：`chat-requests/<id>.json` / `.ack.json` 与「新建请求」条 **已于 b35 落地**（`docs/CHAT-APP.md` §9、`docs/MODULES.md` §7.22；平板写请求、插件写回执、24 h 过期、5 条上限）。外壳仍**不得**自己画一条「已请求」行或自己写这两个文件——那是 `services/chatRequestStore` 与插件的两个写者。外壳不得自己画一条「已请求」行，也不得缓存「待确认」状态；要显示也只能显示 ArkUI 给的只读文本。
 - **任何第二真相源**：demo 自己的会话列表、IndexedDB、`localStorage` key、本地 pending 队列、平板任务列表、授权表都算。桥是唯一数据入口且拒写（`docs/HANDOFF-2026-11-28.md:136`）；`chats/index.jsonl` 是隐藏状态的唯一真相（`model/chatHide.ts:9`、`services/chatStore.ets:21`）。
 
 ## 6. 体积与重建代价
@@ -216,7 +216,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 - 平板任务允许的安全字段子集与触发面（§3.4）：需产品 + 安全裁定。
 - `openCapability(kind)` 的签名与 ack 形状是本文**提案**：今天桥里没有该方法；需在 `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js` 或其 ArkUI 注入侧出现同名实现才能证实（§3.3）。
 - 已注册的 `dots` preset 与 dots 专用工具白名单（§3.5）：需 `ctx.agentPresets.register({id:'dots',...})`、dots allow 常量与装配路径上的安装器调用。
-- 「待创建」行的文案与实现：`docs/HANDOFF-2026-11-28.md:63,77` 只给形状；源码 0 命中。
+- ~~「待创建」行的文案与实现~~：**已由 b35 关闭**（`docs/CHAT-APP.md` §9；`model/chatRequest.ts` + `services/chatRequestStore.ets` + `components/ChatCreateSheet.ets`）。
 - 外壳在 HarmonyOS WebView 上是否完整支持 KaTeX / Mermaid / 分支 / 深浅主题：需要真机验证；本轮不构建、无设备（`docs/HANDOFF-2026-11-28.md:111`）。
 - 上游是否只有一个 `dist/index.html`、不存在按 segment 分叉的 bundle：固定 commit 枚举产物（§2）。
 

@@ -96,6 +96,8 @@
 | `mod-ui-quick-enter` | ~~首页快捷记录删「保存」按钮（保留「新建」）：`TextInput.onSubmit` 回车提交 + `onBlur` 失焦兜底，提示语「快速记一条：标题，回车保存」（路径 1 3→2，合计 31→30）~~ **已删除 / superseded by `mod-home-drop-quick`（2026-11-20：整行与其回车 + 失焦提交一并移除，旧 §4.5.1 数字作废）** | 已写完（待 Lead 提交，哈希由 Lead 填）；现行树已移除 | 7d32cd8 | 历史回滚 = 恢复 `QuickRecordBar.ets` 的 `ActionButton` / `disabledReason()` / 旧提示文案 / 事件接线、`Index.ets` 的 `quickBusy` 与 `quickRecordUi.test.mjs` 14→21 例；现行树须先回滚 `mod-home-drop-quick` | 依赖 `mod-quick-record`（同一组件与 Index 接线）；已被 `mod-home-drop-quick` 取代；无下游 | `docs/UX-STEPS.md` §4.5.1（已重写）；`tools/test/quickRecordUi.test.mjs`（21 例，已删） |
 | `mod-home-drop-quick` | 首页第一 tab `今日` → **当日全部日程**（语义不变：所选日期的全部记录）；整条快捷记录行（组件 / 提示 / `TextInput` / 回车 + 失焦 / `quickBusy` / `submitQuickRecord` / 接线 / UI 测试）删除，`新建日程` 全编辑器成为首页唯一创建入口 | 已写完，待 Lead 提交（状态 / 哈希由 Lead 填） | 7d32cd8 | 提交前回滚 = 恢复 `QuickRecordBar.ets` 与 `quickRecordUi.test.mjs`，还原 `Index.ets` 的 3 个 import / `@State quickBusy` / `defaultAuthorOrMe()` / `submitQuickRecord()` / `@Builder QuickRecordRow()` / 两处调用与 `今日` 文案及计数前缀，还原 5 个测试文件与 4 份文档登记；提交后 `git revert <hash>`（独立叶子，不进 v2 回滚链） | 取代 `mod-quick-record` / `mod-ui-quick-enter`；共写 `Index.ets` / `docs/{UX-STEPS,MODULES,ROADMAP,VERIFICATION}.md`，与同文件模块须串行；无下游 | `docs/UX-STEPS.md` §4.5.1（公开回归：路径 1 2→5、合计 31→33）；`docs/VERIFICATION.md` §15 订正注；`homeFilters` / `syncWiring` / `v2Only` 的 retarget + `b3Batch` / `uiTokens` 的正向守卫 |
 | `mod-cleanup-quickrecord` | 删除 `mod-home-drop-quick` 后失去全部调用者的死代码：`apps/arkui-schedule/entry/src/main/ets/model/quickRecord.ts`（`planQuickRecord` / `QuickRecordPlan`）与 `apps/arkui-schedule/tools/test/quickRecord.test.mjs`（16 例）**删文件**；无 `.ets` / 服务 / 写路径改动 | 已写完（待 Lead 提交，状态 / 哈希 `bfc9bdd`） | bfc9bdd | 提交前回滚 = 恢复这两个删除文件（全量基线回到 2929 例）并撤销本文 §1/§5/§6 与 `docs/ROADMAP.md` 的一行登记；提交后 `git revert <hash>`（独立叶子，不进 v2 回滚链） | 承接 `mod-home-drop-quick`（它删掉全部 UI 调用者）、`mod-quick-record` / `mod-ui-quick-enter`（历史来源）；无下游；共写 `docs/{MODULES,ROADMAP}.md`，与同文件模块须串行 | `docs/MODULES.md` §1 的 2026-11-20 `mod-cleanup-quickrecord` 订正注；`docs/ROADMAP.md` 交接节 2026-11-20 条目；全量 **2913/2912/0/1**（Δ−16 = 删除的 16 例）、`validate-app` 8/8、`tsc` exit 0 |
+| `mod-plugin-sync-periodic-trigger` | 插件 v2 同步补上**周期性拉取触发**（`pull()` + `startPeriodic()`，5 分钟）：空 outbox 也跑周期（旧 `start()` 早退，导致平板先提交的记录永远拉不下来）；拉取侧的收敛判据 `isConvergedCycle()`/`stampIfConverged()` 让"周期跑完且与远端一致"也落 `lastSyncAt`；落戳时钟改为活时钟（旧实现写的是插件激活时刻）；`start()`/`syncNow()` 补 `git.dispose()`（否则 5 分钟一 tick 漏一个 askpass 临时目录） | 已提交（哈希 `38038e5`） | 38038e5 | 提交前回滚 = 删除 `packages/dsh-dots/test/v2-trigger-stamp.test.mjs`、撤销 `src/sync/bootstrap.ts` / `src/index.ts` 的本批增量，并撤销本文 §1/§7.20 与 `项目理解.md` §4.0 登记；提交后 `git revert <hash>`（独立叶子，不进 v2 回滚链）。**回滚即恢复"4 天没有周期"的停摆**：只回滚本模块等于让平板写入重新无法到达桌面端 | 依赖 `mod-plugin-v2-marksynced`（写入判据原样保留，新判据只服务拉取侧）、`mod-plugin-v2-marksynced-toolpath`、`mod-plugin-chat-export-auto`（`pull()` 也跑导出阶段）；被 `timeline_list`/`timeline_add` 的**读新鲜度**间接依赖；无下游 | `docs/REVIEW-b33.md`；复现/验收 `.tmp/b33/repro/{before,after}.out`；测试 `packages/dsh-dots/test/v2-trigger-stamp.test.mjs`（11 例 / 80 `assert.`）；插件套件 1177/1175 pass/0 fail/2 skip |
+| `mod-app-instance-delete-in-row` | 删除实例从设置子页搬到远程实例列表的**每一行**（首页「远程 DSH」面板与设置 → 远程实例两种模式都有）：行内灰色「删除」只打开 `bindSheet`，sheet 里的 danger 确认键才执行与旧页逐字相同的三处写入（吊销该实例授权 → 删实例记录 → 清旧播种镜像三项）；新增「只删这台平板上的配对记录，电脑端照旧」一行；设置根页五行→四行、删 `pages/SettingsInstances.ets` 与两份 `main_pages.json` 各一条；空态指引改为电脑面板配对口径 | 已提交（哈希 `9f6557a`） | 9f6557a | 提交前回滚 = 恢复 `pages/SettingsInstances.ets` 与两份 `main_pages.json` 的登记、还原 `pages/Settings.ets` 第五行与 `ROUTE_INSTANCE_DELETE`、还原 `InstancesPane.ets` 的行内删除按钮 / `askDelete()` / `confirmDelete()` / `DeleteConfirmSheet()`、还原 `model/instanceDelete.ts` 头注释与 `DELETE_REMOTE_LINE`、还原 `services/instanceStore.ets` 与 `pages/Instances.ets` 的注释及 `EMPTY_DETAIL`，并撤销本文 §1/§2/§7.21 与 `docs/UI-DESIGN.md` 的本批增量；提交后 `git revert <hash>`（独立叶子，不进 v2 回滚链）。**回滚即恢复「删除只在设置子页」的旧 IA**：要先把新入口与守卫一起回滚，不能只删按钮 | 取代 `mod-app-instance-delete-in-settings`；依赖 `mod-instance-list` / `mod-instance-grant`（三处写入的 store API 未改）、`mod-instances-pane-readonly`（`configurable` 分叉）；共写 `pages/panes/InstancesPane.ets` / `pages/Settings.ets` / 两份 `main_pages.json` / 11 份测试文件 + 1 份助手（`tools/test/settingsSources.mjs`），与触碰这些文件的模块必须串行；无下游 | 证据：删除在两种模式的每一行（`InstancesPane.ets:999-1010` 行内 `variant:'secondary'` 的「删除」、`:529-534` `askDelete()`、`:555-577` `confirmDelete()` 三写、`:1181-1236` `DeleteConfirmSheet()`、`:1287-1294` `bindSheet`）；`model/instanceDelete.ts:44` 新增 `DELETE_REMOTE_LINE`，`deletePlanOf()` 现在六行；设置根页四行（`pages/Settings.ets:436-481`，无 `ROUTE_INSTANCE_DELETE`）；两份 `main_pages.json` 各删一条（main 13→12 / harmony 14→13）；11 份测试文件 + 1 份助手（`tools/test/settingsSources.mjs`）按 old→new retarget，22 例 1:1 重写（`assert.` 15,076→**15,137**，+61；同 166 份 `apps/arkui-schedule/tools/test/*.test.mjs` 逐文件用例数不变，强化 45 / 等价 28 / **弱化 0 / 删除 0**）。**App 套件已全绿**（冻结树）：b34-only 树 `.tmp/b34/app-suite.out` = **3556 tests / 488 suites / 3556 pass / 0 fail / 0 skip**，退出码 0；最终树 `.tmp/b34/app-suite-final.out` = **3585 / 494 / 3582 pass / 0 fail / 0 skip**，退出码 0（+26 tests / +5 suites 来自**另一条车道**的云端会话新建功能，不是 b34 长出来的）。`tsc -p apps/arkui-schedule/tools/tsconfig.json` 退出码 0（`.tmp/b34/tsc.out`）；`validate-app` 8/8、页面 12（70/652/896/12/2）、退出码 0（`.tmp/b34/validate.out`）。**Rule 9**：`apps/arkui-schedule/.build-logs/build-20261202-213540.log`（105,387 B，mtime 2026-12-02 20:33:41 > 最新源码改动 20:30:03）——`Finished :entry:default@CompileArkTS... after 7 s 90 ms`（EXECUTED 带耗时）、`BUILD SUCCESSFUL in 14 s 861 ms`、`42 tasks in total: 23 executed, 19 up-to-date`、`UP-TO-DATE … CompileArkTS` 0、`ERROR` 0；console `.tmp/b34/build-console-r2.out` `applied=false` / `orphans=0` / `Exit code: 0`、HAP 6,157,503 B / 16 条目、`✓ 产物验收通过`；真机仍未验 |
 
 | `mod-dots-design` | 纯云端对话与 dots 助手**设计稿**（7 节，纯文档、零代码）：发布命令 = 向目标 DSH 会话提交 prompt；首页双入口 + 单列表 `kind` 分段；复用 `chats/` additive 字段；按实例/按工具/可吊销 grant + 确认卡 + 本地审计；五模块分期 | 已写完，待 Lead 提交（状态/哈希由 Lead 填） | 7d32cd8 | 提交前回滚 = 删除 `docs/CLOUD-CHAT-AND-DOTS.md` 并撤销本文 §1/§5/§6 与 `docs/ROADMAP.md` 交接节登记；提交后 `git revert <hash>`（独立叶子，纯文档） | 独立叶子，无代码依赖、无下游；引用 `REMOTE-INSTANCES` / `CHAT-APP` / `CHAT-SYNC` / `DATA-CONTRACT` §10 / `DATA-CONTRACT-v2` §3/§9 / `REMOTE-DSH` / `REVIEW-remote-security` / `UI-DESIGN`；后续实现模块 `mod-home-entries` / `mod-dots-readonly` / `mod-dots-commands` / `mod-dots-audit` / `mod-cloud-chat-sync` | `docs/CLOUD-CHAT-AND-DOTS.md`（7 节，119 行） |
 | `mod-ui-copy-3` | 模型配置底部「模型名（可手输，留空用默认）」提示改为只在未配置模型时显示（已选模型不再重复） | 已写完（待 Lead 提交，状态/哈希 `7d32cd8`） | 7d32cd8 | 提交前回滚 = 把 `components/settings/AiSection.ets` 的两条 FieldLabel 分支恢复成原无条件三元、删除 `tools/test/modelHintGate.test.mjs`，并撤销本文 §1/§5/§6 与 `docs/ROADMAP.md` 登记；提交后 `git revert <hash>`（独立叶子，不进回滚链） | 独立叶子；共写 `components/settings/AiSection.ets`（同目录其它 section 由别的模块维护，本批只改 AI 组）与 `tools/test/modelHintGate.test.mjs`（新增）；无下游 | `apps/arkui-schedule/tools/test/modelHintGate.test.mjs`（4 例）；`docs/UI-DESIGN.md` §4.1 |
@@ -284,7 +286,8 @@ mod-v2-contract
 | `mod-app-atomic-media-write` | **媒体写入改为同目录 tmp + rename**（关闭 `docs/REVIEW-b25.md` §C P2-2）：`services/attachmentStore.ets` 的唯一字节写入口 `writeFileSync()` 原先 `openSync(正式路径, READ_WRITE\|CREATE\|TRUNC)` 就地写，进程中途被打断就留下截断的 `timeline/<date>/media/<sha16>.jpg`；文件名由 sha16 决定且「已存在即跳过」，于是下一轮同步会把半截字节**永久提交**且无法自愈。改为：同目录 `<final>.tmp-<tag>` 写入 → `renameSync` 覆盖 → 失败时先把正式文件改名 `.bak-`（**绝不 unlink 正式文件**）再让 tmp 顶上、成功后才删备份；失败路径恢复原文件并抛出与原句面相同的 `写入附件失败（path）：原因`。侧文件中缀与 `syncUploadScope.TEMP_INFIX/BAK_INFIX` 同字面量，残留不进提交集合。新 `tools/test/atomicMediaWrite.test.mjs`（AWS-01…05，5 tests / 18 `assert.`；含对 HEAD 版本的**负控**：同一守卫在旧实现上必须报 9 条违规） | 未提交（b31 工作树；哈希由 Lead 回填） | （Lead 填） | 提交前回滚 = 还原 `services/attachmentStore.ets` 的原子写入部分并删除 `tools/test/atomicMediaWrite.test.mjs`；提交后 `git revert <hash>`（独立叶子；旧 `devices/**` zip 与缓存目录不删不改） | 依赖 `mod-app-media-missing-honest`（同一文件里 `openMedia()` 的缓存写入也走这个入口）；`attachmentStore.ets` 被手写媒体链路共用（见 §2），撞文件须串行 | `apps/arkui-schedule/tools/test/atomicMediaWrite.test.mjs`（5/5）+ `.tmp/b31/atomic/`；本文 §7.19 |
 | `mod-plugin-v1-schedule-removal` | **插件侧删掉 v1 日程读写栈**（b31 / R10 后半）：删除 `packages/dsh-dots/src/schedule/{bridge,jsonl,paths,index}.ts`（22.5 / 8.6 / 4.6 / 1.1 KB）与 `dist/` 孪生文件（**tsc 不删已删输入的产物**，必须手工删并核 `ls dist/schedule`），以及 `dots.ts` 的 v1 半边（`listDeviceDirs` / `aggregateDots` / `collectDotsSnapshot` / `dotsSnapshotFromBridge` / `DotsBridgeOptions`）；三个仍活的符号迁回活模块：`foldById`（唯一活消费者是 `digestDay`，排序/折叠规则与 HEAD `jsonl.ts` 逐字同义）落在 `dots.ts` 内部，`aiOptionsFromEnv` 与 `ScheduleAiOptions` 迁入新 `src/schedule/aiOptions.ts`。测试：删 `test/schedule-bridge.test.mjs`（9 tests / 125 `assert.`，被测对象已不存在），`schedule-jsonl.test.mjs` 10→5 tests / 76→45 `assert.`（只删 jsonl/paths 用例，clock/AI/tool-schema 保留），`dots.test.mjs` 10→8 / 115→**106**（只删 v1 聚合用例；评审 P1 后补一组同 id 折叠钉子 +4 `assert.`）。插件套件 **1182 → 1166 / 1164 pass / 0 fail / 2 skip** | 已提交（哈希 `d64ffe4`） | d64ffe4 | 提交前回滚 = 恢复上述 4 个 `src` + 4 个 `dist` 文件与 `dots.ts`/`types.ts` 的 v1 半边、删 `src/schedule/aiOptions.ts` 与其 dist、还原三份测试，或在 `packages/dsh-dots` 重跑 `node scripts/build.mjs` 重建；提交后 `git revert <hash>`（独立叶子；`dist/` 是提交物，只回 `src` 会留过期产物 → 套件变红） | 依赖 `mod-plugin-tools-v2`（v2 工具是唯一活路径）；`src/schedule/tools.ts`/`dots.ts` 与后续插件工具模块共用，撞文件须串行；单一 `dist/` 构建窗口 | 插件套件 `.tmp/b31/integration/plugin-suite.out`（1166/1164/0/2，exit 0）；`node scripts/build.mjs` exit 0；本文 §7.19 |
 | `mod-app-media-missing-honest` | **缺媒体不再破图**（b30 第 2 项，REVIEW-b25 §C P2-3 / 契约 §5 P1-5）：新增纯映射 `model/mediaView.ts`（占位标题逐字 `媒体待迁移`，三条原因行复用既有错误文案的短语/句子）与纯 `model/attachments.mediaDayKey()`（archive 反推优先、记录日期兜底）；`attachmentStore.openMedia()` 失败**不抛**而是返回 `{ok,uri,reason}`，旧 `resolveImageUri()` 降为兼容包装（唯一解析实现）；详情页、编辑页与列表行（`RecordRow.ets`）都按「原因非空，或解析完仍没有 URI」渲染占位、点击把原因说出来，全屏预览只在有 URI 时打开 | 已提交（哈希 `c783732`） | c783732 | 提交前回滚 = 删除 `model/mediaView.ts` 与 `tools/test/mediaMissingHonest.test.mjs`，还原 `services/attachmentStore.ets` 的 `openMedia`/`resolveImageUri`、`components/{RecordDetailView,RecordEditorView,RecordRow}.ets` 的渲染分支与 `model/attachments.ts` 的 `mediaDayKey`，并把 `handwritingMediaScope.test.mjs` HW-07、`noDevicesMediaWrite.test.mjs` DWP-03/DWP-12、`handwritingToolbar.test.mjs` 计数用例还原为 retarget 前形状，撤销本文 §1/§2/§7.18 登记；提交后 `git revert <hash>` | 依赖 `mod-app-inserted-image-media`（同批：媒体列表里现在既有页截图也有插图，计数与占位必须一起对）；与 M1 撞 `attachmentStore.ets` / `RecordEditorView.ets` → 串行 | `tools/test/mediaMissingHonest.test.mjs`（9 tests，r2 新增 MMH-09）；捕获 `.tmp/b30/mediaMissingHonest.out`；Rule 9 见 §7.18 |
-
+| `mod-app-chat-request-create` | **平板也能新建云端会话**（`docs/HANDOFF-2026-11-28.md` §4/§8 的形状落地）：新增纯模型 `model/chatRequest.ts`（id/路径/标题/解析/视图/上限，零 SDK import）、写读层 `services/chatRequestStore.ets`（tmp+回读+rename；只写 `chat-requests/<id>.json`）、组件 `components/ChatCreateSheet.ets`（标题输入 + 「待创建」列表）；云端面板与 `pages/Chats` 云端分段各加一个「新建云端对话」主操作与 pending/created/failed/expired/cancelled 五态；`model/syncUploadScope.ts` 增加**第二个同样窄**的上传例外（整串 `chat-requests/cr-<16hex>.json`，无论 days 都随周期走），`git-bridge.js` 的 `addCommit` 白名单同步加同一条正则；云端空态事实句从「要在电脑上新建」改成「本页新建 → 电脑在同步后执行创建」 | 已提交（哈希 `9467b53`） | 9467b53 | 提交前回滚 = 删除 `model/chatRequest.ts` / `services/chatRequestStore.ets` / `components/ChatCreateSheet.ets` / `tools/test/chatRequest.test.mjs`，还原 `syncUploadScope.ts` 与 `git-bridge.js` 的例外、`pages/Chats.ets` 与 `pages/panes/CloudChatPane.ets` 的入口与文案、以及 `chatHideWriteScope` WS-03/WS-10…13、`pendingUploadDiagnosis` PUD-05A、`cloudCopyParity`、`homeEntries`、`emptyStateDoctrine`、`redactionSurface` 的 retarget；提交后 `git revert <hash>`（独立叶子，与插件侧 `mod-plugin-chat-create-phase` 互不依赖） | 与 `mod-plugin-chat-create-phase` 共用 CONTRACT（`.tmp/b35/CONTRACT.md`）但**文件不相交**；`syncUploadScope.ts` 被隐藏行窄通道共用（`CHAT_HIDE_INDEX_PATH`），撞文件须串行；`pages/Chats.ets` 同时被隐藏模块占用 → 同一批次内串行；不碰 b34 的实例删除文件 | `docs/CHAT-APP.md` §9；`tools/test/chatRequest.test.mjs`（21 tests）+ WS-10…13 / PUD-05A；Rule 9 见 §7.22 |
+| `mod-plugin-chat-create-phase` | **电脑端执行平板的创建请求**：新增纯请求/回执模型 `src/chats/requests.ts`（形状、白名单路径、24 h 过期、取消、排序）与执行端 `src/chats/createChat.ts`（读 `chat-requests/*.json` → 裁决 → 调宿主 `ctx.sessionController.create({agentPreset:'chat'})`（惰性解析；`cwd` 省略交给宿主默认）→ `rename` 设标题（失败只带 `E_TITLE_NOT_APPLIED`，会话仍算建成）→ 原子写回执）；`sync/cycle.ts` 增加 `阶段 1.4`（在导出阶段之前、唯一 commit/push 之前）与 `chatCreate` 计数视图，`isConfinedSyncPath` 只多收**回执**路径；`sync/bootstrap.ts` 注入 `sessionCreator` 端口；`src/index.ts` 一行接线（不新增 `ctx.effect`）；`src/remote/sessionPrompt.ts` 的 `SessionControllerLike` 增补可选 `create`/`rename` | 已提交（哈希 `fbe758a`） | fbe758a | 提交前回滚 = 删除 `src/chats/{requests,createChat}.ts`、`dist/chats/{requests,createChat}.js`、`test/{chat-requests,chat-create-phase}.test.mjs`，还原 `sync/cycle.ts`（阶段 1.4、`chatCreate` 字段、`isConfinedSyncPath` 的第三项）、`sync/bootstrap.ts`、`src/index.ts`、`src/remote/sessionPrompt.ts` 的类型增补，并重跑 `node scripts/build.mjs`；提交后 `git revert <hash>` | 承接 `mod-plugin-chat-sync`（会话导出）与 `mod-plugin-sync-periodic-trigger`（唯一的周期触发，否则请求永远没人处理）；`sync/cycle.ts` 与 `sync/bootstrap.ts` 是插件共用文件，与其他插件模块撞文件须串行；`dist/` 是提交物 | `docs/CHAT-APP.md` §9；`test/chat-requests.test.mjs`（26 tests）+ `test/chat-create-phase.test.mjs`（11 tests，CRC-01…11）；插件套件 1214 / 1212 / 0 / 2；§7.22 |
 > **两次构建纪律（2026-11-23 batch 11）**：两笔提交、**两次构建**、**文件集不相交**（commit 1 = 11 路径；commit 2 = 5 路径，零重叠），所以构建 #1 的证据在构建 #2 之后仍有效。证明：commit-1 文件 mtime ≤ 19:22:48；构建 #2 的 abc 仍含 `hardDisabled`×4 + 三条 D2 文案各 1 + 「指令确认闸尚未接线」0（`.tmp/modules-pairing-badge-pin-guard.abc`，1,834,212 B）。
 
 > **真机验收断言（batch 11，尚未通过；重装前保持 `unverified`）**：「发送指令」必须报 `enabled:"false"` / `clickable:"false"`；dots dump 中不得出现「指令确认闸尚未接线」；手工 `http://` 行读「地址可达（未配对）」，且任何 unpinned 行不得说「已配对」。以上为**验收标准**，不是已观察结果。
@@ -457,6 +460,13 @@ mod-v2-contract
 | `mod-app-timeline-no-dangling`（未提交，b27） | `apps/arkui-schedule/entry/src/main/ets/model/timeline.ts`、`services/timelineWriteStore.ets` + `docs/DATA-CONTRACT-v2.md` §5 + `tools/test/v2NoDanglingRef.test.mjs`（新增） | 「哪些 v1 字段不许进 v2 记录」必须由**被编译的纯模型**判定（`isV1OnlyRecordField`），否则只能靠源码正则守卫，写侧一改就失去可执行证据；契约 §3 的「未知字段原样保留」必须有一个**点名**的例外，不能靠通配抹掉（否则以后谁也不知道哪些字段被丢） | `model/timeline.ts` 被 `syncProtocol` / `timelineWrite` / `timelineStore` / `exportImport` / 迁移工具共用，本次只在规范序列化旁新增两个导出（`canonicalRecordLine` 一字未改，§3 行为不变）；`timelineWriteStore.ets` 与 `mod-v2-write-service` / `mod-app-handwriting-media-scope` 共写，撞文件须串行；契约文档只加一段、不改 §3/§4/§5 既有条文；读侧 `attachmentsFromMedia()` / `mediaOf()` 未动，旧 v1 记录（`devices/**` 的 `attachments`）照旧可读 |
 | `mod-app-dead-devices-merge-removal`（9f9b8a9）+ `mod-app-atomic-media-write`（5f775e1） | `apps/arkui-schedule/entry/src/main/ets/services/attachmentStore.ets`、`apps/arkui-schedule/tools/test/noDevicesMediaWrite.test.mjs` | Lane A 删掉被 DWP-13/14 守卫的 gitMerge/attachmentMerge 并翻转守卫；Lane B 必须改 `attachmentStore.ets` 的唯一字节写入口（同一文件在 b25/b30 被手写媒体链路共用，`openMedia()` 的缓存写入也走它） | 两条 lane 撞同一测试文件的风险已串行化：A 改 DWP-13/14，B 只读不写；`attachmentStore.ets` 任何后续改动都必须重跑 `atomicMediaWrite.test.mjs`（AWS-01…05）与手写/缺媒体四份测试 |
 | `mod-app-devices-media-removal`（未提交，b27） | `apps/arkui-schedule/entry/src/main/ets/services/attachmentStore.ets`、`entry/src/harmony/ets/pages/Handwriting.ets`、`entry/src/harmony/ets/ocr/OcrBatchManager.ets`（注释）+ `tools/test/noDevicesMediaWrite.test.mjs`（新增） | 写侧入口与读侧能力要同时成立才叫「删掉」：先证明 `image-*` zip 条目没有任何读者（`parseZipEntryName` 拒绝、导出走 media.zip、`sourceUri()` 零调用），再删 `archiveImages` 与调用方；`savePageAttachment`/`saveAttachment` 是无调用方的死写入口，留着就随时会被重新接上 | `attachmentStore.ets` 与 `Handwriting.ets` 被整条手写链路共用（`archiveDay` 仍是页 JPEG 的唯一写入口，本次未动），撞文件须串行；删的是**写**路径，`devices/**` 下既有的 zip / `<sha256>.png` 一律不删不改（只读兼容继续成立）；插图能力有已知边界：字节只在本机 `attachments-src/`，且没有重开记录后的重载路径（本批不假装修好，登记在 §7.17 未验证区） |
+| `mod-app-instance-delete-in-row`（b34） | `apps/arkui-schedule/entry/src/main/ets/pages/panes/InstancesPane.ets` | 删除入口要落在每行行尾，必须新增行内按钮、`askDelete()` / `cancelDelete()` / `confirmDelete()` 三个方法与 `DeleteConfirmSheet()` + `bindSheet`；这个组件同时服务首页「远程 DSH」面板与设置路由，改一处即两种模式同变 | 与 `mod-shell-instances-pane` / `mod-instances-pane-readonly` / `mod-remote-announce-wiring` 等所有触碰该面板的模块共写，撞文件必须串行；两种模式都不再受 `configurable` 门控的动作只有「删除」，编辑与非删除配置仍在门控内 |
+| `mod-app-instance-delete-in-row`（b34） | `apps/arkui-schedule/entry/src/main/ets/pages/Settings.ets` | 根页是删除入口的唯一旧落点：删第五行「删除实例」与 `ROUTE_INSTANCE_DELETE`，并把页头注释 / `onPageShow` 的摘要重读说明改成「恰好四行 + 子页里删完返回也重读」 | 与 `mod-settings-root` / `mod-settings-*` / `mod-instance-list` 等共写，撞文件必须串行；只删一行与一个路由常量，其余四行、摘要链与 `onPageShow` 重读逻辑未动 |
+| `mod-app-instance-delete-in-row`（b34） | `apps/arkui-schedule/entry/src/main/ets/model/instanceDelete.ts` | 确认文案的唯一纯模型：新增 `DELETE_REMOTE_LINE` 并让 `deletePlanOf()` 多一行，头注释改成新入口；墓碑 / 编解码 / 播种抑制逐字未改 | 被 `instanceDelete.test.mjs` 逐字钉住（D-03 与 `plan.lines`），改这一行必须同步 retarget 测试；测试文件与并发车道须串行 |
+| `mod-app-instance-delete-in-row`（b34） | `apps/arkui-schedule/entry/src/main/ets/services/instanceStore.ets`（**仅注释**） | `remove()` / `rekey()` 的注释写着「唯一调用点是 settings 子页」，与新事实相反；不改注释就留下会说错事件的文档 | 无行为风险；`remove()` / `rekey()` 代码一行未动；该文件被实例模型 / 授权模块共用，撞文件须串行 |
+| `mod-app-instance-delete-in-row`（b34） | 两份 `entry/src/*/resources/base/profile/main_pages.json`（各删一条） | 已删的 `pages/SettingsInstances` 不能留在页面清单里（打包会缺文件或留死路由）；两份从 13 / 14 降到 12 / 13 | 与所有新增页面的模块共写这两份清单，撞文件必须串行；只删 `pages/SettingsInstances` 一条，`pages/Instances` 与其余页逐条保留 |
+| `mod-app-instance-delete-in-row`（b34） | `apps/arkui-schedule/entry/src/main/ets/pages/Instances.ets`（**仅注释**） | 路由壳仍传 `configurable: true`，但头注释「删除入口已迁到 pages/SettingsInstances」已反了，改成「删除在每一行，由 InstancesPane 承担」 | 该文件是 `mod-shell-instances-pane` 的瘦身产物（21 行壳），只改注释、不改装配；与再动实例路由的模块须串行 |
+| `mod-app-instance-delete-in-row`（b34） | 已删除的 `apps/arkui-schedule/entry/src/main/ets/pages/SettingsInstances.ets` + `tools/test/settingsSources.mjs`（移除 `readDeletePage()`） | 旧删除子页整体删除：入口与三处写入都搬进 `InstancesPane`，页面本身没有剩余职责；设置页界面树的共享读者不再有它的读取口 | 该文件仍被 `settingsIaGuards` / `uiTokens` / `structureGuards` 读取，三份读者**已随本批一并 retarget 改净**（不再 import 已删的 `readDeletePage()`、不扫已删页、不读已删文件；`assert.` 15,076→15,137，见 §7.21）；再删或复活该页必须同时改这三份读者，否则 ENOENT / 缺导出 |
 
 ## 3 提交与标签约定
 
@@ -1119,7 +1129,7 @@ c41eb（v2 唯一路径；删除激活闸与双存储兼容；评审 P1-1/P1-2 �
 **Rule 9（真实 ArkTS 构建，覆盖最终源码 / r4 树）**：`apps/arkui-schedule/.build-logs/build-20261201-055244.log`（**103,668 B**，mtime **2026-12-01 05:52:55** > 最新源码编辑 `entry/src/main/ets/components/RecordDetailView.ets` **05:52:17**）含
 `Finished :entry:default@CompileArkTS... after 3 s 81 ms`（**EXECUTED，带耗时**）、`BUILD SUCCESSFUL in 6 s 433 ms`、`42 tasks in total: 23 executed, 19 up-to-date`；`UP-TO-DATE.*CompileArkTS` = **0**、`\bERROR\b` = **0**。控制台 `.tmp/b30/build-console-r4.out` 末尾：`[overlay] applied=false` / `[overlay] orphans=0`、`Exit code: 0`、`Build completed successfully`，产物 `entry-default-unsigned.hap` **6,055,413 B / 16 条目**、`✓ 产物验收通过`。构建后 `overlay.mjs status` = `applied=false` / `orphans=0`（`.tmp/b30/overlay.out`）。**更早的 r1（`build-20261201-044852.log`）/ r2（`…-052050.log`）/ r3（`…-054453.log`）只覆盖各自之前的源码，不得用作最终证据。**
 
-**App 门闸（覆盖最终源码 / r4 树）**：`.tmp/b30/app-suite-r4.out` `ℹ tests 3571` / `ℹ suites 488` / `ℹ pass 3571` / `ℹ fail 0` / `ℹ skipped 0`，退出码 **0**（shell 观察；捕获文件本身不含退出码）（b29 终值 3552 → **+19** = 10 + 9 两个新测试文件）；r3 `.tmp/b30/app-suite-r3.out` 亦 3571 全绿，r1/r2 为 **3569/3569/0/0**（N1 修正前）。`.tmp/b30/validate.out` `✅ 全部通过：8/8 条规则（JSON5/JSON 70 个、相对 import 667 条、main 静态 import 919 条、页面 13 个、rawfile/git 2 个文件）`（退出码 0；捕获不含退出码）；`.tmp/b30/tsc.out` 空输出（0 B，退出码 0）。
+**App 门闸（覆盖最终源码 / r4 树）**：`.tmp/b30/app-suite-r4.out` `ℹ tests 3571` / `ℹ suites 488` / `ℹ pass 3571` / `ℹ fail 0` / `ℹ skipped 0`，退出码 **0**（shell 观察；捕获文件本身不含退出码）（b29 终值 3,552 → **+19** = 10 + 9 两个新测试文件）；r3 `.tmp/b30/app-suite-r3.out` 亦 3571 全绿，r1/r2 为 **3569/3569/0/0**（N1 修正前）。`.tmp/b30/validate.out` `✅ 全部通过：8/8 条规则（JSON5/JSON 70 个、相对 import 667 条、main 静态 import 919 条、页面 13 个、rawfile/git 2 个文件）`（退出码 0；捕获不含退出码）；`.tmp/b30/tsc.out` 空输出（0 B，退出码 0）。
 
 **插件门闸**：**未触发**——`git status` 无 `packages/**` 改动、`dist/` 未重建。
 
@@ -1192,3 +1202,164 @@ r3 处理：**N1 已修**——两个渲染面各加「解析完成」标记（`
 - `docs\CHAT-DELETE-DESIGN.md`：隐藏式删除（12 节，含 DSH 自带归档的实测机制、折叠全函数、空仓库事实、恢复模块的范围界定）。
 - `docs\CHAT-EXPORT-AUTO-DESIGN.md`：自动无感导出（10 节，含变更门控、首次有界、提交归属 A+mutex 的批准与六条条件）。
 - `docs\NOTE-chat-export-trigger.md`：最初「要不要按钮」的注记；决定已改为自动，此文件仅作演变记录。
+
+## 7.20 b33 批次：v2 同步没有周期触发（2026-12-02，已提交）
+
+**起因（用户实测）**：DSH 今天重启过（Web GUI 端口 37921→42795），`~\.dsh\dots\repos\83b24a6a05769119\.repo-root-probe` 的 mtime 是 2026-12-02 18:27:59（插件确实加载并探过根），但 `~\.dsh\dots\state.json` 的 `lastSyncAt` 仍是 `2026-11-28T05:44:26.074Z`（mtime 11-28 13:44），outbox 是 `[]`（mtime 11-30 20:18），clone 的 HEAD == origin/main == `1774be5`（11-28）。用户问：插件加载了，为什么 4 天没有一次成功周期？
+
+**根因（四处，全部在旧树上，逐条有 file:line）**：
+
+1. **没有周期性触发**。v2 周期在生产里只有一个入口：`apply()` → `mountV2Sync()` → `runtime.start()`，激活时跑一次（`src/index.ts:254`、`src/sync/bootstrap.ts:370-391`）。`src/sync/**` 与 `src/index.ts` 里没有任何 `setInterval`（`git grep -n setInterval HEAD -- packages/dsh-dots/src` 只命中 `remote/service.ts` 的身份刷新定时器）。
+2. **`start()` 在 outbox 为空时提前返回，一个周期都不跑**（旧 `bootstrap.ts:324-333`，message `迁移门禁通过，暂无待同步意图`）。outbox 是 `[]` ⇒ 重启不可能跑周期 ⇒ 远端（平板）先提交的记录永远不会被 fetch / 快进下来，桌面端读到的 `timeline/**` 会一直停在最后一次本机写入。
+3. **落戳判据只认推送**：`shouldMarkSynced()` 要求 `attempts > 0`（旧 `bootstrap.ts:63-66`），而"纯拉取 / 快进"周期的 `attempts` 是 0（`cycle.ts:1847-1867` 只在 `writtenPaths` 非空时提交并置 1），所以即使周期跑了、收敛了，`lastSyncAt` 也不动。
+4. **落戳时钟是构造时刻**：默认落戳器是 `createDefaultMarkSynced(paths, () => this.now)`（旧 `bootstrap.ts:192`），`this.now` 在构造函数里 `new Date()` 一次，长驻进程里每一戳写的都是插件激活的那一刻。
+
+**修法（一个模块，两个源文件 + 一个新测试文件）**：
+
+- `src/sync/bootstrap.ts`：新增 `SYNC_INTERVAL_MS`（5 分钟，注释写清 fetch 成本 vs 陈旧读的折中，:152-162）、`isConvergedCycle()`（:103-113，总函数，只认完整 CycleResult 形状）、`stampIfConverged()`（:122-130）；`V2SyncRuntime` 新增 `pull()`（:458-509，空 outbox 也跑周期、单飞、绝不 reject、typed 失败原样上报、`finally` 释放 git 端口）、`startPeriodic(intervalMs?)`（:516-524，幂等 + `unref()`）、`dispose()`（:527-531）、`periodicActive`（:533-536）；时钟改为 `this.clock`（:259，未注入时每处现取 `new Date()`，:268 传给落戳器，:334 传给周期）；`start()`/`syncNow()` 补 `finally { await git.dispose() }`（:434-437、:552-554）；`mountV2Sync()` 两条分支都在首跑后 `startPeriodic()`（:583、:592）。
+- `src/index.ts`：既有的 dispose effect 里加 `v2Runtime?.dispose()`（:216）——**不新增 ctx.effect**（数量契约 5/9 被 `confirm-gate` 钉住，`WIR05` 钉住 `mountV2Sync` 那一条标签）。
+- `test/v2-trigger-stamp.test.mjs`（新，11 例 / 80 `assert.`）：TGR-01 空 outbox 的 `pull()` 跑周期并落戳；TGR-02 平板独有提交被拉下来且 HEAD 对齐；TGR-03 `start()` 语义逐字不变（早退、无 cycle、不落戳）；TGR-04 定时器每 tick 恰好一戳、互不重叠、dispose 后停摆；TGR-05 失败 / 畸形周期不落戳；TGR-06 活时钟（两次 pull 的 `lastSyncAt` 严格前进）；TGR-07 两条判据互相独立且各自 fail-closed；**TGR-08…TGR-11 是评审修复轮的钉子**：进程级周期闸严格串行且失败不毒化链条、`timeline_add` 的写路径必须等后台周期释放锁、`pull()` 失败不得漏"未配置"chat 行、收敛判据只认有限 `attempts`。
+
+**评审修复轮（P1-1 / P2-1 / P2-2）**：首轮独立评审 `docs/REVIEW-b33.md` §3 给了 P0 0 / P1 1 / P2 3。① **P1-1**（5 分钟 tick 与 `timeline_add` 自己的周期并发；`runV2Cycle` 开始时读一次 outbox、之后整份写回，后写回的那份会抹掉对方刚入队的意图，而工具侧照旧返回 `pushed:true`）——新增**进程级** `withCycleLock()`（`bootstrap.ts`，一条串行链）：`V2SyncRuntime.runCycle` 与 `V2ScheduleBridge.add`（改名为 `addLocked` 后整段包进锁，入队与周期原子）共用它。为什么必须是进程级：两个端口指向同一份工作副本，各自的 single-flight 挡不住对方。② **P2-1**（`pull()` 的 catch 在**已配置**仓库上发布 `未配置同步仓库，自动发布暂停`）——两个 catch 分支补 `chatExportLine: ''`。③ **P2-2**（`isConvergedCycle` 接受 NaN/Infinity `attempts`）——加 `Number.isFinite`。④ **P2-3** 经复核是**误判**：`v2Runtime` 声明在 `apply()` 内部（`src/index.ts:123`），每次 `apply()` 各有自己的运行时与 cleanup 闭包，不构成跨实例泄漏（二次 `apply` 的两个定时器也会被新的 `withCycleLock` 串行）。修复轮后的门禁见下。
+
+**判据为什么分成两个而不是合并**：`shouldMarkSynced()` 回答"这次**写入**真的到达远端了吗"，被 b24 的多个测试逐字钉住；`isConvergedCycle()` 回答"这一轮**后台周期**真的跑完并证明与远端一致吗"。合并会把纯拉取周期说成"推上去了"，重新解释 b24 的写入保证。两者都是总函数、都 fail-closed；`pull()` 里互斥使用（写入判据已命中就不再补戳），因此**每个周期最多一戳**。
+
+**证据（全部落盘）**：
+
+- 复现（修复前，`dist` 为旧构建）：`.tmp/b33/repro/before.out` + `before.md` —— S1 `start()` 返回 `ok` / `迁移门禁通过，暂无待同步意图`、`status.cycle === undefined`、spy 周期调用 **0**、`lastSyncAt` 不动；S2 平板已推一天后重启，`spyCalls` 增量 0、平板日文件**不存在**、local HEAD == local origin/main `e3d2797` ≠ remote main `1b8a0df`；S3 真周期 `ok:true` / `attempts 0` / `writtenPaths []` / outbox 1→0 / `lastSyncAt` 不动（就是 11-30 20:18 那个形状：outbox 被重写成 `[]`，戳却没动）。
+- 验收（修复后）：`.tmp/b33/repro/after.out` —— S4 `pull()`（空 outbox、活时钟）把平板日拉下来、HEAD 对齐、`lastSyncAt` 从 `2026-11-01` 前进到 `2026-12-02T11:03:17.891Z`、`syncedStampCount 1`；S5 `startPeriodic(50)` 在 1.5 s 内跑 3 个周期、`lastSyncAt` 前进、`dispose()` 后再等 1.2 s 计数不再增长；S6 远端不可用 ⇒ `ok:false` / `E_GIT` / 零落戳 / message 不含路径。
+- 测试红→绿：`.tmp/b33/tests/red.out`（旧 dist 缺 `SYNC_INTERVAL_MS` 导出，`tests 1 / fail 1`）→ `.tmp/b33/tests/green.out`（7/7，exit 0）。
+- 门禁（修复轮后，最终树）：`.tmp/b33/integration/build-r2.out`（`BUILD_R2_EXIT=0`）、`.tmp/b33/integration/tsc-r2.out`（`TSC_R2_EXIT=0`）、`.tmp/b33/integration/plugin-suite-r2.out` **1177 / 1175 pass / 0 fail / 2 skip**（`PLUGIN_SUITE_R2_EXIT=0`）、`.tmp/b33/tests/green-r2.out` 新文件 **11/11**。首轮（未含修复轮）为 `build-final.out` / `tsc-final.out` / `plugin-suite-final2.out` **1173 / 1171 / 0 / 2**，两次连续构建 78 个 dist 文件 0 差异。断言：插件 `assert.` 6,769 → **6,849（+80，全部在新文件）**，顶层 tests 1,043（套件口径 +11）；**被改的既有测试文件 0、删 0、放宽 0**（`git status --porcelain packages/dsh-dots/test` 只有 `?? v2-trigger-stamp.test.mjs`）。
+- **注意（同仓另一条 lane）**：本批交付时 `apps/arkui-schedule/**` 上有**别人**未提交的改动（实例删除 / 面板相关），b33 **没有触碰 App**；因此 App 套件不是本批门禁，App 侧任何结论都不由本批承担。
+
+**评审**：`docs/REVIEW-b33.md` —— 一个没写过本 diff 的独立只读评审（route `dsh-opencode-go/deepseek-v4.1-flash/high`；`hy4-flash-free` 未发布，按 Lead 指定改用该模型）。结论见该文件 §5。
+
+**未验证**：没有在运行中的真实 DSH 上等过一个真的 5 分钟 tick（需要用户重启 DSH 载入新 `dist`）；没有真机 / 第二设备，平板侧时间戳来源是平板自己的 `syncStatusStore`，不是本机的 `state.json`；后台 `pull()` 与 `timeline_add` 自己的周期并发时会不会互相推挤（两个 `GitRepoV2Port` 实例、同一工作副本）只做了代码层判断，未在真机工具调用下演练；`git ls-remote` 在本会话超时（无网络），远端最新提交只能以本地 clone 的 `origin/main` 为准。
+
+**用户可见文案（如实）**：面板那一行只从持久化戳渲染 `上次同步 MM-DD HH:MM`（`src/client.js:1038-1045`），`已同步 · HH:MM` 只留在字典里、不渲染；所以 4 天旧戳被显示成"4 天前"，没有任何地方宣称"已同步"。真正被这个 bug 损害的是**数据新鲜度**（桌面端读不到平板写入），不是那句话。
+
+**同批发现、不在本批修（第二条独立故障，已登记）**：用户还看到界面提示 `远端探测失败`。逐字串在两个仓库都不存在；最近的是**平板 App** 的 `远端状态探测失败`（`apps/arkui-schedule/entry/src/main/ets/model/syncCycle.ts:460-461`，来自 `probeFailureOutcome()` :457-470）与桥文案 `无法确认远端状态（探测失败）`（`resources/rawfile/git/git-bridge.js:1817`）。它是 App 的步骤 0 探测（`syncCycle.ts:664-676` → `port.remoteLayout()` → `gitRunner.ets:179-181` → `listServerRefs`），fail-closed：探测抛错 ⇒ `ok:false`、零写入/零提交/零推送，**在 fetch 之前**就返回。所以它挡住的是**平板**的周期，解释了"远端 11-28 之后没有新提交"；它**不**解释桌面端 `lastSyncAt` 冻结——b33 的复现用**可达的本地裸仓库**仍然 0 周期（`start()` 早退 + 没有周期触发）。插件同步路径里根本没有探测（`git grep remoteLayout|listServerRefs|probeRemote -- packages/dsh-dots/src` = 0），面板也从不渲染 `reachable`，所以屏上没有任何"可达"的假声明；`state.json.reachable: true` 是 11-28 的陈旧事实、未被渲染。修平板探测是另一件 App 侧、依赖传输的任务（需要真机），`git-bridge.js` 最后改动是 `6b176d1`，不是 b31/b32。
+
+## 7.21 b34 批次：删除实例移到远程实例列表（2026-12-02，已提交）
+
+**起因（用户口径，转述）**：删一个远程实例要先进设置根页、再进一个专门的「删除实例」子页，路径长且反直觉——用户在首页「远程 DSH」里正看着某台电脑，想删它却必须先离开当前面板；要求把删除放到实例列表的**每一行**，首页也能直接删（同一条两步确认），不要为了删除再跳一层设置。
+
+**改法（一个模块，逐文件）**：
+
+- `pages/panes/InstancesPane.ets`：每行在「打开 /（仅配置模式的）编辑」之后加一个 `variant: 'secondary'` 的「删除」（`:999-1010`），它只调 `askDelete(view)`（`:529-534`，只开 sheet、零写入）；`DeleteConfirmSheet()`（`:1181-1236`）逐字渲染 `deletePlanOf()` 的行，取消是 `secondary`、确认是 `variant: 'danger'` + busy；确认走 `confirmDelete()`（`:555-577`），三处写入顺序固定且与被删页面逐字相同——`instanceGrantStore.revokeAllForInstance(id, Date.now())`（`:562`）→ `instanceStore.remove(id)`（`:563`）→ `await settingsStore.save({ remoteUrl: '', remoteLastOk: '', remoteToken: '' }, context)`（`:566`）；失败只写 `删除未完成：<原因>`（`:574`）。`bindSheet` 在 `:1287-1294`（MEDIUM + dragBar + showClose + `onDisappear` 收口）。空态 `EMPTY_DETAIL`（`:88-89`）改成电脑面板配对口径。头注释（`:14-21`）、`showTick` 与 `configurable` 注释同步改（旧注释里「首页面板天然只读」的说法已按事实改成「首页只『用』：打开 / 行内『删除』」，`configurable` 的文档注释同样改正；仅注释）；`rekey` 的注释（`:514-515`）仍明确「编辑改地址不是删除入口」。
+- `model/instanceDelete.ts`：新增 `DELETE_REMOTE_LINE`（`:44`），`deletePlanOf()` 的 `lines` 变成六行（`:71-78`）；头注释改名 `mod-app-instance-delete-in-row` 并写明新入口与被删页面（`:2-15`）。墓碑 / 编解码 / 播种抑制逻辑一行未动。
+- `pages/Settings.ets`：删 `ROUTE_INSTANCE_DELETE` 与第五行 `MenuSummaryRow`，头注释改成「恰好四行 + 本页没有删除入口」（`:1-9`）；四行菜单在 `:436-481`；`onPageShow()` 的摘要重读说明改成「任一子页返回（含列表里删完返回）」（`:180-195`）。
+- `services/instanceStore.ets`（**仅注释**）：`remove()`（`:263`）与 `rekey()`（`:220`）的「唯一调用点」改成面板行内确认 sheet；`remove()`（`:266`）代码未动。
+- `pages/Instances.ets`（**仅注释**）：头注释把「删除入口已迁到 `pages/SettingsInstances`」改成「删除在每一行，由 `InstancesPane` 承担」（`:12-13`）。
+- 两份 `main_pages.json`：各删 `"pages/SettingsInstances"` 一条（main 13→12、harmony 14→13）。
+- `pages/SettingsInstances.ets`：整文件删除。
+
+**确认文案（`deletePlanOf()` 的六行，逐字）**：
+
+1. `实例：<name>`（名字逐字；没有实例时为空串）
+2. `地址：<打码 URL>`（只经 `redactUrl()`，令牌结构上不出现在文案里）
+3. `这条实例的记录（地址、保存的访问令牌、证书指纹）和它的授权记录（如果从未授权过，这里是空的）`
+4. `只删这台平板上的配对记录：电脑端 DSH 与仓库数据照旧，删除不会通知电脑`
+5. `聊天缓存与同步队列属于仓库，不随实例删除`
+6. `已打开的页面在关闭前仍可使用；下次连接需要重新扫码配对`
+
+标题 `删除实例`、确认键 `删除实例`、取消 `取消`。
+
+**入口位置（两种模式）**：首页「远程 DSH」分段（`pages/Home.ets` 装配同一面板、不传 `configurable`）与设置 → 远程实例（`pages/Instances.ets` 传 `configurable: true`）都在**每一行**有「删除」；「编辑」仍只在配置模式。行内「删除」是中性灰 `secondary`，红色 `danger` 只出现在 sheet 的确认键上（整页恰好一处 `variant: 'danger'`，`instanceDelete.test.mjs` D-06 正向钉住）。
+
+**被删内容**：`pages/SettingsInstances.ets` 整页；`pages/Settings.ets` 的「删除实例」第五行与 `ROUTE_INSTANCE_DELETE`；两份 `main_pages.json` 各一条；`tools/test/settingsSources.mjs` 的 `readDeletePage()`（实例面板不是设置页界面树，因此不并入 `readSettingsSources()`）。
+
+**守卫（已全部 retarget，套件全绿）**：11 份测试文件 + 1 份助手（`tools/test/settingsSources.mjs`）按 old→new 1:1 重写（22 例，逐文件用例数不变，无删例）。`assert.` **15,076 → 15,137（+61）**，覆盖同 166 份 `apps/arkui-schedule/tools/test/*.test.mjs`；按车道：instanceDelete +23、instanceList +14、paneLayout+shellLayout +10、settingsCopyGuard+bridgeReadiness+settingsSummaryResolve+b2Batch +6、settingsIaGuards+uiTokens+structureGuards +8；**强化 45 / 等价 28 / 弱化 0 / 删除 0**。前一版登记的四份未改净读者现已全部改净：`settingsIaGuards.test.mjs` 不再从 `settingsSources.mjs` import 已移除的 `readDeletePage`（改为读现存的实例面板源码），`structureGuards.test.mjs` 不再要求扫描已删的 `pages/SettingsInstances.ets`、`SG-S2` 改钉 main **12** 页，`uiTokens.test.mjs` `U-S5` 改读现存文件。
+
+**门闸（均留捕获，冻结树）**：App 套件 b34-only 树 `.tmp/b34/app-suite.out` = **3556 tests / 488 suites / 3556 pass / 0 fail / 0 skip**，退出码 0；最终树 `.tmp/b34/app-suite-final.out` = **3585 / 494 / 3582 pass / 0 fail / 0 skip**，退出码 0——**+26 tests / +5 suites 来自另一条车道的云端会话新建（b35），不是 b34 把套件改大的**。`node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json` 退出码 0（`.tmp/b34/tsc.out`，0 B）；`node apps/arkui-schedule/tools/validate-app.mjs` **8/8**、页面 **12**（JSON5/JSON 70、相对 import 652、main 静态 import 896、页面 12、rawfile/git 2）、退出码 0（`.tmp/b34/validate.out`）。**Rule 9**：`apps/arkui-schedule/.build-logs/build-20261202-213540.log`（105,387 B，mtime **2026-12-02 20:33:41** > 最新源码改动 20:30:03）——`Finished :entry:default@CompileArkTS... after 7 s 90 ms`（EXECUTED，带耗时）、`BUILD SUCCESSFUL in 14 s 861 ms`、`42 tasks in total: 23 executed, 19 up-to-date`、`UP-TO-DATE … CompileArkTS` **0**、`\bERROR\b` **0**；console `.tmp/b34/build-console-r2.out`：`[overlay] applied=false`、`orphans=0`、`Exit code: 0`，HAP 6,157,503 B / 16 条目、`✓ 产物验收通过`。（更早的 `build-20261202-195825.log` 编译的是同一批 b34 源码，但早于另一车道的改动，**不能当 Rule-9 日志用**。）
+
+**未验证**：没有真机 / 第二设备——行内按钮与 sheet 的观感、两步确认在真实 ArkUI 上的 `bindSheet` 行为、删除后首页保活面板的实际刷新都 `unverified`。编译证据是 `.ets` 侧的 `CompileArkTS` 绿（Rule 9 日志，见上），不含装机运行；门闸数字全部来自上列捕获文件（`.tmp/b34/*.out`）与构建日志，不是转述。
+
+**评审**：独立评审记录见 `docs/REVIEW-b34.md`（由没写过本 diff 的独立只读评审撰写；门闸与本节的数字以冻结树上的捕获文件为准）。
+
+## 7.22 b35 批次：平板也能新建云端会话（2026-12-02，已提交）
+
+**需求（用户常驻要求，逐字）**：「平板也要能新建」。今天平板的「云端对话 / dots」是只读的，云端会话只能在电脑上以
+Chat 预设创建；要求平板也能发起创建，且**不走新服务器、不加手动同步/导出按钮**。
+
+**设计是否仍然成立（先审计再动手）**：`docs/HANDOFF-2026-11-28.md` §4/§8 的「仓库携带意图」形状（两个文件、
+两个写者、24 h 过期、5 条上限、preset 不可由请求指定）**逐条成立**，无需改设计。与 §8 的五条开工条件逐条对照：
+① 白名单精确到文件名（两处 upload 判定 + 桥侧 `addCommit` 三处都是整串正则，不是目录前缀）；② 请求是不受信输入
+（形状/长度/epoach/字符集全验，违规 ⇒ `failed` 回执零创建）；③ 保留期 24 h（插件写 `expired` 回执；平板在无回执时
+自己渲染「已过期」——两边同一常量、同一 `>=` 边界）；④ 6 条上限由平板 store 强制（`MAX_PENDING_REQUESTS = 5`，
+第 6 条中文拒绝、不写盘）；⑤ 一写者一文件可验证（平板侧白名单**不含** `.ack.json`；插件侧只写 `.ack.json`，
+`<id>.json` 全程只读）。**唯一与设计不同的判断**：dots 分段**不给**新建入口——请求固定创建 `chat` 预设，
+在 dots 下给按钮就是骗人。设计里「30 天后由插件清理请求与回执」**未实现**，作为登记项（§9.5 边界 3）。
+
+**实现（两个模块，文件不相交）**：
+
+- `mod-app-chat-request-create`：`model/chatRequest.ts`（纯逻辑：id/路径/标题/解析/视图/上限/取消，零 SDK import）、
+  `services/chatRequestStore.ets`（唯一写口：tmp → 回读 → rename；只写 `chat-requests/<id>.json`；`create/cancel`
+  后触发**既有**后台周期 `globalRefreshCoordinator.runOnce`，不是新增同步控件）、`components/ChatCreateSheet.ets`
+  （标题输入 + 「新建请求」区块）、`pages/panes/CloudChatPane.ets` 与 `pages/Chats.ets`（云端分段）各一个
+  「新建云端对话」主操作 + 五态现状句；`model/syncUploadScope.ts` 第二个窄例外；`git-bridge.js` 白名单同一条正则。
+- `mod-plugin-chat-create-phase`：`src/chats/requests.ts`（纯模型）+ `src/chats/createChat.ts`（执行端：读请求 → 裁决 →
+  `ctx.sessionController.create({agentPreset:'chat'})` 惰性解析 → `rename` 设标题 → 原子写回执）；`sync/cycle.ts`
+  新增 **阶段 1.4**（在导出阶段之前、唯一 `addPaths/commit/pushMain` 之前，因此同周期建出的会话能被同周期导出），
+  `isConfinedSyncPath` 只多收**回执**路径；`sync/bootstrap.ts` 注入端口；`src/index.ts` 一行接线（不新增
+  `ctx.effect`，5/9 计数不变）；`src/remote/sessionPrompt.ts` 的可选 `create/rename` 类型。
+
+**平板界面（逐字）**：「新建云端对话」→ 弹层标题 `新建云端对话` + 占位符 `会话标题，最多 80 个字` + 「取消 / 创建」；
+「新建请求」区块五句现状 = `已请求，等电脑处理；处理前不会出现在会话列表` / `电脑已创建；会话会随下次同步出现在列表` /
+`电脑未能创建：<回执里的固定中文>` / `已过期：24 小时内没有收到电脑的处理结果，可能没有创建会话` / `已请求取消；电脑若已开始处理，会话仍可能被创建`；
+上限句 `最多只能同时有 5 条待创建请求，请先取消或等电脑处理`；写失败 `请求没有写成功，没有创建任何东西`。
+云端空态事实句改为 `先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。`（两处逐字节相同；dots 句不变，且守卫改为「首句/末句共享 + 云端必须说出本页新建 + dots 必须不说」）。
+
+**门闸（均留捕获，最终树）**：app 套件 `.tmp/b35/app-suite-final2.out` **3,585 / 3,585 pass / 0 fail / 0 skip**（基线 3,556；
++29 = 21 + 4 + 1 + 3），`APP_SUITE_EXIT=0`；`validate-app` 8/8（`.tmp/b35/validate.out`，`VALIDATE_EXIT=0`）；
+`tsc -p tools/tsconfig.json` `TSC_EXIT=0`（`.tmp/b35/tsc.out`）；`overlay status` `applied=false` / `orphans=0`
+（`.tmp/b35/overlay.out`）。插件：`node scripts/build.mjs` exit 0，`dist/chats/{requests,createChat}.js` 新增，
+套件 `.tmp/b35/plugin-suite-r2.out` **1,219 / 1,217 pass / 0 fail / 2 skip**（基线 1,177 / 1,175 / 0 / 2；
++42 = 26 + 16），`PLUGIN_SUITE_EXIT=0`。**Rule 9**：`apps/arkui-schedule/.build-logs/build-20261202-211626.log`
+（105,388 B，mtime 21:16:37 > 最新源码 `chatRequestStore.ets` / `ChatCreateSheet.ets` 21:15:54）——
+`Finished :entry:default@CompileArkTS... after 4 s 107 ms`（EXECUTED，带耗时、恰 1 次）、`UP-TO-DATE … CompileArkTS` **0**、`\bERROR\b` **0**、
+`BUILD SUCCESSFUL in 7 s 300 ms`、`42 tasks in total: 23 executed, 19 up-to-date`；控制台
+`.tmp/b35/build-console-r4.out` 含 `Exit code: 0` / `✓ 产物验收通过` / `[overlay] applied=false`；产物 `modules.abc`
+含 `新建云端对话` ×1、`新建请求` ×1、`待创建` ×1（剩在 `REFUSE_PENDING_CAP` 那句里）、
+`云端会话可以在本页新建` ×1、`已请求取消；电脑若已开始处理` ×1、`24 小时内没有收到电脑的处理结果` ×1、
+`chat-requests` ×1、`E_TITLE_NOT_APPLIED` ×1，旧句 `云端会话要在电脑上以 Chat 模式新建` **×0**
+（`.tmp/b35/hap-strings.out`）。**注**：21:10:26 那次构建是 `UP-TO-DATE … CompileArkTS`（= 这批没有源码改动可编译），
+**不算** Rule-9 证据；它之前另有一条 lane 的构建（`build-20261202-210558.log`）已把我这批 `.ets` 编过一遍，
+但**别的 lane 的构建不算本模块证据**，所以本批只引用 21:16:26 这一次（覆盖评审修复后的最终树）。
+
+**断言**：app `assert.` 15,137 → **15,342**（+205 = 154 新文件 + 33 WS + 10 PUD + 5 ED + 3 SRC）；插件 6,849 →
+**7,057**（+208 = 89 + 119）。**weakened 0 / deleted 0**；**retargeted 5 条**（`cloudCopyParity` PC-01 的批准句常量、
+`homeEntries` 的逐字正则、`emptyStateDoctrine` ED-05 (a) 前缀与 (c)「只差名词」→ 首句/末句共享 + 方向性真话，
+以及评审 P1-4 后 `chat-requests` 的 CRQ-06d 从「读不到 → 终态拒绝」改成「读不到 → skip」），每条都更具体，
+不是放宽。`redactionSurface` 增补 SRC-07（`createReason` 只允许三个来源）与两个文件的登记。
+
+**评审与修复**：`docs/REVIEW-b35.md`（独立只读评审，未写本 diff）首轮 `freeze-with-fixes`，**P0 0 / P1 5 / P2 10 / P3 4**。
+五条 P1 全部修复并配回归用例：**P1-1** 每轮额度从「枚举切 5 条」改成「只算真正写出回执的动作」——旧实现里
+两端都不删请求文件，字典序最小的 5 条被每轮重看，后来的请求永久饿死（5 条取消就能让功能失效）；新实现
+枚举全量、取消 / 已回执 / 读不到 / 名字非法都不占额度，CRC-12（第二轮接手剩余两条）与 CRC-13（5 条已回执 +
+5 条取消之后新请求仍被处理）钉住。**P1-2** 回执从不重读：`Chats.onPageShow` / `pullAndReload` 与
+`CloudChatPane.onGlobalRefreshTick` 现在都推进 `createTick`，否则「列表已出现新会话、请求行还写着等电脑处理」
+会长期同屏矛盾。**P1-3 / P1-5** 两句超范围断言改为只陈述本机能证明的事实（取消窗口与「回执已提交未推送」下
+电脑可能已经建好）。**P1-4** 请求文件读不出来是瞬时失败：`verdictOf` 返回 `skip` 而不是终态
+`E_REQUEST_INVALID`（否则一次 EACCES 就永久杀掉一条合法请求，还对用户说"格式不合法"）。同时修掉 P2-3 的**接口层**
+（端口抛错按跳过而非「没有回执」；注意生产端口把「缺失」与「读失败」折叠成空串，见下「未修」）、P2-4（磁盘 ack 必须能解析才算数）、P2-7（脱敏登记改成字段级 SRC-07）、
+P2-9（新增 CR-22/23 钉住平板唯一写口与「永不写 ack」）、P2-10（文件名与文档 id 不一致时跳过而不写孤儿回执）、
+P2-1（区块改名「新建请求」）。**未修并已登记**：**ΔP1-1**（`GitRepoV2Port.showHead()` 把「文件缺失」与「读取失败」都返回空串，
+所以生产路径上「HEAD 读不到 ⇒ 跳过」不可达；真正的第二道防线是磁盘回执，见 `docs/CHAT-APP.md` §9.5 第 3 条）、
+P2-2（会话已建、回执未落盘的崩溃窗口会重复建会话）、P2-5（超长 / 含换行 `sessionId` 会被平板丢弃）、
+P2-6（上限按设备，两台平板各 5 条）、ΔP2（每轮对目录里每条请求各一次 `git show`，无 GC 时线性增长）、
+ΔP2（`pages/Chats` 页面停留期间后台周期落地不会自己重读）、30 天 GC。
+
+**增量复评**：`docs/REVIEW-b35.md` 的 `## Delta re-review (r2)`，独立只读、未写本 diff，结论
+`freeze-with-fixes — P0 0 / P1 1 / P2 3 / P3 3`；唯一 P1 即上面 ΔP1-1，已按「接口层已做 + 生产端口边界登记」处理，
+不再声称「已修」。
+`redactionSurface` 的 `USER_TEXT_PRODUCERS` 增补两个文件（新字段 `createReason` 是纯模型文案，原始异常
+仍只经 `describeError`）。
+
+**评审**：`docs/REVIEW-b35.md`（独立只读评审，未写本 diff）。
+
+**未验证**：真机端到端「平板新建 → 电脑建会话 → 回执回来」一次都没跑过（需要电脑端加载新 `dist`，即重启 DSH；
+以及一台可达平板）；宿主 `ctx.sessionController.create/rename` 的真实行为只按已安装包源码的形状断言
+（`.tmp/b35/commands.ts:122-161` / `:204-223`）；请求/回执文件的 30 天 GC 未实现；两端同时推送时后推者被拒（既有
+非快进语义，下一轮收敛）；平板弹层的键盘避让与重开时输入框是否残留上一份文本 `unverified`。
+

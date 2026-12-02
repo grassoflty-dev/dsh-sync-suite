@@ -13,6 +13,8 @@
 
 | 2026-12-01 b30 | app | `node --test "apps/arkui-schedule/tools/test/*.test.mjs"` | **一次失败**：`overlayHygiene.test.mjs` OH3「apply 复制途中被 TerminateProcess 也必须靠 manifest 还原」（`overlayHygiene.test.mjs:263`；TerminateProcess 时序型，delay=20ms 的 restore 断言失败），整轮 **3569 tests / 1 fail**，输出留存 `.tmp/b30/app-suite-flake-oh3.out` | 该文件单独 **7/7 绿**；随后全量复跑 **3569/3569/0/0**（`.tmp/b30/app-suite-final.out`）；抖后 `overlay.mjs status` 仍 `applied=false` / `orphans=0`，`git status` 无多余改动 | `overlayHygiene.test.mjs` OH3「apply 复制途中被 TerminateProcess 也必须靠 manifest 还原」 | 无（**未改任何超时**；本批 diff 不含 overlay 工具与 overlay 测试文件，判为既有负载/时序抖动） |
 
+| 2026-12-02 b33 | plugin | `node --test "test/*.test.mjs"`（cwd `packages/dsh-dots`） | **一次失败 2 例**（同一轮，`.tmp/b33/integration/plugin-suite-final.out`，160,798 B，尾块 `fail 2`）：`remote-service.test.mjs:192`「start：缺配对证书 → E_NO_TLS_CERT」实际拿到 `E_NO_UPSTREAM_IDENTITY`；`p0-pairing-listener-truth.test.mjs:283` P0-2 起监听失败 `EADDRNOTAVAIL 192.168.137.1:8797` | 两个文件单独复跑 **31/31 绿**（`.tmp/b33/integration/remote-two-files.out`）；随后全量复跑 **1173/1171/0/2**（`.tmp/b33/integration/plugin-suite-final2.out`，157,198 B，`PLUGIN_SUITE_EXIT=0`）；`192.168.137.1` 在复跑时存在（`Get-NetIPAddress`） | `remote-service.test.mjs`「start：缺配对证书 → E_NO_TLS_CERT」、`p0-pairing-listener-truth.test.mjs`「P0-2：start 真的 bind…」 | 无（**未改任何超时**；本批 diff 只动 `src/sync/bootstrap.ts` 与 `src/index.ts`，两个失败文件都不 import 它们，`dist/remote/**` 在两次构建间逐字节相同；`remote-service.test.mjs` 的 `E_NO_UPSTREAM_IDENTITY` 抖动形状与 2026-11-24 b11b 那行**相同**，属既有代码的负载/时序抖动） |
+
 ## 处置
 
 两次抖动形状相同（负载敏感、未捕获、不可复现）；处置 = 强制留存输出（§0 规则 10）+ 本台账；**未证实原因前不改超时**；若复现且有名称，再修用例或重试策略，并在本台账追加一行。

@@ -196,3 +196,17 @@ dots 进 `OBSERVING` 只读并提示"该会话正被人使用，另开 dots 会�
 | **地址陈旧**：IP 漂移 / Quick Tunnel 换域 / IPv6 临时地址 | 三态 `reachable` + `lastSeen` + 保留「上次成功」不清空；打开失败记 fail 并给重配入口 | `model/remoteUrl.ts:187-267` 仍是归一唯一真值（`docs/REMOTE-INSTANCES.md:33`）；真机 IP 变化未验（`docs/REMOTE-INSTANCES.md:160`） |
 | **离线** | 只读本地 git 副本（`services/chatStore.ets:147-174`）；Web 失败叠错误卡（`docs/CHAT-SYNC.md:162`）；命令不排队、离线即失败并说明原因，不回落明文 | 离线写队列未实现（`docs/REMOTE-INSTANCES.md:162`）；`docs/REMOTE-DSH.md:326` |
 | **无第二 DSH 的未验证项** | 保留 `unverified` 标签，不宣称通过 | ArkWeb WS `-173`（`docs/ROADMAP.md:379-399`）、插件 live `getState` 405、双机 takeover / 跨机 `cwd` 绑定（`docs/CHAT-SYNC.md:265-267`）、`instanceList`/`grant*` 跨机一致性（`docs/REMOTE-INSTANCES.md:164`）、真机横竖屏与授权 UI |
+
+## 8 落地注（2026-12-02，b35）：平板新建云端会话走「仓库携带意图」，不走本文 §5 的新增 RPC
+
+本文 §5 表里的 `sessionCreate` 是「平板 → 电脑 HTTPS 监听器」的 RPC 路线。b35 实际落地的是**另一条更窄的路**：
+`docs/HANDOFF-2026-11-28.md` §4/§8 的**仓库携带意图**——平板写 `chat-requests/<id>.json`，电脑端插件在它自己的
+5 分钟 v2 周期里创建 `chat` 预设会话并写回 `chat-requests/<id>.ack.json`，两个文件各一个写者。理由：
+① 不需要任何监听器可用（电脑关机 / 地址漂移时请求只是待处理，不会失败在半路）；② 平板不需要排队重试的第二套状态机；
+③ 请求**不能**指定 preset / cwd / 任何桌面设置，能力面比 `sessionCreate` 小得多。
+
+因此：§5 的 `sessionCreate` / `sessionLease*` **仍未实现**，也不会因为 b35 而出现在插件 RPC 表里；`docs/CHAT-APP.md`
+§9 是这条路的唯一口径（文件形状、24 h 过期、5 条上限、三处白名单、诚实边界）。dots 分段**没有**新建入口——
+请求固定创建 `chat` 预设，在 dots 下给按钮就是骗人。
+
+

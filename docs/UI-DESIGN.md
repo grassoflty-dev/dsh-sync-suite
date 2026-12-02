@@ -550,26 +550,30 @@ API 子页已按 `mod-settings-api-page`、数据子页已按 `mod-settings-expo
 
 **使用 / 配置分家（`mod-instances-pane-readonly`，2026-11-21）**：本节上一段「其余三面的动作槽…
 添加实例」对远程 DSH 面板已失效——用户：「设置里已经有远程配置…所以首页的远程 DSH 里就不需要展示配置了」。
-定版口径：**首页远程 DSH 面板 = 用，设置 → 远程实例 = 配**。
+定版口径：**首页远程 DSH 面板 = 用，设置 → 远程实例 = 配**（b34 起首页也能删实例：行内「删除」→ 两步确认；添加 / 编辑表单仍只在设置侧）。
 
 | 能力 | 首页「远程 DSH」分段（只读） | 设置 → 远程实例（`pages/Instances`） |
 | --- | --- | --- |
 | 本机首行 / 远程行 / 方式徽章 / 可达三态 / 相对 `lastSeen` / 二次打码 URL | ✅ | ✅ |
 | 「打开」（内嵌 Web + 可达回写） | ✅ | ✅ |
 | typed 问题行 + 空态标题 / 指引 / 「用浏览器打开」 | ✅ | ✅ |
-| 页头「添加实例」、行内「编辑 / 删除」、地址·令牌·方式表单、空态「添加实例」 | ❌ | ✅ |
+| 页头「添加实例」、行内「编辑」、地址·令牌·方式表单、空态「添加实例」 | ❌ | ✅ |
+| 行内「删除」（两种模式都有：中性灰、只打开确认 sheet；红色确认键在 sheet 里） | ✅ | ✅ |
 | 空态 / 问题行恢复动作 | 「去设置添加实例」→ `router.pushUrl('pages/Instances')` | 就地「添加实例」/「重新添加」→ 展开表单 |
 
 同一份 `pages/panes/InstancesPane.ets` 用**一个 prop** 分叉：`configurable: boolean = false`——
 `pages/Home.ets` 的面板装配不传该 prop（默认 false = 只读，Home 本批未改）；设置路由
-`pages/Instances.ets` 显式传 `configurable: true`。所有配置 UI（页头主操作、行内两动作、`FormPanel`
+`pages/Instances.ets` 显式传 `configurable: true`。所有配置 UI（页头主操作、行内「编辑」、`FormPanel`
 及 `TextInput` / `Select`、空态「添加实例」、问题行「重新添加」）都包在 `if (this.configurable)` 里；
-只读模式保留**打开**、展示与播种迁移，配置动作统一走 `openInstanceConfig()` → `pages/Instances`。
+**行内「删除」不是配置动作，因此也不在该门控里**：它与「打开」以及地址失效时的「按公告刷新地址 / 首配」恢复动作一样，两种模式都渲染（b34）——点它只打开确认 sheet，真正的三处写入在 sheet 的红色确认键上；行内真正随 `configurable` 分叉的只有「编辑」和页面级的添加 / 编辑表单。
+只读模式保留**打开 / 删除**（地址失效时还有「按公告刷新地址 / 首配」恢复动作）、展示与播种迁移，配置动作统一走 `openInstanceConfig()` → `pages/Instances`。
 只读空态不是假入口：按钮文案改「去设置添加实例」，路由可达；配置页空态仍是逐字「添加实例」。
 守卫按「模式可见性」切源码做**正向**断言（`instanceList` U-17–U-21 / `shellLayout` L-11·L-19·L-20 /
 `paneLayout` P-18·P-19·P-21）：只读侧无配置入口与地址 / 令牌 / 方式输入且保留打开与打码 URL，
-配置侧保留三动作与表单，旧「三动作齐全」断言 retarget 为「打开常在 + 编辑·删除只在配置模式」（收紧非放宽）。
-真机 ArkTS 编译 / 两模式观感 `unverified`（设备 lane 在跑，本批不做构建 / 装机）。
+配置侧保留编辑与表单，「打开 / 删除」两种模式常在——旧「打开常在 + 编辑·删除只在配置模式」的口径按 b34 反转并逐条钉住（收紧非放宽）。
+ArkTS 编译已验（Rule 9：`apps/arkui-schedule/.build-logs/build-20261202-213540.log` `BUILD SUCCESSFUL in 14 s 861 ms` / `CompileArkTS` 带耗时 EXECUTED / `ERROR` 0；App 套件 3556 全绿，详见 `docs/MODULES.md` §7.21）；两模式的真机观感仍 `unverified`（无设备 lane，本批不装机）。
+
+**删除在每一行（`mod-app-instance-delete-in-row`，2026-12-02，b34 更新）**：本节表格、上面各批记录里「删除只在配置模式」「删除只在设置子页」的说法**均已作废**（历史批次记录保留原样，只加这一条覆盖）。现行定版：**删除在两种模式的每一行**——首页「远程 DSH」分段与设置 → 远程实例（`pages/Instances.ets`，`configurable: true`）都在「打开 / 编辑」之后有同一个中性灰「删除」（`variant: 'secondary'`，`pages/panes/InstancesPane.ets:999-1010`）；点它只打开 `bindSheet` 两步确认（`:529-534`、`:1287-1294`），sheet 里 `variant: 'danger'` 的确认键才执行与旧设置子页逐字相同的三处写入（吊销该实例授权 → 删实例记录 → 清 `remoteUrl` / `remoteLastOk` / `remoteToken` 三项旧镜像，`:555-577`），失败时渲染「删除未完成：<原因>」；但若偏好写入本身抛错，该失败会被吞掉并按成功继续（评审 P2-2，**登记未修**），所以这句话不能说成「绝不冒充成功」。文案只来自 `model/instanceDelete.ts` 的 `deletePlanOf()`，六行里新增「只删这台平板上的配对记录：电脑端 DSH 与仓库数据照旧，删除不会通知电脑」（`:44`）——**删除没有任何 RPC 到电脑端**。设置根页因此**恰好四行**（同步仓库 / 远程实例 / 数据导入导出 / API 配置），不再有「删除实例」行或 `ROUTE_INSTANCE_DELETE`，`pages/SettingsInstances.ets` 已整体删除，两份 `main_pages.json` 各少一条（main 12 / harmony 13）。面板空态指引同步改成电脑面板配对口径，逐字为 `实例来自电脑 DSH 面板的配对：在面板点「显示二维码」扫码，或点「复制配对串」把配对串粘进来；也可以直接粘贴地址`。真机 `bindSheet` 行为与观感 `unverified`；守卫已在 b34 内全部 retarget（`settingsIaGuards` / `structureGuards` / `uiTokens` U-S5），App 套件 **3556 / 3556 pass / 0 fail**（b34-only 树）与 **3585 / 3585 pass / 0 fail**（最终树，+26 来自另一车道的云端会话新建），门闸与 Rule 9 见 `docs/MODULES.md` §7.21。
 
 **数据导入导出是真页面（`mod-settings-export-page`，2026-11-21）**：四行设置菜单的「数据导入导出」行 push 的
 `pages/SettingsExportImport.ets` 不再是复用 `SettingsHost` 的薄壳——它自带 `PageLayout(title:'数据导入导出')`、
