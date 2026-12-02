@@ -46,6 +46,8 @@ import {
 } from '../chats/index.js'
 import { createChatCreatePhase as createChatCreatePhaseFn } from '../chats/createChat.js'
 import type { ChatSessionCreator } from '../chats/createChat.js'
+// b37：激活身份落盘（「本进程加载了哪个构建」），纯诊断，从不 throw。
+import { writeHostLoadStamp } from './hostLoad.js'
 
 /**
  * 写入侧的同步判据（**总函数**，任何输入都返回 boolean，绝不抛）。
@@ -635,6 +637,10 @@ export function mountV2Sync(
     ...options,
     logger: options.logger ?? ctx.logger,
   })
+  // mod-plugin-activation-stamp：先把「本进程加载了哪个构建」落盘，再启动周期。
+  // 顺序是关键：即使 `start()` 卡住或抛错，身份文件也已经存在——它证明的是**激活**，
+  // 不是同步成功。best-effort，从不 throw（见 sync/hostLoad.ts 的契约）。
+  writeHostLoadStamp({ root: statePaths(options.homeDir).root, syncIntervalMs: SYNC_INTERVAL_MS })
   if (registerEffect) {
     ctx.effect(() => {
       void runtime.start().catch(() => undefined)
