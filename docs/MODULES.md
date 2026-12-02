@@ -288,6 +288,7 @@ mod-v2-contract
 | `mod-app-media-missing-honest` | **缺媒体不再破图**（b30 第 2 项，REVIEW-b25 §C P2-3 / 契约 §5 P1-5）：新增纯映射 `model/mediaView.ts`（占位标题逐字 `媒体待迁移`，三条原因行复用既有错误文案的短语/句子）与纯 `model/attachments.mediaDayKey()`（archive 反推优先、记录日期兜底）；`attachmentStore.openMedia()` 失败**不抛**而是返回 `{ok,uri,reason}`，旧 `resolveImageUri()` 降为兼容包装（唯一解析实现）；详情页、编辑页与列表行（`RecordRow.ets`）都按「原因非空，或解析完仍没有 URI」渲染占位、点击把原因说出来，全屏预览只在有 URI 时打开 | 已提交（哈希 `c783732`） | c783732 | 提交前回滚 = 删除 `model/mediaView.ts` 与 `tools/test/mediaMissingHonest.test.mjs`，还原 `services/attachmentStore.ets` 的 `openMedia`/`resolveImageUri`、`components/{RecordDetailView,RecordEditorView,RecordRow}.ets` 的渲染分支与 `model/attachments.ts` 的 `mediaDayKey`，并把 `handwritingMediaScope.test.mjs` HW-07、`noDevicesMediaWrite.test.mjs` DWP-03/DWP-12、`handwritingToolbar.test.mjs` 计数用例还原为 retarget 前形状，撤销本文 §1/§2/§7.18 登记；提交后 `git revert <hash>` | 依赖 `mod-app-inserted-image-media`（同批：媒体列表里现在既有页截图也有插图，计数与占位必须一起对）；与 M1 撞 `attachmentStore.ets` / `RecordEditorView.ets` → 串行 | `tools/test/mediaMissingHonest.test.mjs`（9 tests，r2 新增 MMH-09）；捕获 `.tmp/b30/mediaMissingHonest.out`；Rule 9 见 §7.18 |
 | `mod-app-chat-request-create` | **平板也能新建云端会话**（`docs/HANDOFF-2026-11-28.md` §4/§8 的形状落地）：新增纯模型 `model/chatRequest.ts`（id/路径/标题/解析/视图/上限，零 SDK import）、写读层 `services/chatRequestStore.ets`（tmp+回读+rename；只写 `chat-requests/<id>.json`）、组件 `components/ChatCreateSheet.ets`（标题输入 + 「待创建」列表）；云端面板与 `pages/Chats` 云端分段各加一个「新建云端对话」主操作与 pending/created/failed/expired/cancelled 五态；`model/syncUploadScope.ts` 增加**第二个同样窄**的上传例外（整串 `chat-requests/cr-<16hex>.json`，无论 days 都随周期走），`git-bridge.js` 的 `addCommit` 白名单同步加同一条正则；云端空态事实句从「要在电脑上新建」改成「本页新建 → 电脑在同步后执行创建」 | 已提交（哈希 `9467b53`） | 9467b53 | 提交前回滚 = 删除 `model/chatRequest.ts` / `services/chatRequestStore.ets` / `components/ChatCreateSheet.ets` / `tools/test/chatRequest.test.mjs`，还原 `syncUploadScope.ts` 与 `git-bridge.js` 的例外、`pages/Chats.ets` 与 `pages/panes/CloudChatPane.ets` 的入口与文案、以及 `chatHideWriteScope` WS-03/WS-10…13、`pendingUploadDiagnosis` PUD-05A、`cloudCopyParity`、`homeEntries`、`emptyStateDoctrine`、`redactionSurface` 的 retarget；提交后 `git revert <hash>`（独立叶子，与插件侧 `mod-plugin-chat-create-phase` 互不依赖） | 与 `mod-plugin-chat-create-phase` 共用 CONTRACT（`.tmp/b35/CONTRACT.md`）但**文件不相交**；`syncUploadScope.ts` 被隐藏行窄通道共用（`CHAT_HIDE_INDEX_PATH`），撞文件须串行；`pages/Chats.ets` 同时被隐藏模块占用 → 同一批次内串行；不碰 b34 的实例删除文件 | `docs/CHAT-APP.md` §9；`tools/test/chatRequest.test.mjs`（21 tests）+ WS-10…13 / PUD-05A；Rule 9 见 §7.22 |
 | `mod-plugin-chat-create-phase` | **电脑端执行平板的创建请求**：新增纯请求/回执模型 `src/chats/requests.ts`（形状、白名单路径、24 h 过期、取消、排序）与执行端 `src/chats/createChat.ts`（读 `chat-requests/*.json` → 裁决 → 调宿主 `ctx.sessionController.create({agentPreset:'chat'})`（惰性解析；`cwd` 省略交给宿主默认）→ `rename` 设标题（失败只带 `E_TITLE_NOT_APPLIED`，会话仍算建成）→ 原子写回执）；`sync/cycle.ts` 增加 `阶段 1.4`（在导出阶段之前、唯一 commit/push 之前）与 `chatCreate` 计数视图，`isConfinedSyncPath` 只多收**回执**路径；`sync/bootstrap.ts` 注入 `sessionCreator` 端口；`src/index.ts` 一行接线（不新增 `ctx.effect`）；`src/remote/sessionPrompt.ts` 的 `SessionControllerLike` 增补可选 `create`/`rename` | 已提交（哈希 `fbe758a`） | fbe758a | 提交前回滚 = 删除 `src/chats/{requests,createChat}.ts`、`dist/chats/{requests,createChat}.js`、`test/{chat-requests,chat-create-phase}.test.mjs`，还原 `sync/cycle.ts`（阶段 1.4、`chatCreate` 字段、`isConfinedSyncPath` 的第三项）、`sync/bootstrap.ts`、`src/index.ts`、`src/remote/sessionPrompt.ts` 的类型增补，并重跑 `node scripts/build.mjs`；提交后 `git revert <hash>` | 承接 `mod-plugin-chat-sync`（会话导出）与 `mod-plugin-sync-periodic-trigger`（唯一的周期触发，否则请求永远没人处理）；`sync/cycle.ts` 与 `sync/bootstrap.ts` 是插件共用文件，与其他插件模块撞文件须串行；`dist/` 是提交物 | `docs/CHAT-APP.md` §9；`test/chat-requests.test.mjs`（26 tests）+ `test/chat-create-phase.test.mjs`（11 tests，CRC-01…11）；插件套件 1214 / 1212 / 0 / 2；§7.22 |
+| `mod-plugin-activation-stamp` | **「本进程加载了哪个构建」落成文件**（b37）：新增 `src/sync/hostLoad.ts`（`HOST_LOAD_FILE` / `readHostLoadStamp()` / `writeHostLoadStamp()`，纯观测、从不 throw），`mountV2Sync()` 在启动周期**之前**写 `<dots 根>/host-load.json`＝`{pid, loadedAt, distBuiltAt, pluginVersion, syncIntervalMs}`；判据：**先看 `pid` 是不是你正在看的那个宿主**（进程表 / 端口归属），再看磁盘 `dist/index.js` 的 mtime 是否**晚于** `distBuiltAt` ⇒ 重建之后进程没换，跑的还是旧代码（没有 `pid` 时这条判据会被"另一个进程刚覆盖写的 fresh 戳"反向骗过，评审 P2-1）。不改任何同步判定、不进 RPC/UI、不新增 `ctx.effect`；新增 `test/activation-first-pull.test.mjs`（AFP-01…04）钉住「出厂入口 `apply()` 真的走到排班点」——既有测试里没有一条断言过 `apply()` 之后**排了几个**定时器（`setInterval` 只被本文件拦截、`periodicActive` 只有 b33 文件断言），所以「`apply()` 没走到 `startPeriodic()`」这一类事故对它们是隐形的 | 未提交（b37 工作树；哈希由 Lead 回填） | （Lead 填） | 提交前回滚 = 删除 `src/sync/hostLoad.ts` / `dist/sync/hostLoad.js` / `test/activation-first-pull.test.mjs`，还原 `src/sync/bootstrap.ts` 的两行（import + `mountV2Sync` 里的 `writeHostLoadStamp(...)` 调用）并重跑 `node scripts/build.mjs`；提交后 `git revert <hash>`（独立叶子；同步周期 / 落戳 / outbox / 远程面一字未改） | 承接 `mod-plugin-v2-periodic-trigger`（b33 的 5 分钟定时器是本模块观测的排班点）；`src/sync/bootstrap.ts` 是插件共用文件（b33/b35 都改过），撞文件须串行；`dist/` 是提交物；无下游 | `packages/dsh-dots/test/activation-first-pull.test.mjs`（4 tests / 51 `assert.`）；红证：同一套断言跑在 `bf682f4` 的旧 `dist` 上，AFP-01 的「恰好 1 个 300000 ms 定时器」实测 0（`.tmp/b37/red-proof-afp01.mjs` + 捕获 `.tmp/b37/red-proof-afp01.out`）；评审 `docs/REVIEW-b37.md`（首轮 P0 0 / P1 0 / P2 2，两条 P2 与 7 条 P3 已修）；本文 §7.23 |
 > **两次构建纪律（2026-11-23 batch 11）**：两笔提交、**两次构建**、**文件集不相交**（commit 1 = 11 路径；commit 2 = 5 路径，零重叠），所以构建 #1 的证据在构建 #2 之后仍有效。证明：commit-1 文件 mtime ≤ 19:22:48；构建 #2 的 abc 仍含 `hardDisabled`×4 + 三条 D2 文案各 1 + 「指令确认闸尚未接线」0（`.tmp/modules-pairing-badge-pin-guard.abc`，1,834,212 B）。
 
 > **真机验收断言（batch 11，尚未通过；重装前保持 `unverified`）**：「发送指令」必须报 `enabled:"false"` / `clickable:"false"`；dots dump 中不得出现「指令确认闸尚未接线」；手工 `http://` 行读「地址可达（未配对）」，且任何 unpinned 行不得说「已配对」。以上为**验收标准**，不是已观察结果。
@@ -1362,4 +1363,126 @@ P2-6（上限按设备，两台平板各 5 条）、ΔP2（每轮对目录里每
 以及一台可达平板）；宿主 `ctx.sessionController.create/rename` 的真实行为只按已安装包源码的形状断言
 （`.tmp/b35/commands.ts:122-161` / `:204-223`）；请求/回执文件的 30 天 GC 未实现；两端同时推送时后推者被拒（既有
 非快进语义，下一轮收敛）；平板弹层的键盘避让与重开时输入框是否残留上一份文本 `unverified`。
+
+## 7.23 b37 批次：重启后插件「什么都没做」——宿主进程根本没换（2026-12-02，未提交）
+
+**触发（用户实测，原文转述）**：用户在 **2026-12-02 23:27:03** 重启了 DSH（进程 `DeepSeek Harness` pid 15372；旁边还有一个
+更早的 pid 17052，启动于 22:00:58）。插件以 **`link:`** 装进 profile（`~/.dsh/profiles/desktop/package.json` 的
+`"dsh-dots": "link:C:/…/packages/dsh-dots"`），所以仓库 `dist` **就是**活代码，而 `dist` 在 **21:08** 已经重建过。重启后约 9 分钟实测：
+`~/.dsh/dots/state.json` 的 `lastSyncAt` 仍是 `2026-11-28T05:44:26.074Z`；outbox `83b24a6a05769119.json` 仍是 3 字节 `[]`（mtime 11-30 20:18）；
+`~/.dsh`（除 `sessions/`、`storages/`、`node_modules/`）12 分钟内**没有任何**插件写盘，连 `.repo-root-probe` 都没被刷新——而 18:27 那次重启
+它被刷过。b33/b35 都改过 `src/index.ts` / `sync/bootstrap.ts` / `sync/cycle.ts` / `remote/sessionPrompt.ts` / `dist/**`，所以先怀疑载入期回归。
+
+**结论（两个问题分开答）**：
+
+1. **插件加载了吗？加载了**，而且**从 18:27:06 起就没换过进程**。
+2. **23:27:03 那次「重启」没有换掉加载 `dist` 的那个进程**——它加载的是 **18:27 那一份旧构建**，比 b33 的定时器早 1 小时 24 分。
+   所以「第一次周期没跑」不是新代码的 bug：**当时内存里根本没有新代码**。
+
+**证据（没有宿主日志，全部是可复核的进程 / 端口 / 文件事实）**：
+
+- **`~/.dsh/logs` 只有一份**：`startup-2026-11-17T10-41-51.542Z-79b6b746-….log`（74,152 B，mtime 2026-11-17 18:41:51），首行
+  `WARNING: Raw diagnostics may contain configuration or credential values from plugin errors.`，正文是
+  `error: StartupError: dsh: startup failed: 2 required plugins did not activate`（profile 是 `web`，不是本机 `desktop`）。
+  **没有任何 `dsh-dots` 激活日志**——DSH 只在**启动失败**时落这种诊断，成功激活不写盘；Electron 主进程的 stdout 也没有捕获文件
+  （`~/AppData/Roaming/@deepseek-ai/dsh-desktop/logs` 只有一个 11-08 的空 crash dump，`plugin-operations/operations.jsonl` 停在 11-23）。
+  反过来说：**12-02 没有新的 `startup-*.log` ⇒ 没有任何一次激活失败**。
+- **进程摘要是决定性的**（`Win32_Process` + `Get-NetTCPConnection`）：Electron 主进程 pid **22828**（18:27:05）→ 宿主
+  pid **23572**（18:27:06，命令行 `…\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\index.js … C:\Users\GWL\.dsh\profiles\desktop …`）。
+  **`127.0.0.1:42795`（本会话 GUI 的 URL）就是 23572 在监听**；本会话自己那条工具子进程（23:37:01 起的 pwsh，pid 16764）的父进程**也是 23572**。
+  用户提到的 pid **15372 已经不存在**；pid **17052** 不是 DSH 实例，而是一条**卡住的 `hdc list targets` 工具子进程**
+  （命令行是 `…dsh-subprocess-local\lib\runner.js -- powershell.exe … hdc.exe …`）。⇒ 23:27 那次启动要么被单实例锁挡掉、要么只换了窗口，
+  **插件宿主始终是 18:27:06 那一个**。
+- **插件确实在这个进程里**：`POST http://127.0.0.1:42795/dsh-dots/rpc` → **401**，
+  `POST …/dsh-git-config-sync/rpc` → **401**（两条都是本插件的 exact 路由，先过 `connection.requestRejection`），
+  而 `POST …/dsh-dots/definitely-not-a-route` → **405**（未注册路径）。⇒ 插件路由已挂载。
+- **激活时刻可读**：`~/.dsh/dots/repos/83b24a6a05769119/.repo-root-probe` mtime **2026-12-02 18:27:59**，由
+  `ensureRepoRoot()`（`src/sync/repoRoot.ts:154-165`，只在 `prepareRepo()` 里调）写出 ⇒ 18:27:59 那次激活的 `start()` 真的走到了 `prepareRepo`。
+- **载入的构建确实没有定时器**：唯一引入 5 分钟定时器的提交是 `38038e5`（**19:51:49**），b35 的 `fbe758a` 是 **21:45:07**；两者都晚于
+  18:27:06。`git show bf682f4:packages/dsh-dots/dist/sync/bootstrap.js`（18:27 时 HEAD 的构建）里 `startPeriodic|setInterval|SYNC_INTERVAL_MS`
+  命中 **0 次**，`dist/index.js` 也在 b33 之前没有 `chats/` 依赖。`dist/**` 现在的 mtime 是 21:08:22 与本次重建 23:43，都晚于进程启动。
+- 无归属的旁证（登记，不当证据用）：clone 的 `.git` 目录 mtime 是 12-02 22:03:01，但其下**没有任何**文件晚于 12:00
+  （`FETCH_HEAD` 11-28 / `index` 12-01 18:35 / `logs/HEAD` 11-28），所以它既不是一次 fetch 也不是一次提交，最像别的 lane 跑过一次带索引锁的只读命令。
+
+**为什么第一次周期没跑（在「当时真正在跑的那份构建」里定位）**：旧 `dist` 的 `mountV2Sync()` 只 `runtime.start()`，而
+`start()` 在 outbox 为空时早退（`src/sync/bootstrap.ts:476-481` 的 `if (days.length === 0)` ⇒
+`迁移门禁通过，暂无待同步意图`、`cycle === undefined`、零落戳），并且**没有任何周期触发**（旧 dist 里 `setInterval` 命中 0）。
+两条叠加 ⇒ 自 11-28 13:44 起没有任何**落戳**的周期，18:27:59 之后连 `prepareRepo` 都没再跑（probe mtime 未变）；outbox 文件自己的
+mtime 是 **11-30 20:18**，说明那之前曾有一轮周期跑过（把 `1 → 0` 写回）却没落戳——正是 b33 缺陷 3/4 的形状，所以准确说法是
+「0 个**落戳**周期」，不是「4 天里一个周期都没跑」。
+
+**在「现在的构建」里同一条链是通的（不是推断，是实测）**：`apply()` → `mountV2Sync()`（`src/sync/bootstrap.ts:628-658`；身份戳在 `:643`，
+两条分支都在 `:646-647` / `:655-656` 调 `startPeriodic()`）→ `startPeriodic()`（`:576-583`，`setInterval(…, SYNC_INTERVAL_MS)` 在 `:580`）→ tick 走
+`pull()`（`:514-567`，空 outbox 也跑周期 + 收敛落戳）。本次用出厂入口实测：`apply()` 12 ms 返回、排 **1 个 300000 ms** 定时器、派发该 tick 后
+隔离 home 的 `lastSyncAt` 从 `2026-11-01T00:00:00.000Z` 前进到 `2026-12-02T15:43:14.704Z`（`.tmp/b37/probe-activation-r2.out`）。
+
+**改法（一个模块 `mod-plugin-activation-stamp`，一个源文件 + 两行接线 + 一个新测试文件）**：
+
+- `src/sync/hostLoad.ts`（新，`dist/sync/hostLoad.js` 是提交物）：`HOST_LOAD_FILE = 'host-load.json'`、`packageRootOf()`、
+  `readHostLoadStamp()`、`writeHostLoadStamp()`。落点 **`<dots 根>/host-load.json`**（与 `state.json` 同级），内容
+  `{pid, loadedAt, distBuiltAt, pluginVersion, syncIntervalMs}`；**纯观测**：不参与同步判定、不进 RPC / UI、不新增 `ctx.effect`，
+  从不 throw（读不到 mtime / version 就写空串，写盘失败只返回 `false`）。写盘与 `chats/createChat.ts` 的 ack 同口径：同目录
+  `<file>.tmp-<pid>` → `renameSync`，读者不会看到半截 JSON（评审 F-5）。`pid` 是评审 P2-1 的收口：没有它，另一个进程（同名 home 的
+  第二次激活 / 另一次启动）覆盖写之后，读者会把"新进程的 fresh 戳"当成"我正在看的这个进程是新构建"，判据被反向利用。
+- `src/sync/bootstrap.ts`：`mountV2Sync()` 在启动周期**之前**调一次 `writeHostLoadStamp({ root: statePaths(options.homeDir).root, syncIntervalMs: SYNC_INTERVAL_MS })`。
+  顺序是要点：即使 `start()` 卡住或抛错，身份也已经落盘——它证明的是**激活**，不是同步成功。
+- **为什么这是最窄的修法**：事故的根因（进程没换）不在仓库里，代码改不动它；但「有没有换」这件事过去只能靠进程取证，因为插件自己
+  一个字节都没写、`.repo-root-probe` 是**空文件**（mtime 只是心跳，不是身份）。有了 `host-load.json`，
+  「`pid` 对得上 + 磁盘 `dist/index.js` 的 mtime > 戳里的 `distBuiltAt`」就是**活代码已过期**的一行判据（两条缺一不可）。
+
+**测试（`test/activation-first-pull.test.mjs`，新，4 tests / 51 `assert.`）——既有套件对本次事故是隐形的**：没有任何既有用例断言过
+`apply()` 之后**排了几个**定时器（`setInterval` 只被本文件拦截；`periodicActive` 只有 b33 的 `v2-trigger-stamp` 断言，而它是对
+`V2SyncRuntime` 直接调 `startPeriodic()`），所以「`apply()` 根本没走到 `startPeriodic()`」
+（载入期回归 / 新 import 解析不了 / await 永不 resolve）一条都不会红。本文件改从**出厂入口** `dist/index.js` 的 `apply()` 出发：
+
+- **AFP-01** 激活真的到达排班点：`apply()` 不抛错、注册恰好两条 exact RPC 路由、`SYNC_INTERVAL_MS === 300000`（字面量 + 常量各钉一次）、
+  拦截到的定时器里**恰好 1 个**是 300000 ms（0 = 没走到 `startPeriodic`，2 = 重复排班）。
+- **AFP-02** 被排班的那个 tick **真的同步**：空 outbox 夹具（`start()` 必早退，旧戳不会被首跑改掉）→ 等 `.repo-root-probe` 出现证明首跑进了
+  `prepareRepo` → 派发拦截到的 tick（有界重派，越过 `busy` 单飞）→ `lastSyncAt` 从 `2026-11-01T00:00:00.000Z` 前进到可解析的新 ISO。
+- **AFP-03** 身份戳是**激活事实**：未配置仓库（`repoUrl: ''`）时也写 `host-load.json`；恰好五个键；`pid` == 本测试进程 pid；
+  `pluginVersion` == `package.json.version`；
+  `syncIntervalMs` == `SYNC_INTERVAL_MS`；`distBuiltAt` == 磁盘 `dist/index.js` 的 `mtime.toISOString()`；且 `lastSyncAt` 仍为空（未发生任何同步）。
+- **AFP-04** 卸载真的停掉排班：`clearInterval` 收到**同一个句柄**恰好一次（卸载前 0 次），且「dispose rpc service + askpass temp sweep」
+  那条 effect 确实注册过。
+
+**红证（同一套断言跑在旧构建上，只读）**：把 `git archive bf682f4 packages/dsh-dots/dist` 解到 `.tmp/b37/pre-b33/`，用
+`.tmp/b37/red-proof-afp01.mjs` 对**旧 dist** 跑 AFP-01 的四条断言（捕获 `.tmp/b37/red-proof-afp01.out`，1,066 B）：
+`intercepted interval delays: []`、`FAIL SYNC_INTERVAL_MS === 300000: + undefined - 300000`、
+`FAIL 延迟 300000 ms 的定时器必须恰好 1 个，实际 0`、`RED-PROOF: 2 of 4 AFP-01 assertions failed against bf682f4 dist`。
+⇒ 本文件在事故当时就会是红的。
+
+**门禁（均留捕获，最终树）**：插件 `node scripts/build.mjs` **exit 0**（`.tmp/b37/build.out`，`dist` 80 → **81** 个文件，新增 `dist/sync/hostLoad.js`）；
+新测试文件单跑 `.tmp/b37/afp-only.out` **4 / 4 pass / 0 fail / 0 skip**（exit 0，连跑 3 次绿）；整套
+`.tmp/b37/plugin-suite-final6.out` **1,223 / 1,221 pass / 0 fail / 2 skip**，exit 0（b35 基线 1,219 / 1,217 / 0 / 2 ⇒ **+4**，全部来自新文件）。
+断言：插件 `assert.` **7,057 → 7,108（+51，全部在新文件）**；**改动 / 删除 / 放宽既有测试文件 0**（`git status --porcelain packages/dsh-dots/test`
+只有 `?? test/activation-first-pull.test.mjs`），App 侧**一个字都没动**，所以 App 套件不是本批门禁。`tsc` 由 `build.mjs` 跑（exit 0）。
+**中间有一次红**（保留以便复核）：评审 F-5 的原子写第一版用 `rmSync(tmp, { force: true })` 清理残片，撞上仓库既有的「禁止
+强推拼写」启发式守卫（`plugin-tools-v2.test.mjs` 的 `TEXT_FORCE_PATTERNS` 含 `/\bforce\s*:\s*true\b/i`，扫 `src/sync/**` +
+`dist/sync/**`），`T10` / `C15` / `C16` 三条变红（`.tmp/b37/plugin-suite-final4.out`，1,218 pass / 3 fail）。守卫是钉住的契约，
+所以改的是**本模块**：`rmSync(…, { force: true })` → `unlinkSync(tmp)`，重建（`.tmp/b37/build-6.out` exit 0）后三条守卫回绿
+（`.tmp/b37/guard-retry.out` 51 / 51），整套重跑即上面 `plugin-suite-final6.out` 的数字。
+
+**评审判定（`docs/REVIEW-b37.md`，独立只读，route `dsh-opencode-go/deepseek-v4.1-flash/high`，没写过本 diff）**：首轮
+`freeze-with-fixes — P0 0 / P1 0 / P2 2 / P3 7`；它自己复算了本节的每个数字（当时 7,105 `assert.`、1,223 / 1,221 / 0 / 2、80→81 dist 文件、
+红证 2/4），并做了**出仓变异实验**：去掉 `startPeriodic()` 后 AFP-01/02/04 变红（AFP-03 只守身份戳）。九条全部修掉：
+① **F-1/P2** 文件头与测试头把 Electron 单实例锁当事实写——改成「那次启动为什么没成为宿主，本模块/本文件不下结论」；
+② **F-2/P2** 戳里没有进程身份——加 `pid`（`options.pid` 注入口径；AFP-03 补三条断言、键集四个变五个，属**加强**不是放宽），判据
+改成两步（pid 对得上 → 再看 mtime）；③ **F-3/P3** `pluginVersion` 长期是 `1.0.0`，不能当新旧判据——测试注释与模块头都写明「只供记录，
+判新旧只用 `distBuiltAt`」；④ **F-4/P3** JSDoc 说「目录不存在时先不建」而代码在 mkdir——说明改成一致；⑤ **F-5/P3** 非原子写——改
+tmp+rename；⑥ **F-6/P3** §1 行「既有测试全部从 `V2SyncRuntime` 直接调」不实——改成可证的「没有一条断言 `apply()` 之后排了几个定时器」；
+⑦ **F-7/P3** 本节插入时吞掉了 batch-11 两条 blockquote 之间的空行——已补回；⑧ **F-8/P3** 「4 天 0 周期」与 outbox mtime（11-30 20:18）
+矛盾——改成「0 个**落戳**周期，11-30 那次跑过但没落戳（b33 缺陷 3/4 的形状）」；⑨ **F-9/P3** 红证路径写成目录——改引
+`.tmp/b37/red-proof-afp01.mjs` 并补捕获 `.tmp/b37/red-proof-afp01.out`。
+
+**增量复评（同一文件 `## Delta re-review (r2)`，另一名独立只读评审，route 相同）**：九条逐条判 **CLOSED**（各带 file:line），
+并自己复算了 7,108 `assert.` / 51、1,223 / 1,221 / 0 / 2、`dist` 重建后字节不变（80→81 后 81→81）、`git status` 恰为 7 条路径；
+结论 `freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 2`，两条**新增 P3** 都由注释/文档收口（**由设计者自证，未再送第三轮评审**）：
+**N-1** 模块里「pid 读不到退化成 -1」的注释与代码（退回 `process.pid`）不符——注释已按代码改写；
+**N-2** `distBuiltAt` 记的是落戳瞬间磁盘上的 mtime，若同进程内先重建再二次激活（插件重载）会读到新 mtime——已在「诚实边界」
+写成明确边界（跨进程判据不受影响；进程内重载未验证）。
+
+**未验证**：① **只能由用户重启确认的那一半**——真正的宿主重启之后 `~/.dsh/dots/host-load.json` 是否出现、其 `pid` 是否是新的宿主、
+`dist/index.js` 的 mtime、`lastSyncAt` 是否在 5 分钟内前进；② 23:27 那次启动到底是被 Electron 单实例锁挡掉、还是只把窗口拿到前台
+（`asar` 未解包，未读主进程的 `requestSingleInstanceLock`），只能确定**它没有成为插件宿主**；③ 没有真机 / 第二设备，平板方向的写入仍未演练。
+**给用户的下一步（只有他能做）**：真正重启 DSH（结束 pid 22828 整棵树，再启动），然后看 `~/.dsh/dots/host-load.json` 是否出现。
 
