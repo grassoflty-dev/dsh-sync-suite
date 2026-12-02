@@ -28,6 +28,8 @@ import type { ScheduleToolOptions, ToolsServiceLike } from './schedule/tools.js'
 // v2 写半侧：首跑迁移门禁 + 同步周期接线；与 v1 日程工具完全平行，不重连 timeline_*。
 import { mountV2Sync } from './sync/bootstrap.js'
 import type { V2SyncRuntime } from './sync/bootstrap.js'
+// 平板创建请求的宿主适配：惰性解析 sessionController，preset 固定 'chat' 只在这个适配器里出现。
+import { hostSessionCreatorOf } from './chats/createChat.js'
 
 export interface PluginConfig {
   /** 覆盖 `~`（测试/多用户场景）；默认取 `os.homedir()` 或 `DSH_HOME`。 */
@@ -260,5 +262,8 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
   v2Runtime = mountV2Sync(ctx, {
     homeDir: config.homeDir,
     allowLocalRepo: config.allowLocalRepo === true,
+    // 平板创建请求的宿主端口：闭包每次调用时才读 `ctx.sessionController`，
+    // 服务比插件晚挂载也能用上；没有服务就是 E_HOST_UNAVAILABLE 失败 ack（不崩、不假装成功）。
+    sessionCreator: hostSessionCreatorOf(() => ctx.sessionController),
   }, false)
 }

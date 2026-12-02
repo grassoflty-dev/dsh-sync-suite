@@ -26,6 +26,7 @@ import { GitRepoV2Port } from './gitPort.js';
 import { runV2Cycle, chatExportSuccessLineOf } from './cycle.js';
 import { CHAT_EXPORT_REPO_MISSING_LINE } from './cycle.js';
 import { listLocalSessions, readChatIndex, readHiddenChatIds, selectAutoExportCandidates, writeChatExportPayloads, } from '../chats/index.js';
+import { createChatCreatePhase as createChatCreatePhaseFn } from '../chats/createChat.js';
 /**
  * 写入侧的同步判据（**总函数**，任何输入都返回 boolean，绝不抛）。
  *
@@ -193,6 +194,8 @@ export class V2SyncRuntime {
     clock;
     markSynced;
     cycleRunner;
+    /** 宿主会话创建端口（可为 null）：创建阶段每次 run 时读取，构造期只保存引用。 */
+    sessionCreator;
     /** 后台拉取节拍（毫秒）：options 未注入时 undefined，起点由 SYNC_INTERVAL_MS 兜底。 */
     intervalMs;
     /** 本运行时实际落戳次数（供测试断言每个成功周期恰好 +1）。 */
@@ -217,6 +220,8 @@ export class V2SyncRuntime {
         this.settings = new SettingsStore(paths, { allowLocalRepo: this.allowLocalRepo });
         // 保留字面的 `await runV2Cycle(...)`（WIR02 生产装配点守卫逐字钉住），注入只作测试覆盖。
         this.cycleRunner = options.cycleRunner;
+        // 只保存适配器本身：宿主服务可能比插件晚挂载，解析必须发生在每次 create 调用里。
+        this.sessionCreator = options.sessionCreator ?? null;
         // 缺省落戳器与 rpc.ts 的 markSynced() 共用同一 ISO 形状：Date.toISOString()。
         // state.json 写失败只影响展示，绝不让已成功的同步变成失败（与 v1 markSynced 同口径）。
         // 只传 `this.clock` 本身，不传构造时抓到的 Date：每个周期落的是"现在"，不是激活时刻。
@@ -265,6 +270,18 @@ export class V2SyncRuntime {
             },
         };
     }
+    /**
+     * mod-plugin-chat-create：把平板请求的执行端适配成周期端口。
+     * 只做装配（工作副本根 + 宿主端口 + 唯一时钟）；读请求、裁决、写 ack 全在 `chats/createChat.ts`，
+     * 本文件不复制任何一条规则。写盘同样只有 ack 一件，commit / push 仍由 v2 周期独占。
+     */
+    createChatCreatePhase() {
+        return createChatCreatePhaseFn({
+            workDir: this.repoDir,
+            host: this.sessionCreator ?? null,
+            now: () => this.clock().getTime(),
+        });
+    }
     /** 状态基线：未配置时点名「未配置同步仓库，自动发布暂停」，绝不伪装成已同步。 */
     statusBase() {
         return {
@@ -282,6 +299,8 @@ export class V2SyncRuntime {
     async runCycle(days, git) {
         const options = {
             days, git, fs: new NodeTimelineFs(this.repoDir), outbox: this.outbox, now: this.clock(),
+            // 创建排在导出之前：本周期新建的会话能被同一周期的导出接住；提交仍是最后唯一一次。
+            chatCreate: this.createChatCreatePhase(),
             chatExport: this.createChatExportPhase(),
         };
         const cycle = await withCycleLock(async () => this.cycleRunner !== undefined

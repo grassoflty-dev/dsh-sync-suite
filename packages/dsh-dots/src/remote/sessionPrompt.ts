@@ -38,6 +38,9 @@ import { statePaths } from '../engine/paths.js'
 import { defaultDeviceId } from '../engine/settings.js'
 import { INSTANCE_ID_PATTERN, TOOL_SESSION_PROMPT } from './grants.js'
 import { normalisePairingFingerprint } from './pairingPayload.js'
+// 只借类型：创建请求的入参形状与 `chats/createChat.ts` 里宿主适配器的形状必须逐字同形，
+// 抄第二份就会漂移（那个适配器是唯一调用点）。类型 import 编译后不产生运行时依赖。
+import type { ChatSessionCreateRequest, ChatSessionRenameRequest } from '../chats/createChat.js'
 import { RemoteStore } from './store.js'
 import { LEASE_WORDING } from './lease.js'
 import { decideSessionPrompt } from './promptGate.js'
@@ -112,6 +115,18 @@ export interface SessionControllerLike {
     },
     signal: AbortSignal,
   ): Promise<{ accepted: true }>
+  /**
+   * 新建会话（mod-plugin-chat-create 用的宿主接口）。**可选**：老宿主只有 `prompt`。
+   * 缺了它，平板的创建请求一律得到 `E_HOST_UNAVAILABLE` 失败 ack——
+   * 绝不拿 `prompt` 去猜一个已有会话（那会把内容投进用户的其它会话）。
+   * 入参形状与 `ChatSessionCreateRequest` 同形，避免两处定义漂移。
+   */
+  create?: (request: ChatSessionCreateRequest) => Promise<{ sessionId: string }>
+  /**
+   * 给会话改名。同样可选：缺席或抛错都只让标题停在默认值（ack 带 `E_TITLE_NOT_APPLIED`），
+   * 会话本身已经创建成功，绝不因此把整条请求判成失败（否则平板会再建一个）。
+   */
+  rename?: (request: ChatSessionRenameRequest) => Promise<unknown>
 }
 
 export interface SessionControllerDeliveryOptions {
