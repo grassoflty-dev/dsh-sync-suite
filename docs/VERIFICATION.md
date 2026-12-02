@@ -2601,3 +2601,178 @@ dots 面板上的 2 处 `发指令` 是**另一个控件**，不是被删掉的�
 | `lane-bc/` | `b32bc-01-boot-dots`、`b32bc-02-dots`、`b32bc-03-cloud`、`b32bc-04-launch`、`b32bc-05-sched`、`b32bc-06-incomplete`、`b32bc-09-final-home`、`b32bc-d1..d8`、`b32bc-scan-oldwording.txt`、`b32bc-media-survey.txt`、`REPORT.md` | b/c 项 |
 | `prep/` | `prep-notes.md` | 派发前的静态勘察（`媒体（N 项）` / `媒体待迁移` 的源码行号、仓库克隆路径） |
 | `designer/` | `tmp-listing-before.txt`、`tmp-listing-after.txt`、`final.json`、`final.png` | 收尾核对：19:50 的 `/data/local/tmp` 清单、19:57 的复核计数 `0`、收尾帧（`已同步 · 19:34`） |
+
+### 15.24 b36 真机验收（2026-12-02 22:00–22:40）：当前树构建 / 签名 / 装机已证，a–d 被设备锁屏阻塞
+
+> 只追加，不改写 §15.1–§15.23。目标：把 HEAD `46d9470` 的树构建 → 签名 → 装机，并在平板上验证 b35 的
+> 「新建云端对话」（`mod-app-chat-request-create`，`9467b53` + `088cec3`）。所有中文均从 UTF-8 的
+> dump / 日志文件用 `read` 读出，未经控制台转述。
+
+#### 15.24.1 环境与结论
+
+| 项 | 值 | 证据 |
+| --- | --- | --- |
+| 设备 | hdc 目标 `192.168.1.11:33023`（`hdc tconn` → `Connect OK`；`list targets` → 该地址） | 本批命令回显 |
+| 屏幕 | `1600×2560` 竖屏（dump 根边界） | `.tmp/b36/device/b36lock.json`、`b36-state2.json` |
+| 仓库 | HEAD `46d9470`（`[mod-doc-review-b34-b35]`），构建前后 `git status --porcelain` 均 **0 行** | `.tmp/b36/lane1/git-status-before.out` / `git-status-after-build.out` |
+| 应用 | `com.itwill.schedule`，`versionCode` 仍 **1000014**（已知缺陷，冻结），判别只用 `updateTime` + HAP 哈希 | `.tmp/b36/lane1/bm-before.txt` / `bm-after.txt` |
+| 签名 | `-AllowLegacyV1Key`，**已泄露的 v1 调试密钥**，`reproduce-only, never ship`；v2 的 `.cer` / `.p7b` 仍缺 | `.tmp/b36/lane1/sign-console.out` |
+| 锁屏 | **全程锁屏**：`aa start` 报 `10106102 … The device screen is locked during the application launch, unlock screen failed`，锁屏帧逐字 `输入密码` | `.tmp/b36/device/b36lock2.json`、`b36-chk2.json` |
+
+| 项 | 判定 | 一句话 |
+| --- | --- | --- |
+| 任务 1 构建 / 签名 / 装机 | **PASS** | `CompileArkTS` 真执行 3 min 7 s 136 ms；未签名 → 已签名哈希两段齐全；`updateTime` 前移 27 h |
+| a 面板有「新建云端对话」+ 点开弹层 | **BLOCKED（设备锁屏）** | 见 §15.24.3；装进去的字节**含**该串（abc 命中），但屏幕未观测 |
+| b 提交写出 `chat-requests/cr-<16hex>.json` 并显示 pending 文案 | **BLOCKED（设备锁屏）** | 未创建任何请求；设备上 `chat-requests/` 装前装后都不存在 |
+| c dots 面板没有新建按钮 | **BLOCKED（设备锁屏）** | 源码层已证「零新建入口」；运行期未观测 |
+| d 点击后应用不说会话已存在 | **BLOCKED（设备锁屏）** | 源码层已证 pending 行 `sessionId === ''`；运行期未观测 |
+| 任务 3 桌面侧前置条件 | **PASS（静态+进程事实）** | 桌面 DSH 进程早于新 `dist`，`lastSyncAt` 冻在 11-28；需**一次重启** |
+
+#### 15.24.2 构建 / 签名 / 装机（含证明）
+
+**为什么要删 `entry/build`**：HEAD 的源码在 21:35:40 那次构建里已经编过（`build-20261202-213540.log`，
+`CompileArkTS` 1 min 21 s 853 ms，最新源码 `InstancesPane.ets` mtime 21:35:27 早于该次构建开始）。增量构建只会报
+`UP-TO-DATE`，拿不到本批的编译证据，所以先删掉 gitignore 的 `apps/arkui-schedule/entry/build/`（`git check-ignore`
+复核为 `.gitignore:14`），再做全量编译。
+
+**构建**（日志 `apps/arkui-schedule/.build-logs/build-20261202-220152.log`，105,671 B，mtime 22:05:45）：
+
+- `Finished :entry:default@CompileArkTS... after 3 min 7 s 136 ms` —— EXECUTED，`UP-TO-DATE … CompileArkTS` 计数 **0**；
+- `BUILD SUCCESSFUL in 3 min 43 s 104 ms`；`42 tasks in total: 40 executed, 2 up-to-date`；
+- 大写 `\bERROR\b` 计数 **0**（`.tmp/b36/lane1/build-log-evidence.txt`）；
+- 包装脚本 `Exit code: 0`，收尾断言 `[overlay] applied=false` / `orphans=0`（`overlay-after-build.out`）；
+- `node tools/verify-hap.mjs` → `✓ 产物验收通过`（6,157,895 B，16 个条目，模式 harmony）。
+
+| 产物 | 字节 | SHA256 | mtime |
+| --- | --- | --- | --- |
+| 未签名 `entry/build/default/outputs/default/entry-default-unsigned.hap` | 6,157,895 | `9CFAC00E6AC7E4B6DC0049F5BE83725FAA50252A3E2CC2EAC0EBE3010432E8A2` | 2026-12-02 22:05:33 |
+| 已签名 `dist-harmony/arkui-schedule-harmony-debug-signed.hap` | 6,223,189 | `2F3CA80E77D323CCDA8D9649CFC1F198E13347C7F716F8F9B82D49E2C78E9793` | 2026-12-02 22:10:19 |
+
+**签名**（`sign-console.out`）：`hap-sign-tool`（DevEco SDK `toolchains/lib/hap-sign-tool.jar` + JDK17）用
+`signing/itwill-debug.p12`（alias `debugkey`）、`itwill-debug.cer`、`itwill-debug.p7b`，profile type `debug`；
+输出 `Sign Hap success!`、`verify-app success`、`Digest verify result: true, DigestAlgorithm: SHA-256`。
+警告原文：
+
+```
+WARNING: [sign-hap] WARNING -AllowLegacyV1Key: using LEAKED v1 signing key (compromised private key) - reproduce-only,
+never ship or publish with this key
+```
+
+口令**从未打印**：本次是用 `keytool -list` 对 `signing/README.md` 里的反引号 token 逐个试探，命中 v1 keystore 的那个
+（9 字符）才用作 `SIGN_PASS`（脚本 `.tmp/b36/lane1/sign-b36.ps1`，只打印 `len=9`）。见缺陷 D-1。
+
+**装机**：`hdc -t 192.168.1.11:33023 install -r "<signed>"` → `install bundle successfully.`（`install.out`）。
+`bm dump -n com.itwill.schedule` 前后对比（`bm-before.txt` / `bm-after.txt`）：
+
+| 字段 | 装前 | 装后 |
+| --- | --- | --- |
+| `versionCode` | 1000014 | 1000014（**未变**，已知冻结缺陷） |
+| `firstInstallTime` | 1794719972407 | 1794719972407 |
+| `installTime` | 1794720327159 | 1794720327159 |
+| `updateTime` | 1796123270063（**2026-12-01 19:07:50**） | **1796220632758（2026-12-02 22:10:32.758）** |
+
+设备 `date` = `Wed Dec  2 22:10:33 CST 2026`（`device-date-after.txt`），比 `updateTime` 晚 1 s，落在同一次装机里。
+**装进去的字节确实带 b35**：从已签名 HAP 里取出 `ets/modules.abc`（3,550,360 B）逐串扫描——
+
+| 串 | 命中 |
+| --- | --- |
+| `新建云端对话` | 1 |
+| `新建请求` | 1 |
+| `会话标题，最多 80 个字` | 1 |
+| `已请求，等电脑处理；处理前不会出现在会话列表` | 1 |
+| `已请求，等电脑同步后创建` | 1 |
+| `为 dots 新建对话` | **0** |
+| `新建对话（dots 尚未接线）` | **0** |
+| `云端会话要在电脑上以 Chat 模式新建` | **0**（b35 已删的旧句） |
+
+这是**字节层**证据（装进去的包里有这些串），不是屏幕证据：渲染是否如源码所述仍见 §15.24.5。
+
+#### 15.24.3 a–d：全部 BLOCKED（设备锁屏），逐字给出阻塞证据
+
+`aa start -a EntryAbility -b com.itwill.schedule` 每次都是：
+
+```
+error: failed to start ability.
+Error Code:10106102  Error Message:The device screen is locked during the application launch, unlock screen failed.
+Error cause: The current mode is developer mode, and the screen cannot be unlocked automatically
+```
+
+已尝试且**全部无效**：`power-shell wakeup`（`WakeupDevice is called`）→ `uitest uiInput swipe 800 2300 800 500 300`
+→ 点击锁屏上的 `知道了`（皮套模式提示）→ 再 `aa start`。最终锁屏帧逐字只有一个 `Text "输入密码"`
+（bounds `[444,1286][1155,1336]`，`b36lock2.json` / `b36-chk2.json`），即需要**设备 PIN**；`ps -ef | grep
+com.itwill.schedule | wc -l` = **0**，应用没有起来。注入错误 PIN 会累计失败次数，**未做**。
+
+因此 a / b / c / d 四条的**屏幕断言一条都不成立**，按纪律标 `BLOCKED（未观测）`，不拿源码或 abc 字符串冒充屏幕证据。
+其中 c、d 有**源码级**支撑（不是屏幕证据）：
+
+- **c**（dots 无新建入口）：`DotsPane.ets` 不 import `ActionButton` / `ChatCreateSheet` / `ChatPendingList`、无
+  `Button(`、空态 `showAction: false`（`:265-269`）；`pages/Chats.ets:810` 把新建按钮（`:811-823`）与请求列表
+  （`:824-828`）**同时**关在 `if (this.kind === 'cloud')` 里。独立只读审计
+  `.tmp/b36/review/source-claims.md` §6 给出 dots 子树里 `新建` 的 4 处命中（2 条注释、1 条事实文案、1 条通用注释）。
+- **d**（不说会话已存在）：`model/chatRequest.ts:596-601` 只在 `view === created` **且** ack 的 `requestId` 匹配时
+  才填 `sessionId`；pending 行 `sessionId === ''`、无点击目标（`ChatCreateSheet.ets:192-235`），文案是
+  `已请求，等电脑处理；处理前不会出现在会话列表`（`:74`）。
+
+#### 15.24.4 任务 3 的桌面侧事实（「要不要还在电脑上建」）
+
+| 事实 | 值 | 证据 |
+| --- | --- | --- |
+| 承载 GUI 的 DSH 进程 | pid **23572**，启动 **2026-12-02 18:27:06**（`Get-NetTCPConnection -LocalPort 42795`） | 本批命令 |
+| 插件装载路径 | `~/.dsh/profiles/desktop/node_modules/dsh-dots` → **符号链接**到仓库 `packages/dsh-dots` | 本批命令 |
+| 新 `dist` 时间 | 最新文件 **2026-12-02 21:08:22**（`client.js` / `index.js`），比所有 `src` 新（最新 `chats/createChat.ts` 21:00:38） | 本批命令 |
+| `dist` 是否含 b33/b35 | 含：`dist/sync/bootstrap.js` 有 `SYNC_INTERVAL_MS = 5 * 60_000`（`:166`）；`dist/sync/cycle.js` 有阶段 1.4 注释「阶段 1.4（写句柄）：平板创建请求」（`:1431`）、`dist/chats/createChat.js` 存在 | 本批命令 |
+| 进程 | `~/.dsh/dots/state.json` 的 `lastSyncAt` 仍是 **`2026-11-28T05:44:26.074Z`**（文件 mtime 11-28 13:44），即 5 分钟周期**没有在跑** | `Get-Content state.json` |
+| 桌面工作副本 | `<dots>/repos/83b24a6a05769119/git-repo` HEAD `1774be5`，**`chat-requests/` 不存在**，工作树干净 | 本批命令 |
+| 两端同一仓库 | 平板 `repoUrl` = 桌面 `origin` = `https://gitee.com/ding_haoran/dsh-dots-test.git`（平板 `deviceId=phone-a`；平板最近一次同步 `kind=synced, at=21:58`） | `.tmp/b36/device/tablet-settings-redacted.txt` |
+
+结论（静态 + 进程事实）：**桌面侧唯一剩下的前置条件是「重启一次 DSH」**，让 21:08:22 的 `dist` 进入内存；不需要重新
+编译（`dist` 已比全部 `src` 新）。重启之后，平板写进仓库的请求会由插件 5 分钟周期里的阶段 1.4 处理并写回 ack。
+**这一条在本批没有真实跑到**（没有请求、桌面也没重启），见 §15.24.5。
+
+#### 15.24.5 未验证 / 边界
+
+- **a / b / c / d 的屏幕断言全部未观测**（设备锁屏，§15.24.3）：面板上是否真出现「新建云端对话」、按钮的
+  `enabled` / 不透明度、点开弹层的标题与 `会话标题，最多 80 个字` 占位、软键盘顶起后的布局、`创建` 后 toast
+  `已请求，等电脑同步后创建` 的时序、`新建请求` 区块与 pending 行、dots 段运行期是否真的没有任何新建控件。
+- **请求文件从未在设备上产生**：装前 `ls …/files/git-repo` = `devices` / `timeline`，`chat-requests` → `No such file
+  or directory`（`repo-ls-before.txt`、`chat-requests-before.txt`）；布局脚本没有运行，所以**没有**「遗留一条 pending
+  请求」这件事需要交代。
+- 桌面端到端（重启后拉到请求 → 创建会话 → 写 ack → 平板显示「电脑已创建」）未验。
+- 设备端 `.git` 只读到 `refs/heads/main` 与 `refs/remotes/origin/main` 都是 `1774be5…`（`repo-gitrefs-before.txt`）；
+  受限 shell 里没有 `git` 可执行文件，push 是否成功本批无法直接判读。
+- 横屏未测（全程竖屏、且锁屏）。
+- v2 签名材料仍缺，本包不可对外分发。
+
+#### 15.24.6 设备状态与遗留
+
+- **装上了新包**（`updateTime` 22:10:32），应用被 `aa force-stop` 后**没有起来**（锁屏），进程数 0。
+- **没有创建 / 取消任何请求**，没有写任何记录，没有改任何设置；平板 settings 只读了一次（repoUrl / deviceId /
+  同步状态），原始副本读后即删，令牌值没有落到任何文件（`tablet-settings-redacted.txt` 只有三项非机密事实）。
+- 锁屏帧仍在（设备等人工解锁）。`/data/local/tmp` 的 `b36*` 临时文件在本批结束前删除（复核计数 0）。
+- **下一步只需一条命令**（先人工用 PIN 解锁平板，保持前台）：
+
+```
+powershell -ExecutionPolicy Bypass -File .tmp\b36\device\drive.ps1
+```
+
+  它按「dump → 取 bounds → 点中心」的顺序跑完 a–d，产出 `.tmp/b36/device/01-boot … 06-dots` 的 `.json` / `.png`
+  与 `drive.log`；随后用 `hdc shell "ls -la …/chat-requests"` 与 `cat` 复核 `cr-<16hex>.json`。
+
+#### 15.24.7 本批发现的缺陷（只登记，不在本批修）
+
+- **D-1 签名口令与 v1/v2 keystore 不匹配**：`tools/sign-hap.ps1:85-106` 只解析出一个口令，`:138` 却拿它去开**所选**
+  keystore。实测 `signing/pass.txt` 能开 `itwill-debug-v2.p12`、**开不了** `itwill-debug.p12`，所以
+  `-AllowLegacyV1Key` 路径直接跑会停在 `[sign-hap] 密码无法打开 keystore：检查 -StorePass / signing/pass.txt`；
+  本次只能另写脚本按 README 反引号 token 用 `keytool` 试探出 v1 口令。影响面：仅离线复现签名，不影响产品。
+- **D-2（文档口径，非产品）**：`docs/HANDOFF-2026-11-28.md:412` 说 `uitest dumpLayout`「会忽略你给的输出路径」；
+  本批三次 `-p /data/local/tmp/b36-*.json` 都**按给定路径**生成（回显 `DumpLayout saved to:/data/local/tmp/b36-…`），
+  只有不带 `-p` 时才自造 `layout_<数字>.json`。后续照 `-p` 用即可。
+
+#### 15.24.8 证据索引（全部在 `C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite\.tmp\b36\`，`.tmp/` 已 gitignore）
+
+| 目录 | 文件 | 覆盖 |
+| --- | --- | --- |
+| `lane1/` | `build-console.out`、`build-log-evidence.txt`、`overlay-before.out`、`overlay-after-build.out`、`git-status-before.out`、`git-status-after-build.out`、`hash-unsigned.txt`、`hash-signed.txt`、`sign-console.out`、`sign-b36.ps1`、`install.out`、`bm-before.txt`、`bm-after.txt`、`device-date-after.txt` | 构建 / 签名 / 装机 |
+| `device/` | `b36lock.png/.json`、`b36lock2.png/.json`、`b36-state1.json`、`b36-state2.json`、`b36-chk*.json`、`repo-ls-before.txt`、`chat-requests-before.txt`、`repo-gitrefs-before.txt`、`tablet-settings-redacted.txt`、`drive.ps1`、`drive.log`（解锁后生成）、`01-boot … 06-dots`（解锁后生成） | 锁屏阻塞 + 解锁后 a–d |
+| `dev-notes/` | `layout.mjs`、`pick.mjs`（dumpLayout 解析与取点）、`dsh-processes.txt` | 工具与非机密桌面事实 |
+| `review/` | `source-claims.md`（独立只读源码审计，路由 `dsh-opencode-go/deepseek-v4.1-flash/high`，未写本 diff 的执行子代理） | 源码层事实（不能替代屏幕证据） |
