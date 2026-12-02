@@ -1,5 +1,6 @@
 /**
- * mod-app-instance-delete-in-settings：删除实例的纯判定（零 SDK import，Node 可直接单测）。
+ * mod-app-instance-delete-in-row：删除实例的纯判定（零 SDK import，Node 可直接单测）。
+ * 本模块接替原先建在设置子页上的 `mod-app-instance-delete-in-settings`。
  *
  * 两件事都在这里收口，页面 / store 只做接线：
  * 1. **确认文案**：`deletePlanOf()` 返回逐字文案行。规则写在常量里，sheet 只渲染这些行，
@@ -8,6 +9,10 @@
  *    下次启动 `instanceStore.ensureSeeded()` 会按同一 URL 派生同一 id 再播种回来。墓碑用
  *    持久键记住「已删实例的 id（以及它地址派生出的 id）」，`ensureSeeded` 先抑制该旧镜像。
  *    墓碑是 typed / total 的：坏信封回落空表，坏 id 不进表，重添同一地址时清墓碑。
+ *
+ * 入口：删除在远程实例列表的每一行（行内「删除」→ bindSheet 两步确认），确认 sheet 由
+ * `pages/panes/InstancesPane.ets` 渲染本模块的计划；设置根页不再有删除入口，旧的
+ * `pages/SettingsInstances.ets` 已删除（连同两份 `main_pages.json` 里的登记）。
  *
  * 安全：本模型没有令牌字段、没有任何日志调用；给页面展示的 URL 只经 `redactUrl()`
  * （内部先 `sanitizeUrlForDisplay()` 再整串兜底打码），token 值结构上不出现。
@@ -31,6 +36,12 @@ export const DELETE_CANCEL: string = '取消';
  */
 export const DELETE_LOSS_LINE: string =
   '这条实例的记录（地址、保存的访问令牌、证书指纹）和它的授权记录（如果从未授权过，这里是空的）';
+
+/**
+ * 远端不动：确认路径只写本地三处（授权、实例表、旧镜像），没有任何 RPC 到电脑端，
+ * 所以「删除」不能被读成「在电脑上删掉这个配对」。文案逐字说明这一点，不许夸大影响面。
+ */
+export const DELETE_REMOTE_LINE: string = '只删这台平板上的配对记录：电脑端 DSH 与仓库数据照旧，删除不会通知电脑';
 
 /** 仓库级数据不随实例删除：聊天缓存 / 同步队列属于 repo，不能对其它实例造成空白。 */
 export const DELETE_KEEP_LINE: string = '聊天缓存与同步队列属于仓库，不随实例删除';
@@ -61,6 +72,7 @@ export function deletePlanOf(view: RedactedInstance | null | undefined): DeleteP
     `实例：${name}`,
     `地址：${redactDisplayUrl(rawUrl)}`,
     DELETE_LOSS_LINE,
+    DELETE_REMOTE_LINE,
     DELETE_KEEP_LINE,
     DELETE_LIVE_LINE
   ];

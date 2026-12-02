@@ -25,9 +25,8 @@ const ENTRY_ABILITY = stripComments(
   readFileSync(new URL('../../entry/src/main/ets/entryability/EntryAbility.ets', import.meta.url), 'utf8')
 );
 const ETS_ROOT_URL = new URL('../../entry/src/main/ets/', import.meta.url);
-// mod-app-instance-delete-in-settings：删除入口只在设置子页，面板侧保留绝迹断言。
-const SETTINGS_DELETE_PAGE = stripComments(
-  readFileSync(new URL('pages/SettingsInstances.ets', ETS_ROOT_URL), 'utf8'));
+// mod-app-instance-delete-in-row：删除入口已回到面板每一行（bindSheet 两步确认）。
+// `pages/SettingsInstances.ets` 已随设置子页删除，本文件不再读它；删除真值全部改钉面板源码。
 const PANE_DIR = new URL('pages/panes/', ETS_ROOT_URL);
 
 /** 取 marker 之后那对花括号的内部文本（marker 形如 `build() ` / `onBackPress() `）。 */
@@ -156,13 +155,21 @@ function contentStackBody() {
 }
 
 describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
-  test('L-01 外壳页存在且登记进两份页面清单（含删除子页：main 13 页，harmony 14 页为超集）', () => {
+  test('L-01 外壳页存在且登记进两份页面清单（main 12 页，harmony 13 页为超集；删除子页已移除）', () => {
     assert.ok(HOME.length > 0, 'pages/Home.ets 必须有内容');
     assert.ok(MAIN_PAGES.src.includes('pages/Home'), 'main main_pages.json 缺少 pages/Home');
     assert.ok(HARMONY_PAGES.src.includes('pages/Home'), 'harmony main_pages.json 缺少 pages/Home');
-    assert.ok(MAIN_PAGES.src.includes('pages/SettingsInstances'), 'main 清单缺少删除子页');
-    // 旧断言 9 → 12（+ 三个设置子页）→ 13（+ 删除实例子页）；与 validate-app 的 pages 计数一致。
-    assert.equal(MAIN_PAGES.src.length, 13, 'main 页面清单应为 13 页（validate-app 的 pages 计数）');
+    // mod-app-instance-delete-in-row：删除实例子页已删除——两份清单都不得再登记它，
+    // 但实例路由 pages/Instances 必须留在清单里（删除入口落在它的面板行上）。
+    assert.equal(MAIN_PAGES.src.includes('pages/SettingsInstances'), false,
+      'main 清单不得再登记已删除的删除子页');
+    assert.equal(HARMONY_PAGES.src.includes('pages/SettingsInstances'), false,
+      'harmony 清单不得再登记已删除的删除子页');
+    assert.ok(MAIN_PAGES.src.includes('pages/Instances'), 'main 清单必须保留实例路由 pages/Instances');
+    assert.ok(HARMONY_PAGES.src.includes('pages/Instances'), 'harmony 清单必须保留实例路由 pages/Instances');
+    // 旧断言 9 → 12（+ 三个设置子页）→ 13（+ 删除实例子页）→ 12（删除子页随行内删除移除）；
+    // 与 validate-app 的 pages 计数一致。
+    assert.equal(MAIN_PAGES.src.length, 12, 'main 页面清单应为 12 页（validate-app 的 pages 计数）');
     assert.equal(new Set(MAIN_PAGES.src).size, MAIN_PAGES.src.length, 'main 清单不得重复登记');
     for (const entry of MAIN_PAGES.src) {
       assert.ok(HARMONY_PAGES.src.includes(entry), `harmony 清单必须是 main 的超集，缺少 ${entry}`);
@@ -409,9 +416,9 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
     assert.match(instances, /this\.InstanceRow\(view\)/, '远程面板必须装配 InstanceRow');
   });
 
-  // mod-instances-pane-readonly（old→new，收紧）：旧断言把三动作都算「面板真 body」；
-  // 现在「打开」是两种模式的共用能力，「编辑 / 删除」只在设置配置模式，分别钉住。
-  test('L-19 远程 DSH 真 body：远程行 + 打开 + 空态 + 播种；配置动作只在设置模式', () => {
+  // mod-app-instance-delete-in-row（old→new，收紧）：旧断言把三动作都算「面板真 body」；
+  // 现在「打开」「删除」是两种模式的共用能力，「编辑」只在设置配置模式，分别钉住。
+  test('L-19 远程 DSH 真 body：远程行 + 打开 + 删除（两种模式）+ 空态 + 播种；编辑只在设置模式', () => {
     const instances = PANE_RAW.get('InstancesPane');
     const readonly = readonlyRegions(instances);
     const config = configRegions(instances).join('\n');
@@ -425,12 +432,21 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
       assert.ok(config.includes(token), `配置模式必须拥有 ${token}`);
       assert.equal(readonly.includes(token), false, `首页面板不得渲染配置动作 ${token}`);
     }
-    // mod-app-instance-delete-in-settings（old→new，收紧）：旧断言钉「配置模式每行可删」；
-    // 现在面板两种模式都没有删除 affordance，删除只在 pages/SettingsInstances。
-    for (const token of ["label: '删除'", 'instanceStore.remove(', 'this.deleteInstance(']) {
-      assert.equal(instances.includes(token), false, `面板不得保留删除 affordance ${token}`);
+    // mod-app-instance-delete-in-row（old→new，收紧）：旧断言钉「面板两种模式都没有删除
+    // affordance，删除只在 pages/SettingsInstances」；该子页已删除，删除回到每行行尾 +
+    // bindSheet 两步确认，所以旧禁令逐条反转成正向钉。
+    for (const token of ["label: '删除'", 'instanceStore.remove(']) {
+      assert.ok(instances.includes(token), `面板必须保留行尾删除，并真的调用 ${token}`);
     }
-    assert.ok(SETTINGS_DELETE_PAGE.includes("label: '删除实例'"), '删除入口在设置子页逐行存在');
+    // 仍然不许出现的旧形态：没有第二个删除方法、没有滑删、没有长按菜单。
+    for (const token of ['this.deleteInstance(', 'swipeAction', 'longPress']) {
+      assert.equal(instances.includes(token), false, `面板不得保留旧删除路径 / 滑删 / 长按 ${token}`);
+    }
+    // 旧断言把「删除入口在设置子页逐行存在」钉在已删除文件的标签字面量上；现在标签由纯模型
+    // 给出、面板只渲染 plan，所以钉 deletePlanOf() + this.deletePlan.confirmLabel 是同一事实的
+    // 等价正向断言（再钉模型字符串就是同一事实的第二份副本）。
+    assert.match(instances, /deletePlanOf\(/, '确认文案必须来自纯模型 deletePlanOf()');
+    assert.match(instances, /this\.deletePlan\.confirmLabel/, '确认键标签来自 deletePlan（不复制模型字符串）');
     // mod-instances-drop-local（old→new，收紧）：旧断言钉「删除分支排除本机、打开时按本机
     // 走参数缺省」；现在没有本机行——面板不得有 local 分支，打开时可拼 token。
     assert.equal(/LOCAL_INSTANCE_ID|localInstance\(/.test(instances), false, '面板不得有本机行分支');
@@ -483,9 +499,10 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
     assert.equal(ENTRY_ABILITY.includes("loadContent('pages/Index'"), false, '入口不得再指向旧首页');
     assert.ok(MAIN_PAGES.src.includes('pages/Index'), 'main 清单必须保留 fallback 路由 pages/Index');
     assert.ok(HARMONY_PAGES.src.includes('pages/Index'), 'harmony 清单必须保留 fallback 路由 pages/Index');
-    // mod-settings-root（old→new）：仍钉「入口是 Home、Index 是 fallback」，页数按四个设置子页上调。
-    assert.equal(MAIN_PAGES.src.length, 13, 'main 页面数应为 13（原 9 + 四个设置子页，含删除实例）');
-    assert.equal(HARMONY_PAGES.src.length, 14, 'harmony 页面数应为 14（main 的超集）');
+    // mod-settings-root（old→new）：仍钉「入口是 Home、Index 是 fallback」，页数随四个设置子页计；
+    // mod-app-instance-delete-in-row：删除实例子页移除后 main 12 / harmony 13（harmony 仍是超集）。
+    assert.equal(MAIN_PAGES.src.length, 12, 'main 页面数应为 12（原 13 − 删除实例子页）');
+    assert.equal(HARMONY_PAGES.src.length, 13, 'harmony 页面数应为 13（main 的超集）');
   });
 
   test('L-18 日程真 body：SchedulePane 拥有两 tab / 搜索 / 汇总 / 撤销 / 加权列表', () => {

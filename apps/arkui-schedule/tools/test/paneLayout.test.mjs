@@ -23,10 +23,8 @@ const MAIN_PAGES = JSON.parse(
   readFileSync(new URL('../../entry/src/main/resources/base/profile/main_pages.json', import.meta.url), 'utf8'));
 const HARMONY_PAGES = JSON.parse(
   readFileSync(new URL('../../entry/src/harmony/resources/base/profile/main_pages.json', import.meta.url), 'utf8'));
-// mod-app-instance-delete-in-settings：删除只在设置子页；面板侧保留「绝迹」断言。
-const SETTINGS_DELETE_PAGE = stripComments(
-  readFileSync(new URL('pages/SettingsInstances.ets', ETS), 'utf8'));
-
+// mod-app-instance-delete-in-row：删除入口已回到面板每一行（bindSheet 两步确认）。
+// `pages/SettingsInstances.ets` 已随设置子页删除，本文件不再读它；删除真值全部改钉面板源码。
 const PANE_NAMES = ['DotsPane', 'SchedulePane', 'InstancesPane', 'CloudChatPane'];
 /** 原始源码：模式分叉守卫用；`stripComments()` 会把 URL 字面量 `http://` 后面的 `}` 截掉。 */
 const PANE_RAW = new Map(
@@ -368,7 +366,7 @@ describe('外壳行为：默认 / 返回 / 入口 / fallback 路由', () => {
       assert.ok(manifest.src.includes('pages/Home'), `${label} main_pages.json 必须登记 pages/Home`);
       assert.equal(new Set(manifest.src).size, manifest.src.length, `${label} 清单不得重复登记`);
     }
-    // 计数一致：main N 页（当前 9），harmony 是它的超集且至少多一个鸿蒙专属页。
+    // 计数一致：main N 页（当前 12，删除实例子页移除后），harmony 是它的超集且至少多一个鸿蒙专属页。
     // 不写死 N：S3 抽壳后若迁出的组件被登记进清单，N 会增长，契约只看「超集 + 无缺口」。
     const n = MAIN_PAGES.src.length;
     assert.ok(n >= 8, `main 页面清单页数异常：${n}`);
@@ -539,15 +537,27 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     const rows = blockAfter(raw, '\n  InstanceRow(');
     assert.match(readonlyRegions(rows), /label: '打开'/, '两种模式都能打开实例');
     assert.match(configRegions(rows).join('\n'), /label: '编辑'/, '配置模式有编辑');
-    // mod-app-instance-delete-in-settings（old→new，收紧）：旧断言钉「配置模式有删除」；
-    // 现在面板两种模式都不得删除，删除入口只在设置子页，避免日常打开时误删。
-    assert.equal(/label: '删除'/.test(configRegions(rows).join('\n')), false, '配置模式不再有删除');
-    assert.match(SETTINGS_DELETE_PAGE, /label: '删除实例'/, '删除入口在设置子页逐行存在');
+    // mod-app-instance-delete-in-row（old→new，收紧）：旧断言钉「面板两种模式都不得删除，
+    // 删除入口只在设置子页」；该子页已删除，删除回到每行行尾、两种模式都有，
+    // 破坏性动作交给 bindSheet 两步确认。InstanceRow 由 build() 无模式分叉渲染，
+    // 所以 `rows` 本身就是配置模式的行——它必须带「删除」。
+    assert.match(rows, /label: '删除'/, '配置模式的每一行都有「删除」（InstanceRow 不按模式分叉）');
+    assert.match(raw, /this\.askDelete\(/, '行尾「删除」只打开确认 sheet，不直接写盘');
+    assert.match(raw, /deletePlanOf\(/, '确认文案的唯一来源是纯模型 deletePlanOf()');
+    assert.match(raw, /bindSheet\(this\.showDeleteSheet/, '第二步确认走 bindSheet（两步确认，不是滑删 / 长按）');
+    const deleteSheet = blockAfter(raw, '\n  DeleteConfirmSheet() ');
+    assert.match(deleteSheet, /variant: 'danger'/, '破坏性 danger 样式只给确认 sheet 里的确认键');
+    assert.equal((raw.match(/variant: 'danger'/g) ?? []).length, 1,
+      'danger 全文件只允许一处（列表行是中性灰 secondary）');
+    assert.equal(/variant: 'danger'/.test(raw.replace(deleteSheet, '')), false,
+      '确认 sheet 之外不得出现 danger 样式');
     // mod-instances-drop-local（old→new，收紧）：旧断言钉「删除按钮排除本机」；
     // 现在没有本机行，任何分支都不许再按 local id 分叉。
     assert.equal(/LOCAL_INSTANCE_ID|localInstance\(/.test(p.source), false, '面板不得有本机行分支');
-    assert.equal(/label: '删除'/.test(configRegions(rows).join('\n')), false, '所有远程行都不在面板里删除');
-    assert.equal(/label: '编辑'|label: '删除'/.test(readonlyRegions(rows)), false, '首页行内无配置动作');
+    // 只读（首页面板）模式同样有「删除」——旧的「首页行内无删除」按产品决定反转；
+    // 配置专属的「编辑」仍然只能出现在配置模式。
+    assert.match(readonlyRegions(rows), /label: '删除'/, '只读模式的每一行也有「删除」');
+    assert.equal(/label: '编辑'/.test(readonlyRegions(rows)), false, '首页行内无「编辑」等配置动作');
     // 只读模式没有地址 / 令牌 / 方式输入，也没有内联表单调用。
     for (const forbidden of ['TextInput(', 'Select(', 'this.showAdd()', 'this.FormPanel()']) {
       assert.equal(readonly.includes(forbidden), false, `只读面板不得出现 ${forbidden}`);

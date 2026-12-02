@@ -3,26 +3,32 @@
  * 同一个组件服务两种形态，由 `configurable` 一处开关分叉。
  *
  * - `configurable = false`（默认，首页「远程 DSH」分段）：**只用来用**——远程行
- *   （名称 + 方式徽章 + 可达三态 + 相对 lastSeen + 二次打码 URL）/「打开」/
- *   typed 问题行 / 空态 / 播种迁移。没有添加实例、编辑、删除，也没有内联地址 / 令牌 /
- *   方式表单；所有配置动作都回到「设置 → 远程实例」。
+ *   （名称 + 方式徽章 + 可达三态 + 相对 lastSeen + 二次打码 URL）/「打开」/ 行尾「删除」/
+ *   typed 问题行 / 空态 / 播种迁移。没有添加实例、编辑，也没有内联地址 / 令牌 /
+ *   方式表单；配置动作回到「设置 → 远程实例」。
  *   产品决定（`mod-instances-drop-local`）：平板不跑原生 DSH，没有本机实例行；空表是正常首用状态。
  * - `configurable = true`（设置 → 远程实例路由 `pages/Instances`）：**配置落点**——
  *   在上面「用」的能力之外，保留页头「添加实例」、行内「编辑」、添加 / 编辑表单
  *   与空态「添加实例」。
  *
- * mod-app-instance-delete-in-settings：**本面板两种模式都没有删除 affordance**——没有行尾删除
- * 按钮、没有滑动删除、没有长按菜单。删除只在 `pages/SettingsInstances`（设置根页「删除实例」行），
- * 防止日常从首页「打开」时误删。编辑改地址走 `instanceStore.rekey()`（一步替换，不是删除入口）。
+ * mod-app-instance-delete-in-row：**删除在两种模式的每一行**——行尾「打开 / 编辑」之后的
+ * 「删除」→ bindSheet 两步确认（没有滑动删除、没有长按菜单）。首页「远程 DSH」面板与设置里的
+ * `pages/Instances` 都能直接删，不必先进设置子页。sheet 的全部文案只来自
+ * `model/instanceDelete.ts` 的 `deletePlanOf()`，本文件不拼规则；确认后是一次三写
+ * （授权记录 → 实例记录 → 旧播种镜像），与被移除的设置子页 `pages/SettingsInstances` 逐字相同。
+ * 设置根页不再有「删除实例」行，`pages/SettingsInstances` 已删除。行内「删除」用中性灰
+ * （`secondary`），红色 danger 只留给 sheet 里的确认按钮：列表一眼全是红色破坏性按钮会诱导误点。
+ * 编辑改地址仍走 `instanceStore.rekey()`（一步替换，不是删除入口）。
  *
- * `Home.ets` 的分段装配不传 `configurable`，走默认 false，因此首页面板天然只读、不必改 Home；
- * `pages/Instances.ets` 显式传 `true`，设置入口看到的仍是原来的完整配置页。
+ * `Home.ets` 的分段装配不传 `configurable`，走默认 false：首页只「用」（打开 / 行内「删除」），
+ * 没有添加 / 编辑 / 地址·令牌·方式表单，因此不必改 Home；
+ * `pages/Instances.ets` 显式传 `true`，设置入口看到的是完整配置页（同样有行内「删除」）。
  *
  * 对外契约（Home 的四面板装配）：
  *   - `deepLinkId: string`：深链携带的实例 id，预留给「按 id 打开指定实例」，当前不消费；
  *   - `active: boolean`：由 Home 按当前分段传入，根 Scroll 据此在 Visible / Hidden 间切换；
  *     Hidden 留在树上，@State / 滚动位置不丢；
- *   - `configurable: boolean`：默认 false（只读用），设置路由传 true（可配置）。
+ *   - `configurable: boolean`：默认 false（只用不配置：打开 / 行内「删除」），设置路由传 true（可配置）。
  *
  * 令牌纪律不变：只渲染 store.redacted() 的视图，URL 再过 redactUrl()；配置表单的令牌
  * 只在保存时经 typed upsert 进 store，从不进 Text / 日志。
@@ -52,6 +58,9 @@ import {
 } from '../../model/bridgeReadiness';
 import type { InstancesRead } from '../../model/bridgeReadiness';
 import { reachabilityLabel, relativeLastSeen } from '../../model/instanceSeed';
+// 删除确认文案的唯一来源（与被移除的设置子页同一份纯模型）；本文件只渲染 plan 的行，不拼规则。
+import { deletePlanOf } from '../../model/instanceDelete';
+import type { DeletePlan } from '../../model/instanceDelete';
 import { REMOTE_MODE_LAN, REMOTE_MODE_ORDER, findRemoteMode } from '../../model/remoteAccess';
 import { mergeRemoteToken, normalizeRemoteUrl, routeToRemote, stripRemoteToken } from '../../model/remoteUrl';
 import { FIRST_PAIRING_DETAIL, FIRST_PAIRING_WORDING } from '../../model/remoteAnnounceRefresh';
@@ -65,6 +74,7 @@ import {
 } from '../../model/remoteOutcome';
 import type { RemoteOutcome } from '../../model/remoteOutcome';
 import { instanceStore } from '../../services/instanceStore';
+import { instanceGrantStore } from '../../services/instanceGrantStore';
 import { tcpConnectProbe } from '../../services/pairingProbeService';
 import { remoteAnnounceRefreshService } from '../../services/remoteAnnounceRefresh';
 import { settingsStore } from '../../services/settingsStore';
@@ -76,7 +86,7 @@ const ACTION_VIEW_DATA: string = 'ohos.want.action.viewData';
 /** 空态文案：§1 逐字口径（标题 + 指引 + 主操作 + 次操作）。 */
 const EMPTY_TITLE: string = '还没有可管理的 DSH 实例';
 const EMPTY_DETAIL: string =
-  '在电脑 DSH → 远程访问 → 启动并点「显示二维码与链接」，把地址粘进来；添加一个远程实例即可开始';
+  '实例来自电脑 DSH 面板的配对：在面板点「显示二维码」扫码，或点「复制配对串」把配对串粘进来；也可以直接粘贴地址';
 /** 可配置模式（设置 → 远程实例）的空态主操作：就地展开添加表单。 */
 const EMPTY_ACTION: string = '添加实例';
 /** 只读模式（首页远程 DSH 面板）的空态主操作：只导航，不在首页展开配置。 */
@@ -104,12 +114,13 @@ export struct InstancesPane {
   @Prop active: boolean = true;
   /**
    * 页面重新显示信号（Home.onPageShow 每次 +1）。本面板保活，框架不会调用自己的 onPageShow；
-   * 设置子页删完实例返回首页时靠 @Watch 重读 instanceStore，不显示已删行 / 旧令牌。
+   * 页面重新显示时靠 @Watch 重读 instanceStore，不显示已删行 / 旧令牌（本面板自己删完另有 reload）。
    */
   @Prop @Watch('onShowTick') showTick: number = 0;
   /**
    * 配置模式：默认 false = 首页「远程 DSH」面板（只用不配置）；
-   * 设置路由 pages/Instances 传 true = 保留添加 / 编辑 / 地址·令牌·方式表单（删除只在设置子页）。
+   * 设置路由 pages/Instances 传 true = 保留添加 / 编辑 / 地址·令牌·方式表单；
+   * 行尾「删除」两种模式都有（同一 bindSheet 两步确认，文案来自 deletePlanOf()）。
    */
   @Prop configurable: boolean = false;
 
@@ -143,6 +154,16 @@ export struct InstancesPane {
   @State pairingError: string = '';
   /** 正在做 ≤3 s 的 TCP 探活：按钮进入 busy，防重复点击；探针全程异步不卡 UI 线程。 */
   @State pairingBusy: boolean = false;
+  /** 待确认删除的实例 id（空串 = 没有待确认项）。 */
+  @State deletePendingId: string = '';
+  /** 确认 sheet 文案：纯模型的确认计划，不在此处拼规则。 */
+  @State deletePlan: DeletePlan = deletePlanOf(null);
+  /** 确认 sheet 是否打开（bindSheet 唯一开关）。 */
+  @State showDeleteSheet: boolean = false;
+  /** 删除进行中：重复点击不产生第二次写。 */
+  @State deleteBusy: boolean = false;
+  /** 删除结果 / 失败说明（空串 = 不显示；失败时如实写「删除未完成」）。 */
+  @State deleteHint: string = '';
   /**
    * mod-pairing-badge-truth：远程打开终局的**唯一消费者**。
    * 本面板是保活 @Component，`onPageShow()` 永远不会被框架调用，Home 也不传刷新 tick，
@@ -491,7 +512,7 @@ export struct InstancesPane {
       return;
     }
     // 改地址 = 换 id：一步 rekey（旧 id 写墓碑、新 id 落表），避免列表里同时留两条。
-    // 这是编辑动作，不是用户可见的删除；删除入口只在 pages/SettingsInstances。
+    // 这是编辑动作，不是用户可见的删除；删除入口在每行行尾的「删除」（bindSheet 两步确认）。
     if (this.panelMode === PANEL_EDIT && id !== this.formId) {
       instanceStore.rekey(this.formId, result.instance);
     } else {
@@ -499,6 +520,64 @@ export struct InstancesPane {
     }
     this.panelMode = '';
     this.reload();
+  }
+
+  /**
+   * 删除第一步：选中一行只打开确认 sheet，不写任何数据
+   * （与设置子页 `pages/SettingsInstances` 的 askDelete 同一语义）。
+   */
+  private askDelete(view: RedactedInstance): void {
+    this.deletePendingId = view.id;
+    this.deletePlan = deletePlanOf(view);
+    this.deleteHint = '';
+    this.showDeleteSheet = true;
+  }
+
+  /** 取消：sheet 关闭、待确认项清空，不写任何数据。 */
+  private cancelDelete(): void {
+    this.showDeleteSheet = false;
+    this.deletePendingId = '';
+    this.deletePlan = deletePlanOf(null);
+  }
+
+  /**
+   * 删除第二步：一次确认里的三处写入，顺序固定（与被移除的设置子页逐字相同）——
+   * 1. `instanceGrantStore.revokeAllForInstance(id, nowMs)`：该实例的全部授权记录被移除，
+   *    不留 dangling instanceId；其它实例的授权逐字不动。
+   * 2. `instanceStore.remove(id)`：整条实例记录（含 token / tlsFingerprint / pairingInstanceId）
+   *    一次整表替换消失并写墓碑，旧地址在下次启动 `ensureSeeded()` 时不能复活。
+   * 3. `settingsStore.save({ remoteUrl: '', remoteLastOk: '', remoteToken: '' }, context)`：
+   *    旧播种镜像本身清空，即使将来有别的播种路径读它也不会重新造出这条实例。
+   *
+   * **不碰** `git-repo/chats/**` 与同步 outbox：它们按 repo 归档、由所有实例共享。
+   * 抛出到这里的错误如实说明（`删除未完成：…`）；**已知边界**（`docs/REVIEW-b34.md` P2-2，本批
+   * 未改删除语义）：`instanceGrantStore` / `instanceStore` 内部的落盘异常被它们自己吞掉（只记
+   * `lastProblem()`），所以「三写都成功」与「异常已抛到本层」之间还有一个静默失败窗口——那种
+   * 情况下本层仍会提示「实例已删除」，不能把这几行提示读成「落盘已确认」。
+   */
+  private async confirmDelete(): Promise<void> {
+    const id: string = this.deletePendingId;
+    if (this.deleteBusy || id.length === 0) {
+      return;
+    }
+    this.deleteBusy = true;
+    try {
+      instanceGrantStore.revokeAllForInstance(id, Date.now());
+      instanceStore.remove(id);
+      const context = getContext(this) as common.UIAbilityContext;
+      // 旧播种镜像与配对令牌一并清空：remoteToken 是配对密钥，删实例后不得留在偏好里。
+      await settingsStore.save({ remoteUrl: '', remoteLastOk: '', remoteToken: '' }, context);
+      this.showDeleteSheet = false;
+      this.deletePendingId = '';
+      this.deletePlan = deletePlanOf(null);
+      this.deleteHint = '实例已删除；聊天缓存与同步队列属于仓库，未受影响';
+      promptAction.showToast({ message: '实例已删除' });
+      this.reload();
+    } catch (error) {
+      this.deleteHint = `删除未完成：${describeError(error)}`;
+    } finally {
+      this.deleteBusy = false;
+    }
   }
 
   /**
@@ -790,7 +869,7 @@ export struct InstancesPane {
     }
   }
 
-  /** 单行：名称 / 方式 / 三态 + 相对时间 / 打码 URL /「打开」；编辑只在可配置模式，删除不在此处。 */
+  /** 单行：名称 / 方式 / 三态 + 相对时间 / 打码 URL /「打开」；编辑只在可配置模式，删除两种模式都有。 */
   @Builder
   InstanceRow(view: RedactedInstance) {
     Column({ space: SPACING.xs }) {
@@ -917,6 +996,21 @@ export struct InstancesPane {
             onBlockedTap: null
           })
         }
+        // 删除在两种模式的每一行都出现（不随 configurable 分叉）：只打开确认 sheet，不写任何数据；
+        // 用中性灰 secondary 而不是 danger——红色破坏性样式只留给 sheet 内那个真正执行删除的确认按钮，
+        // 否则列表一眼全是红色按钮，诱导误点。真正的三处写入在 confirmDelete()，文案来自 deletePlanOf()。
+        ActionButton({
+          label: '删除',
+          actionEnabled: true,
+          disabledReason: '',
+          busy: false,
+          variant: 'secondary',
+          block: false,
+          onTap: (): void => {
+            this.askDelete(view);
+          },
+          onBlockedTap: null
+        })
       }
       .width('100%')
     }
@@ -942,7 +1036,7 @@ export struct InstancesPane {
           .fontColor($r('app.color.text_primary'))
           .width('100%')
           .textAlign(TextAlign.Start)
-        Text('在电脑 DSH 面板点「显示配对信息」，复制配对串粘到下方；端口和令牌会一起带好，不用手输。')
+        Text('在电脑 DSH 面板点「复制配对串」，粘到下方；端口和令牌会一起带好，不用手输。')
           .fontSize(FONT.caption)
           .lineHeight(LINE_HEIGHT.caption)
           .fontColor($r('app.color.text_secondary'))
@@ -1081,6 +1175,69 @@ export struct InstancesPane {
     }
   }
 
+  /**
+   * 删除确认 sheet：逐字渲染纯模型给的行（标题 / 损失说明 / 保留说明 / 动词 / 取消都来自
+   * `deletePlanOf()`，本文件不拼规则）。渲染与被移除的 `pages/SettingsInstances` 完全一致：
+   * 取消用 secondary，确认用 danger + busy。
+   */
+  @Builder
+  DeleteConfirmSheet() {
+    Column({ space: SPACING.md }) {
+      Text(this.deletePlan.title)
+        .fontSize(FONT.title)
+        .lineHeight(LINE_HEIGHT.title)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+        .textAlign(TextAlign.Start)
+      ForEach(this.deletePlan.lines, (line: string) => {
+        Text(line)
+          .fontSize(FONT.caption)
+          .lineHeight(LINE_HEIGHT.caption)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+          .textAlign(TextAlign.Start)
+      }, (line: string) => line)
+      Row({ space: SPACING.sm }) {
+        Column() {
+          ActionButton({
+            label: this.deletePlan.cancelLabel,
+            actionEnabled: true,
+            disabledReason: '',
+            busy: false,
+            variant: 'secondary',
+            block: true,
+            onTap: (): void => {
+              this.cancelDelete();
+            },
+            onBlockedTap: null
+          })
+        }
+        .layoutWeight(1)
+        Column() {
+          ActionButton({
+            label: this.deletePlan.confirmLabel,
+            actionEnabled: true,
+            disabledReason: '',
+            busy: this.deleteBusy,
+            variant: 'danger',
+            block: true,
+            onTap: (): void => {
+              this.confirmDelete();
+            },
+            onBlockedTap: null
+          })
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding(SPACING.lg)
+    .alignItems(HorizontalAlign.Start)
+  }
+
   build() {
     Scroll() {
       Column({ space: SPACING.md }) {
@@ -1093,6 +1250,15 @@ export struct InstancesPane {
           .textAlign(TextAlign.Start)
         this.ProblemRow()
         this.AnnounceNoticeRow()
+        // 删除结果行：成功与失败同一位置；失败文案是「删除未完成：…」，绝不冒充成功。
+        if (this.deleteHint.length > 0) {
+          Text(this.deleteHint)
+            .fontSize(FONT.caption)
+            .lineHeight(LINE_HEIGHT.caption)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+            .textAlign(TextAlign.Start)
+        }
         if (this.configurable) {
           this.PairingPanel()
           this.FormPanel()
@@ -1120,5 +1286,14 @@ export struct InstancesPane {
     .height('100%')
     .scrollBar(BarState.Off)
     .visibility(this.active ? Visibility.Visible : Visibility.Hidden)
+    // 删除的第二步：行尾「删除」只打开这个 sheet；选项与被移除的设置子页相同（MEDIUM + 拖拽条 + 关闭）。
+    .bindSheet(this.showDeleteSheet, this.DeleteConfirmSheet(), {
+      height: SheetSize.MEDIUM,
+      dragBar: true,
+      showClose: true,
+      onDisappear: (): void => {
+        this.showDeleteSheet = false;
+      }
+    })
   }
 }

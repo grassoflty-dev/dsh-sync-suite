@@ -278,8 +278,20 @@ describe('结构断言：@State 至少被读一次 / issue 必须有渲染落点
     // mod-settings-export-page：真页面也必须进死状态扫描，否则它的 @State 等于没检查。
     assert.ok(files.has('main/ets/pages/SettingsExportImport.ets'), '必须扫到数据真页面 SettingsExportImport.ets');
     assert.ok(files.has('main/ets/pages/SettingsApi.ets'), '必须扫到 API 真页面 SettingsApi.ets（AI @State 的死状态检查不能漏）');
-    // mod-app-instance-delete-in-settings：删除子页的 @State 也必须进死状态扫描范围。
-    assert.ok(files.has('main/ets/pages/SettingsInstances.ets'), '必须扫到删除子页 SettingsInstances.ets');
+    // mod-app-instance-delete-in-row（old→new，retarget 不削弱）：删除子页
+    // `pages/SettingsInstances.ets` 已随实现删除，删除状态（@State deletePendingId / deletePlan /
+    // showDeleteSheet / deleteBusy / deleteHint）随动作搬到 `pages/panes/InstancesPane.ets`。
+    // 因此旧断言「必须扫到删除子页」改成「删除状态必须逐个被 collectStateFields 收到」：
+    // 光「文件在扫描集里」不证明这五个字段进了同一套死状态纪律，逐个查字段才是等价的强度。
+    const paneStates = fields
+      .filter((item) => item.file === 'main/ets/pages/panes/InstancesPane.ets')
+      .map((item) => item.field);
+    assert.ok(paneStates.length >= 15,
+      `InstancesPane 的 @State 只收到 ${paneStates.length} 个，扫描集可能漏了它`);
+    for (const field of ['deletePendingId', 'deletePlan', 'showDeleteSheet', 'deleteBusy', 'deleteHint']) {
+      assert.ok(paneStates.includes(field),
+        `InstancesPane.${field} 必须进死状态扫描（删除状态同样受「@State 至少被读一次」约束）`);
+    }
     assert.ok(fields.length > 100, `@State 总数 ${fields.length} 明显偏少`);
     // S3：四个面板下沉到 pages/panes/，必须全部进扫描文件集（旧三占位只有 @Prop；
     // mod-shell-cloud-chat-pane / mod-shell-dots-pane 落真后 CloudChatPane 与 DotsPane 也产生 @State，
@@ -313,21 +325,28 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
     }
   });
 
-  test('SG-S2 外壳登记进两份页面清单（含删除子页：main 13 页，harmony 14 页为超集）', () => {
+  test('SG-S2 外壳登记进两份页面清单（main 12 页，harmony 13 页为超集）', () => {
     assert.ok(MAIN_PAGES.src.includes('pages/Home'), 'main main_pages.json 缺少 pages/Home');
     assert.ok(HARMONY_PAGES.src.includes('pages/Home'), 'harmony main_pages.json 缺少 pages/Home');
-    // 旧断言 main 9 → 新 main 13（+ 四个设置子页，含删除实例）；页数与 validate-app 的 pages 计数
-    // 必须一致，且五个设置路由逐个钉住，harmony 14 必须是真超集。
-    assert.equal(MAIN_PAGES.src.length, 13, 'main 清单应为 13 页（与 validate-app 的 pages 13 一致）');
-    assert.equal(HARMONY_PAGES.src.length, 14, 'harmony 清单应为 14 页（原 10 + 四个设置子页，含删除实例）');
+    // 旧断言 main 9 → 12（+ 三个设置子页；mod-app-instance-delete-in-row 删掉删除实例子页后
+    // 由 13 回到 12）；页数与 validate-app 的 pages 计数必须一致，四个设置路由逐个钉住，
+    // harmony 13 必须是真超集。
+    assert.equal(MAIN_PAGES.src.length, 12, 'main 清单应为 12 页（与 validate-app 的 pages 12 一致）');
+    assert.equal(HARMONY_PAGES.src.length, 13, 'harmony 清单应为 13 页（原 9 + 三个设置子页）');
     assert.equal(new Set(MAIN_PAGES.src).size, MAIN_PAGES.src.length, 'main 清单不得重复');
     for (const route of [
       'pages/Settings', 'pages/SettingsSync', 'pages/SettingsExportImport',
-      'pages/SettingsApi', 'pages/SettingsInstances'
+      'pages/SettingsApi'
     ]) {
       assert.ok(MAIN_PAGES.src.includes(route), `main 清单缺少 ${route}`);
       assert.ok(HARMONY_PAGES.src.includes(route), `harmony 清单缺少 ${route}`);
     }
+    // mod-app-instance-delete-in-row：删掉的子页必须**显式**不在任何一份清单里——
+    // 只把页数 13→12 不会发现「清单还留着一条指向已删除 .ets 的路由」（那会让打包后点进去崩溃）。
+    assert.equal(MAIN_PAGES.src.includes('pages/SettingsInstances'), false,
+      'main 清单不得残留已删除的 pages/SettingsInstances');
+    assert.equal(HARMONY_PAGES.src.includes('pages/SettingsInstances'), false,
+      'harmony 清单不得残留已删除的 pages/SettingsInstances');
     for (const entry of MAIN_PAGES.src) {
       assert.ok(HARMONY_PAGES.src.includes(entry), `harmony 清单必须是 main 的超集，缺少 ${entry}`);
     }

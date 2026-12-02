@@ -496,18 +496,21 @@ function loopbackPageAt(bridge) {
   return bridge.internals.pageLoadedAtOf();
 }
 
-test('W-09 Settings.ets：五行是 5 次 MenuSummaryRow（真组件绑定），第五行显式叫「删除实例」', () => {
+test('W-09 Settings.ets：四行是 4 次 MenuSummaryRow（真组件绑定），删除入口不在根页', () => {
   const page = docker('pages/Settings.ets');
-  assert.equal(countRows(page), 5, '五行菜单不许变成别的形状');
+  assert.equal(countRows(page), 4, '四行菜单不许变成别的形状');
   for (const [title, summary, route] of [
     ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
     ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
     ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
-    ['API 配置', 'apiSummary', 'ROUTE_API'],
-    ['删除实例', 'instanceSummary', 'ROUTE_INSTANCE_DELETE']
+    ['API 配置', 'apiSummary', 'ROUTE_API']
   ]) {
     assert.match(page, rowBindingRe(title, summary, route));
   }
+  // 第五行「删除实例」已随 mod-app-instance-delete-in-row 删除：删除在 InstancesPane 的每一行上
+  // （行尾「删除」→ bindSheet 两步）。根页不得回潮这一行或它的路由常量。
+  assert.equal(/title: '删除实例'|ROUTE_INSTANCE_DELETE/.test(page), false,
+    '根页不得再有「删除实例」行或 ROUTE_INSTANCE_DELETE');
   assert.match(page, /syncRowSummary\(\s*settings\.lastSyncAt, settings\.lastSyncError, syncStatusStore\.latestAttempt\(\)\s*\)/);
   assert.match(page, /instanceStore\.list\(\)\.length/);
   assert.match(page, /router\.pushUrl\(\{ url: route \}\)/);

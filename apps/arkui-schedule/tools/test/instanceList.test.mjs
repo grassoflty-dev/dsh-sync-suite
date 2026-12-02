@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { registerHooks } from 'node:module';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { matchBrace, stripComments } from './helpers/etsSource.mjs';
@@ -47,8 +47,12 @@ const PAGE = readFileSync(
 const ROUTE = readFileSync(new URL('../../entry/src/main/ets/pages/Instances.ets', import.meta.url), 'utf8');
 const HOME = readFileSync(new URL('../../entry/src/main/ets/pages/Home.ets', import.meta.url), 'utf8');
 const SETTINGS = readFileSync(new URL('../../entry/src/main/ets/pages/Settings.ets', import.meta.url), 'utf8');
-// mod-app-instance-delete-in-settings：删除入口迁到设置子页，面板侧断言改为「绝迹 + 子页存在」。
-const DELETE_PAGE = readFileSync(new URL('../../entry/src/main/ets/pages/SettingsInstances.ets', import.meta.url), 'utf8');
+// mod-app-instance-delete-in-row：删除入口回到「远程 DSH」面板的**每一行**（configurable 两种模式都有）；
+// 设置子页 pages/SettingsInstances 已删除（源文件、两份 main_pages 登记都不存在）。
+// 原先读那个文件的 DELETE_PAGE 常量随之删除——它钉的意图（行内删除入口 / 两步确认 / 文案来源）
+// 全部改钉在 PAGE 上，强度不降：`label: '删除'` + `this.askDelete(` + `bindSheet(this.showDeleteSheet` + `deletePlanOf(`。
+// 注意 `configBlocks()` 只取 `if (this.configurable) { … }` 门控区，而删除按钮落在门控区**之外**
+// （两种模式共用同一个 InstanceRow 行尾），因此「配置模式也有删除」必须钉整页 PAGE，不是钉 config 切片。
 const STORE = readFileSync(new URL('../../entry/src/main/ets/services/instanceStore.ets', import.meta.url), 'utf8');
 const MAIN_PAGES = JSON.parse(
   readFileSync(new URL('../../entry/src/main/resources/base/profile/main_pages.json', import.meta.url), 'utf8')
@@ -325,21 +329,30 @@ describe('列表展示纯逻辑', () => {
 // ---------------------------------------------------------------- C: 静态 UI / 接线断言
 
 describe('静态断言：页面、入口与存储接线', () => {
-  test('U-01 新页面存在且登记进两份 main_pages.json', () => {
+  test('U-01 实例页登记进两份 main_pages.json；已删除的 SettingsInstances 两份都绝迹', () => {
     assert.ok(MAIN_PAGES.src.includes('pages/Instances'));
     assert.ok(HARMONY_PAGES.src.includes('pages/Instances'));
-    assert.ok(MAIN_PAGES.src.includes('pages/SettingsInstances'), '删除子页必须登记（main）');
-    assert.ok(HARMONY_PAGES.src.includes('pages/SettingsInstances'), '删除子页必须登记（harmony）');
+    // mod-app-instance-delete-in-row：删除子页已删除，登记必须同步消失（正向缺席钉，不是注释承诺）。
+    assert.equal(MAIN_PAGES.src.includes('pages/SettingsInstances'), false, '删除子页不得留在 main_pages');
+    assert.equal(HARMONY_PAGES.src.includes('pages/SettingsInstances'), false,
+      '删除子页不得留在 harmony main_pages');
+    assert.equal(existsSync(new URL('../../entry/src/main/ets/pages/SettingsInstances.ets', import.meta.url)), false,
+      'pages/SettingsInstances.ets 源文件必须已删除（登记缺席 + 文件缺席，两条互相印证）');
   });
 
   // mod-instances-pane-readonly（old→new，不比原来弱）：原来只有一套空态「添加实例」；
   // 现在可配置模式沿用逐字四段，只读模式另有「去设置添加实例」，标题/指引/次操作仍逐字共用。
   test('U-02 空态文案逐字符合 §1，两种模式各有自己的主操作', () => {
     assert.match(PAGE, /还没有可管理的 DSH 实例/);
-    // 旧指引承诺「本机（默认）实例会自动出现」；新指引只讲远程地址的添加流程。
-    assert.match(PAGE, /在电脑 DSH → 远程访问 → 启动并点「显示二维码与链接」，把地址粘进来；添加一个远程实例即可开始/);
+    // 旧指引讲「远程访问 → 显示二维码与链接」；新指引改成配对口径（面板「显示二维码」/「复制配对串」，
+    // 标签逐字取自电脑面板 client.js:155/128，不发明一个面板上不存在的按钮名）。
+    assert.match(PAGE,
+      /实例来自电脑 DSH 面板的配对：在面板点「显示二维码」扫码，或点「复制配对串」把配对串粘进来；也可以直接粘贴地址/);
     const detail = PAGE.match(/const EMPTY_DETAIL: string =\s*'([^']*)'/);
     assert.ok(detail, '必须有 EMPTY_DETAIL 常量');
+    assert.equal(detail[1],
+      '实例来自电脑 DSH 面板的配对：在面板点「显示二维码」扫码，或点「复制配对串」把配对串粘进来；也可以直接粘贴地址',
+      'EMPTY_DETAIL 必须逐字等于新的配对指引（常量与匹配串两处都钉）');
     assert.equal(detail[1].includes('本机'), false, '空态指引文案不得再提本机');
     assert.match(PAGE, /const EMPTY_ACTION: string = '添加实例'/);
     assert.match(PAGE, /const EMPTY_ACTION_READONLY: string = '去设置添加实例'/);
@@ -354,16 +367,24 @@ describe('静态断言：页面、入口与存储接线', () => {
   });
 
   // mod-instances-pane-readonly（old→new，收紧）：旧断言在整文件里找「编辑 / 删除」，
-  // 现在这些只属于 configurable=true 的配置模式；改在配置块内逐条断言，README 首页侧另在
-  // U-18 做「绝迹」断言，两边合起来比旧的整文件 includes 更强。
+  // 现在「编辑」只属于 configurable=true 的配置模式、「删除」是两种模式共用的行内动作；
+  // 改在配置块内逐条断言编辑 / 表单，删除另按「每一行都有 + 两步确认」正向钉住（见下）。
   // 旧断言钉「本机无删除 / 编辑不显示地址」；新事实更严格：没有本机分支，每行都有删除，
   // 地址与方式表单对所有实例可见（再无「只改名字」的本机特例）。
   test('U-04 配置模式守卫：无本机特例，每行可编辑可删除且地址 / 方式表单常在', () => {
     const config = configBlocks(PAGE).join('\n');
     assert.ok(config.length > 0, '必须存在配置专属块');
     assert.equal(/LOCAL_INSTANCE_ID|localInstance\(/.test(PAGE), false, '面板不得残留本机分支');
-    assert.equal(/label: '删除'/.test(config), false, '配置模式也不得有删除动作（删除只在设置子页）');
-    assert.match(DELETE_PAGE, /label: '删除实例'/, '删除入口必须在 pages/SettingsInstances');
+    // mod-app-instance-delete-in-row：删除不再是设置子页专属，而是面板每一行（两种模式都有）；
+    // 配置模式 = 整页渲染，故钉 PAGE（configBlocks 只覆盖门控区，行尾删除在门控区之外）。
+    assert.match(PAGE, /label: '删除'/, '每一行都有删除动作（配置模式同样可见）');
+    assert.match(PAGE, /this\.askDelete\(view\)/, '行内删除只把该行交给确认入口，不直接写');
+    assert.match(PAGE, /bindSheet\(this\.showDeleteSheet/, '删除是 bindSheet 两步确认');
+    assert.match(PAGE, /deletePlanOf\(/, '确认 sheet 文案只来自 deletePlanOf()，页面不拼规则');
+    // 删除也不再挂在设置根页：没有「删除实例」行（只按行的 title 绑定点，注释里说明「没有」不算）、
+    // 没有独立删除路由常量。
+    assert.equal(/title: '删除实例'/.test(SETTINGS), false, '设置根页不得再有「删除实例」行');
+    assert.equal(/ROUTE_INSTANCE_DELETE/.test(SETTINGS), false, '设置根页不得再引用删除子页路由');
     assert.match(config, /label: '编辑'/, '所有远程行都有编辑动作');
     assert.match(config, /TextInput\(\{ text: this\.formUrl/, '地址输入框对所有实例可见');
     assert.match(config, /Select\(this\.modeSelectOptions\(\)\)/, '方式下拉对所有实例可见');
@@ -394,10 +415,13 @@ describe('静态断言：页面、入口与存储接线', () => {
 
   // mod-settings-root（old→new，不比原来弱）：旧入口是长滚动里的一行「远程实例与云端对话 ›」；
   // 现在是四行菜单中的「远程实例」行，摘要从实例数派生，仍指向同一个 pages/Instances 路由。
-  test('U-07 设置入口升级为五行菜单的「远程实例」行且指向 pages/Instances', () => {
+  // mod-app-instance-delete-in-row：设置根页仍是**恰好四行**——没有「删除实例」行，删除在实例行上。
+  test('U-07 设置入口升级为四行菜单的「远程实例」行且指向 pages/Instances', () => {
     assert.match(SETTINGS, /ROUTE_INSTANCES: string = 'pages\/Instances'/);
     assert.match(SETTINGS, rowBindingRe('远程实例', 'instanceSummary', 'ROUTE_INSTANCES'));
     assert.match(SETTINGS, /instanceStore\.list\(\)\.length/, '摘要必须是真实实例数');
+    assert.equal(countRows(SETTINGS), 4, '设置根页恰好四行菜单：删除实例行必须已移除');
+    assert.equal(/title: '删除实例'/.test(SETTINGS), false, '设置根页不得再有「删除实例」行绑定');
     assert.equal(SETTINGS.includes("router.pushUrl({ url: 'pages/Chats' })"), false, '旧入口不得残留');
     assert.equal(SETTINGS.includes('远程实例与云端对话'), false, '旧入口文案已从根页移除');
   });
@@ -416,16 +440,18 @@ describe('静态断言：页面、入口与存储接线', () => {
     assert.doesNotMatch(SEED, /url: raw/);
   });
 
-  // mod-instances-pane-readonly（old→new，收紧）：旧断言要求三动作都在；现在「打开」
-  // 是两种模式共用的使用动作，「编辑 / 删除」只属于配置模式，分别钉住。
-  test('U-10 打开常在两种模式；编辑 / 删除只在配置模式', () => {
+  // mod-instances-pane-readonly（old→new，收紧）：旧断言要求三动作都在；现在「打开」与「删除」
+  // 是两种模式共用的使用动作，「编辑」只属于配置模式，分别钉住。
+  test('U-10 打开 / 删除常在两种模式；编辑只在配置模式', () => {
     const readonly = readonlySource(PAGE);
     const config = configBlocks(PAGE).join('\n');
     assert.match(readonly, /label: '打开'/, '首页面板必须有打开动作');
     assert.match(config, /label: '编辑'/);
-    assert.equal(/label: '删除'/.test(config), false, '设置配置页也不再有删除动作');
-    assert.match(DELETE_PAGE, /label: '删除实例'/);
-    assert.equal(/label: '编辑'|label: '删除'/.test(readonly), false, '首页面板不得有编辑 / 删除');
+    // mod-app-instance-delete-in-row：删除在两种模式都有；配置模式=整页，故钉 PAGE 而不是门控切片。
+    assert.match(PAGE, /label: '删除'/, '配置模式（整页）每行都有删除动作');
+    assert.match(PAGE, /this\.askDelete\(view\)/, '行内删除只打开确认 sheet');
+    assert.equal(/label: '编辑'/.test(readonly), false, '首页面板不得有编辑');
+    assert.match(readonly, /label: '删除'/, '首页面板每一行都必须有删除动作（两种模式一致）');
     assert.match(PAGE, /EMPTY_TITLE: string = '还没有可管理的 DSH 实例'/);
   });
 
@@ -483,7 +509,7 @@ describe('静态断言：页面、入口与存储接线', () => {
 
   // mod-instances-pane-readonly（old→new，收紧）：把「三动作都在」改成模式分叉断言。
   // 旧断言钉「本机首行 + 远程行」；新断言钉「只有远程行」，并正向禁止本机标签 / 分支。
-  test('U-14 面板渲染远程行 + 打开；配置动作只在配置模式且没有本机首行', () => {
+  test('U-14 面板渲染远程行 + 打开 / 删除；编辑只在配置模式且没有本机首行', () => {
     assert.match(PAGE, /ForEach\(\s*this\.views,\s*\(view: RedactedInstance\)/, '渲染真实实例视图');
     assert.match(PAGE, /this\.InstanceRow\(view\)/, '每行装配 InstanceRow');
     assert.match(PAGE, /ensureSeeded\(\{/, '面板仍负责首次播种（只迁远程地址）');
@@ -492,8 +518,11 @@ describe('静态断言：页面、入口与存储接线', () => {
     const config = configBlocks(PAGE).join('\n');
     assert.match(readonly, /label: '打开'/, '使用动作在首页面板常驻');
     assert.match(config, /label: '编辑'/);
-    assert.equal(/label: '删除'/.test(config), false, '每一行（全为远程）都不在面板里删除');
-    assert.match(DELETE_PAGE, /label: '删除实例'/, '删除入口在设置子页逐行存在');
+    // mod-app-instance-delete-in-row：每一行（同一 InstanceRow）都有删除，且只走两步确认。
+    const row = blockAfter(PAGE, '\n  InstanceRow(');
+    assert.match(row, /label: '删除'/, '每一行（全为远程）都在行尾提供删除动作');
+    assert.match(row, /this\.askDelete\(view\)/, '行尾删除只把该行交给确认 sheet');
+    assert.match(readonly, /label: '删除'/, '只读面板的每一行同样有删除动作');
     // 排序不再有本机锚点，由 L-02 的纯逻辑钉住；面板消费 store 的 sortInstances 后副本。
     assert.match(STORE, /redacted\(\): RedactedInstance\[\]/, '渲染视图来自 store 的排序副本');
   });
@@ -537,25 +566,30 @@ describe('静态断言：页面、入口与存储接线', () => {
     assert.equal(configBlocks(PAGE).length >= 4, true, '页头 / 空态 / 问题行 / 行内 / 表单都按模式分叉');
   });
 
-  test('U-18 首页面板（只读模式可见源码）没有配置入口，也没有地址 / 令牌 / 方式输入', () => {
+  test('U-18 首页面板（只读模式可见源码）没有配置入口 / 输入框，但保留行内删除', () => {
     const readonly = readonlySource(PAGE);
     for (const needle of [
-      'label: \'添加实例\'', 'label: \'编辑\'', 'label: \'删除\'', 'label: \'保存\'', 'label: \'取消\'',
+      'label: \'添加实例\'', 'label: \'编辑\'', 'label: \'保存\'', 'label: \'取消\'',
       'Text(\'添加实例\')', 'label: \'重新添加\'', 'TextInput(', 'Select(', 'this.showAdd()',
       'this.showEdit(', 'this.submitForm()', 'this.FormPanel()', 'this.deleteInstance('
     ]) {
       assert.equal(readonly.includes(needle), false, `只读面板不得出现配置入口「${needle}」`);
     }
-    // 展示面保留：远程行 / 状态 / 打码 URL / 打开 / 播种（无本机首行）。
+    // mod-app-instance-delete-in-row：删除不再是配置入口，而是两种模式共用的行内动作——
+    // 只读面板**必须**有它（反向断言从 forbidden 列表移出后，用更强的正向断言补上），
+    // 且只有两步确认入口（`this.deleteInstance(` 仍在 forbidden 列表里绝迹，没有行内直接删除）。
+    assert.ok(readonly.includes('label: \'删除\''), '只读面板每一行都必须有删除动作');
+    // 展示面保留：远程行 / 状态 / 打码 URL / 打开 / 删除两步确认 / 播种（无本机首行）。
     for (const keep of [
       'instanceStore.ensureSeeded(', 'instanceStore.redacted()', 'ForEach(this.views',
-      'Text(redactUrl(view.url))', 'label: \'打开\'', 'reachabilityLabel(view.reachable)'
+      'Text(redactUrl(view.url))', 'label: \'打开\'', 'reachabilityLabel(view.reachable)',
+      'this.askDelete(view)'
     ]) {
       assert.ok(readonly.includes(keep), `只读面板必须保留「${keep}」`);
     }
   });
 
-  test('U-19 设置路由模式保留添加 / 编辑 / 地址·令牌·方式表单；删除入口只在设置子页', () => {
+  test('U-19 设置路由模式保留添加 / 编辑 / 表单与每行删除（两步确认）', () => {
     const config = configBlocks(PAGE).join('\n');
     for (const needle of [
       'Text(\'添加实例\')', 'label: \'编辑\'', 'label: \'重新添加\'',
@@ -567,10 +601,15 @@ describe('静态断言：页面、入口与存储接线', () => {
     // 编辑改地址的一步替换在 submitForm()（配置块之外），单独钉住：不是用户可见的删除。
     assert.match(PAGE, /instanceStore\.rekey\(this\.formId, result\.instance\)/,
       '编辑改地址必须走 rekey 而不是 instanceStore.remove(');
-    for (const gone of ['label: \'删除\'', 'this.deleteInstance(view)', 'instanceStore.remove(']) {
+    for (const gone of ['this.deleteInstance(view)', 'instanceStore.remove(']) {
       assert.equal(config.includes(gone), false, `配置模式不得保留「${gone}」`);
     }
-    assert.match(DELETE_PAGE, /this\.askDelete\(/, '删除子页必须逐行提供两步确认入口');
+    // mod-app-instance-delete-in-row：删除不再在设置子页，而是在实例面板每一行；
+    // 入口 / 两步确认 / 文案来源三处都钉（取代原先只钉设置子页 askDelete 的那一条，强度更高）。
+    assert.match(PAGE, /label: '删除'/, '配置模式每一行都有删除入口');
+    assert.match(PAGE, /this\.askDelete\(view\)/, '删除必须逐行提供两步确认入口');
+    assert.match(PAGE, /bindSheet\(this\.showDeleteSheet/, '确认 sheet 由 bindSheet 打开，不是行内直删');
+    assert.match(PAGE, /deletePlanOf\(/, '确认文案只来自 deletePlanOf()');
     assert.match(config, /EMPTY_ACTION/, '配置模式空态主操作仍是「添加实例」');
   });
 

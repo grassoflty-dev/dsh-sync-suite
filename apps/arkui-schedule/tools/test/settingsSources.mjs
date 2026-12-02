@@ -65,12 +65,11 @@ export function readApiPage() {
 }
 
 /**
- * mod-app-instance-delete-in-settings：删除实例子页。设置 IA 守卫把它当作第五个目的地；
- * 删除入口只在这里，首页 / pages/Instances 的面板没有删除 affordance。
+ * mod-app-instance-delete-in-row：删除入口从独立子页搬到了「远程实例」列表的**每一行**，
+ * `pages/SettingsInstances.ets` 已删除（这里不再提供读取口：读它只会抛 ENOENT）。
+ * 删除的确认文案 / 两步写入现在由 `pages/panes/InstancesPane.ets` 经 `deletePlanOf()` 渲染；
+ * 实例面板不是设置页界面树，故**不**加进 `readSettingsSources()`。
  */
-export function readDeletePage() {
-  return readSettingsFile('pages/SettingsInstances.ets');
-}
 
 /** 同步组 section（含组头「更多」、主表单、`高级` 折叠区）。 */
 export function readSyncSection() {
@@ -93,10 +92,14 @@ export function readSettingsBits() {
 }
 
 /**
- * 设置页「全部界面源码」：页面 + 共享构件 + 五个 section（顺序 = 界面自上而下）。
+ * 设置页「全部界面源码」：四个设置页（根页 + 三个真子页）+ 共享构件 + 五个 section
+ * （顺序 = 界面自上而下）。
  *
  * 用于「某段文案 / 某个渲染调用必须存在」的断言：拆分只改了文件位置，语义没变，
  * 所以整段拼起来查与拆分前查单文件是**等价**的。
+ *
+ * 删除实例子页 `pages/SettingsInstances.ets` 已随 mod-app-instance-delete-in-row 删除，
+ * 不在本清单里（删除入口在实例列表每一行上，不属于设置页界面树）。
  */
 export function readSettingsSources() {
   const files = [
@@ -104,7 +107,6 @@ export function readSettingsSources() {
     'pages/SettingsSync.ets',
     'pages/SettingsExportImport.ets',
     'pages/SettingsApi.ets',
-    'pages/SettingsInstances.ets',
     'components/settings/SettingsHost.ets',
     'components/settings/SettingsBits.ets',
     'components/settings/SyncSection.ets',

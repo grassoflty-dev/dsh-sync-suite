@@ -575,8 +575,13 @@ test('U-S4 外壳只有一个设置出口：rail 齿轮 + 父页 openSettings，
 // mod-settings-root（新增，不替代 U-S4）：U-S4 的 `settingsPushFiles() === ['Home.ets']`
 // 一字未改，仍钉住「rail 齿轮是全外壳唯一设置入口」。这里只补新文件的反向断言：
 // 四行根页 push 的是四个子页、子页只 back，没有任何一处重新 push `pages/Settings`。
-test('U-S5 设置五行根页与四个子页都不新增设置入口（U-S4 仍是唯一性判据）', () => {
-  const roots = ['Settings.ets', 'SettingsSync.ets', 'SettingsExportImport.ets', 'SettingsApi.ets', 'SettingsInstances.ets']
+// mod-app-instance-delete-in-row（old→new，retarget 不削弱）：第五个页面
+// `SettingsInstances.ets` 已删除（删除入口搬到实例列表每一行），故 roots 回到 4 个子页；
+// 原先钉在删除子页上的 4 条断言没有后继页面可钉，改为钉「新 owner」InstancesPane 上
+// **同等具体**的 4 条事实（确认走 sheet 而非路由 / 文案来自纯模型 / 两个按钮标签真的被渲染 /
+// 破坏性 danger 全文件恰好 1 处且只在确认 sheet 内），不留空位、不放宽。
+test('U-S5 设置四行根页与四个子页都不新增设置入口（U-S4 仍是唯一性判据）', () => {
+  const roots = ['Settings.ets', 'SettingsSync.ets', 'SettingsExportImport.ets', 'SettingsApi.ets']
     .map((name) => [name, stripComments(readFileSync(new URL(`../../entry/src/main/ets/pages/${name}`, import.meta.url), 'utf8'))])
   for (const [name, code] of roots) {
     assert.equal(/router\.pushUrl\(\{\s*url:\s*'pages\/Settings'\s*\}\)/.test(code), false,
@@ -609,12 +614,28 @@ test('U-S5 设置五行根页与四个子页都不新增设置入口（U-S4 仍�
   assert.match(api, /Scroll\(this\.pageScroller\)/, 'API 子页自带唯一 Scroll')
   assert.match(api, /Button\('保存'\)/, 'API 子页的唯一主操作是「保存」')
   assert.match(api, /router\.back\(\)/, 'API 子页只 back，不新增设置入口')
-  // mod-app-instance-delete-in-settings（新增，不放宽）：删除子页也不 push 设置根页，只 back。
-  const del = roots.find(([file]) => file === 'SettingsInstances.ets')[1]
-  assert.match(del, /PageLayout\(\{[\s\S]{0,80}title: '删除实例'/, '删除子页页头标题必须是「删除实例」')
-  assert.match(del, /Scroll\(\)/, '删除子页自带唯一 Scroll')
-  assert.match(del, /router\.back\(\)/, '删除子页只 back，不新增设置入口')
-  assert.equal(/router\.pushUrl\(/.test(del), false, '删除子页不得横向跳转到其它设置页')
+  // mod-app-instance-delete-in-row（old→new，retarget 不削弱）：删除子页 `SettingsInstances.ets`
+  // 已随实现删除，删除入口搬到实例列表每一行。原 4 条「删除子页……」（PageLayout(title:'删除实例') /
+  // 自带 Scroll() / 只 router.back() / 不 pushUrl）在新 owner 上换成 4 条同样具体、同样能变红的事实。
+  // 源 = INSTANCES_CODE（已剥注释），因此注释里出现的 `variant: 'danger'` 不会被误计。
+  const instances = INSTANCES_CODE
+  // (a) 确认是弹层不是新路由：两步确认只有一个 bindSheet 开关。
+  assert.match(instances, /\.bindSheet\(this\.showDeleteSheet/,
+    '实例面板的删除确认必须走 bindSheet（不是另开一条删除路由）')
+  // (b) 确认文案来自纯模型：页面自己不拼规则 / 不写死句子。
+  assert.match(instances, /deletePlanOf\(/,
+    '删除确认文案必须来自纯模型 deletePlanOf()，页面不拼规则')
+  // (c) 两个按钮标签真的被渲染（模型给了值、界面没读 = 死文案）。
+  assert.match(instances, /this\.deletePlan\.confirmLabel/,
+    '删除确认按钮必须渲染 deletePlan.confirmLabel')
+  assert.match(instances, /this\.deletePlan\.cancelLabel/,
+    '删除确认取消按钮必须渲染 deletePlan.cancelLabel')
+  // (d) 破坏性样式全文件恰好 1 处，且只在确认 sheet 的 builder 内（列表行用中性 secondary，
+  //     否则列表一眼全是红色按钮，诱导误点）。位置判据让「把 danger 挪到行按钮上」也变红。
+  const dangerHits = instances.match(/variant: 'danger'/g) ?? []
+  assert.equal(dangerHits.length, 1, 'variant: \'danger\' 必须恰好 1 处（只有真正执行删除的确认按钮）')
+  assert.ok(instances.indexOf("variant: 'danger'") > instances.indexOf('DeleteConfirmSheet() {'),
+    'variant: \'danger\' 只能出现在 DeleteConfirmSheet() 内部，不得挪到列表行上')
   assert.equal(/高级/.test(api.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')), false,
     'API 真页面不得出现「高级」控件')
 })

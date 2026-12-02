@@ -1,4 +1,7 @@
-// mod-app-instance-delete-in-settings：删除入口只住在设置子页的纯模型 / 真实播种路径 / 源码守卫。
+// mod-app-instance-delete-in-row：删除入口住在远程实例列表的**每一行**（行内「删除」→ bindSheet
+// 两步确认，两种模式都有），本文件钉住它的纯模型 / 真实播种路径 / 源码守卫。
+// 旧设置子页 pages/SettingsInstances 已整体删除，设置根页也不再有「删除实例」行；下面凡是出现
+// 该子页名字的地方，一律是「必须不存在」的守卫（文件不存在 / 两份页面清单不登记）。
 //
 // 前置：node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json
 // 纯模型有相对 import（instances / instanceSeed / instanceGrant / instanceDelete），
@@ -36,6 +39,10 @@ const SECRET = 'SECRET_NEVER_SHOWN_9f3a';
 const ID_A = 'inst-0123456789abcdef';
 const ID_B = 'inst-fedcba9876543210';
 const URL_A = 'http://192.168.1.6:3080/';
+
+// 旧设置删除子页（删除职责曾住在这里）在 mod-app-instance-delete-in-row 里被整体删除；
+// 本文件只在「必须不存在」的守卫里引用它：文件不存在、两份页面清单都不登记。
+const LEGACY_DELETE_PAGE = 'pages/SettingsInstances';
 
 const src = (relative) => readFileSync(join(ETS, relative), 'utf8');
 const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
@@ -144,7 +151,7 @@ describe('D-01..D-04 删除的纯判定：记录 + 授权 + 文案', () => {
     assert.deepEqual(none.items, grants, '没有匹配的授权则原表副本');
   });
 
-  test('D-03 确认文案是纯函数：逐字抄规则、名字逐字、URL 打码、不丢仓库级项目', async () => {
+  test('D-03 确认文案是纯函数：逐字抄规则、名字逐字、URL 打码、不丢仓库级项目、远端不动', async () => {
     const { del: D } = await models();
     const view = {
       id: ID_A, name: '书房电脑', url: `http://h:3080/?token=${SECRET}&a=1`,
@@ -157,11 +164,15 @@ describe('D-01..D-04 删除的纯判定：记录 + 授权 + 文案', () => {
       '实例：书房电脑',
       `地址：${D.redactDisplayUrl(view.url)}`,
       '这条实例的记录（地址、保存的访问令牌、证书指纹）和它的授权记录（如果从未授权过，这里是空的）',
+      '只删这台平板上的配对记录：电脑端 DSH 与仓库数据照旧，删除不会通知电脑',
       '聊天缓存与同步队列属于仓库，不随实例删除',
       '已打开的页面在关闭前仍可使用；下次连接需要重新扫码配对'
-    ]);
+    ], '六行逐字：名字 / 打码地址 / 丢什么 / 远端不动 / 不丢什么 / 已开页面');
+    assert.equal(plan.lines.length, 6, '确认单恰好六行：多一行少一行都是文案漂移');
     assert.equal(D.DELETE_LOSS_LINE,
       '这条实例的记录（地址、保存的访问令牌、证书指纹）和它的授权记录（如果从未授权过，这里是空的）');
+    assert.equal(D.DELETE_REMOTE_LINE,
+      '只删这台平板上的配对记录：电脑端 DSH 与仓库数据照旧，删除不会通知电脑');
     assert.equal(D.DELETE_KEEP_LINE, '聊天缓存与同步队列属于仓库，不随实例删除');
     assert.equal(D.DELETE_LIVE_LINE, '已打开的页面在关闭前仍可使用；下次连接需要重新扫码配对');
     assert.equal(plan.confirmLabel, '删除实例');
@@ -170,7 +181,7 @@ describe('D-01..D-04 删除的纯判定：记录 + 授权 + 文案', () => {
     assert.equal(JSON.stringify(plan).includes(SECRET), false, '确认文案结构上不含令牌');
     assert.match(plan.lines[1], /token=\*\*\*/);
     assert.deepEqual(D.deletePlanOf(null).lines,
-      ['实例：', '地址：', D.DELETE_LOSS_LINE, D.DELETE_KEEP_LINE, D.DELETE_LIVE_LINE]);
+      ['实例：', '地址：', D.DELETE_LOSS_LINE, D.DELETE_REMOTE_LINE, D.DELETE_KEEP_LINE, D.DELETE_LIVE_LINE]);
   });
 
   test('D-04 墓碑编解码 / 合并 / 遗忘是 typed、幂等、确定性的', async () => {
@@ -423,17 +434,34 @@ describe('D-05 复活回归：真实 store 播种路径 + 临时 prefs fixture',
 
 // ---------------------------------------------------------------- 源码守卫
 
-describe('D-06..D-09 源码守卫：删除入口的位置', () => {
-  // 这一条在改动前必须红：当前 InstancesPane 有 label: '删除' / instanceStore.remove / deleteInstance。
-  test('D-06 InstancesPane 不再有任何删除 affordance（滑动 / 长按 / 行尾删除都不许留在首页与配置页）', () => {
+describe('D-06..D-10 源码守卫：删除入口住在远程实例列表的每一行', () => {
+  // 正向守卫：删除入口必须在面板里（行内「删除」→ bindSheet 两步确认），且仍然只有这一条路径；
+  // 负向守卫：手势 / 长按 / 行尾图标那套 affordance 一个都不许回来，danger 只留给 sheet 内确认键。
+  test('D-06 InstancesPane 每行都有删除入口：「删除」→ 确认 sheet，且没有滑动 / 长按 / 行尾删除', () => {
     const pane = stripComments(src('pages/panes/InstancesPane.ets'));
-    for (const token of [
-      "label: '删除'", "label: '删除实例'", 'instanceStore.remove(', 'this.deleteInstance(',
-      "variant: 'danger'", 'swipeAction(', '.swipeAction(', 'LongPress', '.onLongPress(',
-      'deleteInstance(view)', 'deleteGlyph'
+    // 删除路径四段：行内按钮 → askDelete（只开 sheet）→ 纯模型文案 → bindSheet（第二步）。
+    for (const must of [
+      "label: '删除'", 'this.askDelete(', 'deletePlanOf(', 'this.showDeleteSheet',
+      '.bindSheet(this.showDeleteSheet'
     ]) {
-      assert.equal(pane.includes(token), false, `InstancesPane 不得保留删除 affordance：${token}`);
+      assert.ok(pane.includes(must), `InstancesPane 必须保留行内删除入口：${must}`);
     }
+    // 手势 / 长按那一套删除 affordance 仍是禁止项：删除只能走行内按钮 + 确认 sheet。
+    for (const token of [
+      "label: '删除实例'", 'this.deleteInstance(', 'deleteInstance(view)', 'deleteGlyph',
+      'swipeAction(', '.swipeAction(', 'LongPress', '.onLongPress('
+    ]) {
+      assert.equal(pane.includes(token), false, `InstancesPane 不得保留手势 / 行尾删除 affordance：${token}`);
+    }
+    // danger 只在确认 sheet 里：按 builder 切区，比整文件扫描多钉住「列表里不许提前出现红色」。
+    const sheetAt = pane.indexOf('DeleteConfirmSheet()');
+    assert.ok(sheetAt >= 0, '必须找到 DeleteConfirmSheet 渲染区');
+    assert.equal(pane.slice(0, sheetAt).includes("variant: 'danger'"), false,
+      'sheet 之前的列表行不得用 danger：行内「删除」是 secondary，红色只属于确认键');
+    assert.equal(pane.slice(sheetAt).includes("variant: 'danger'"), true,
+      '确认 sheet 里的执行按钮必须保留 danger 破坏性样式');
+    assert.equal((pane.match(/variant: 'danger'/g) ?? []).length, 1,
+      '整页恰好一处 danger（sheet 内确认键），没有第二个破坏性按钮');
     // 保留既有能力：打开 / 配对 / 编辑必须在，且编辑改地址走 rekey（不是用户可见的删除）。
     for (const keep of [
       "label: '打开'", "label: '编辑'", 'this.submitForm()', 'this.showEdit(view)',
@@ -444,7 +472,7 @@ describe('D-06..D-09 源码守卫：删除入口的位置', () => {
     }
   });
 
-  test('D-07 全应用只有 pages/SettingsInstances.ets 调用 instanceStore.remove(', () => {
+  test('D-07 全应用只有 pages/panes/InstancesPane.ets 调用 instanceStore.remove(，旧删除子页已不存在', () => {
     const hits = [];
     for (const file of walk(ETS)) {
       const code = stripComments(readFileSync(file, 'utf8'));
@@ -452,35 +480,79 @@ describe('D-06..D-09 源码守卫：删除入口的位置', () => {
         hits.push(relative(ETS, file).split(sep).join('/'));
       }
     }
-    assert.deepEqual(hits.sort(), ['pages/SettingsInstances.ets'],
-      `instanceStore.remove( 的唯一调用点必须是设置删除子页，实际：${hits.join(', ') || '无'}`);
-    const page = stripComments(src('pages/SettingsInstances.ets'));
-    assert.match(page, /instanceGrantStore\.revokeAllForInstance\(/, '删除必须同时吊销该实例授权');
-    assert.match(page, /instanceStore\.remove\(/, '删除必须移除实例记录（含 token / 指纹 / 配对 id）');
-    assert.match(page, /remoteUrl: '',\s*remoteLastOk: '',\s*remoteToken: ''/,
+    assert.deepEqual(hits.sort(), ['pages/panes/InstancesPane.ets'],
+      `instanceStore.remove( 的唯一调用点必须是行内确认 sheet，实际：${hits.join(', ') || '无'}`);
+    // 旧子页整体删除：文件一旦回来，删除就可能被重新接成第二个入口。
+    assert.equal(existsSync(join(ETS, `${LEGACY_DELETE_PAGE}.ets`)), false,
+      `${LEGACY_DELETE_PAGE}.ets 必须已删除：删除职责只在行内 sheet`);
+    const pane = stripComments(src('pages/panes/InstancesPane.ets'));
+    assert.match(pane, /instanceGrantStore\.revokeAllForInstance\(/, '删除必须同时吊销该实例授权');
+    assert.match(pane, /instanceStore\.remove\(/, '删除必须移除实例记录（含 token / 指纹 / 配对 id）');
+    assert.match(pane, /remoteUrl: '',\s*remoteLastOk: '',\s*remoteToken: ''/,
       '删除必须清空旧播种镜像与配对令牌本身');
-    assert.equal(/git-repo|chats\//.test(page), false, '不得清仓库级聊天缓存 / 同步队列');
-    assert.match(page, /bindSheet\(this\.showDeleteSheet/, '确认必须是 bindSheet，不是滑动手势');
-    assert.match(page, /DELETE_CONFIRM|deletePlanOf\(/, '确认文案必须来自纯模型');
-    assert.equal(/SwipeAction|swipeAction\(|onLongPress/.test(page), false, '删除页也不得用滑动 / 长按');
+    assert.equal(pane.includes("remoteUrl: '', remoteLastOk: '', remoteToken: ''"), true,
+      '旧播种镜像清空必须逐字是 remoteUrl / remoteLastOk / remoteToken 三项');
+    assert.match(pane, /bindSheet\(this\.showDeleteSheet/, '确认必须是 bindSheet，不是滑动手势');
+    assert.match(pane, /DELETE_CONFIRM|deletePlanOf\(/, '确认文案必须来自纯模型');
+    assert.equal(pane.includes('deletePlanOf('), true, '确认 sheet 的每一行都必须由 deletePlanOf() 给出');
+    assert.equal(/git-repo|chats\//.test(pane), false, '不得清仓库级聊天缓存 / 同步队列');
+    assert.equal(/SwipeAction|swipeAction\(|onLongPress/.test(pane), false, '行内删除也不得用滑动 / 长按');
+    // 三处写入的顺序与被删掉的设置子页逐字一致：先吊销授权，再删实例表，最后清旧镜像。
+    const grantAt = pane.indexOf('instanceGrantStore.revokeAllForInstance(');
+    const removeAt = pane.indexOf('instanceStore.remove(');
+    const mirrorAt = pane.indexOf('settingsStore.save(');
+    assert.ok(grantAt >= 0 && removeAt > grantAt, '必须先吊销该实例授权，再移除实例记录');
+    assert.ok(mirrorAt > removeAt, '清空旧播种镜像必须是同一次确认里的最后一步');
   });
 
-  test('D-08 Settings 菜单新增「删除实例」行，名字与路由钉死；两份清单都登记', () => {
+  test('D-08 设置根页恰好四行、没有「删除实例」行；两份页面清单都不登记已删除的子页', () => {
     const root = stripComments(src('pages/Settings.ets'));
-    assert.match(root, /const ROUTE_INSTANCE_DELETE: string = 'pages\/SettingsInstances'/);
-    assert.equal((root.match(/MenuSummaryRow\(\{/g) ?? []).length, 5, '根页恰好五行，新增行必须显式命名');
-    const row = /title: '删除实例',\s*summary: this\.\w+,\s*retryable: (?:this\.\w+|false|true),\s*onTap: \(\) => \{\s*this\.push\(ROUTE_INSTANCE_DELETE\);\s*\}\)/;
-    // 四项分列钉住，任一项缺失都红（比一个长正则更容易定位漂移点）。
-    assert.match(root, /title: '删除实例'/, '第五行标题必须显式叫「删除实例」');
-    assert.match(root, /summary: this\.instanceSummary/, '第五行摘要复用真实实例计数');
-    assert.match(root, /retryable: false/, '第五行不是「读不到重试」行');
-    assert.match(root, /this\.push\(ROUTE_INSTANCE_DELETE\);/, '第五行必须推新子页路由');
-    for (const rel of [
-      'entry/src/main/resources/base/profile/main_pages.json',
-      'entry/src/harmony/resources/base/profile/main_pages.json'
-    ]) {
+    assert.equal(root.includes('ROUTE_INSTANCE_DELETE'), false,
+      '删除子页的路由常量必须彻底消失：删除搬到了列表行内');
+    assert.equal(root.includes(LEGACY_DELETE_PAGE), false,
+      '设置根页不得再引用已删除的子页');
+    assert.equal((root.match(/MenuSummaryRow\(\{/g) ?? []).length, 4,
+      '根页恰好四行：第五行「删除实例」不得回来');
+    assert.equal(root.includes("title: '删除实例'"), false,
+      '根页不得再有「删除实例」行标题');
+    assert.equal(root.includes('this.push(ROUTE_INSTANCE_DELETE);'), false,
+      '根页不得再有推删除子页的跳转');
+    // 四行分列钉住：标题 + 目标路由常量 + 真实跳转，任一项缺失都红（比一个长正则更容易定位漂移点）。
+    const rows = [
+      ["title: '同步仓库'", 'ROUTE_SYNC', "'pages/SettingsSync'"],
+      ["title: '远程实例'", 'ROUTE_INSTANCES', "'pages/Instances'"],
+      ["title: '数据导入导出'", 'ROUTE_DATA', "'pages/SettingsExportImport'"],
+      ["title: 'API 配置'", 'ROUTE_API', "'pages/SettingsApi'"]
+    ];
+    for (const [title, route, target] of rows) {
+      assert.ok(root.includes(title), `设置根页缺少行：${title}`);
+      assert.ok(root.includes(`const ${route}: string = ${target}`), `缺少路由常量 ${route} = ${target}`);
+      assert.ok(root.includes(`this.push(${route});`), `缺少该行到 ${route} 的真实跳转`);
+    }
+    // 每行的摘要 / 可重试绑定也逐行钉住（旧第五行曾复用 instanceSummary；现在只有「远程实例」行用它）。
+    const bindings = [
+      ['summary: this.repoSummary', 'retryable: this.repoRetryable'],
+      ['summary: this.instanceSummary', 'retryable: this.instancesRetryable'],
+      ['summary: this.dataSummary', 'retryable: false'],
+      ['summary: this.apiSummary', 'retryable: false']
+    ];
+    for (const [summary, retryable] of bindings) {
+      assert.ok(root.includes(summary), `设置根页缺少摘要绑定：${summary}`);
+      assert.ok(root.includes(retryable), `设置根页缺少可重试绑定：${retryable}`);
+    }
+    // 两份页面清单都要登记这四条真实路由，且条目数与「删掉一行」后的树一致。
+    const pageLists = [
+      ['entry/src/main/resources/base/profile/main_pages.json', 12],
+      ['entry/src/harmony/resources/base/profile/main_pages.json', 13]
+    ];
+    for (const [rel, count] of pageLists) {
       const doc = JSON.parse(readFileSync(join(APP, rel), 'utf8'));
-      assert.ok(doc.src.includes('pages/SettingsInstances'), `${rel} 缺少 pages/SettingsInstances`);
+      assert.equal(doc.src.length, count, `${rel} 条目数必须是 ${count}（「删除实例」那一行已随子页移除）`);
+      assert.equal(doc.src.includes(LEGACY_DELETE_PAGE), false, `${rel} 不得再登记 ${LEGACY_DELETE_PAGE}`);
+      for (const route of ['pages/Settings', 'pages/SettingsSync', 'pages/SettingsExportImport',
+        'pages/SettingsApi', 'pages/Instances']) {
+        assert.ok(doc.src.includes(route), `${rel} 缺少真实路由 ${route}`);
+      }
     }
   });
 
@@ -494,12 +566,23 @@ describe('D-06..D-09 源码守卫：删除入口的位置', () => {
     const grantStore = stripComments(src('services/instanceGrantStore.ets'));
     assert.match(grantStore, /revokeAllGrantsForInstance\(this\.load\(\), instanceId, nowMs\)/,
       'store 必须调用纯吊销（import 化名指向 revokeAllForInstance）');
-    const page = stripComments(src('pages/SettingsInstances.ets'));
-    assert.match(page, /await settingsStore\.save\(\{ remoteUrl: '', remoteLastOk: '', remoteToken: '' \}, context\)/,
+    // 一次确认里的三处写入必须在同一个方法体内、按同一顺序落地（旧设置子页逐字如此）。
+    const pane = stripComments(src('pages/panes/InstancesPane.ets'));
+    const fnAt = pane.indexOf('private async confirmDelete(');
+    assert.ok(fnAt >= 0, '必须读到真的 confirmDelete 实现');
+    const fnBody = pane.slice(fnAt, matchBrace(pane, pane.indexOf('{', fnAt)));
+    assert.match(fnBody, /instanceGrantStore\.revokeAllForInstance\(id, Date\.now\(\)\)/,
+      'confirmDelete 必须先吊销该实例授权');
+    assert.match(fnBody, /instanceStore\.remove\(id\)/, 'confirmDelete 必须移除实例记录本身');
+    assert.match(fnBody, /await settingsStore\.save\(\{ remoteUrl: '', remoteLastOk: '', remoteToken: '' \}, context\)/,
       '一次确认里必须真正清空旧播种镜像与配对令牌，不能只靠墓碑');
+    assert.ok(fnBody.indexOf('instanceGrantStore.revokeAllForInstance(') < fnBody.indexOf('instanceStore.remove(id)'),
+      '授权必须在实例表之前吊销（与旧子页同一顺序）');
+    assert.ok(fnBody.indexOf('instanceStore.remove(id)') < fnBody.indexOf('settingsStore.save('),
+      '旧镜像清空必须是三处写入的最后一步');
   });
 
-  test('D-10 删除后即时刷新：Home show tick → 保活面板重读；设置页返回重读摘要', () => {
+  test('D-10 删除后即时刷新：Home show tick → 保活面板重读；设置页返回重读四行摘要', () => {
     const home = stripComments(src('pages/Home.ets'));
     assert.match(home, /onPageShow\(\): void \{/, 'Home 必须有 show 生命周期出口');
     assert.match(home, /this\.instancesShowTick = this\.instancesShowTick \+ 1/,
@@ -513,6 +596,6 @@ describe('D-06..D-09 源码守卫：删除入口的位置', () => {
       'show 信号必须触发真实实例表重读，不是空操作');
     const settings = stripComments(src('pages/Settings.ets'));
     assert.match(settings, /onPageShow\(\): void \{[\s\S]{0,260}this\.bootstrap\(\)\.catch\(/,
-      '从删除子页返回必须重读四/五行摘要');
+      '从子页（含列表里刚删完实例回来）返回必须重读四行摘要');
   });
 });

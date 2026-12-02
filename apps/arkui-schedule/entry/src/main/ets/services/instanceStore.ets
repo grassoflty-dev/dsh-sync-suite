@@ -217,7 +217,7 @@ export class InstanceStore {
 
   /**
    * 编辑改地址专用一步替换：旧 id → 新 id，不留两行。
-   * 这不是用户可见的删除入口（删除只在 `pages/SettingsInstances`）：旧 id/旧地址写墓碑，
+   * 这不是用户可见的删除入口（删除在 `pages/panes/InstancesPane.ets` 的行内确认 sheet）：旧 id/旧地址写墓碑，
    * 防止旧配置镜像在下次启动把「改地址前的那一行」播种回来；新地址清墓碑。
    */
   rekey(oldId: string, inst: DsInstance): DsInstance[] {
@@ -260,7 +260,8 @@ export class InstanceStore {
    * 整条记录一起消失（整表替换，不留半行）。同时写墓碑：旧配置镜像里的地址派生同一个 id，
    * 下次启动 `ensureSeeded()` 会因此被抑制，已删实例不会回来。
    *
-   * 唯一调用点是 `pages/SettingsInstances.ets` 的确认 sheet；首页 / 配置页面板没有删除入口。
+   * 唯一调用点是 `pages/panes/InstancesPane.ets` 的行内确认 sheet（每行「删除」→ bindSheet 两步确认）；
+   * 首页 / 配置页面板没有其它删除入口。
    */
   remove(id: string): DsInstance[] {
     const before: DsInstance[] = this.load();

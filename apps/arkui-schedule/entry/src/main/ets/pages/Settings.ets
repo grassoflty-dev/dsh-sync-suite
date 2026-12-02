@@ -1,8 +1,9 @@
 /**
- * 设置根页（mod-settings-root）：**恰好五行菜单**，每行 push 一个真实路由子页。
+ * 设置根页（mod-settings-root）：**恰好四行菜单**，每行 push 一个真实路由子页。
  *
- * 五行（顺序固定）：同步仓库 / 远程实例 / 数据导入导出 / API 配置 / 删除实例。
- * 第五行是 mod-app-instance-delete-in-settings 的唯一删除落点；「远程实例」行仍只做打开 / 配对 / 编辑。
+ * 四行（顺序固定）：同步仓库 / 远程实例 / 数据导入导出 / API 配置。
+ * 本页**没有**删除实例的入口：删除挪到「远程实例」列表的每一行上（`pages/panes/InstancesPane.ets`，
+ * 首页「远程 DSH」分段装配的也是同一个面板）；原先那个独立的删除子页 `pages/SettingsInstances` 已不存在。
  * 本页**不渲染任何 section body**：原长滚动的实现搬到
  * `components/settings/SettingsHost.ets`，由四个子页各自复用同一个 section 组件。
  *
@@ -14,7 +15,7 @@
  *
  * 「关于」原本在长滚动里是一整节（版本 / 平台 / 深色模式 / 隐私弹层）。本模块按设计
  * 只在页脚保留版本号一行；其余内容随实现宿主留存、暂不挂在任何路由上，待后续模块
- * 单独安排落点（不在此处塞第五行，也不伪造可点的空入口）。
+ * 单独安排落点（不在此处额外加行，也不伪造可点的空入口）。
  *
  * 设置入口仍是外壳 rail 齿轮唯一一处（Home.openSettings → pages/Settings），本页不再
  * 提供第二个设置入口；子页返回走 router.back() → 本页 → 外壳。
@@ -142,8 +143,6 @@ const ROUTE_SYNC: string = 'pages/SettingsSync';
 const ROUTE_INSTANCES: string = 'pages/Instances';
 const ROUTE_DATA: string = 'pages/SettingsExportImport';
 const ROUTE_API: string = 'pages/SettingsApi';
-// mod-app-instance-delete-in-settings：删除只在专门的设置子页；首页 / pages/Instances 只有打开 / 配对 / 编辑。
-const ROUTE_INSTANCE_DELETE: string = 'pages/SettingsInstances';
 
 @Entry
 @Component
@@ -179,8 +178,9 @@ struct Settings {
   }
 
   /**
-   * 从「删除实例」子页 router.back() 回来时重读摘要：实例数与「读不到」态都随删除即时更新，
-   * 不要求重启设置页。首次 show 由 aboutToAppear 已读，跳过一次避免重复读盘。
+   * 从任一子页 router.back() 回来时重读摘要：实例数与「读不到」态随子页里的改动即时更新
+   * （例如在「远程实例」列表里删掉一个实例后返回），不要求重启设置页。
+   * 首次 show 由 aboutToAppear 已读，跳过一次避免重复读盘。
    */
   onPageShow(): void {
     if (this.firstShow) {
@@ -433,7 +433,7 @@ struct Settings {
       }) {
         Scroll() {
           Column({ space: SPACING.md }) {
-            // 五行都是真子组件 + @Prop（不是 @Builder 按值传参）：摘要 @State 变化时，
+            // 四行都是真子组件 + @Prop（不是 @Builder 按值传参）：摘要 @State 变化时，
             // 父 → @Prop → 子 Text 这条链会被 ArkUI 跟踪，行才会真的刷新。
             MenuSummaryRow({
               title: '同步仓库',
@@ -479,14 +479,6 @@ struct Settings {
             Divider()
               .strokeWidth(DIVIDER)
               .color($r('app.color.divider'))
-            MenuSummaryRow({
-              title: '删除实例',
-              summary: this.instanceSummary,
-              retryable: false,
-              onTap: () => {
-                this.push(ROUTE_INSTANCE_DELETE);
-              }
-            })
 
             Text(`关于 · v${APP_VERSION}`)
               .fontSize(FONT.caption)
