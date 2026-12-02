@@ -161,8 +161,9 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       }
     }
 
-    // (a) 已批准的前缀：页面与面板逐字相同，锁住 clauses 1–2（配置仓库 + 电脑端 Chat 预设创建路径）不被顺手改掉。
-    const approvedPrefix = '先在设置里配置仓库；云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；';
+    // (a) 已批准的前缀：页面与面板逐字相同，锁住 clause 1（配置仓库）与云端专属 clause 2
+    // （b35 起「本页新建 → 电脑在同步后执行」这条真实路径；旧的「要在电脑上以 Chat 模式新建」已不成立）。
+    const approvedPrefix = '先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；';
     for (const [label, detail] of [['CloudChatPane', cloudDetail], ['Chats.ets', chatsDetail]]) {
       assert.ok(detail.startsWith(approvedPrefix),
         `${label} 的 EMPTY_CLOUD_DETAIL 必须以批准前缀逐字开头「${approvedPrefix}」，实测「${detail}」`);
@@ -188,10 +189,21 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       }
     }
 
-    // (c) 两面板只差名词与预设名：dots / Dots 连同空格归一成「云端 / Chat」后逐字相等。
-    // 不能因为空格或预设名差异就放弃「两面板只差名词」这条钉子。
-    assert.equal(dotsDetail.replace(/\s*dots\s*/, '云端').replace(/Dots 模式/g, 'Chat 模式'), cloudDetail,
-      `两个面板的事实句必须只差名词与预设（ dots → 云端、Dots → Chat，空格随名词归一）：\nDotsPane =「${dotsDetail}」\nCloudChatPane =「${cloudDetail}」`);
+    // (c) b35 重写：两面板共享同一副骨架，但**创建路径不再对称**——云端可以在本页发起新建
+    // （请求写进共享仓库、由电脑同步后执行创建），dots 请求固定创建 chat 预设，所以 dots 只能电脑建。
+    // 旧断言「只差名词与预设名」在 b35 之后是**假的**（它会逼着作者把 dots 也说成本页可建）。
+    // 新断言更强：首句与末句必须逐字共享，云端必须说出本页新建，dots 必须不说。
+    const cloudClauses = cloudDetail.split('；');
+    const dotsClauses = dotsDetail.split('；');
+    assert.ok(cloudClauses.length >= 4 && dotsClauses.length >= 3,
+      `云端句必须至少四句（配置仓库 / 本页新建 / 电脑端同步来源 / 诚实现状），dots 至少三句（配置仓库 / 电脑创建 / 诚实现状），实测 Cloud=${cloudClauses.length} Dots=${dotsClauses.length}`);
+    assert.equal(cloudClauses[0], dotsClauses[0], '首句必须逐字相同（配置仓库是共同前提）');
+    assert.equal(cloudClauses[cloudClauses.length - 1], dotsClauses[dotsClauses.length - 1],
+      '末句必须逐字相同（两页的时效性口径一致）');
+    assert.ok(cloudDetail.includes('可以在本页新建'), `云端句必须说出 b35 真实存在的本页新建路径，实测「${cloudDetail}」`);
+    assert.equal(dotsDetail.includes('本页新建'), false,
+      `dots 句不得声称本页新建（请求固定 chat 预设，dots 仍只能电脑建），实测「${dotsDetail}」`);
+    assert.ok(dotsDetail.includes('要在电脑上以 Dots 模式新建'), 'dots 句必须保留电脑端 Dots 预设创建路径');
     // (d) b24：云端跨页逐字节相同；页面那句时效性承诺作废，旧能力 / 免责承诺在两段都绝迹。
     assert.equal(chatsDetail, cloudDetail,
       `pages/Chats.ets 与 CloudChatPane 的云端空态事实句必须逐字节相同：\nChats =「${chatsDetail}」\nPane =「${cloudDetail}」`);

@@ -1,15 +1,21 @@
 /**
- * 云端对话 · 会话列表（内容只读；每条会话可单条删除）。
+ * 云端对话 · 会话列表（内容只读；每条会话可单条删除；云端段可新建）。
  *
  * 数据源：同步仓库工作副本里的 `chats/index.jsonl`（见 `services/chatStore.ets` 与
- * `docs/CHAT-SYNC.md` §2.4）。页面做五件事：按投影 preset 分段（`filterBySegment`，不读 index 的 `kind`）、
+ * `docs/CHAT-SYNC.md` §2.4）。页面做六件事：按投影 preset 分段（`filterBySegment`，不读 index 的 `kind`）、
  * 搜索（`filterChats`）、按更新时间排序（`sortChats`）、点行跳只读详情、
- * **逐行**「删除」打开确认 sheet（mod-app-chat-hide）。
+ * **逐行**「删除」打开确认 sheet（mod-app-chat-hide）、**云端段**「新建云端对话」打开输入 sheet（b35）。
+ *
+ * 新建是**只在云端段**给的入口：一个请求在电脑端固定以 `chat` 预设创建会话，所以在 dots 段给同一个按钮
+ * 就是骗人（那段永远等不到 dots 会话）。请求本身不写 `chats/**`——`submitCreate()` 只写共享仓库里的
+ * `<requestId>.json`（`services/chatRequestStore`），电脑端随同步取走并创建；本页只把 pending / created /
+ * failed / expired / cancelled 五种现状渲染在「新建请求」区块里，句子逐字来自纯模型。
  *
  * 删除入口的形状是刻意的：`ChatRow` 内一行一个 `ActionButton`，`askHide(id)` 只接这一行的
  * 单个 id 字符串并写进单个 `@State pendingId`；没有长按、没有滑动、没有多选 / 批量 API，
  * 所以一次确认永远只隐藏一条会话。sheet 文案逐字来自 `chatHidePlanOf()`；确认失败时
- * `confirmHide()` 无条件重读索引，不保留本地乐观隐藏（索引是唯一真相）。
+ * `confirmHide()` 无条件重读索引，不保留本地乐观隐藏（索引是唯一真相）。两个 sheet（删除确认 / 新建）
+ * 共用**一个** `bindSheet`，由 `ActiveSheet()` 按当前开关二选一，不会叠出两层弹层。
  *
  * 顶部「纯云端对话 | dots 对话」两段共用同一份列表、搜索、三态与下拉刷新：切换只重算
  * `visibleChats`，不重读磁盘也不丢数据（`docs/CLOUD-CHAT-AND-DOTS.md` §2）。首页两个入口
@@ -24,7 +30,7 @@
  *
  * 三种非常规状态（`docs/CHAT-APP.md` 逐字记录，`docs/STATE-UI.md` §4 组件化）：
  * - **加载中**：`LoadingState`（行内紧凑档），3 秒后可取消——取消只停止「等待」，后台读文件可能仍会完成；
- * - **空态**（`chats/index.jsonl` 不存在，`ok:true`）：只讲事实——先在设置里配置仓库；云端 / dots 会话要在电脑上以 Chat / Dots 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果（云端句与 `pages/panes/CloudChatPane.ets` 逐字相同）。按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
+ * - **空态**（`chats/index.jsonl` 不存在，`ok:true`）：只讲事实——先在设置里配置仓库；云端会话可以在本页新建，请求随同步送到电脑执行，电脑上以 Chat 模式新建的会话也会同步过来；dots 会话仍要在电脑上以 Dots 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果（云端句与 `pages/panes/CloudChatPane.ets` 逐字相同）。按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
  * - **错误态**（读文件失败，`ok:false`）：`ErrorState` 三段式 + 诊断行 + 「重试」/「去设置」；
  * - **无匹配**（有会话但搜索词没命中）：提示清空搜索词，与「空态」区分开。
  *
@@ -46,7 +52,11 @@ import { formatDiagnostics } from '../model/stateView';
 import type { DiagnosticsInput } from '../model/stateView';
 import { chatStore } from '../services/chatStore';
 import type { ChatListResult, HideOutcome } from '../services/chatStore';
+import { chatRequestStore } from '../services/chatRequestStore';
+import type { ChatRequestOutcome } from '../services/chatRequestStore';
 import { describeError } from '../services/scheduleStore';
+import { settingsStore } from '../services/settingsStore';
+import type { ScheduleSettings } from '../services/settingsStore';
 // mod-app-refresh-v2-path：下拉与自动周期共用同一把单飞闸（不再走 v1 syncController.pullNow）。
 import { globalRefreshCoordinator } from '../model/homeGlobalRefresh';
 import type { RefreshCycleResult } from '../model/homeGlobalRefresh';
@@ -54,6 +64,7 @@ import { syncProtocolStore } from '../services/syncProtocolStore';
 import { bindBridgeRunner } from '../services/gitRunner';
 import { syncStatusStore } from '../services/syncStatusStore';
 import { ActionButton } from '../components/ActionButton';
+import { ChatCreateSheet, ChatPendingList } from '../components/ChatCreateSheet';
 import { PageLayout } from '../components/PageLayout';
 import { EmptyState } from '../components/state/EmptyState';
 import { ErrorState } from '../components/state/ErrorState';
@@ -66,10 +77,10 @@ const CONTENT_MAX_WIDTH: number = 720;
 /** 诊断行里的错误码（列表读取失败）：固定值，便于用户反馈时检索。 */
 const CHAT_LIST_ERROR_CODE: string = 'CHAT_LIST';
 
-/** 云端段空态：只讲事实——配置仓库 + 电脑上以 Chat 模式新建 + 本页显示上次读取到的同步结果；没有同步 / 导出按钮。 */
+/** 云端段空态：只讲事实——配置仓库 + 本页可新建（请求经同步送到电脑执行）+ 电脑上以 Chat 模式新建也会同步过来 + 本页显示上次读取到的同步结果；没有同步 / 导出按钮。 */
 const EMPTY_CLOUD_TITLE: string = '还没有云端对话';
 const EMPTY_CLOUD_DETAIL: string =
-  '先在设置里配置仓库；云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 /** dots 段空态：说明创建路径与只读现状（没有假的输入框、没有按钮，也不承诺发指令）。 */
 const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';
 const EMPTY_DOTS_DETAIL: string =
@@ -78,6 +89,15 @@ const EMPTY_DOTS_DETAIL: string =
 /** 错误态文案：为什么失败由 `errorText` 运行时给。 */
 const ERROR_WHAT: string = '读取会话列表失败';
 const ERROR_NEXT: string = '先确认本机拉取过同步仓库（设置 → 同步 → 立即同步）';
+
+/** 设备标识缺失时的禁用原因（b35：不是错误，设置里补上即可；按钮仍可点并说出这句）。 */
+const DEVICE_HINT: string = '先完成设备标识设置';
+
+/** 创建成功的唯一提示（不承诺「马上出现」：会话要等电脑处理 + 下一次同步读回）。 */
+const CREATED_TOAST: string = '已请求，等电脑同步后创建';
+
+/** 兜底失败句（与 store 的 typed 写失败文案同一句；store 对页面永不抛，这里只是 belt）。 */
+const WRITE_FAILED: string = '请求没有写成功，没有创建任何东西';
 
 @Entry
 @Component
@@ -109,11 +129,25 @@ struct Chats {
   /** 失败说明（空串 = 不显示）；成功只 toast，不在这里声称跨设备已一致。 */
   @State hideHint: string = '';
 
+  // ---- b35：新建请求（只在云端段可见；输入框在 `components/ChatCreateSheet`） ----
+  /** 创建请求进行中（重复点击不产生第二次写；弹层按钮同时转忙碌）。 */
+  @State creating: boolean = false;
+  /** 创建失败原因（模型的 typed 中文句；空串 = 不显示，弹层保持打开）。 */
+  @State createReason: string = '';
+  /** 新建弹层开关（与删除确认共用同一个 `bindSheet`，见 `ActiveSheet()`）。 */
+  @State showCreateSheet: boolean = false;
+  /** 「新建请求」区块的重读信号：创建 / 取消成功后 +1，`ChatPendingList` 经 @Watch 重读。 */
+  @State createTick: number = 0;
+  /** 本机设备标识（`settingsStore.load().deviceId`）；空串 = 还没读到 / 还没设置，新建按钮可点但说出原因。 */
+  @State deviceId: string = '';
+
   /** 页面是否已销毁（异步回调回来时不再 setState）。 */
   private disposed: boolean = false;
 
   aboutToAppear(): void {
     chatStore.prepare(getContext(this) as common.UIAbilityContext);
+    // 设备标识是异步 prefs 读：先渲染（按钮此刻按「未就绪」呈现），读到再放行；失败保持空串。
+    void this.loadDeviceId();
     // 首页双格条经路由参数预选分段；没有参数 / 坏参数都留在默认 cloud 段。
     this.kind = this.readKindParam();
     this.reload();
@@ -123,9 +157,16 @@ struct Chats {
     this.disposed = true;
   }
 
-  /** 从详情页返回 / 从设置页回来：重读一次（文件很便宜，比让用户怀疑「怎么没更新」划算）。 */
+  /**
+   * 从详情页返回 / 从设置页回来：重读一次（文件很便宜，比让用户怀疑「怎么没更新」划算）。
+   *
+   * b35（评审 P1-2）：**同时推进 `createTick`**——回执是电脑端随同步写回本机仓库的，
+   * 只在「本机新建 / 取消」时重读会留下「列表已出现新会话、请求行还写着等电脑处理」的自相矛盾，
+   * 本地 24 h 过期也不会重新求值。两个重读点（本方法与 `pullAndReload`）都必须带上。
+   */
   onPageShow(): void {
     if (!this.disposed) {
+      this.createTick = this.createTick + 1;
       this.reload();
     }
   }
@@ -182,6 +223,46 @@ struct Chats {
     this.visibleChats = filterChats(filterBySegment(this.chats, this.kind), this.queryText);
   }
 
+  // ---------------------------------------------------------- 新建请求（b35，仅云端段）
+
+  /** 读本机 deviceId：只读设置，不写任何东西；读不到就保持空串（新建会被按钮拦下并说明原因）。 */
+  private async loadDeviceId(): Promise<void> {
+    try {
+      const settings: ScheduleSettings = await settingsStore.load(getContext(this) as common.UIAbilityContext);
+      this.deviceId = settings.deviceId;
+    } catch (error) {
+      this.deviceId = '';
+    }
+  }
+
+  /**
+   * 提交一次创建：写共享仓库里的请求文件（会话本身由电脑端随同步创建），成功后关弹层、
+   * 推进 tick（「新建请求」区块重读）并重读会话列表；失败把模型的 typed 原因留在弹层里（不关、不 toast）。
+   */
+  private async submitCreate(title: string): Promise<void> {
+    if (this.creating) {
+      return;
+    }
+    this.creating = true;
+    this.createReason = '';
+    try {
+      const outcome: ChatRequestOutcome = await chatRequestStore.create(title, this.deviceId);
+      if (outcome.ok) {
+        this.showCreateSheet = false;
+        this.createTick = this.createTick + 1;
+        promptAction.showToast({ message: CREATED_TOAST });
+        this.creating = false;
+        this.reload();
+        return;
+      }
+      this.createReason = outcome.reason;
+    } catch (error) {
+      // store 对页面永不抛；兜底也只给同一句 typed 失败文案，不带原始错误。
+      this.createReason = WRITE_FAILED;
+    }
+    this.creating = false;
+  }
+
   /**
    * 下拉刷新：跑一次与自动周期**同一条** v2 周期（fetch → 门禁 → 并集 → 落盘 → commit → push），
    * 然后重读本地会话索引。
@@ -211,6 +292,8 @@ struct Chats {
         promptAction.showToast({ message: `同步失败：${describeError(error)}`, duration: 3000 });
       }
     }
+    // b35（评审 P1-2）：下拉跑完周期后，回执 / 会话都可能已经落地，请求区块必须跟着重读。
+    this.createTick = this.createTick + 1;
     await this.reload();
   }
 
@@ -254,6 +337,8 @@ struct Chats {
     if (this.hiding || id.length === 0) {
       return;
     }
+    // 两个弹层共用一个 bindSheet：先收起新建 sheet，避免「确认删除」压在输入框上。
+    this.showCreateSheet = false;
     this.pendingId = id;
     this.hidePlan = chatHidePlanOf();
     this.hideHint = '';
@@ -682,12 +767,66 @@ struct Chats {
     .alignItems(HorizontalAlign.Start)
   }
 
-  /** 列表区：分段（常驻）→ 失败说明 → 错误 → 搜索框 + 下拉刷新（空态/列表/无匹配三选一）。 */
+  /**
+   * 新建云端对话 sheet 的正文（b35）：标题输入 + 失败原因 + 「取消 / 创建」全在
+   * `components/ChatCreateSheet` 里；候选文案一句都不在这里重写，提交仍走 `submitCreate()`。
+   */
+  @Builder
+  CreateSheet() {
+    ChatCreateSheet({
+      busy: this.creating,
+      reason: this.createReason,
+      onSubmit: (title: string): void => {
+        this.submitCreate(title);
+      },
+      onClose: (): void => {
+        this.showCreateSheet = false;
+      }
+    })
+  }
+
+  /**
+   * 唯一的弹层出口：新建 sheet 打开时渲染它，否则渲染删除确认。
+   *
+   * 两个 sheet 共用同一个 `bindSheet`（不是两层弹层）：同一时刻只可能有一个开关为真——
+   * `askHide()` 先关掉新建，新建按钮只在没有待确认删除时才可点（sheet 挡住整页）。
+   */
+  @Builder
+  ActiveSheet() {
+    if (this.showCreateSheet === false) {
+      this.HideConfirmSheet()
+    } else {
+      this.CreateSheet()
+    }
+  }
+
+  /** 列表区：分段（常驻）→ 云端段新建入口 + 「新建请求」现状 → 失败说明 → 错误 → 搜索框 + 下拉刷新（空态/列表/无匹配三选一）。 */
   @Builder
   Body() {
     Column({ space: SPACING.md }) {
       // 分段常驻：错误态下也能切段看另一段（错误来自本地读文件，与 kind 无关）
       this.KindSegment()
+      // b35：新建入口只在云端段——请求在电脑端固定以 chat 预设创建会话，dots 段给同一个按钮就是骗人。
+      if (this.kind === 'cloud') {
+        ActionButton({
+          label: '新建云端对话',
+          actionEnabled: this.deviceId.length > 0,
+          disabledReason: DEVICE_HINT,
+          busy: this.creating,
+          variant: 'primary',
+          block: true,
+          onTap: (): void => {
+            this.createReason = '';
+            this.showCreateSheet = true;
+          },
+          onBlockedTap: null
+        })
+        ChatPendingList({
+          deviceId: this.deviceId,
+          tick: this.createTick,
+          title: '新建请求'
+        })
+      }
       // 删除失败说明：逐字取写者的 typed 文案；成功后清空，不伪造「已同步到其它设备」。
       if (this.hideHint.length > 0) {
         Text(this.hideHint)
@@ -754,12 +893,13 @@ struct Chats {
     }
     .width('100%')
     .height('100%')
-    .bindSheet(this.showHideSheet, this.HideConfirmSheet(), {
+    .bindSheet(this.showHideSheet || this.showCreateSheet, this.ActiveSheet(), {
       height: SheetSize.MEDIUM,
       dragBar: true,
       showClose: true,
       onDisappear: (): void => {
         this.showHideSheet = false;
+        this.showCreateSheet = false;
       }
     })
   }

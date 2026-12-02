@@ -290,8 +290,8 @@ describe('mod-home-entries · 两段空态文案', () => {
 
   test('文案说明电脑端创建路径与只读现状，不渲染假行', () => {
     // b24：Lead 批准的新事实句逐字钉住——配置仓库 + 电脑端预设新建 + 只读本地投影，不引入时效 / 发指令承诺。
-    assert.match(CHATS, /const EMPTY_CLOUD_DETAIL: string =\s*'先在设置里配置仓库；云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果。';/,
-      '云端空态逐字给出 Lead 批准的事实句');
+    assert.match(CHATS, /const EMPTY_CLOUD_DETAIL: string =\s*'先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';/,
+      '云端空态逐字给出 b35 的事实句（本页新建 → 电脑执行 + 电脑端 Chat 预设也会同步过来）');
     assert.match(CHATS, /dots 会话要在电脑上以 Dots 模式新建/, 'dots 空态说明会话只能在电脑端以 Dots 预设新建');
     assert.match(CHATS, /本页只读查看，暂不能发指令/, 'dots 空态说明今天只能只读查看、不能发指令');
     assert.equal(CHATS.includes('可查看实例并对会话发指令'), false, 'dots 空态不得残留发指令能力承诺');

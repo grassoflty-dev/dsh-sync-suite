@@ -1,19 +1,26 @@
 /**
- * 云端对话分段：真实只读会话列表（mod-shell-cloud-chat-pane）。
+ * 云端对话分段：真实会话列表 + 新建入口（mod-shell-cloud-chat-pane / b35）。
  *
  * 对外契约（Home 装配，一字未改）：
  *   - `@Prop deepLinkId`：深链携带的会话 id，预留给「按 id 打开指定云端会话」，当前不消费；
  *   - `@Prop active`：由 Home 按当前分段传入，根 Scroll 据此在 Visible / Hidden 间切换；
- *     Hidden 仍留在组件树上，切段不丢 `@State`（不卸载、`@State` 保留）；页级返回首页 Home.onPageShow() 会推进云端 tick 并触发本地索引重读（另一处推进是周期 settle 后的 globalRefreshCoordinator.reloadCloudChat），页内切段不推进 tick、不重读——但 Chats 页在途 pull 可能尚未落地，读到的仍是上次结果（见文件头）。
+ *     Hidden 仍留在组件树上，切段不丢 `@State`（不卸载、`@State` 保留）；页级返回首页 Home.onPageShow() 会推进云端 tick 并触发本地索引重读（另一处推进是周期 settle 后的 globalRefreshCoordinator.reloadCloudChat），页内切段不推进 tick、不重读——但 Chats 页在途 pull 可能尚未落地，读到的仍是上次结果（见下）。
  *
- * 只做一件事：把 `services/chatStore` + `model/chatList` 的投影渲染成可点的只读列表，
- * 点行进既有 `pages/ChatDetail`（只传 id，路由写法与 `pages/Chats.ets` 完全一致）。
- * 没有搜索框、没有下拉刷新、没有新建 / 发送 / 设置控件，也没有配置行或机制说明段落；
- * 空态经 `components/state/EmptyState` 显式 `showAction: false`：只讲一句事实（先在设置里配置仓库；
- * 云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果），
- * 不渲染同步 / 导出形状的按钮（旧「刷新」按钮出路已作废）。
+ * 本面板做三件事（b35 之后）：
+ * 1. **读**：`services/chatStore` + `model/chatList` 的投影 → 可点的只读列表，点行进 `pages/ChatDetail`
+ *    （只传 id，路由写法与 `pages/Chats.ets` 完全一致）；
+ * 2. **建**：页头下方一个全宽 `新建云端对话` 按钮 → 弹层输入标题 → 写共享仓库里的「新建请求」文件
+ *    （`services/chatRequestStore`）。会话本身由电脑端随同步创建，本面板**不写** `chats/**`；
+ * 3. **等**：请求的现状（pending / created / failed / expired / cancelled）由 `ChatPendingList` 渲染，
+ *    每一句现状都来自纯模型，页面不重写。
+ *
+ * 仍然没有的：输入框（标题输入住在 `components/ChatCreateSheet`，本文件连 `TextInput` 都不出现）、
+ * 下拉刷新、搜索框、设置控件、配置行或机制说明段落；也不能继续会话——本页仍只读会话内容。
+ * 空态经 `components/state/EmptyState` 显式 `showAction: false`：只讲一句事实
+ * （先在设置里配置仓库；云端会话可以在本页新建，请求随同步送到电脑执行；电脑上以 Chat 模式新建的会话也会同步过来；
+ * 本页显示上次读取到的同步结果），不渲染同步 / 导出形状的按钮（旧「刷新」按钮出路已作废）。
  * 第三句按触发那一刻的本地索引说真话，不承诺时效性；重读只有三处：aboutToAppear()（兼 chatStore.prepare）、@Watch('onGlobalRefreshTick') 收到 tick 变化（Home 把 cloudChatRefreshTick 传入，Home.ets:557）、错误态用户按「重试」；
- * tick 两处推进：周期 settle 后的 globalRefreshCoordinator.reloadCloudChat +1（Home.ets:172-177）、d90c75e 起 Home.onPageShow() 每次从其他页面返回首页（页级返回，Home.ets:256-263）无条件把 dots / cloudChat 两个 chat tick +1 → @Watch → 本地索引重读；页内切段（rail 分段来回切，Home.selectSection / Home.ets:499-502 只赋 section / drawerOpen）不推进 tick，保活面板不重读；旧注释把页级返回与页内切段混作一句话，对页内切段仍成立、对页级返回自 d90c75e 起不再成立，错在所指事件本身而非文案陈旧；
+ * tick 两处推进：周期 settle 后的 globalRefreshCoordinator.reloadCloudChat +1（Home.ets:172-177）、d90c75e 起 Home.onPageShow() 每次从其他页面返回首页（页级返回，Home.ets:256-263）无条件把 dots / cloudChat 两个 chat tick +1 → @Watch → 本地索引重读；页内切段（rail 分段来回切，Home.selectSection / Home.ets:499-502 只赋 section / drawerOpen）不推进 tick，保活面板不重读；
  * 重读只是 chatStore.listChats() 读本地会话索引，不跑网络 / 第二个周期 / 定时器 / toast；第三句保留是因为 Chats 页下拉 pullAndReload() 跑的是 v2 周期（mod-app-refresh-v2-path：与自动周期同一把单飞闸），
  * 回首页时该周期可能仍在飞行、落地晚于本次读取，面板仍是上次结果；无后续订阅，下一次触发才反映；`pages/Chats.ets` 页面 onPageShow 真会重读并保留自己的句子，本面板不照抄。
  *
@@ -25,22 +32,39 @@ import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { loadingText } from '../../common/copy';
 import { DIVIDER, FONT, LINE_HEIGHT, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { ActionButton } from '../../components/ActionButton';
+import { ChatCreateSheet, ChatPendingList } from '../../components/ChatCreateSheet';
 import { EmptyState } from '../../components/state/EmptyState';
 import { ErrorState } from '../../components/state/ErrorState';
 import { LoadingState } from '../../components/state/LoadingState';
 import { chatSummaryLine, filterBySegment, sortChats } from '../../model/chatList';
 import type { ChatIndexEntry, ChatKind } from '../../model/chatList';
+import { chatRequestStore } from '../../services/chatRequestStore';
+import type { ChatRequestOutcome } from '../../services/chatRequestStore';
 import { chatStore } from '../../services/chatStore';
 import type { ChatListResult } from '../../services/chatStore';
 import { describeError } from '../../services/scheduleStore';
+import { settingsStore } from '../../services/settingsStore';
+import type { ScheduleSettings } from '../../services/settingsStore';
 
 /** 本分段只看纯云端会话；dots 会话不在这里展示（分段切换只由 ShellRail 负责）。 */
 const PANE_KIND: ChatKind = 'cloud';
 
-/** 空态文案（old→new）：前两条沿用批准措辞、与 `pages/Chats.ets` 云端句逐字相同；第二句改为「云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里」——只有电脑上的 Chat 预设能创建云端会话，配置仓库本身不会凭空产生会话；第三句仍是「本页显示上次读取到的同步结果」——重读来自 aboutToAppear、@Watch 的 tick 变化（周期 settle 与每次回到首页 Home.onPageShow() 两处推进）与错误态重试，只读本地云端会话索引；回首页虽会重读，但 Chats 页在途 pull 未落地时仍可能是上次结果（详见文件头），故不承诺时效性。 */
+/** 输入框占位符 / 弹层标题 / 区块标题都由 `components/ChatCreateSheet` 与模型持有，本文件不复制。 */
+
+/** 空态文案（old→new）：前两条沿用批准措辞、与 `pages/Chats.ets` 云端句逐字相同；第二句改成「云端会话可以在本页新建，请求随同步送到电脑执行；电脑上以 Chat 模式新建的会话也会同步过来」——b35 起平板真能发起创建（写共享仓库里的请求文件，由电脑执行），但仍然是电脑创建、同步回来才出现；第三句仍是「本页显示上次读取到的同步结果」。 */
 const EMPTY_CLOUD_TITLE: string = '还没有云端对话';
 const EMPTY_CLOUD_DETAIL: string =
-  '先在设置里配置仓库；云端会话要在电脑上以 Chat 模式新建，之后随同步出现在这里；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+
+/** 设备标识缺失时的禁用原因（不是错误：设置里补上即可，按钮仍可点并说出这句）。 */
+const DEVICE_HINT: string = '先完成设备标识设置';
+
+/** 创建成功的唯一提示（不承诺「马上出现」：会话要等电脑处理 + 下一次同步读回）。 */
+const CREATED_TOAST: string = '已请求，等电脑同步后创建';
+
+/** 兜底失败句（与 store 的 typed 写失败文案同一句；store 对页面永不抛，这里只是 belt）。 */
+const WRITE_FAILED: string = '请求没有写成功，没有创建任何东西';
 
 /** 错误态：为什么由 `errorText` 给，这里只给一句可执行的排查方向。 */
 const ERROR_WHAT: string = '读取会话列表失败';
@@ -70,13 +94,75 @@ export struct CloudChatPane {
   /** 首次读取中。 */
   @State loading: boolean = true;
 
+  // ---- b35：新建请求（输入框在 `components/ChatCreateSheet`，这里只持有状态与回调） ----
+  /** 创建请求进行中（重复点击不产生第二次写；弹层按钮同时转忙碌）。 */
+  @State creating: boolean = false;
+  /** 创建失败原因（模型的 typed 中文句；空串 = 不显示，弹层保持打开）。 */
+  @State createReason: string = '';
+  /** 新建弹层开关（与 `bindSheet` 唯一绑定）。 */
+  @State showCreateSheet: boolean = false;
+  /** 「新建请求」区块的重读信号：创建 / 取消成功后 +1，`ChatPendingList` 经 @Watch 重读。 */
+  @State createTick: number = 0;
+  /** 本机设备标识（`settingsStore.load().deviceId`）；空串 = 还没读到 / 还没设置，新建按钮可点但说出原因。 */
+  @State deviceId: string = '';
+
   aboutToAppear(): void {
     chatStore.prepare(getContext(this) as common.UIAbilityContext);
+    // 设备标识是异步 prefs 读：先渲染（按钮此刻按「未就绪」呈现），读到再放行；失败保持空串。
+    void this.loadDeviceId();
     this.reload();
   }
 
-  /** 外壳全局刷新信号有两源：一次周期 settle，以及从其他页面返回首页这一页级事件 Home.onPageShow()（页内切段不推进 tick）；这里只从 chatStore 重读本地云端会话索引，不跑同步 / 网络 / 定时器；Chats 页在途 pull 未落地时仍是上次结果（见文件头）。 */
+  /** 读本机 deviceId：只读设置，不写任何东西；读不到就保持空串（新建会被按钮拦下并说明原因）。 */
+  private async loadDeviceId(): Promise<void> {
+    try {
+      const settings: ScheduleSettings = await settingsStore.load(getContext(this) as common.UIAbilityContext);
+      this.deviceId = settings.deviceId;
+    } catch (error) {
+      this.deviceId = '';
+    }
+  }
+
+  /**
+   * 提交一次创建：写共享仓库里的请求文件，成功后关弹层、推进 tick（「新建请求」区块重读）并重读会话列表，
+   * 失败则把模型的 typed 原因留在弹层里（不关、不 toast：用户还在输入，原因要能看见）。
+   */
+  private async submitCreate(title: string): Promise<void> {
+    if (this.creating) {
+      return;
+    }
+    this.creating = true;
+    this.createReason = '';
+    try {
+      const outcome: ChatRequestOutcome = await chatRequestStore.create(title, this.deviceId);
+      if (outcome.ok) {
+        this.showCreateSheet = false;
+        this.createTick = this.createTick + 1;
+        promptAction.showToast({ message: CREATED_TOAST });
+        this.creating = false;
+        this.reload();
+        return;
+      }
+      this.createReason = outcome.reason;
+    } catch (error) {
+      // store 对页面永不抛；兜底也只给同一句 typed 失败文案，不带原始错误。
+      this.createReason = WRITE_FAILED;
+    }
+    this.creating = false;
+  }
+
+  /**
+   * 外壳全局刷新信号有两源：一次周期 settle，以及从其他页面返回首页这一页级事件 Home.onPageShow()
+   * （页内切段不推进 tick）；这里只从 chatStore 重读本地云端会话索引，不跑同步 / 网络 / 定时器；
+   * Chats 页在途 pull 未落地时仍是上次结果（见文件头）。
+   *
+   * b35（评审 P1-2）：**同时推进 `createTick`**。回执是电脑端随同步写回来的，本面板之前只在
+   * 「本机新建 / 取消」时重读「新建请求」区块，于是电脑把会话建好、列表里已经出现它的时候，
+   * 同一屏上的请求行还写着「已请求，等电脑处理」；本地 24 h 过期也永远不会重新求值。
+   * 这里与 `reload()` 成对推进，两个来源（周期 settle / 回到首页）都会带上。
+   */
   onGlobalRefreshTick(): void {
+    this.createTick = this.createTick + 1;
     this.reload();
   }
 
@@ -206,6 +292,26 @@ export struct CloudChatPane {
     .alignItems(HorizontalAlign.Start)
   }
 
+  /**
+   * 新建弹层正文：标题输入 + 失败原因 + 「取消 / 创建」全在组件里。
+   *
+   * 本面板只把状态与两个回调接进去：输入框不出现在本文件（面板不得自建输入 / 假发送入口），
+   * 提交仍走 `submitCreate()`（先写请求文件，成功才关弹层）。
+   */
+  @Builder
+  CreateSheet() {
+    ChatCreateSheet({
+      busy: this.creating,
+      reason: this.createReason,
+      onSubmit: (title: string): void => {
+        this.submitCreate(title);
+      },
+      onClose: (): void => {
+        this.showCreateSheet = false;
+      }
+    })
+  }
+
   build() {
     Scroll() {
       Column({ space: SPACING.md }) {
@@ -223,6 +329,28 @@ export struct CloudChatPane {
         .alignItems(VerticalAlign.Center)
         .border({ width: { bottom: DIVIDER }, color: $r('app.color.divider') })
 
+        // b35：页头与三态之间就是新建入口——一个全宽主操作 + 「新建请求」的现状。
+        // 设备标识还没读到时按钮可点但说出原因（ActionButton 从不禁用点击）。
+        ActionButton({
+          label: '新建云端对话',
+          actionEnabled: this.deviceId.length > 0,
+          disabledReason: DEVICE_HINT,
+          busy: this.creating,
+          variant: 'primary',
+          block: true,
+          onTap: (): void => {
+            this.createReason = '';
+            this.showCreateSheet = true;
+          },
+          onBlockedTap: null
+        })
+
+        ChatPendingList({
+          deviceId: this.deviceId,
+          tick: this.createTick,
+          title: '新建请求'
+        })
+
         if (this.errorText.length > 0) {
           this.ErrorBlock()
         } else if (this.loading && this.chats.length === 0) {
@@ -239,5 +367,13 @@ export struct CloudChatPane {
     .width('100%')
     .height('100%')
     .visibility(this.active ? Visibility.Visible : Visibility.Hidden)
+    .bindSheet(this.showCreateSheet, this.CreateSheet(), {
+      height: SheetSize.MEDIUM,
+      dragBar: true,
+      showClose: true,
+      onDisappear: (): void => {
+        this.showCreateSheet = false;
+      }
+    })
   }
 }

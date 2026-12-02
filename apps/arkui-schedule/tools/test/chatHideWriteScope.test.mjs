@@ -28,6 +28,8 @@ const {
   CHAT_HIDE_INDEX_PATH, daysInStageSet, isUploadableTimelinePath,
   partitionDirtyPaths, stagePathsForCycle, timelineDayOfPath
 } = await import('../.build/model/syncUploadScope.js');
+// mod-app-chat-create：请求文件的判据（上传范围层直接复用这一个实现，测试在此对照两边同口径）。
+const { isChatRequestUploadPath } = await import('../.build/model/chatRequest.js');
 
 const APP_ROOT = join(ETS_ROOT, '..', '..', '..', '..');
 const chatsPage = readFileSync(join(ETS_ROOT, 'pages', 'Chats.ets'), 'utf8');
@@ -60,7 +62,7 @@ function confirmHideBody(src) {
 }
 
 describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chats/ 前缀）', () => {
-  test('WS-01 isUploadableTimelinePath 只额外接受 chats/index.jsonl', () => {
+  test('WS-01 isUploadableTimelinePath 的窄例外只有两个精确字面量形状（隐藏行 + 请求文件）', () => {
     assert.equal(CHAT_HIDE_INDEX_PATH, 'chats/index.jsonl');
     assert.equal(isUploadableTimelinePath('chats/index.jsonl'), true);
     for (const path of [
@@ -129,11 +131,108 @@ describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chat
     assert.equal(daysInStageSet(malformedFirst), 0, '隐藏行仍不属于任何日');
   });
 
-  test('WS-03 桥侧 addCommit 白名单同样只多一个字面量', () => {
+  test('WS-03 桥侧 addCommit 白名单同样只多字面量（隐藏行 + 创建请求，各有精确形状）', () => {
     assert.equal(bridge.includes("paths[i] === 'chats/index.jsonl'"), true);
     assert.equal(bridge.includes("paths[i].indexOf('timeline/') === 0"), true);
     assert.equal(bridge.includes("paths[i].indexOf('chats/') === 0"), false, '不得改成 chats/ 前缀');
     assert.equal(bridge.includes("paths[i].indexOf('..') < 0"), true, '穿越仍被拒');
+    // b35：第二个窄例外必须是**整条字面量正则**（不是 chat-requests/ 前缀），且只放行 `<id>.json`。
+    assert.ok(bridge.includes('/^chat-requests\\/cr-[0-9a-f]{16}\\.json$/'),
+      '桥侧必须用整条字面量正则放行创建请求文件（不得放宽成目录前缀）');
+    assert.equal(bridge.includes("indexOf('chat-requests/') === 0"), false,
+      '桥侧不得按 chat-requests/ 前缀放行');
+    assert.equal(bridge.includes('.ack.json$'), false,
+      '桥侧白名单不得放行 ack（那是插件的文件，平板永不提交）');
+  });
+});
+
+// mod-app-chat-create：第二个**同样窄**的例外 —— 平板的请求文件 `chat-requests/<cr-id>.json`。
+// 它与隐藏行共用同一条窄通道：字面量精确相等、不按目录前缀放宽、不因 days 范围被漏提交；
+// 应答文件 `chat-requests/<id>.ack.json` 是插件的文件（一写者一文件），平板永不提交。
+describe('mod-app-chat-create：请求文件的上传范围（与隐藏行同一条窄通道）', () => {
+  const CR_ID = 'cr-0123456789abcdef';
+  const CR_ID2 = 'cr-ffffffffffffffff';
+  const REQ = `chat-requests/${CR_ID}.json`;
+  const ACK = `chat-requests/${CR_ID}.ack.json`;
+
+  test('WS-10 isUploadableTimelinePath：只多接受请求文件这一个字面量形状，12 类越界照拒', () => {
+    assert.equal(isUploadableTimelinePath(REQ), true);
+    assert.equal(isUploadableTimelinePath(`chat-requests/${CR_ID2}.json`), true);
+    const rejects = [
+      'chat-requests/',                                    // 1 裸目录（带尾斜杠）
+      'chat-requests',                                     // 2 裸目录
+      `${REQ}/`,                                           // 3 当成目录
+      ACK,                                                 // 4 插件写的应答文件
+      `chat-requests/${CR_ID}/x`,                          // 5 子目录
+      'chat-requests/CR-0123456789ABCDEF.json',            // 6 大写 hex
+      'chat-requests/cr-0123456789abcde.json',             // 7 15 位
+      'chat-requests/cr-0123456789abcdef0.json',           // 8 17 位
+      'chat-requests/../x',                                // 9 穿越
+      `chat-requests//${CR_ID}.json`,                      // 10 空段别名
+      `/chat-requests/${CR_ID}.json`,                      // 11 绝对路径
+      `C:\\repo\\chat-requests\\${CR_ID}.json`              // 12 盘符 + 反斜杠
+    ];
+    assert.equal(rejects.length, 12);
+    for (const path of rejects) {
+      assert.equal(isUploadableTimelinePath(path), false, `不得接受：${path}`);
+    }
+    // 既有时间线口径与隐藏行口径一条都没放松。
+    assert.equal(isUploadableTimelinePath('chats/index.jsonl'), true);
+    assert.equal(isUploadableTimelinePath('timeline/schema.json'), true);
+    assert.equal(isUploadableTimelinePath('timeline/2026-11-28/records.json'), true);
+    assert.equal(isUploadableTimelinePath('devices/tablet-a/open.jsonl'), false);
+  });
+
+  test('WS-11 partitionDirtyPaths：请求文件进 uploadable，应答文件 / 子目录 / 裸目录进 notUploadable', () => {
+    const dirty = [REQ, ACK, `chat-requests/${CR_ID}/x`, 'chat-requests/',
+      'timeline/2026-11-28/records.json', 'chats/index.jsonl'];
+    const split = partitionDirtyPaths(dirty);
+    assert.deepEqual(split.uploadable, [REQ, 'timeline/2026-11-28/records.json', 'chats/index.jsonl']);
+    // 裸目录按既有归一化口径报成 `chat-requests`（尾斜杠本来就不是路径形状）。
+    assert.deepEqual(split.notUploadable, [ACK, `chat-requests/${CR_ID}/x`, 'chat-requests']);
+    // 归一化同形路径与精确字面量同键：不能让先到的别名占住去重键、压制合法路径（两种到达顺序）。
+    const aliasFirst = partitionDirtyPaths([`chat-requests//${CR_ID}.json`, REQ]);
+    assert.deepEqual(aliasFirst.uploadable, [REQ]);
+    assert.deepEqual(aliasFirst.notUploadable, [], '别名不冒充不可上传项');
+    const literalFirst = partitionDirtyPaths([REQ, `chat-requests//${CR_ID}.json`]);
+    assert.deepEqual(literalFirst.uploadable, [REQ]);
+    assert.deepEqual(literalFirst.notUploadable, []);
+    // 没有真字面量时，别名仍计入 notUploadable，且自身之间照旧去重。
+    const onlyAlias = partitionDirtyPaths([`chat-requests//${CR_ID}.json`, `chat-requests//${CR_ID}.json`]);
+    assert.deepEqual(onlyAlias.uploadable, []);
+    assert.deepEqual(onlyAlias.notUploadable, [`chat-requests//${CR_ID}.json`]);
+  });
+
+  test('WS-12 stagePathsForCycle：请求文件总是随周期走（与 days 无关），别名与应答文件不进集合', () => {
+    const dirty = [REQ, 'timeline/2026-11-28/records.json', ACK, 'chats/index.jsonl'];
+    assert.deepEqual(stagePathsForCycle([], dirty, []), [REQ, 'chats/index.jsonl'],
+      '请求文件不受 days 为空影响');
+    assert.deepEqual(stagePathsForCycle([], dirty, ['2026-11-28']),
+      [REQ, 'timeline/2026-11-28/records.json', 'chats/index.jsonl']);
+    assert.deepEqual(stagePathsForCycle([], [`chat-requests//${CR_ID}.json`, REQ], []), [REQ],
+      '归一化别名不算请求文件');
+    assert.deepEqual(stagePathsForCycle([`chat-requests//${CR_ID}.json`], undefined, []), [],
+      'changedPaths 也必须过原始字面量守卫');
+    assert.deepEqual(stagePathsForCycle([REQ], undefined, []), [REQ]);
+    assert.equal(timelineDayOfPath(REQ), null, '请求文件不属于任何日');
+    assert.equal(daysInStageSet([REQ]), 0, '不改变 [v2] sync <n> days 的日数');
+  });
+
+  test('WS-13 两个窄例外互不冒充，且上传范围与 model/chatRequest 的判断完全一致', () => {
+    // 既不是隐藏行也不是请求文件的目录级写法一律拒绝（没有 chats/ 或 chat-requests/ 前缀放宽）。
+    assert.equal(isUploadableTimelinePath('chats'), false);
+    assert.equal(isUploadableTimelinePath('chat-requests'), false);
+    assert.equal(isUploadableTimelinePath('chats/chats.jsonl'), false);
+    assert.equal(isUploadableTimelinePath(`chat-requests/timeline/${CR_ID}.json`), false);
+    assert.equal(isUploadableTimelinePath(`${REQ}.bak`), false, '残留后缀照拒');
+    assert.equal(isUploadableTimelinePath(`${REQ}.tmp-1-2`), false);
+    // 两处判据必须是同一个（模型侧与上传范围侧不能各写一份正则再漂移）。
+    for (const path of [REQ, ACK, 'chat-requests/', `chat-requests//${CR_ID}.json`,
+      `chat-requests/${CR_ID}/x`, `${REQ}.bak`, 'chats/index.jsonl']) {
+      const expected = isChatRequestUploadPath(path);
+      assert.equal(isUploadableTimelinePath(path), expected || path === 'chats/index.jsonl',
+        `上传范围与 chatRequest 必须同口径：${path}`);
+    }
   });
 });
 
