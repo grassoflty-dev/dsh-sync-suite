@@ -24,7 +24,7 @@ import { NodeTimelineFs } from '../timeline/write.js';
 import { canonicalRecordLine, decideFreshStart, parseLedger, parseTimelineDay, visibleRecords, } from '../timeline/records.js';
 import { SCHEMA_MARKER_PATH, timelineDeletedPath, timelineRecordsPath, timelineRestorePath, } from '../timeline/paths.js';
 import { V2_ERROR, enqueueIntent, gateOfFacts, makeIntentId, runV2Cycle, } from '../sync/cycle.js';
-import { createDefaultMarkSynced, stampIfSynced } from '../sync/bootstrap.js';
+import { createDefaultMarkSynced, stampIfSynced, withCycleLock } from '../sync/bootstrap.js';
 import { GitRepoV2Port } from '../sync/gitPort.js';
 import { NodeOutboxPort } from '../sync/outbox.js';
 import { ensureRepoRoot, resolveV2RepoDirDetailed } from '../sync/repoPath.js';
@@ -196,8 +196,14 @@ export class V2ScheduleBridge {
     /**
      * 新建一条日程：先过只读门禁（schema/分支），再把规范行放进仓库外 outbox，
      * 最后跑完整 v2 周期。周期失败（含 push 被拒）一律抛 typed 错，意图留在 outbox。
+     *
+     * b33 评审 P1-1：整个"入队 + 周期"必须与后台 tick 的周期串行（`withCycleLock`）。
+     * 否则后台周期用旧的 outbox 快照写回时会抹掉刚入队的意图，而本方法照旧返回 pushed:true。
      */
     async add(deviceId, date, input) {
+        return await withCycleLock(async () => await this.addLocked(deviceId, date, input));
+    }
+    async addLocked(deviceId, date, input) {
         if (deviceId !== this.deviceId) {
             throw new SyncError('E_VALIDATION', `只允许写本机标识：本机是 ${this.deviceId}，收到 ${deviceId}`, {
                 deviceId,

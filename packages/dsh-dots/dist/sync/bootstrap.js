@@ -6,6 +6,10 @@
  * 工具侧只剩 v2 `src/schedule/{tools,v2Bridge}.ts` 这一条活路径）；
  * 本模块只负责 v2 timeline 的首跑迁移与周期，失败一律 typed、零静默。
  *
+ * 两条触发路径：`start()` 是激活时的首跑（只在 outbox 有待同步意图时跑周期），
+ * `pull()` 是后台定时器（`startPeriodic()`，默认 `SYNC_INTERVAL_MS` 一次）的拉取——
+ * 空 outbox 也照跑，否则远端（平板）先提交的记录永远不会被拉下来。
+ *
  * 工作根由 `src/sync/repoRoot.ts` 按 `DSH_DOTS_REPO_ROOT` → `DSH_DOTS_APP_FILES_DIR`
  * （已废弃别名）→ 默认 `~/.dsh/dots/repos/<repoHash>` 的优先级解析；没有 env 也照样工作，
  * 旧的「缺 App filesDir」fail-closed 分支已删除。根不可创建/写入时 typed `E_REPO_ROOT_UNAVAILABLE`。
@@ -23,7 +27,10 @@ import { runV2Cycle, chatExportSuccessLineOf } from './cycle.js';
 import { CHAT_EXPORT_REPO_MISSING_LINE } from './cycle.js';
 import { listLocalSessions, readChatIndex, readHiddenChatIds, selectAutoExportCandidates, writeChatExportPayloads, } from '../chats/index.js';
 /**
- * mod-plugin-v2-marksynced：唯一成功判据（**总函数**，任何输入都返回 boolean，绝不抛）。
+ * 写入侧的同步判据（**总函数**，任何输入都返回 boolean，绝不抛）。
+ *
+ * 它只回答「这次写入真的到达远端了吗」；后台拉取周期是否跑完、是否与远端一致，
+ * 由下面的 `isConvergedCycle()` 回答（两个判据不可合并，见该函数的注释）。
  *
  * 只认「确实发生过同步」的三种结果形状，按优先级互斥判定：
  *  1. v1 `push()` 结果 `{ pushed }`：只要 `pushed` 是 boolean 就以它为准，
@@ -66,6 +73,51 @@ export function stampIfSynced(result, mark) {
     return true;
 }
 /**
+ * 拉取判据（**总函数**：任何输入都返回 boolean，绝不抛；被撤销的 Proxy / 抛异常的 getter
+ * 也只返回 false）。
+ *
+ * 它回答的是与 `shouldMarkSynced()` **不同**的问题：
+ *  - 本函数：「这一轮后台周期真的跑完并证明与远端一致」——包括 outbox 为空、`attempts === 0`
+ *    的纯拉取 / 纯快进周期。只要周期把 days / writtenPaths / outbox 三份事实和 attempts 数字
+ *    都交了出来，就说明它走完了 fetch + 门禁 + 一致性检查；
+ *  - `shouldMarkSynced()`：「这次写入真的到达远端了吗」。
+ *
+ * 两个判据**绝不能合并**：合并会把 b24 的写入保证重新解释（纯拉取周期会被说成"推上去了"），
+ * 而那条保证被多个测试逐字钉住。两者都 fail-closed：形状不全、类型不符、畸形输入一律 false。
+ */
+export function isConvergedCycle(result) {
+    try {
+        if (result === null || typeof result !== 'object' || Array.isArray(result))
+            return false;
+        const record = result;
+        return record.ok === true && record.code === 'ok' &&
+            Array.isArray(record.days) && Array.isArray(record.writtenPaths) &&
+            Array.isArray(record.outbox) && typeof record.attempts === 'number' &&
+            Number.isFinite(record.attempts);
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * 落戳动作（拉取侧）：判据为假时零动作；为真时**恰好调用一次** mark。
+ *
+ * 与 `stampIfSynced()` 同形状（那次回答"写入到达远端"，这次回答"周期跑完且与远端一致"），
+ * 但 mark 自身的异常不外抛：抛错说明这一戳没落成，返回 false——与 runCycle 里
+ * 「mark 抛错 ⇒ stampCount 不 +1」同口径，绝不把落戳失败包装成同步成功。
+ */
+export function stampIfConverged(result, mark) {
+    if (!isConvergedCycle(result))
+        return false;
+    try {
+        mark(result);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+/**
  * mod-plugin-v2-marksynced：默认落戳器工厂（唯一实现）。
  * V2SyncRuntime 与 schedule v2 工具桥共用它，绝不出现第二份「何时算同步」的判定。
  * 与 rpc.ts 的 markSynced() 共用同一 ISO 形状：Date.toISOString()。
@@ -82,6 +134,35 @@ export function createDefaultMarkSynced(paths, now = () => new Date()) {
         }
     };
 }
+/**
+ * 进程内唯一周期闸：后台 tick（`pull()`）、激活首跑（`start()`）与工具写入
+ * （`V2ScheduleBridge.add`）共用同一条串行链。
+ *
+ * 为什么必须是**进程级**而不是各自的 single-flight：`runV2Cycle` 在周期开始时读一次 outbox
+ * （`cycle.ts:1610`），之后用这份快照整份写回（`:1851/:1866/:1915/:1931`）。两个周期并发时，
+ * 后写回的那一份会覆盖掉对方刚入队的意图——工具侧甚至会照旧返回 `pushed:true`，形成静默丢失。
+ * `V2SyncRuntime` 与 `V2ScheduleBridge` 是两个端口、同一份工作副本，所以闸只能有一把。
+ *
+ * 语义：任务严格按调用顺序串行；前一个任务失败不毒化链条（下一个照跑）；各自拿到自己的
+ * 结果或异常，闸本身绝不改写结果。
+ */
+let cycleChain = Promise.resolve();
+export function withCycleLock(task) {
+    const run = cycleChain.then(() => task());
+    cycleChain = run.then(() => undefined, () => undefined);
+    return run;
+}
+/**
+ * 后台拉取节拍（毫秒）：本模块唯一的定时器来源，与平板端 5 分钟冷却同一数量级。
+ *
+ * 为什么是 5 分钟而不是更短：每个 tick 都要一次真实 `git fetch`（一次网络往返，https+token
+ * 时还要拉起 askpass 的 node 子进程），压到秒级会把"远端有没有新提交"变成常态化的网络与
+ * 进程抖动，而收益只是几十毫秒的时效。
+ * 为什么不是更长：远端（平板）先提交的记录只有被拉下来才会出现在桌面端，用户对"刚在平板上
+ * 记了一条"的容忍是分钟级；半小时会把两端看起来像不同步。
+ * 所以 5 分钟是「fetch 成本 vs. 陈旧读」的折中：比它更短不值，比它更长就会真的看到旧数据。
+ */
+export const SYNC_INTERVAL_MS = 5 * 60_000;
 /**
  * P1-1：把最近一次周期投影成面板的安静状态行——没有按钮、没有 toast，也不拼成功假象。
  * 失败时周期 message 本身就是四点常量生成的唯一文案（`cycle.ts::chatExportFailureLineOf` /
@@ -105,25 +186,41 @@ export class V2SyncRuntime {
     appFilesDir;
     settings;
     allowLocalRepo;
-    now;
+    /**
+     * 唯一时钟：注入的固定时刻原样返回，未注入时每次现取 `new Date()`。
+     * 周期的 `now` 与默认落戳器都用它，所以"上次同步"写的是同步发生的瞬间。
+     */
+    clock;
     markSynced;
     cycleRunner;
+    /** 后台拉取节拍（毫秒）：options 未注入时 undefined，起点由 SYNC_INTERVAL_MS 兜底。 */
+    intervalMs;
     /** 本运行时实际落戳次数（供测试断言每个成功周期恰好 +1）。 */
     stampCount = 0;
     lastStatus = null;
+    /** 后台拉取定时器句柄；null = 未启动 / 已释放。 */
+    timer = null;
+    /**
+     * 单飞标志：`start()` 与 `pull()` 互不重叠（激活首跑期间 tick 只回报现状）。
+     * 诚实边界：`syncNow()` 也占用它（运行期间 tick 会被跳过），但 `syncNow()` 自己**不排队**——
+     * 它是测试 / 运维接缝，生产中没有任何调用者（见 `syncNow()` 的注释）。
+     */
+    busy = false;
     constructor(options) {
         this.homeDir = options.homeDir;
         this.appFilesDir = (options.appFilesDir ?? process.env.DSH_DOTS_APP_FILES_DIR ?? '').trim();
         this.allowLocalRepo = options.allowLocalRepo === true;
-        this.now = options.now ?? new Date();
+        const injected = options.now;
+        this.clock = injected !== undefined ? (() => injected) : (() => new Date());
+        this.intervalMs = options.intervalMs;
         const paths = statePaths(this.homeDir);
         this.settings = new SettingsStore(paths, { allowLocalRepo: this.allowLocalRepo });
         // 保留字面的 `await runV2Cycle(...)`（WIR02 生产装配点守卫逐字钉住），注入只作测试覆盖。
         this.cycleRunner = options.cycleRunner;
         // 缺省落戳器与 rpc.ts 的 markSynced() 共用同一 ISO 形状：Date.toISOString()。
         // state.json 写失败只影响展示，绝不让已成功的同步变成失败（与 v1 markSynced 同口径）。
-        // 这里把原内联工厂抽成具名导出，行为不变：仍是注入时钟的固定 Date + 同一写入隔离。
-        this.markSynced = options.markSynced ?? createDefaultMarkSynced(paths, () => this.now);
+        // 只传 `this.clock` 本身，不传构造时抓到的 Date：每个周期落的是"现在"，不是激活时刻。
+        this.markSynced = options.markSynced ?? createDefaultMarkSynced(paths, this.clock);
         // 单一仓库目录决策点：env 优先级 + 默认 ~/.dsh/dots/repos/<repoHash>/git-repo。
         const resolved = resolveV2RepoDirDetailed({
             appFilesDir: this.appFilesDir,
@@ -178,19 +275,18 @@ export class V2SyncRuntime {
         };
     }
     /**
-     * 唯一周期 + 唯一落戳点：start() 与 syncNow() 两个调用点都经这里。
-     * 每个成功周期恰好盖一次；失败路径零写入、结果原样上报。
-     * 诚实边界：`syncNow()` 目前**没有生产调用者**，这条接缝在生产中只经 start() 跑；
-     * 测试用 cycleRunner 覆盖 syncNow，只为钉住「两个调用点共用同一落戳点」。
+     * 唯一周期 + 唯一落戳点：start() / pull() / syncNow() 三个调用点都经这里。
+     * 写入判据 `stampIfSynced`：每个成功周期恰好盖一次；失败路径零写入、结果原样上报。
+     * 周期的 `now` 取 `this.clock()`，所以落的是同步发生的瞬间（不是插件激活那一刻）。
      */
     async runCycle(days, git) {
         const options = {
-            days, git, fs: new NodeTimelineFs(this.repoDir), outbox: this.outbox, now: this.now,
+            days, git, fs: new NodeTimelineFs(this.repoDir), outbox: this.outbox, now: this.clock(),
             chatExport: this.createChatExportPhase(),
         };
-        const cycle = this.cycleRunner !== undefined
+        const cycle = await withCycleLock(async () => this.cycleRunner !== undefined
             ? await this.cycleRunner(options)
-            : await runV2Cycle(options);
+            : await runV2Cycle(options));
         try {
             if (stampIfSynced(cycle, this.markSynced))
                 this.stampCount += 1;
@@ -200,22 +296,19 @@ export class V2SyncRuntime {
         }
         return cycle;
     }
-    /** 本运行时已落戳次数；两个调用点都只经 runCycle，每个成功周期 +1。 */
+    /** 本运行时已落戳次数；三个调用点都只经 runCycle / pull 的落戳点，每个周期最多 +1。 */
     get syncedStampCount() {
         return this.stampCount;
     }
-    /** 首跑迁移 + 有待同步意图时跑一次周期；任何 typed 中止都原样上报，绝不吞。 */
-    async start() {
-        const config = this.settings.readSettings();
+    /**
+     * 首跑迁移 + 工作根准备（start() 与 pull() 共用的唯一实现）。
+     * 成功返回 null；typed 中止返回与 start() 今天逐字相同的失败状态（零写入、原样可见）。
+     */
+    async prepareRepo(config) {
         const base = this.statusBase();
-        if (config.repoUrl.trim() === '') {
-            this.lastStatus = base;
-            return base;
-        }
         const paths = statePaths(this.homeDir);
         const legacy = legacyWorkDir(paths.workRoot, config.repoUrl);
         const marker = path.join(paths.root, 'v2-migration.json');
-        let migrated = false;
         try {
             // 迁移无二义：仅 legacy 在、新 repos 根不在时搬运；其余情况零触碰。
             await migrateIfNeeded({
@@ -227,20 +320,20 @@ export class V2SyncRuntime {
             });
             // 新根不存在时创建并验证可写（迁移已搬入时为幂等 no-op）。
             ensureRepoRoot(path.dirname(this.repoDir));
-            migrated = true;
+            return null;
         }
         catch (error) {
             const code = error instanceof SyncError ? error.code : 'E_IO';
-            const status = {
+            return {
                 ...base, ok: false, code,
                 message: error instanceof Error ? error.message : String(error), migrated: false,
                 chatExportLine: '',
-            };
-            this.lastStatus = status;
-            return status; // E_LEGACY_UNPUSHED / E_REPO_ROOT_UNAVAILABLE 原样可见，零写入
+            }; // E_LEGACY_UNPUSHED / E_REPO_ROOT_UNAVAILABLE 原样可见，零写入
         }
-        // 真实 git 端口：复用 engine/git.ts 的 GitRepo（URL 校验 / 凭据卫生 / fetch）。
-        const git = new GitRepoV2Port({
+    }
+    /** 真实 git 端口的唯一构造点：复用 engine/git.ts 的 GitRepo（URL 校验 / 凭据卫生 / fetch）。 */
+    buildGit(config) {
+        return new GitRepoV2Port({
             dir: this.repoDir,
             repoUrl: config.repoUrl,
             branch: 'main',
@@ -250,41 +343,176 @@ export class V2SyncRuntime {
             username: config.username,
             allowLocalRepo: this.allowLocalRepo,
         });
-        const entries = await this.outbox.load();
-        const days = [...new Set(entries.map((entry) => entry.date))].sort();
-        if (days.length === 0) {
+    }
+    /** 首跑迁移 + 有待同步意图时跑一次周期；任何 typed 中止都原样上报，绝不吞。 */
+    async start() {
+        const config = this.settings.readSettings();
+        const base = this.statusBase();
+        if (config.repoUrl.trim() === '') {
+            this.lastStatus = base;
+            return base;
+        }
+        // 单飞：激活首跑期间后台 tick 只回报现状，绝不并行跑第二个周期。
+        this.busy = true;
+        try {
+            const prepared = await this.prepareRepo(config);
+            if (prepared !== null) {
+                this.lastStatus = prepared;
+                return prepared;
+            }
+            const git = this.buildGit(config);
+            try {
+                const entries = await this.outbox.load();
+                const days = [...new Set(entries.map((entry) => entry.date))].sort();
+                if (days.length === 0) {
+                    const status = {
+                        ...base, ok: true, code: 'ok', message: '迁移门禁通过，暂无待同步意图', migrated: true, synced: true,
+                        chatExportLine: '',
+                    };
+                    this.lastStatus = status;
+                    return status;
+                }
+                const cycle = await this.runCycle(days, git);
+                const status = {
+                    ...base, ok: cycle.ok, code: cycle.code, message: cycle.message,
+                    migrated: true, synced: cycle.ok, cycle,
+                    chatExportLine: chatExportLineFromCycle(cycle),
+                };
+                this.lastStatus = status;
+                return status;
+            }
+            finally {
+                // https+token 时 GitRepo 会留下 askpass 临时目录；一轮一释放，绝不留到下一次。
+                await git.dispose();
+            }
+        }
+        finally {
+            this.busy = false;
+        }
+    }
+    /**
+     * 后台拉取（后台定时器的唯一入口）：**空 outbox 也照跑周期**。
+     *
+     * 为什么不能用 start()：start() 在 outbox 为空时提前返回，而"远端（平板）先提交了新记录、
+     * 本机没有任何待同步意图"正是纯拉取场景——那种情况下 start() 的提前返回会让桌面端永远
+     * 看不到别人的提交。这里始终把（可能为空的）days 交给周期：fetch / 至多一次快进 / 读远端
+     * 日文件都在周期内部完成。
+     *
+     * 落戳：写入判据已在 runCycle 里落过一戳时不再重复；`attempts === 0` 的纯拉取周期由
+     * `stampIfConverged`（周期跑完且与远端一致）补一戳。两个判据互斥使用 ⇒ 每个周期最多一戳，
+     * 既不重新解释 b24 的写入保证，也让"上次同步"在只拉取时同样前进。
+     *
+     * 绝不 reject：typed 失败原样上报，未知异常折叠成固定文案的 E_INTERNAL（不含路径 / token）；
+     * git 端口无论成败都在 finally 释放，否则 5 分钟一个 tick 会泄漏一个 askpass 临时目录。
+     */
+    async pull() {
+        // 单飞：上一轮（或激活首跑）还没结束就只回报现状，不叠加第二个周期。
+        if (this.busy)
+            return this.lastStatus ?? this.statusBase();
+        this.busy = true;
+        let git = null;
+        try {
+            const config = this.settings.readSettings();
+            if (config.repoUrl.trim() === '') {
+                const base = this.statusBase();
+                this.lastStatus = base;
+                return base;
+            }
+            const prepared = await this.prepareRepo(config);
+            if (prepared !== null) {
+                this.lastStatus = prepared;
+                return prepared;
+            }
+            git = this.buildGit(config);
+            const entries = await this.outbox.load();
+            const days = [...new Set(entries.map((entry) => entry.date))].sort();
+            const cycle = await this.runCycle(days, git);
+            if (!shouldMarkSynced(cycle) && stampIfConverged(cycle, this.markSynced))
+                this.stampCount += 1;
             const status = {
-                ...base, ok: true, code: 'ok', message: '迁移门禁通过，暂无待同步意图', migrated: true, synced: true,
-                chatExportLine: '',
+                ...this.statusBase(), ok: cycle.ok, code: cycle.code, message: cycle.message,
+                migrated: true, synced: cycle.ok, cycle, chatExportLine: chatExportLineFromCycle(cycle),
             };
             this.lastStatus = status;
             return status;
         }
-        const cycle = await this.runCycle(days, git);
-        const status = {
-            ...base, ok: cycle.ok, code: cycle.code, message: cycle.message,
-            migrated: true, synced: cycle.ok, cycle,
-            chatExportLine: chatExportLineFromCycle(cycle),
-        };
-        this.lastStatus = status;
-        return status;
+        catch (error) {
+            // P2-1（b33 评审）：这里已经证明仓库**是**配置过的（上面的未配置分支已早退），所以
+            // `statusBase()` 的 `未配置同步仓库，自动发布暂停` 不能漏到面板上——那是一条假声明。
+            const status = error instanceof SyncError
+                ? {
+                    ...this.statusBase(), ok: false, code: error.code, message: error.message,
+                    migrated: true, synced: false, chatExportLine: '',
+                }
+                : {
+                    ...this.statusBase(), ok: false, code: 'E_INTERNAL',
+                    message: '后台同步周期内部错误，本轮未做任何同步判定',
+                    migrated: true, synced: false, chatExportLine: '',
+                };
+            this.lastStatus = status;
+            return status;
+        }
+        finally {
+            this.busy = false;
+            if (git !== null) {
+                try {
+                    await git.dispose();
+                }
+                catch {
+                    /* 临时目录清理失败不影响本次拉取结论（与 engine/git.ts dispose 同口径） */
+                }
+            }
+        }
+    }
+    /**
+     * 启动后台拉取定时器：幂等（已经在跑就什么都不做）。
+     * `unref()` 让定时器绝不独自吊住宿主 / 测试进程；句柄由插件既有的 dispose effect
+     * （`src/index.ts` 的 `v2Runtime?.dispose()`）在卸载时释放，不新增 ctx.effect。
+     */
+    startPeriodic(intervalMs = this.intervalMs ?? SYNC_INTERVAL_MS) {
+        if (this.timer !== null)
+            return;
+        // 0 / 负数 / NaN 会退化成忙循环（把宿主 CPU 打满）：一律退回唯一节拍常量。
+        const ms = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : SYNC_INTERVAL_MS;
+        this.timer = setInterval(() => {
+            void this.pull().catch(() => undefined);
+        }, ms);
+        this.timer.unref?.();
+    }
+    /** 释放定时器（幂等）：只清自己的句柄，不碰 git 端口、不改 state.json。 */
+    dispose() {
+        if (this.timer === null)
+            return;
+        clearInterval(this.timer);
+        this.timer = null;
+    }
+    /** 后台拉取定时器是否在跑（只读事实，供测试 / 运维断言）。 */
+    get periodicActive() {
+        return this.timer !== null;
     }
     /** 供运维 / 后续 RPC 显式触发周期（本模块不注册新工具，接线留给下一模块）。 */
     async syncNow(days) {
         const config = this.settings.readSettings();
         if (config.repoUrl.trim() === '')
             throw new SyncError('E_UNCONFIGURED', '尚未配置仓库地址');
-        const git = new GitRepoV2Port({
-            dir: this.repoDir, repoUrl: config.repoUrl, branch: 'main', authMode: config.authMode,
-            token: this.settings.readToken(), platform: config.platform, username: config.username,
-            allowLocalRepo: this.allowLocalRepo,
-        });
-        const cycle = await this.runCycle(days, git);
-        this.lastStatus = {
-            ...this.statusBase(), ok: cycle.ok, code: cycle.code, message: cycle.message,
-            synced: cycle.ok, cycle, chatExportLine: chatExportLineFromCycle(cycle),
-        };
-        return cycle;
+        this.busy = true;
+        try {
+            const git = this.buildGit(config);
+            try {
+                const cycle = await this.runCycle(days, git);
+                this.lastStatus = {
+                    ...this.statusBase(), ok: cycle.ok, code: cycle.code, message: cycle.message,
+                    synced: cycle.ok, cycle, chatExportLine: chatExportLineFromCycle(cycle),
+                };
+                return cycle;
+            }
+            finally {
+                await git.dispose();
+            }
+        }
+        finally {
+            this.busy = false;
+        }
     }
     get status() {
         return this.lastStatus;
@@ -293,6 +521,7 @@ export class V2SyncRuntime {
 /**
  * 从 `apply()` 调用的挂载函数：fire-and-forget，失败只写 lastStatus，
  * 绝不让 v2 半侧影响配置同步 RPC 与日程工具（v2 工具）的启动。
+ * 两条分支都会在首跑之后启动后台拉取定时器（详见 `startPeriodic()`）。
  */
 export function mountV2Sync(ctx, options = {}, registerEffect = true) {
     // 宿主 logger 可选：工作根那一行只交给它，绝不直接写 stdout（凭据卫生守卫）。
@@ -303,13 +532,17 @@ export function mountV2Sync(ctx, options = {}, registerEffect = true) {
     if (registerEffect) {
         ctx.effect(() => {
             void runtime.start().catch(() => undefined);
-            return () => undefined;
+            runtime.startPeriodic();
+            // 这条 effect 自己拿着定时器句柄，卸载时就地释放（生产走下面那条分支）。
+            return () => runtime.dispose();
         }, 'dsh-dots: v2 sync migration gate');
     }
     else {
-        // 运行时不持有任何需要卸载的句柄：直接异步启动，不新增 ctx.effect，
-        // 保持插件既有的 effect 数量契约（既有测试钉死 5/9），startup 失败只写 lastStatus。
+        // 运行时**确实**持有一个可卸载句柄：后台拉取定时器。它不是漏的——插件的 dispose
+        // effect（`src/index.ts` 里 `v2Runtime?.dispose()`）负责释放它，所以这里仍然不新增
+        // ctx.effect，既有 effect 数量契约（测试钉死 5/9）保持不变；startup 失败只写 lastStatus。
         void runtime.start().catch(() => undefined);
+        runtime.startPeriodic();
     }
     return runtime;
 }

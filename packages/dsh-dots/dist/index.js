@@ -124,8 +124,9 @@ export function apply(ctx, config = {}) {
     // 为什么和 RPC dispose 共用同一个 effect，而不是新开一个：
     //   1. 本仓库的既有测试（`confirm-gate` / `schedule-bridge`）把 ctx.effect **数量**当作
     //      契约逐一钉住，新开一个会让它们变成假失败，而那些断言不许删也不许放宽；
-    //   2. 这次清理不持有任何可卸载句柄（一次性、跑完即弃），口径与下方 `mountV2Sync`
-    //      的注释一致——"运行时不持有可卸载句柄，故不新增 ctx.effect"。
+    //   2. 本 effect 同时是插件**唯一**的卸载出口：v2 运行时的后台拉取定时器确实是一个可
+    //      卸载句柄，它就在下面的 cleanup 里经 `v2Runtime?.dispose()` 释放（惰性读取，赋值在
+    //      apply() 末尾）。因此仍然不需要为那个定时器新开一个 ctx.effect。
     //
     // 为什么 fire-and-forget（不 await）：清理是尽力而为的收垃圾，绝不许拖慢或阻断插件激活；
     // `sweepAskpassDirsAtStartup()` 自己从不 throw（失败只进 `failed` 计数、不写日志），这里的
@@ -133,6 +134,10 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => {
         void sweepAskpassDirsAtStartup(process.env).catch(() => undefined);
         return () => {
+            // v2 后台拉取定时器是运行时唯一的句柄：先停它（不再产生新的 tick），再关 RPC 服务。
+            // `v2Runtime` 在 apply() 末尾才赋值，这里按调用时惰性读取：晚到 / 未挂载都是 no-op。
+            // 仍然复用这一个 effect（数量契约被 confirm-gate / askpass 两条测试钉死）。
+            v2Runtime?.dispose();
             void service.dispose();
         };
     }, 'dsh-dots: dispose rpc service + askpass temp sweep');
@@ -163,7 +168,8 @@ export function apply(ctx, config = {}) {
         });
     }
     // v2 写半侧：迁移门禁与同步周期只在这里挂一次；装配/启动失败不冒泡，v1 面不受影响。
-    // 运行时不持有可卸载句柄，故不新增 ctx.effect（保持既有 effect 数量契约）。
+    // 运行时**持有**一个可卸载句柄（后台拉取定时器），它由上面既有的 dispose effect 释放，
+    // 因此这里仍然不新增 ctx.effect（保持既有 effect 数量契约）。
     v2Runtime = mountV2Sync(ctx, {
         homeDir: config.homeDir,
         allowLocalRepo: config.allowLocalRepo === true,
