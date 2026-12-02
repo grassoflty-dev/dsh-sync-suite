@@ -2613,14 +2613,19 @@
     }
     if (op === 'addCommit') {
       var paths = pathsFromJson(args.paths);
-      // 只接受 timeline/** 或**字面量恰好** chats/index.jsonl（mod-app-chat-hide 窄写通道，
-      // docs/CHAT-DELETE-DESIGN.md §5）：chats/<id>/**、devices/**、仓库外路径、归一化同形
-      // 路径与 .. 穿越一律被拒（契约：devices/ 零写入、载荷不可写）。
+      // 只接受 timeline/** 或**两个窄例外**：字面量恰好 chats/index.jsonl（mod-app-chat-hide，
+      // docs/CHAT-DELETE-DESIGN.md §5），以及 chat-requests/cr-<16 位小写十六进制>.json
+      // （mod-app-chat-create：平板新建云端会话的请求文件，见 docs/CHAT-APP.md §9）。
+      // chats/<id>/**、chat-requests/<id>.ack.json（那是插件的文件，平板永不提交）、
+      // devices/**、仓库外路径、归一化同形路径与 .. 穿越一律被拒（契约：devices/ 零写入、
+      // 载荷不可写；ack 一写者一文件）。
       for (var i = 0; i < paths.length; i++) {
         var isHideIndex = paths[i] === 'chats/index.jsonl';
         var isTimeline = typeof paths[i] === 'string' && paths[i].indexOf('timeline/') === 0 &&
           paths[i].indexOf('..') < 0;
-        if (!isHideIndex && !isTimeline) {
+        var isChatRequest = typeof paths[i] === 'string' &&
+          /^chat-requests\/cr-[0-9a-f]{16}\.json$/.test(paths[i]);
+        if (!isHideIndex && !isTimeline && !isChatRequest) {
           throw bridgeError('E_GIT', 'v2 提交路径越界：' + String(paths[i]));
         }
         await git.add({ fs: session.fs, dir: root, filepath: paths[i] });
