@@ -1486,3 +1486,16 @@ tmp+rename；⑥ **F-6/P3** §1 行「既有测试全部从 `V2SyncRuntime` 直�
 （`asar` 未解包，未读主进程的 `requestSingleInstanceLock`），只能确定**它没有成为插件宿主**；③ 没有真机 / 第二设备，平板方向的写入仍未演练。
 **给用户的下一步（只有他能做）**：真正重启 DSH（结束 pid 22828 整棵树，再启动），然后看 `~/.dsh/dots/host-load.json` 是否出现。
 
+
+## 7.25 b39 批次：快进只动 ref 不动工作树 + 建会话失败无原因 + 去掉「电脑同意」（2026-12-03，已提交）
+
+依据 `docs/VERIFICATION.md` §15.25 的三条真机缺陷（D-1 / D-2 / D-3），外加用户中途追加的需求：**平板新建会话不得依赖电脑「同意」**。
+判定记录见 `docs/CHAT-DECLARATION.md`：会话是宿主对象的投影，平板能写的是**声明**；电脑必须**在运行并拉取**，但没有任何人工同意步骤。
+
+| 模块 | 一句话 | 提交 |
+| --- | --- | --- |
+| `mod-app-ff-worktree-align` | D-1：快进后按「这次真的改过的路径」`checkout({force:true})` 对齐工作树/索引，失败回滚 ref；新增 `alignWorktree`、`status full`、`chatAckRead` 对象读兜底 | `b59cdbf` |
+| `mod-app-chat-no-consent` | 删掉「同意」语义：无 24h 自过期、无 5 条待建上限、无 `expired` 写分支；待建态只说「已写进共享仓库，电脑下次同步会建好」 | `d474cb5` |
+| `mod-plugin-chat-create-cause` | ack 的 `failed` 带分桶原因（`E_SESSION_PRESET_UNKNOWN/_PRESET_INVALID/_HOST_INTERNAL/_ID_UNUSABLE`），平板按形状接受 | `b8e906c` |
+
+**未验证**：真机未跑本批（`checkout` 只用出厂 bridge 夹具证过）；19:17 那次建会话失败的真实原因仍 `unverified`（两个候选：`agentPresets.resolve('chat')` 或 `mkdir(process.cwd())`）；`hideChat` 与 ff-checkout 的重叠窗口（评审 P3-4）另开模块。
