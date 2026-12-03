@@ -1,5 +1,10 @@
 # Chat Demo 外壳集成（v1 计划，未实现）
 
+> b40（2026-12-03）：平板新建已改为「会话声明」文件（`chat-declarations/<id>.json`，电脑端无条件采纳），
+> 本节描述的请求/回执握手（`chat-requests/**` + `.ack.json`、24 h 过期、每轮上限、取消）**已删除**。
+> 本文中所有提到「待创建 / 新建请求 / 请求文件」的段落都以 `docs/CHAT-DECLARATION.md` §6 为准；
+> 平板侧行为见 `docs/CHAT-APP.md` §9。
+
 > **状态：计划，不是实现。** 本文不授权构建、不改代码、不动 `packages/dsh-dots/dist`，ArkTS 构建由另一条 lane 持有。
 > 既有可行性结论（不再重推）：选 **(a) 把 `deepseek-ai/chat-demo` 的 `dist/` + `LICENSE` vendor 进 rawfile，用 JS 桥对象驱动**；不选 (b) 用 ArkUI 重写 UI，因为那要重新实现 Markdown / KaTeX / Mermaid / 分支 / 流式，工作量与风险都更高（`docs/HANDOFF-2026-11-28.md:115-123`）。
 > 路径相对仓库根 `dsh-sync-suite/`；`path:N` 是行号。`unverified` = 当前树里找不到证据，文中同时给出需要什么才能证实。
@@ -25,7 +30,7 @@
 | 归属 | 负责 | 证据 |
 | --- | --- | --- |
 | demo 外壳 | 消息列表排版、Markdown / 代码 / KaTeX / Mermaid、分支视图、明暗主题、移动端布局、编辑框；显示 ArkUI 传入的带标签入口并回调 | `docs/HANDOFF-2026-11-28.md:121,127-134` |
-| ArkUI | 数据源与只读语义；preset 准入；逐行隐藏/删除写通道与四条失败文案；列表头 / 筛选 / 搜索；「待创建」条；桥对象与 rawfile 打包；三个能力入口的组件与路由 | `docs/HANDOFF-2026-11-28.md:144-146`；`pages/Chats.ets:234-242,281-298,614-664` |
+| ArkUI | 数据源与只读语义；preset 准入；逐行隐藏/删除写通道与四条失败文案；列表头 / 筛选 / 搜索；声明行（`chat-declarations/`，b40）；桥对象与 rawfile 打包；三个能力入口的组件与路由 | `docs/HANDOFF-2026-11-28.md:144-146`；`pages/Chats.ets:234-242,281-298,614-664`；`docs/CHAT-APP.md` §9 |
 | ArkUI（能力） | 日程、**平板本地**定时任务、远程控制的全部状态与动作；按实例的授权表 | `pages/panes/SchedulePane.ets:1-2,1371,1384`；`pages/RemoteControl.ets:1-2`；`services/instanceGrantStore.ets:35-36,67-167` |
 
 **明确写出**：日程、平板本地定时任务、远程控制（以及今天仍在 ArkUI 的授权行）的能力逻辑**永不移入外壳**。外壳里出现这三个词只能是一个可点标签 + 一次委托回调；不得有 WebView 地址、token、RPC、grant/revoke、日程或定时任务写入，也不得有这些能力的本地状态。
@@ -170,7 +175,9 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 - **能力逻辑**：日程、平板本地定时任务、远程控制（以及授权行）的状态与动作全部留在 ArkUI（入口见 §3.3）。外壳里出现它们只能是一个标签 + 一次 `openCapability` 回调；任何实现代码迁进去，等于让平板出现第二个 DSH 控制面与第二个授权表。
 - **preset 谓词**：准入只信 `sessionPresetOf(chats/<id>/session.jsonl)` + `filterChatPreset`（`model/chatList.ts:526-592`；写口复核 `services/chatStore.ets:332-335`）；今天是 `'chat' | 'other'`（`:47,526-528`），计划加 `dots`（§1）。demo 不得按标题 / 工作区 / `index.kind` 猜，也不得自己判定「这是不是云端 / dots 会话」。
 - **隐藏/删除写通道**：唯一写口是 `chatStore.hideChat(id)` 的 tmp 写 + 回读 + rename + commit + push 四阶段（`services/chatStore.ets:294-384`、`model/chatHide.ts:59-97`），四句文案在 `model/chatHide.ts:99-106`。demo 只能发意图；不得写 `chats/index.jsonl`、不得产出 `unarchive`、不得碰 `chats/<id>/**`。
-- **待/请求行**：`chat-requests/<id>.json` / `.ack.json` 与「新建请求」条 **已于 b35 落地**（`docs/CHAT-APP.md` §9、`docs/MODULES.md` §7.22；平板写请求、插件写回执、24 h 过期、5 条上限）。外壳仍**不得**自己画一条「已请求」行或自己写这两个文件——那是 `services/chatRequestStore` 与插件的两个写者。外壳不得自己画一条「已请求」行，也不得缓存「待确认」状态；要显示也只能显示 ArkUI 给的只读文本。
+- **声明行（b40）**：平板新建写的是 `chat-declarations/<id>.json`（`docs/CHAT-DECLARATION.md` §3，唯一写者是 `services/chatDeclarationStore`），
+  列表里的声明行由 `chatStore.listChats()` 合并 `chats/index.jsonl` 后经 `DECLARED_DETAIL` 渲染。外壳**不得**自己写这个文件、
+  自己画「已请求 / 待电脑处理」行，或缓存任何「待确认」状态；要显示也只能显示 ArkUI 给的只读文本（旧 `chat-requests/**` 的请求/回执机制已于 b40 删除）。
 - **任何第二真相源**：demo 自己的会话列表、IndexedDB、`localStorage` key、本地 pending 队列、平板任务列表、授权表都算。桥是唯一数据入口且拒写（`docs/HANDOFF-2026-11-28.md:136`）；`chats/index.jsonl` 是隐藏状态的唯一真相（`model/chatHide.ts:9`、`services/chatStore.ets:21`）。
 
 ## 6. 体积与重建代价
@@ -193,7 +200,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 | 不做第二份会话列表 / 第二套 preset 判据 / 第二个待确认状态 | `model/chatList.ts:526-592`；`pages/Chats.ets:95-105` |
 | 不做远程 `sessionList` feed 接线（问题已关闭） | §2；`.ets` 0 命中；插件侧 `packages/dsh-dots/src/rpc.ts:1232-1236` |
 | 不自建 5 分钟巡逻 / 后台定时器（DSH 的任务在 DSH 调度器里，§3.4） | `pages/Index.ets:22-25`；`docs/FEATURE-BACKLOG.md:411-413,422` |
-| 不做新建会话「待创建」条（除非 `mod-app-chat-create` 先落地并通过评审） | `docs/HANDOFF-2026-11-28.md:51-88`；源码 `chat-requests` 0 命中 |
+| 不做新建会话的入口或「待创建」状态（b40 起由 ArkUI 的声明通道提供：`chatDeclarationStore.declare()` + 列表里的声明行；外壳只渲染 ArkUI 给的只读文本） | `docs/CHAT-APP.md` §9；`docs/CHAT-DECLARATION.md` §6 |
 | 不做「导出最近 N 条 / 全部对话」这类过度承诺文案；今天导出的 chat 会话数为 0 | `docs/HANDOFF-2026-11-28.md:45-46,159,164` |
 
 ## 8. 未决与风险
@@ -202,7 +209,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 
 1. 是否接受 300–450 KB 资产增量（平板存储与首次加载）（`docs/HANDOFF-2026-11-28.md:150`）。
 2. v1 是否确实不做附件上传（`docs/HANDOFF-2026-11-28.md:151`）。
-3. 「等待桌面回答」的最长等待与超时文案（`docs/HANDOFF-2026-11-28.md:152`）。
+3. ~~「等待桌面回答」的最长等待与超时文案~~：b40 起**没有「等待」这个状态**（声明写进仓库即平板侧全部动作，采纳失败只在电脑端可见），此项作废。
 4. 顺序：**先把 chat / dots 的 preset 准入与导出接好、再换皮**，否则 demo 面对空仓库只能证明好看（`docs/HANDOFF-2026-11-28.md:153`）；今天 888 个会话全是 work、导出 0 条（`:45-46,159`）。
 5. 逐行删除入口目前只在独立页 `pages/Chats.ets:438-451`；两个 home 面板 `pages/panes/CloudChatPane.ets:103-153` / `pages/panes/DotsPane.ets:195-245` 都没有删除按钮。换皮后是否把这条入口接进面板，需要产品裁定；外壳不得自行发明。
 6. `dots` preset 的 `plugins` 组合、以及「缺少 grant」在哪一步 fail closed（§3.5）。
@@ -216,7 +223,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 - 平板任务允许的安全字段子集与触发面（§3.4）：需产品 + 安全裁定。
 - `openCapability(kind)` 的签名与 ack 形状是本文**提案**：今天桥里没有该方法；需在 `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js` 或其 ArkUI 注入侧出现同名实现才能证实（§3.3）。
 - 已注册的 `dots` preset 与 dots 专用工具白名单（§3.5）：需 `ctx.agentPresets.register({id:'dots',...})`、dots allow 常量与装配路径上的安装器调用。
-- ~~「待创建」行的文案与实现~~：**已由 b35 关闭**（`docs/CHAT-APP.md` §9；`model/chatRequest.ts` + `services/chatRequestStore.ets` + `components/ChatCreateSheet.ets`）。
+- ~~「待创建」行的文案与实现~~：**已由 b40 关闭**——没有「待创建」行；平板新建写 `chat-declarations/<id>.json`，列表里是一条带 `DECLARED_DETAIL` 的声明行（`docs/CHAT-APP.md` §9.3；`model/chatDeclaration.ts` + `services/chatDeclarationStore.ets`）。
 - 外壳在 HarmonyOS WebView 上是否完整支持 KaTeX / Mermaid / 分支 / 深浅主题：需要真机验证；本轮不构建、无设备（`docs/HANDOFF-2026-11-28.md:111`）。
 - 上游是否只有一个 `dist/index.html`、不存在按 segment 分叉的 bundle：固定 commit 枚举产物（§2）。
 
@@ -237,5 +244,5 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 3. **三种会话 vs 代码里的两种取值**：`ChatSessionPreset = 'chat' | 'other'`（`model/chatList.ts:47,526-528`），导出白名单只有 `'chat'`（`packages/dsh-dots/src/chats/index.ts:299-300`）；work / chat 有据（`docs/HANDOFF-2026-11-28.md:43-46`），dots 是产品决定、代码缺口（§1、§3.5）。
 4. **三个能力入口**：远程控制有 ArkUI 页（`pages/RemoteControl.ets:1-2`）、日程有面板（`pages/panes/SchedulePane.ets:1-2,1371,1384`），**平板本地定时任务没有专属 ArkUI 入口**（`docs/FEATURE-BACKLOG.md:411-413,422`）；用户已批准新增页面（§3.4），DSH 自己的任务在 DSH 调度器里、不在本页（§3.4）。
 5. **「四条失败横幅」**：代码里是四句 typed 文案（`model/chatHide.ts:99-106`），当前渲染是一条 `hideHint` Text + toast（`pages/Chats.ets:678-685,268-271`）；「四条失败横幅」是交接文档的叫法（`docs/HANDOFF-2026-11-28.md:146`）。
-6. **「待创建」行**：背景/交接里是既定形状（`docs/HANDOFF-2026-11-28.md:51-66`），但源码里没有实现（`.ets`/`.ts` grep `chat-requests` = 0 命中）。
+6. **新建会话的界面形态**：b40 已落地「声明」通道（平板写 `chat-declarations/<id>.json`，电脑端无条件采纳，没有回执、没有「待电脑处理」状态）；b35–b39 的 `chat-requests/**` 请求/回执握手已删除，`grep chat-requests` 在源码里 0 命中是**现在的正确状态**，不是缺口（`docs/CHAT-DECLARATION.md` §6）。
 7. **授权表不是 preset 闸**：`services/instanceGrantStore.ets:35-36,67-167` 是 per-instance 工具授权，dots 面板只读（`pages/panes/DotsPane.ets:99-134`）；工具隔离安装器只为 chat 写好且**未接线**（`packages/dsh-dots/src/chatPreset/index.ts:2-8`、`isolate.ts:370-421`）。所以「缺 grant 的 dots 会话 fail closed」今天没有现成机制，需按 §3.5 组合实现。

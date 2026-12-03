@@ -30,7 +30,13 @@ v2 替换的是 v1 的**日程时间线域**：`devices/<deviceId>/schedules/*.j
         ab12cd34ef567890.jpg     # <sha256[0:16]>.jpg，散图进 git（§5）
     2026-11-20/  ...
   chats/                         # 不变（接管制，v1 §10）
+  chat-declarations/             # b40：平板新建云端会话的声明（一文件一事实，v1 §10.1）
+    tab-0123456789abcdef.json
 ```
+
+> `chat-declarations/` 由平板单写（唯一写者）、电脑端只读采纳；它**不是** `chats/` 的一部分，也**不是**
+> `chats/index.jsonl` 的一行：该索引仍由导出器拥有（外加平板的隐藏 `op` 行），一个声明不表示已有会话载荷。
+> 形状与解析规则见 v1 §10.1 与 `docs/CHAT-DECLARATION.md` §3。
 
 约定：
 

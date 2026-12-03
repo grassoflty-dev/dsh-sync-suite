@@ -289,6 +289,10 @@ mod-v2-contract
 | `mod-app-chat-request-create` | **平板也能新建云端会话**（`docs/HANDOFF-2026-11-28.md` §4/§8 的形状落地）：新增纯模型 `model/chatRequest.ts`（id/路径/标题/解析/视图/上限，零 SDK import）、写读层 `services/chatRequestStore.ets`（tmp+回读+rename；只写 `chat-requests/<id>.json`）、组件 `components/ChatCreateSheet.ets`（标题输入 + 「待创建」列表）；云端面板与 `pages/Chats` 云端分段各加一个「新建云端对话」主操作与 pending/created/failed/expired/cancelled 五态；`model/syncUploadScope.ts` 增加**第二个同样窄**的上传例外（整串 `chat-requests/cr-<16hex>.json`，无论 days 都随周期走），`git-bridge.js` 的 `addCommit` 白名单同步加同一条正则；云端空态事实句从「要在电脑上新建」改成「本页新建 → 电脑在同步后执行创建」 | 已提交（哈希 `9467b53`） | 9467b53 | 提交前回滚 = 删除 `model/chatRequest.ts` / `services/chatRequestStore.ets` / `components/ChatCreateSheet.ets` / `tools/test/chatRequest.test.mjs`，还原 `syncUploadScope.ts` 与 `git-bridge.js` 的例外、`pages/Chats.ets` 与 `pages/panes/CloudChatPane.ets` 的入口与文案、以及 `chatHideWriteScope` WS-03/WS-10…13、`pendingUploadDiagnosis` PUD-05A、`cloudCopyParity`、`homeEntries`、`emptyStateDoctrine`、`redactionSurface` 的 retarget；提交后 `git revert <hash>`（独立叶子，与插件侧 `mod-plugin-chat-create-phase` 互不依赖） | 与 `mod-plugin-chat-create-phase` 共用 CONTRACT（`.tmp/b35/CONTRACT.md`）但**文件不相交**；`syncUploadScope.ts` 被隐藏行窄通道共用（`CHAT_HIDE_INDEX_PATH`），撞文件须串行；`pages/Chats.ets` 同时被隐藏模块占用 → 同一批次内串行；不碰 b34 的实例删除文件 | `docs/CHAT-APP.md` §9；`tools/test/chatRequest.test.mjs`（21 tests）+ WS-10…13 / PUD-05A；Rule 9 见 §7.22 |
 | `mod-plugin-chat-create-phase` | **电脑端执行平板的创建请求**：新增纯请求/回执模型 `src/chats/requests.ts`（形状、白名单路径、24 h 过期、取消、排序）与执行端 `src/chats/createChat.ts`（读 `chat-requests/*.json` → 裁决 → 调宿主 `ctx.sessionController.create({agentPreset:'chat'})`（惰性解析；`cwd` 省略交给宿主默认）→ `rename` 设标题（失败只带 `E_TITLE_NOT_APPLIED`，会话仍算建成）→ 原子写回执）；`sync/cycle.ts` 增加 `阶段 1.4`（在导出阶段之前、唯一 commit/push 之前）与 `chatCreate` 计数视图，`isConfinedSyncPath` 只多收**回执**路径；`sync/bootstrap.ts` 注入 `sessionCreator` 端口；`src/index.ts` 一行接线（不新增 `ctx.effect`）；`src/remote/sessionPrompt.ts` 的 `SessionControllerLike` 增补可选 `create`/`rename` | 已提交（哈希 `fbe758a`） | fbe758a | 提交前回滚 = 删除 `src/chats/{requests,createChat}.ts`、`dist/chats/{requests,createChat}.js`、`test/{chat-requests,chat-create-phase}.test.mjs`，还原 `sync/cycle.ts`（阶段 1.4、`chatCreate` 字段、`isConfinedSyncPath` 的第三项）、`sync/bootstrap.ts`、`src/index.ts`、`src/remote/sessionPrompt.ts` 的类型增补，并重跑 `node scripts/build.mjs`；提交后 `git revert <hash>` | 承接 `mod-plugin-chat-sync`（会话导出）与 `mod-plugin-sync-periodic-trigger`（唯一的周期触发，否则请求永远没人处理）；`sync/cycle.ts` 与 `sync/bootstrap.ts` 是插件共用文件，与其他插件模块撞文件须串行；`dist/` 是提交物 | `docs/CHAT-APP.md` §9；`test/chat-requests.test.mjs`（26 tests）+ `test/chat-create-phase.test.mjs`（11 tests，CRC-01…11）；插件套件 1214 / 1212 / 0 / 2；§7.22 |
 | `mod-plugin-activation-stamp` | **「本进程加载了哪个构建」落成文件**（b37）：新增 `src/sync/hostLoad.ts`（`HOST_LOAD_FILE` / `readHostLoadStamp()` / `writeHostLoadStamp()`，纯观测、从不 throw），`mountV2Sync()` 在启动周期**之前**写 `<dots 根>/host-load.json`＝`{pid, loadedAt, distBuiltAt, pluginVersion, syncIntervalMs}`；判据：**先看 `pid` 是不是你正在看的那个宿主**（进程表 / 端口归属），再看磁盘 `dist/index.js` 的 mtime 是否**晚于** `distBuiltAt` ⇒ 重建之后进程没换，跑的还是旧代码（没有 `pid` 时这条判据会被"另一个进程刚覆盖写的 fresh 戳"反向骗过，评审 P2-1）。不改任何同步判定、不进 RPC/UI、不新增 `ctx.effect`；新增 `test/activation-first-pull.test.mjs`（AFP-01…04）钉住「出厂入口 `apply()` 真的走到排班点」——既有测试里没有一条断言过 `apply()` 之后**排了几个**定时器（`setInterval` 只被本文件拦截、`periodicActive` 只有 b33 文件断言），所以「`apply()` 没走到 `startPeriodic()`」这一类事故对它们是隐形的 | 未提交（b37 工作树；哈希由 Lead 回填） | （Lead 填） | 提交前回滚 = 删除 `src/sync/hostLoad.ts` / `dist/sync/hostLoad.js` / `test/activation-first-pull.test.mjs`，还原 `src/sync/bootstrap.ts` 的两行（import + `mountV2Sync` 里的 `writeHostLoadStamp(...)` 调用）并重跑 `node scripts/build.mjs`；提交后 `git revert <hash>`（独立叶子；同步周期 / 落戳 / outbox / 远程面一字未改） | 承接 `mod-plugin-v2-periodic-trigger`（b33 的 5 分钟定时器是本模块观测的排班点）；`src/sync/bootstrap.ts` 是插件共用文件（b33/b35 都改过），撞文件须串行；`dist/` 是提交物；无下游 | `packages/dsh-dots/test/activation-first-pull.test.mjs`（4 tests / 51 `assert.`）；红证：同一套断言跑在 `bf682f4` 的旧 `dist` 上，AFP-01 的「恰好 1 个 300000 ms 定时器」实测 0（`.tmp/b37/red-proof-afp01.mjs` + 捕获 `.tmp/b37/red-proof-afp01.out`）；评审 `docs/REVIEW-b37.md`（首轮 P0 0 / P1 0 / P2 2，两条 P2 与 7 条 P3 已修）；本文 §7.23 |
+| `mod-plugin-chat-declaration` | **电脑端无条件采纳会话声明**（b40，已提交 `3fa10cd`）：新增纯模型 `src/chats/declarations.ts`（声明字节 / fail-closed 解析 / `tab-` 命名空间 / `presetOfKind`）与相位 `src/chats/adopt.ts`（读 `chat-declarations/*.json` → 跳过已发布 / 已本机 → `create({sessionId,agentPreset})` → 复核返回 id 与 preset → `rename`；零写入、永不抛、按 id 内存闩、无每轮配额）；`sync/cycle.ts` 阶段 1.4 换成 `chatAdopt` 端口 + `CycleResult.chatAdopt`（五项计数 + 码→条数）；`sync/bootstrap.ts` / `src/index.ts` 接线（`hasLocalSession` 复用导出相位那套 sessions 扫描）；面板 `client.js` 逐码一行 + `engine/settings.ts` 把 `{code,at,codes}` 落 `state.json`；**删除** `src/chats/requests.ts` / `createChat.ts`（+ `dist/` 孪生）、`chatCreate` 端口/字段、`isConfinedChatAckPath`、`chat-requests/**`、`MAX_REQUESTS_PER_CYCLE`、`expired` 状态与分支、`REQUEST_TTL_MS` | 待 Lead 提交（哈希由 Lead 填） | （Lead 填） | 提交前回滚 = 恢复 `src/chats/{requests,createChat}.ts` 与 `dist/` 孪生、`sync/cycle.ts` 的阶段 1.4 / `chatCreate` 字段 / `isConfinedSyncPath` 的 ack 项、`sync/bootstrap.ts` / `src/index.ts` / `src/remote/sessionPrompt.ts` 的相应增量，删除 `src/chats/{declarations,adopt}.ts`、`dist/chats/{declarations,adopt}.js`、`test/{chat-adopt,chat-declaration}.test.mjs`，还原面板采纳行与 `state.json` 的 `chatAdopt` 键并重跑 `node scripts/build.mjs`；提交后 `git revert <hash>`（独立叶子，但**与 app 侧同一批**：两端白名单必须同时回滚，否则声明文件会变成越界路径） | 承接 `mod-plugin-chat-sync`（导出）与 `mod-plugin-sync-periodic-trigger`（5 分钟周期，否则声明永远没人采纳）；`sync/cycle.ts` / `sync/bootstrap.ts` / `src/index.ts` / `dist/` 是插件共用文件与单一构建窗口，撞文件须串行；被 app 侧 `mod-app-chat-declaration` 依赖（两端同批提交）；无下游 | `docs/CHAT-DECLARATION.md` §3/§6/§7；`docs/CHAT-APP.md` §9.4；`docs/FAILURE-MODES.md` §11；测试 `packages/dsh-dots/test/{chat-adopt,chat-declaration}.test.mjs`；门闸数字见本文 §7.26（由设计师回填，本行不自造） |
+| `mod-app-chat-declaration` | **平板写声明，不写请求**（b40，已提交 `49a828b`）：新增纯模型 `model/chatDeclaration.ts`（id / 路径 / `isChatDeclarationUploadPath` / 字节构造 / fail-closed 解析 / `DECLARED_DETAIL`）与唯一写口 `services/chatDeclarationStore.ets`（单飞 + 与 `hideChat` 同一把提交锁 + tmp/回读/rename + 撞名重铸 3 次 + 触发既有周期）；`model/syncUploadScope.ts` 放行 `chat-declarations/**`；`ChatCreateSheet.ets` 去掉「待建会话」区块与取消、加 `纯云端对话` / `dots 对话` 二选一（默认 = 打开时的分段）；`Chats.ets` / `CloudChatPane.ets` 调 `declare(title, kind)`、删 pending 区块与 tick 管道；声明在列表就地显示、详情是诚实空态；**仓库外还有一份事实**：`model/declarationJournal.ts` + `services/declarationJournalStore.ets`（`append` / `reconcile`：`chats/<id>/meta.json` 已存在 ⇒ 删声明文件并出队） |
+| `mod-doc-chat-declaration` | **一个仓库只留一份设计**（b40 文档）：`docs/CHAT-DECLARATION.md` §3 改写成 as-built（**更正**首版机制：平板自己那行被快进静默回退、索引有整轮 schema 门禁，而不是「删掉电脑那行」），§5 去掉「协议变更还没做」，新增 §6 本批交付与 §7 接受后果；`CHAT-APP.md` §9 重写；`DATA-CONTRACT{,-v2}.md` 登记 `chat-declarations/`；`CHAT-SYNC.md` 短节 + 指针；`FAILURE-MODES.md` §11 采纳码表；`VERIFICATION.md` §15.26 探针证据；`MODULES.md` §1/§5/§7.26；`CLOUD-CHAT-AND-DOTS.md` §8 / `CHAT-DEMO-INTEGRATION.md` / `HANDOFF-2026-11-28.md` 顶部 b40 横幅 | 待 Lead 提交（哈希由 Lead 填） | （Lead 填） | 提交前回滚 = 删除 `docs/VERIFICATION.md` §15.26 与 `docs/FAILURE-MODES.md` §11，还原 `docs/{CHAT-DECLARATION,CHAT-APP,DATA-CONTRACT,DATA-CONTRACT-v2,CHAT-SYNC,CLOUD-CHAT-AND-DOTS,CHAT-DEMO-INTEGRATION,HANDOFF-2026-11-28,MODULES}.md` 本批增量；提交后 `git revert <hash>`（纯文档） | 被 `mod-plugin-chat-declaration` / `mod-app-chat-declaration` / `mod-app-chat-declaration` / `mod-app-chat-declaration` 的文档位置引用；纯文档，无代码依赖、无下游 | 本文 §7.26；`docs/CHAT-DECLARATION.md` §6/§7；文档门闸 = `node apps/arkui-schedule/tools/validate-app.mjs` 8/8（不得因纯文档改动而移动） |
+
 > **两次构建纪律（2026-11-23 batch 11）**：两笔提交、**两次构建**、**文件集不相交**（commit 1 = 11 路径；commit 2 = 5 路径，零重叠），所以构建 #1 的证据在构建 #2 之后仍有效。证明：commit-1 文件 mtime ≤ 19:22:48；构建 #2 的 abc 仍含 `hardDisabled`×4 + 三条 D2 文案各 1 + 「指令确认闸尚未接线」0（`.tmp/modules-pairing-badge-pin-guard.abc`，1,834,212 B）。
 
 > **真机验收断言（batch 11，尚未通过；重装前保持 `unverified`）**：「发送指令」必须报 `enabled:"false"` / `clickable:"false"`；dots dump 中不得出现「指令确认闸尚未接线」；手工 `http://` 行读「地址可达（未配对）」，且任何 unpinned 行不得说「已配对」。以上为**验收标准**，不是已观察结果。
@@ -653,6 +657,8 @@ mod-v2-contract
 | 2026-11-23 | `mod-plugin-session-prompt-transport`（`d8be772`，已提交） | 未装机 / `unverified` | 插件套件 `packages/dsh-dots/.tmp/gates-transport.out` **868/866/0/2**；定向 `packages/dsh-dots/.tmp/targeted-transport.out` **64/64**（新文件 14/14）；`tsc` `packages/dsh-dots/.tmp/tsc-transport.out`；build `packages/dsh-dots/.tmp/build-transport.out`；dist `packages/dsh-dots/.tmp/distcheck-transport.out`（74 files / 0 mismatch；五文件窗口不含 `client.js`）；凭据 `.tmp/gates-transport-credential.out`（11/11）。合并捕获 `.tmp/gates-planner-b9-batch10.out` 写本行时未落盘，故不引用 | —（写本行时 batch 10 评审未落盘；见 §1 的 copy-reword 对账标记） | 进程内 `ctx.sessionController.prompt`（无 JSON-RPC / 第二网络面）；`{accepted, payloadSha256}`、去掉 `seq`、响应无消费者；三态错误映射；重试复用 `requestId`、账本不存正文、DSH 去重 live 未验；恒 `queue` + 调用后 drift；**离线不能证明「恰好投递一次」**；解锁需用户重启 DSH 并重载插件，我们不得自行重启 |
 | 2026-11-23 | `mod-composer-hard-disable`（`7933043`，已提交） | 构建 #1 绿；真机断言 `unverified`（重装后按验收标准复验） | 构建 #1 `apps/arkui-schedule/.build-logs/build-20261123-192311.log`（`CompileArkTS` EXECUTED 17 s 987 ms、0 条 UP-TO-DATE、`BUILD SUCCESSFUL in 30 s 199 ms`）；控制台 `.tmp/build-composer-hard-disable.out`；abc `.tmp/modules-composer-hard-disable.abc` 1,832,096 B；app 套件 `.tmp/gates-app-device-defects.out` **3,167/3,167/0/0**；定向 `.tmp/gates-composer-hard-disable-targeted.out` **164/164**；合并 `.tmp/gates-planner-b9-batch11.out` **4,035/4,033/0/2** | —（本批评审未落盘；真机断言仅为验收标准） | D1 追加式 `hardDisabled` 真禁用、默认不变；D2 由 `placeholderRefusalReason()` 从 `COMMAND_WORDING` 产出、假原因删除；五守卫 retarget 不删断言 |
 | 2026-11-23 | `mod-pairing-badge-pin-guard`（`eb066e3`，已提交） | 构建 #2 绿；真机 `unverified` | 构建 #2 `apps/arkui-schedule/.build-logs/build-20261123-192750.log`（EXECUTED 4 s 420 ms、0 条 UP-TO-DATE、`BUILD SUCCESSFUL in 10 s 240 ms`）；abc `.tmp/modules-pairing-badge-pin-guard.abc` 1,834,212 B；定向 `.tmp/gates-pairing-badge-pin-guard-targeted.out` **94/94** | —（同上） | 9 格 `badgeOf`；pinned 文案只 import 不复制；http 强制 unpinned；指纹行受 `canShowFingerprint()` 约束；两构建文件集不相交 |
+
+| 2026-12-03 | `mod-plugin-chat-declaration` + `mod-app-chat-declaration` + `mod-app-chat-declaration` + `mod-app-chat-declaration` + `mod-doc-chat-declaration` | 待 Lead 提交（状态/哈希由 Lead 填）；真机与活宿主采纳 `unverified` | 门闸数字由设计师回填到 `docs/VERIFICATION.md` §15.26 的 `<!-- GATES -->` 表（本行不自造）：插件套件 / app 套件 / `validate-app` 8/8 / `tsc` exit 0 / `overlay applied=false` / 插件 `build.mjs` exit 0（`dist` 是提交物）/ 触碰 `.ets` 的 Rule 9 构建 | `docs/REVIEW-b40.md`（独立只读前提审计：证伪设计稿两条前提，本批按更正后的机制落地） | b40：一个事实一个文件（`chat-declarations/<id>.json`，`tab-<16hex>`，七键 + LF，`kind ∈ {chat,dots}`），平板唯一写者、插件相位零写入；采纳 = `create({sessionId, agentPreset: presetOfKind(kind)})` + 复核 + `rename`，三条独立幂等机制、按 id 内存闩、无每轮配额；删除 `chat-requests/**`、ack、24 h TTL / `expired`、每轮上限；失败可见性搬到桌面面板（冻结码 + 码→条数进 `state.json`），平板**看不到**——这是「没有判决文件」的代价；声明**不**写进 `chats/index.jsonl`（保护与不保护都丢数据 + 整轮 schema 门禁）；历史 `chat-requests/**` 不迁移、两端忽略 |
 
 > **§5 合并数字（2026-11-23 batch 11）**：`.tmp/gates-planner-b9-batch11.out` = tests **4,035** / pass 4,033 / fail 0 / skip 2；口径核对 = App **3,167** + 插件 **868** = 4,035（插件定向 94/94；app 定向 164/164）。
 
@@ -1280,6 +1286,10 @@ r3 处理：**N1 已修**——两个渲染面各加「解析完成」标记（`
 
 ## 7.22 b35 批次：平板也能新建云端会话（2026-12-02，已提交）
 
+> **b40（2026-12-03）作废注**：本节记录的「请求 + 回执」握手（`chat-requests/**`、`.ack.json`、24 h 过期、每轮上限、
+> 取消）已由 b40 **整体删除**，现行机制是会话声明 + 无条件采纳（本文 §7.26、`docs/CHAT-DECLARATION.md` §6）。
+> 本节保留为历史记录，不要照它实现。
+
 **需求（用户常驻要求，逐字）**：「平板也要能新建」。今天平板的「云端对话 / dots」是只读的，云端会话只能在电脑上以
 Chat 预设创建；要求平板也能发起创建，且**不走新服务器、不加手动同步/导出按钮**。
 
@@ -1499,3 +1509,87 @@ tmp+rename；⑥ **F-6/P3** §1 行「既有测试全部从 `V2SyncRuntime` 直�
 | `mod-plugin-chat-create-cause` | ack 的 `failed` 带分桶原因（`E_SESSION_PRESET_UNKNOWN/_PRESET_INVALID/_HOST_INTERNAL/_ID_UNUSABLE`），平板按形状接受 | `b8e906c` |
 
 **未验证**：真机未跑本批（`checkout` 只用出厂 bridge 夹具证过）；19:17 那次建会话失败的真实原因仍 `unverified`（两个候选：`agentPresets.resolve('chat')` 或 `mkdir(process.cwd())`）；`hideChat` 与 ff-checkout 的重叠窗口（评审 P3-4）另开模块。
+
+## 7.26 b40 批次：会话声明（新建不再需要电脑同意）（2026-12-03，未提交）
+
+**需求（用户原话转述）**：「直接开 `mod-chat-declaration`」。b39 只删掉了「同意」的**语义**（24 h 过期、每轮上限、
+取消窗口与相关文案），平板新建仍然是一个「请求 + 回执」握手；本批把协议换成 `docs/CHAT-DECLARATION.md` §3 的**声明**：
+平板写一条事实、电脑在它自己的周期里**无条件采纳**（不点任何东西、不需要人工批准），并删掉整条请求/回执路径。
+
+**判定记录（先审计再动手）**：`docs/REVIEW-b40.md` 的独立前提审计把设计稿的两条前提**证伪**，本批按更正后的机制落地：
+
+1. **声明不是 `chats/index.jsonl` 里的一行**（设计稿首版的形状）。理由不是「平板那行会删掉电脑那行」（被证伪），而是：
+   `protectPathsFromJson` **故意不保护**该文件（无 union，保护它就会推回电脑的旧字节），所以平板那行会在快进的工作树对齐时
+   **被静默回退**、且没有 outbox 意图可重放（FF-12 类）；该文件还有**整轮 schema 门禁**（非五字段行 ⇒ `index-schema-rejected`
+   ⇒ 整轮失败，时间线一起停摆）。共享追加文件**保护与不保护都丢数据**，因此一条声明 = 一个**独立文件**。
+2. **不给 `isConfinedSyncPath` 加声明例外**（设计稿 §4 要求加，被证伪为死放宽）：平板提交不带 v2 尾注，`isOursCommit`
+   永远不会把它当「我们的领先提交」，所以放行只是无效放宽；真正必须同时精确的是平板侧两处闸（`syncUploadScope` 与桥 `addCommit`）
+   以及快进保护名单（`protectPathsFromJson`）。
+3. **失败可见性搬到桌面面板**：没有回执文件，平板**看不到**任何失败码；冻结码 + 码→条数落 `state.json` 与面板行，
+   这是「没有判决文件」的**故意代价**，写在 `docs/CHAT-DECLARATION.md` §7.1。
+
+**五个模块（文件不相交）**：
+
+- `mod-plugin-chat-declaration`：`src/chats/declarations.ts`（纯模型：字节 / fail-closed 解析 / `tab-` 命名空间 /
+  `presetOfKind`，唯一 `kind → preset` 映射）+ `src/chats/adopt.ts`（相位与宿主适配器：跳过已发布 / 已本机 →
+  `create({sessionId, agentPreset})` → 复核返回 id 与 preset → `rename`；**零写入、永不抛**、按 id 内存闩、无每轮配额、
+  系统性原因才短路）；`sync/cycle.ts` 阶段 1.4 换 `chatAdopt`、`CycleResult.chatAdopt` 五项计数 + `codes`；
+  `sync/bootstrap.ts` / `src/index.ts` 接线；面板 `client.js` 逐码一行 + `engine/settings.ts` 落 `state.json`。
+- `mod-app-chat-declaration`：`model/chatDeclaration.ts` + `services/chatDeclarationStore.ets`（唯一写口：单飞 +
+  与 `hideChat` 同一把提交锁 + tmp/回读/rename/终态回读 + 撞名重铸）+ `syncUploadScope.ts` / `git-bridge.js` 两处白名单
+  + `chatList.ts` 合并 + `chatStore.ets` 列表读取；删除请求模型 / ack 读取 / 请求 store。
+- `mod-app-chat-declaration`：`ChatCreateSheet.ets`（标题 + `纯云端对话` / `dots 对话`，删「待建会话」区块与取消）、
+  `Chats.ets` / `CloudChatPane.ets`（声明调用、删 pending 管道）、`ChatDetail.ets`（声明 id 的诚实「未同步」空态、无输入框）。
+- `mod-app-chat-declaration`：`model/declarationJournal.ts` + `services/declarationJournalStore.ets`（仓库外
+  `<filesDir>/chat-declarations-pending.json`；`append` 在终态回读后记一条，`reconcile` 用记录补写缺的声明、并在
+  `chats/<id>/meta.json` 出现后删文件 + 出队）；周期入口在 `syncProtocolStore.runConfiguredCycle()` 的第一句调用
+  （`services/syncProtocolStore.ets:300-304`），失败绝不阻断周期。**真机未验 → `unverified`**。
+- `mod-doc-chat-declaration`：`docs/CHAT-DECLARATION.md` §3 改成 as-built 并新增 §6/§7；`CHAT-APP.md` §9 重写；
+  `DATA-CONTRACT{,-v2}.md` 登记布局；`CHAT-SYNC.md` 短节；`FAILURE-MODES.md` §11；`VERIFICATION.md` §15.26；
+  本文 §1/§5/§7.26；`CLOUD-CHAT-AND-DOTS.md` §8、`CHAT-DEMO-INTEGRATION.md`、`HANDOFF-2026-11-28.md` 的 b40 横幅。
+
+**平板界面（逐字）**：弹层标题 `新建云端对话`、占位符 `会话标题，最多 80 个字`、种类 `纯云端对话` / `dots 对话`、
+按钮 `取消` / `创建`；成功提示与列表行**同一句** `已写进共享仓库；电脑下次同步会建好这个会话`（`DECLARED_DETAIL`，
+b39 措辞逐字保留）；写失败 `声明没有写成功，没有创建任何东西`；并发 `上一条会话声明还在写入，请稍候再试`；
+标题校验 `请先填写会话标题` / `标题最多 80 个字`。**不再存在任何**「待电脑处理 / 已请求 / 取消 / 已过期」文案。
+
+**已删除**：插件 `src/chats/{requests,createChat}.ts`（+ `dist/` 孪生）、`chatCreate` 端口/字段、`isConfinedChatAckPath`、
+`chat-requests/**`、`MAX_REQUESTS_PER_CYCLE`、`expired` 状态与分支、`ShowHead` 重读回执、每轮请求上限、`REQUEST_TTL_MS`；
+平板 `model/{chatRequest,chatAckRead}.ts`、`services/chatRequestStore.ets`、`ChatPendingList` 区块、取消入口、
+`expired/pending/created/failed` 五态视图、`chat-requests/**` 所有上传例外。历史里的旧 `chat-requests/**`
+**不迁移、不改写**，两端从本批起忽略（唯一已知真实行是一条 `failed` 回执，不是 pending）。
+
+**门闸**：数字由设计师运行并回填到 `docs/VERIFICATION.md` §15.26 的 `<!-- GATES -->` 表；本节**不自造任何数字**。
+本批必须同时绿的门：插件套件（`node --test "test/*.test.mjs"`，cwd `packages/dsh-dots`）、app 套件
+（`node --test "apps/arkui-schedule/tools/test/*.test.mjs"`）、`node apps/arkui-schedule/tools/validate-app.mjs` 8/8、
+`tsc -p apps/arkui-schedule/tools/tsconfig.json` exit 0、`overlay.mjs status` applied=false、插件
+`node scripts/build.mjs` exit 0（`dist/` 是提交物），以及触碰 `.ets` 的 Rule 9 构建（`CompileArkTS` EXECUTED、
+`UP-TO-DATE` 0、`BUILD SUCCESSFUL`）。
+
+**门禁（设计师实测，最终树）**：插件套件 **1,235 / 1,233 pass / 0 fail / 2 skip**（b39 基线 1,229 / 1,227 / 0 / 2）；
+app 套件 **3,674 / 513 suites / 3,674 pass / 0 fail / 0 skip**（基线 3,609 / 497）；`validate-app` **8/8**
+（70/677/934/12/2）；`tsc` exit 0；`overlay` `applied=false` / `orphans=0`；插件 `dist` **81** 个文件；
+**Rule 9**：`build-20261203-235716.log`（104,252 B，mtime 23:57:26 > 最新源 23:56:22）`Finished
+:entry:default@CompileArkTS... after 4 s 909 ms` ×1、`UP-TO-DATE … CompileArkTS` **0**、`\bERROR\b` **0**、
+`BUILD SUCCESSFUL in 7 s`（42 tasks / 23 executed），控制台 `[overlay] applied=false` / `✓ 产物验收通过`，
+HAP 6,197,795 B / 16 entries，内嵌 `modules.abc` 含 `chat-declarations` / `已写进共享仓库` / `纯云端对话` / `dots 对话`
+且 `待建会话` / `chat-requests` 各 0。断言：app `assert.` **15,512 → 15,864**、插件 **7,184 → 7,181**
+（−284 随主题删除 +279 新增 +2 重定向），**weakened 0 / deleted 0**（除五个只测已删协议的文件）。
+前两次构建是红的（`chatStore.ets` 多余 `*/`、`chatDeclarationStore.ets` 漏 import `bridgeGitRunner`），都由设计师当批修好。
+
+**未验证**：① 真机端到端（平板新建 → 电脑采纳 → 导出回来出现在列表）没跑过，本轮唯一 live 证据是宿主探针
+（`docs/VERIFICATION.md` §15.26）；② 我们的采纳相位**从未对活宿主执行过**（探针只调了宿主 `create`/`rename` 本身）；
+③ 跨进程重启后的复用、以及对**已开始**会话的再次采纳（源侧会铸新 id，被 id 复核拒绝为 `E_SESSION_ID_TAKEN`）——
+探针只覆盖同进程；④ `declarationJournal.reconcile` 的周期接线有源码与单测，但「push 被拒 → reset → 下一轮补回」这条链路
+真机未跑；⑤ 本机扫描漏看一个已开始的被采纳会话时，宿主铸出的空白会话仍会被导出成一条无标题空会话
+（`docs/CHAT-DECLARATION.md` §7 第 6 条，登记边界）；⑥ 两台电脑同时采纳同一 id 不在本批范围。
+
+**评审**：`docs/REVIEW-b40.md` 三轮——第 0 轮是独立只读前提审计（证伪设计稿两条前提，本批按更正后的机制落地，
+`docs/CHAT-DECLARATION.md` §3.3 与本文本条都按更正版写）；第 1 轮是实现评审
+`freeze-with-fixes — P0 0 / P1 0 / P2 2 / P3 5`（P1–P22 十九项 VERIFIED、两项 PARTIAL、一项 NOT MET）；
+第 2 轮是差量复评 `freeze — P0 0 / P1 0 / P2 0 / P3 2`，七个 §1.2 finding 与 P9 全部 CLOSED；
+复评报的第二条新 P3（无码失败会清掉已知原因）由设计师指派修复并自测（`ADP-44`），**未再送第三轮**（同 b37 / b39 的
+「freeze 后 P3 由设计师收口」做法），第一条（`MODULES.md` 那句把第五条 P3 挂在四条已修 P3 上）由设计师改写本条。
+两个 P2（瞬时读失败被闩成「读不懂」、成功文案早于推送）与四条 P3（详情页只凭 id 形状断言声明、
+「删除后 push 被拒 ⇒ 永远不再剪枝」、注释声称一个没人调用的 `prepare()`、`isPublished` 认任何带 `id` 的行）
+在差量轮前已修好并被钉住；**第五条 P3「本机扫描漏看一个已开始的被采纳会话」按登记边界保留**（不修，见上「未验证」⑤）。

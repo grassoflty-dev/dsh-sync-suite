@@ -297,3 +297,43 @@ hdc : 无法将"hdc"项识别为 cmdlet、函数、脚本文件或可运行程�
 | **合计** | **17** | **22** | **7** | **46** |
 
 最危险的 3 条（按上表 P1 排序）：① 未保存编辑只存内存 → 打字内容整段丢失；② `-173` 不进错误卡片 → 内嵌页实时功能全废且无指引；③ 服务层无忙判定 → 双发同步互相覆盖。
+
+---
+
+## 11. 会话声明采纳的失败码（b40 / `mod-chat-declaration`）
+
+b40 起平板新建云端会话只写一条 `chat-declarations/<id>.json` 声明，电脑端插件在它自己的周期里**无条件采纳**。
+采纳**没有回执文件**，所以失败不是「写给谁看」而是「电脑这一侧怎么记」：**冻结码进面板行 + `state.json`**，
+平板**一条都看不到**（`docs/CHAT-DECLARATION.md` §7.1）。码与句子只来自一张表
+（`packages/dsh-dots/src/chats/adopt.ts:44-96`，`CHAT_ADOPT_CODE` / `CHAT_ADOPT_CODE_TEXT`），**宿主原文、路径、token
+永远不会进任何一行**——分类器只读 `error.code`（`adoptCodeOfHostError`，`:195-207`）。
+
+| 码 | 冻结句子（zh） | 触发 | 类别 | 可见位置 |
+| --- | --- | --- | --- | --- |
+| `E_DECLARATION_INVALID` | 仓库里有一条读不懂的会话声明，已忽略 | 文件读不出 / 坏 JSON / 键集合不符 / 值规则不符 / 正文 id ≠ 文件名 | **按 id**（闩） | 面板一行 + `state.json` |
+| `E_SESSION_ID_CONFLICT` | 该 id 已被本机其它目录的会话占用，未创建会话 | `session/conflict`（命名会话在别的 cwd） | **按 id**（闩） | 同上 |
+| `E_SESSION_ID_TAKEN` | 该 id 已被占用，未接管 | `session/agent-busy`，或 `create` 返回了**另一个** id（会话已开始 / 别人写过）；**不 rename** | **按 id**（闩） | 同上 |
+| `E_SESSION_ID_UNUSABLE` | 电脑端没有返回可用的会话 id，未创建会话 | 返回值缺 / 非字符串 `sessionId` | **按 id**（闩） | 同上 |
+| `E_SESSION_PRESET_MISMATCH` | 该 id 的会话模式与声明不符，未接管 | 返回的 `agentPreset` ≠ `presetOfKind(kind)`；或 `agent-preset/conflict`；**不 rename** | **按 id**（闩） | 同上 |
+| `E_SESSION_PRESET_UNKNOWN` | 电脑端没有 chat 会话模式，未创建会话 | `agent-preset/not-found` | **系统性**（短路整轮，其余计 `deferred`） | 同上 |
+| `E_SESSION_PRESET_INVALID` | 电脑端的 chat 会话模式加载失败，未创建会话 | `agent-preset/invalid` | **系统性** | 同上 |
+| `E_SESSION_HOST_INTERNAL` | 电脑端内部错误，未创建会话 | `gateway/internal` | **系统性** | 同上 |
+| `E_SESSION_CREATE_FAILED` | 电脑端创建会话失败，未创建会话 | 其它任何抛出（含未知码） | **系统性** | 同上 |
+| `E_HOST_UNAVAILABLE` | 电脑端没有可用的会话创建接口，未创建会话 | `ctx.sessionController` 缺席 / 无 `create` | **系统性** | 同上 |
+| `E_TITLE_NOT_APPLIED` | 会话已创建，标题未设置 | `rename` 缺席或失败 | **说明，不是失败**（不计失败、不闩） | 同上 |
+
+规则与边界：
+
+1. **系统性 vs 按 id**：系统性原因在**第一次**命中后短路整轮（剩下的声明记 `deferred`，下一轮自然重试），
+   只尝试一次就足以证明宿主整体坏了；按 id 的原因**不短路**，失败的那一条按 id 进内存闩，同一进程内不再撞宿主
+   （重启即清）。**没有每轮配额**，成功的采纳没有上限。
+2. **面板**：每个出现过的码一行，格式 `<冻结句子>（<码>）`（`src/client.js::chatAdoptLinesOf`，按码升序、一行一个原因）；
+   两条声明因两个原因失败时**两个原因都看得见**，不会被压成一条。没有码 ⇒ 不渲染。
+3. **`state.json`**：`{code, at, codes}`——`codes` 是码→条数的映射（`engine/settings.ts`），用来在事后回答
+   「到底哪几条、为什么」。仍然**不含**会话 id / 标题 / 路径原文。
+4. **平板侧一条都看不到**：没有回执、没有 verdict 文件、没有「待电脑处理」状态。平板那一行永远只说
+   `已写进共享仓库；电脑下次同步会建好这个会话`；永久失败时它也是一行**没有正文**的会话。
+   这是本机制的**故意代价**，不是遗漏（`docs/CHAT-DECLARATION.md` §7）。
+5. **无法从码里区分的东西**：同一码下不同根因（例如 `E_SESSION_CREATE_FAILED` 覆盖所有未知抛出）不可再分；
+   宿主侧的原始异常**按红线不记录**，因此「为什么失败」在真机上仍然可能只能靠复现。宿主真实原因的定位方法见
+   `docs/VERIFICATION.md` §15.26（探针）与 `docs/CHAT-DECLARATION.md` §3.2。

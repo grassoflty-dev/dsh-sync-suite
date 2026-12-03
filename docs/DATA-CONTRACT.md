@@ -23,7 +23,15 @@
       summaries/2026-11-15.json    # 当日 AI 汇总（每天一个）
       open.jsonl                   # 未完成索引（见 §5）
       attachments/2026-11-15.zip   # 按天打包的手迹附件（见 §6）
+  chats/                     # 云端对话的接管制载荷（见 §10）
+    <sessionId>/{meta.json,session.jsonl}
+    index.jsonl              # 导出器拥有的只追加投影（外加平板的隐藏 op 行）
+  chat-declarations/         # b40：平板新建云端会话的「声明」，一文件一事实（见 §10.1）
+    tab-0123456789abcdef.json
 ```
+
+> `chat-declarations/` **不属于 `chats/`**，也不是 `chats/index.jsonl` 的一行：它由平板（唯一写者）一文件一写，
+> 电脑端只读采纳；一个声明**不是**一份导出，`chats/index.jsonl` 里的行仍然只表示「仓库里有一份会话载荷」。
 
 - 每台设备**只写自己的目录**；读取其他目录用 `git fetch`/`pull` 后只读展示。
 - 文件缺失视为空；`manifest.json` 是快照的权威索引（sha256 用于传输校验，不做内容合并）。
@@ -351,11 +359,33 @@ devices/phone-a/
 - **租约字段**：`lease: { owner, since, exp, beatAt }`（ISO 8601）。TTL **10 分钟**、心跳建议 **60s**，
   `exp = beatAt + 10min`，不变式 `since ≤ beatAt < exp`；只做区间比较，故跨机时钟偏差只会让判定偏保守。
   仅 `owner == 本机 deviceId` 时可写；过期不清视为「可接管」，不视为错误。
-- **`index.jsonl`**：一行 `{id,title,updatedAt,messageCount,sha256}`，只追加；读侧**按 id 取最新一行**
-  ——这是唯一允许「取最新」的地方（展示投影，不是事件流）；缺失时可退化为扫描 `chats/*/meta.json`。
+- **`index.jsonl` 的归属**：**导出器（电脑端插件）拥有**它——一行
+  `{id,title,updatedAt,messageCount,sha256}`，只追加；读侧**按 id 取最新一行**——这是唯一允许「取最新」的地方
+  （展示投影，不是事件流）；缺失时可退化为扫描 `chats/*/meta.json`。平板的 `hideChat` 会追加 `op` 行
+  （`{id,op:"archive",deletedAt,ts}`），这是唯一另一种合法行；任何别种形状的行会让电脑端导出整轮 typed 失败。
+- **一个声明不是一行索引**：声明写在自己的目录（§10.1），不写进 `index.jsonl`。原因两条，都是字节层面的：
+  该文件没有 union，插进第三方形状会触发整轮 schema 门禁；同时它被快进工作树对齐覆盖，平板未提交的行会被回退。
+  完整证明见 `docs/CHAT-DECLARATION.md` §3.3。
 - **与 `devices/` 的区别（一句话）**：`devices/` 是**单写者快照**（缺失视为空、sha256 只做传输校验、
   内容不合并，§1–§2）；`chats/` 是**共享事件流**（多端先后接管、同 id 同时只允许一个写者、
   冲突一律 fail-closed、**永不**按 `ts` 折叠）。日程的 `foldById` 折叠语义（§3）**不适用于** `session.jsonl`。
+
+### 10.1 `chat-declarations/`（平板新建云端会话的声明，单写者）
+
+```
+<repo>/chat-declarations/<id>.json     # id = ^tab-[0-9a-f]{16}$，且等于文件名
+{"id":"tab-0123456789abcdef","title":"周报提纲","kind":"chat","createdAt":1796296628993,"origin":"tablet","messageCount":0,"sha256":""}\n
+```
+
+- **一文件一写者**：只有平板写（`services/chatDeclarationStore.ets`）；电脑端插件只读，采纳相位**零写入**。
+- 字节形状是契约：一行 + 一个 `\n`、紧凑 `JSON.stringify`、键序
+  `id,title,kind,createdAt,origin,messageCount,sha256`。
+- `kind ∈ {chat,dots}` 两值白名单；`origin`/`messageCount`/`sha256` 是字面量（`tablet`/`0`/`""`）。声明里**没有**
+  preset、cwd、路径、workspace、`deviceId`——`kind → preset` 的映射只存在于电脑端。
+- 读侧 fail-closed：恰好七个键（多一个键也拒）、标题单行且已 trim、1..80 字、`createdAt` 整数毫秒非负；
+  任何不满足 ⇒ 忽略并计数（电脑端 `E_DECLARATION_INVALID`）。
+- **与 `chats/` 的关系**：声明先出现（平板写），会话载荷后出现（电脑导出）。`chats/<id>/` 一旦存在，
+  声明就是可删的冗余（durability 模块在 `meta.json` 出现后删除它）；列表以导出条目为准。
 
 ## 11. `devices/registry.jsonl`（设备编号登记表，App 写，跨设备共享）
 

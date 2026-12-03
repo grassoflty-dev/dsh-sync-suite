@@ -197,16 +197,20 @@ dots 进 `OBSERVING` 只读并提示"该会话正被人使用，另开 dots 会�
 | **离线** | 只读本地 git 副本（`services/chatStore.ets:147-174`）；Web 失败叠错误卡（`docs/CHAT-SYNC.md:162`）；命令不排队、离线即失败并说明原因，不回落明文 | 离线写队列未实现（`docs/REMOTE-INSTANCES.md:162`）；`docs/REMOTE-DSH.md:326` |
 | **无第二 DSH 的未验证项** | 保留 `unverified` 标签，不宣称通过 | ArkWeb WS `-173`（`docs/ROADMAP.md:379-399`）、插件 live `getState` 405、双机 takeover / 跨机 `cwd` 绑定（`docs/CHAT-SYNC.md:265-267`）、`instanceList`/`grant*` 跨机一致性（`docs/REMOTE-INSTANCES.md:164`）、真机横竖屏与授权 UI |
 
-## 8 落地注（2026-12-02，b35）：平板新建云端会话走「仓库携带意图」，不走本文 §5 的新增 RPC
+## 8 落地注（2026-12-03，b40）：平板新建云端会话走「会话声明」，不走本文 §5 的新增 RPC
 
-本文 §5 表里的 `sessionCreate` 是「平板 → 电脑 HTTPS 监听器」的 RPC 路线。b35 实际落地的是**另一条更窄的路**：
-`docs/HANDOFF-2026-11-28.md` §4/§8 的**仓库携带意图**——平板写 `chat-requests/<id>.json`，电脑端插件在它自己的
-5 分钟 v2 周期里创建 `chat` 预设会话并写回 `chat-requests/<id>.ack.json`，两个文件各一个写者。理由：
-① 不需要任何监听器可用（电脑关机 / 地址漂移时请求只是待处理，不会失败在半路）；② 平板不需要排队重试的第二套状态机；
-③ 请求**不能**指定 preset / cwd / 任何桌面设置，能力面比 `sessionCreate` 小得多。
+本文 §5 表里的 `sessionCreate` 是「平板 → 电脑 HTTPS 监听器」的 RPC 路线。平板新建实际落地的是**另一条更窄的路**：
+平板把一条**声明**写进共享仓库的 `chat-declarations/<id>.json`（`id` = `tab-<16 位小写十六进制>`，一行七键，`kind ∈ {chat,dots}`），
+电脑端插件在它自己的 5 分钟 v2 周期里**无条件采纳**（`create({sessionId, agentPreset})` + `rename`）——不需要任何监听器、
+不需要电脑「同意」，电脑只要在运行并拉取。理由：① 电脑关机 / 地址漂移时声明只是还没被采纳，不会失败在半路；
+② 平板不需要排队重试的第二套状态机；③ 声明**不能**指定 preset / cwd / 任何桌面设置，能力面比 `sessionCreate` 小得多。
 
-因此：§5 的 `sessionCreate` / `sessionLease*` **仍未实现**，也不会因为 b35 而出现在插件 RPC 表里；`docs/CHAT-APP.md`
-§9 是这条路的唯一口径（文件形状、24 h 过期、5 条上限、三处白名单、诚实边界）。dots 分段**没有**新建入口——
-请求固定创建 `chat` 预设，在 dots 下给按钮就是骗人。
+- **b35 已废**：`chat-requests/<id>.json` + `.ack.json` 的「请求 / 回执」握手、24 h 过期、每轮上限与平板侧取消入口
+  **全部删除**（b40）；仓库历史里的旧文件不迁移、两端忽略。
+- **`kind` 词表**：声明里只有 `chat` / `dots` 两个值（两值白名单），`kind → preset` 的映射**只在电脑端**；平板的列表把
+  `chat` 显示为「纯云端对话」段（`cloud`）、`dots` 显示为「dots 对话」段。**dots 现在也有新建入口**——`kind` 是声明的显式字段，
+  电脑端按 `kind` 选预设，两段都成立（b35「dots 下给按钮就是骗人」的前提已消失）。
+- §5 的 `sessionCreate` / `sessionLease*` **仍未实现**，也不会因为本批而出现在插件 RPC 表里。`docs/CHAT-APP.md` §9 是平板侧的
+  唯一口径，`docs/CHAT-DECLARATION.md` §3/§6/§7 是协议与接受后果的唯一口径（含「平板看不到失败码」这条代价）。
 
 

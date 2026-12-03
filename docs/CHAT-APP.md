@@ -24,11 +24,14 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `model/chatList.ts` | 纯逻辑（零 SDK import）：`parseChatIndex` / `sortChats` / `filterChats` / `toMessages` / `chatSummaryLine` / `formatChatTime` |
-| `services/chatStore.ets` | 只读 IO：`listChats()` / `loadChat(id)`，读 `<filesDir>/git-repo/chats/**`，**一个字节都不写** |
-| `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地） |
-| `pages/ChatDetail.ets` | 只读详情：顶部固定只读提示、消息流、**无输入框** |
-| `tools/test/chatList.test.mjs` | 纯逻辑单测（52 个用例 / 109 条断言） |
+| `model/chatList.ts` | 纯逻辑（零 SDK import）：`parseChatIndex` / `sortChats` / `filterChats` / `toMessages` / `chatSummaryLine` / `formatChatTime`；b40 增 `parseDeclarations` / `mergeDeclaredRows` 与 `filterChatPreset` 的声明分支 |
+| `model/chatDeclaration.ts` | b40 纯逻辑（零 SDK import）：声明 id / 路径 / 上传窄例外 / 字节构造 / fail-closed 解析 / 标题校验 / `DECLARED_DETAIL`（全仓唯一一句现状句） |
+| `services/chatStore.ets` | 只读 IO：`listChats()` / `loadChat(id)`，读 `<filesDir>/git-repo/chats/**` **与** `chat-declarations/*.json`；会话载荷**一个字节都不写** |
+| `services/chatDeclarationStore.ets` | b40 平板的**唯一**声明写口：`declare(title, kind)`（单飞 + 提交锁 + tmp/回读/rename/终态回读）、待恢复记录、触发既有周期 |
+| `components/ChatCreateSheet.ets` | 「新建云端对话」弹层正文：标题输入 + 种类选择（`纯云端对话` / `dots 对话`） |
+| `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；云端分段含新建入口 |
+| `pages/ChatDetail.ets` | 只读详情：顶部固定只读提示、消息流、**无输入框**；声明行渲染诚实的「内容还没同步」空态 |
+| `tools/test/chatList.test.mjs` | 纯逻辑单测（52 个用例 / 109 条断言，b40 另有声明合并用例） |
 
 数据来源（与 `docs/CHAT-SYNC.md` §2 一致）：
 
@@ -36,6 +39,7 @@
 <filesDir>/git-repo/chats/index.jsonl          ← 列表页只读这个（只追加，同 id 取最后一行）
 <filesDir>/git-repo/chats/<id>/meta.json       ← 标题 / updatedAt / messageCount
 <filesDir>/git-repo/chats/<id>/session.jsonl   ← 明文事件流（行序即事件序，绝不折叠）
+<filesDir>/git-repo/chat-declarations/<id>.json ← b40：平板写下的声明（还没有导出的会话载荷）
 ```
 
 `git-repo` 就是 `GitSyncService.getRepoRoot()` 的那个工作副本。`chatStore` **不调用**
@@ -172,101 +176,104 @@ node tools/validate-app.mjs                                         # 8/8（含 
    （不是全部事件行数），所以摘要行说「N 条消息」而不是「N 个事件」。
 5. **不做「接管/继续对话」入口**：属 P2（导入回 DSH）之后的事；现在给入口等于给一个必然失败的按钮。
 
-## 9 平板新建云端会话（b35 / `mod-app-chat-create` + `mod-plugin-chat-create`）
+## 9 平板新建云端会话（b40 / `mod-chat-declaration`）
 
 **需求**（用户常驻要求）：「平板也要能新建」——云端会话此前只能在电脑上以 Chat 预设创建，平板只能看。
-**没有服务器、没有手动同步 / 导出按钮**：请求与回执都走**同一个已同步的 Git 仓库**，两端各自的既有周期负责
-commit / push / pull（平板 `runCyclePure`、插件 `runV2Cycle` 5 分钟周期）。
+**没有服务器、没有手动同步 / 导出按钮**：平板把一条**声明**写进**同一个已同步的 Git 仓库**，两端的既有周期
+负责 commit / push / pull（平板 `runCyclePure`、插件 `runV2Cycle` 5 分钟周期）。电脑端在它自己的周期里按 `sessionId`
+建会话——**没有「电脑同意」这一步**，电脑只需要在运行并拉取。设计记录见 `docs/CHAT-DECLARATION.md` §3/§6/§7。
 
-### 9.1 两个文件、两个写者（唯一的安全边界）
+### 9.1 一个文件、一个写者（唯一的安全边界）
 
 ```
-chat-requests/<requestId>.json       ← 只由平板写：新建 = 新文件；取消 = 原地重写成 state:"cancelled"
-chat-requests/<requestId>.ack.json   ← 只由插件写一次，存在即终结；平板只读
+chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑端只读，零写入
 ```
 
-请求（一行，LF 结尾，键序固定）：
+声明（一行，LF 结尾，键序固定）：
 
 ```json
-{"v":1,"requestId":"cr-0123456789abcdef","state":"pending","title":"周报提纲","createdAt":1780000000000,"deviceId":"tablet-a"}
+{"id":"tab-0123456789abcdef","title":"周报提纲","kind":"chat","createdAt":1796296628993,"origin":"tablet","messageCount":0,"sha256":""}
 ```
 
-回执（一行，LF 结尾，键序固定）：
+* `id` = `^tab-[0-9a-f]{16}$`，**必须等于文件名**；`tab-` 命名空间是安全边界（id 同时是宿主会话身份与仓库路径，
+  电脑端接管时会 `rename` 这个 id），大写十六进制 / 15 或 17 位 / `session-…` / `../x` 一律在**任何宿主调用之前**拒绝。
+* **声明里没有任何能力字段**：不能指定 preset（`kind` 只有 `chat` / `dots` 两个值，`kind → preset` 的映射唯一存在于
+  电脑端 `packages/dsh-dots/src/chats/declarations.ts:78` 的 `presetOfKind`）、不能带 cwd / 路径 / 工作区 / 设备 id。
+* **读比写更严（fail-closed）**：恰好七个键（**多一个键也拒**——多余字段是把数据偷带进共享明文仓库的通道）、标题单行且
+  已 trim、1..80 字、`createdAt` 整数毫秒且非负、`origin` 逐字 `tablet`、`messageCount` 逐字 `0`、`sha256` 逐字 `''`；
+  任何一条不满足 ⇒ `null` ⇒ 忽略并计数（电脑端 `E_DECLARATION_INVALID`）。
+* **为什么不是 `chats/index.jsonl` 里的一行**（本批对设计稿的唯一偏离）：那个文件是导出器与平板隐藏行共用的**追加文件**，
+  而桥的 `protect` 白名单**故意不含它**（没有 union，保护它就会把电脑导出的旧字节再推上去）。于是平板写进去的自己那行
+  会被快进的工作树对齐**静默回退**，且没有 outbox 意图可重放；它还有整轮 schema 门禁（非五字段行 ⇒
+  `index-schema-rejected` ⇒ 整轮停摆，连时间线一起）。完整证明见 `docs/CHAT-DECLARATION.md` §3.3，红证测试 T-B40-2 钉住。
 
-```json
-{"v":1,"requestId":"cr-0123456789abcdef","state":"created","sessionId":"<dsh session id>","code":"","message":"","at":1780000300000}
-```
+### 9.2 平板写入路径（谁在什么时候写）
 
-* `requestId` = `^cr-[0-9a-f]{16}$`，**必须等于文件名**；不相等按非法请求处理（`E_REQUEST_INVALID`）。
-* **请求里没有任何能力字段**：不能指定 preset（电脑端写死 `chat`，全仓唯一一处在
-  `packages/dsh-dots/src/chats/createChat.ts:hostSessionCreatorOf`）、不能带 cwd / 路径 /
-  任何桌面设置。能写进去的只有标题与创建这件事本身。
-* 回执 `state ∈ created | failed | expired`；`created` 必须带非空 `sessionId`；`failed` 的 `code`
-  对平板是**形状规则** `^E_[A-Z][A-Z0-9_]{1,63}$`（b39：只校验形状，电脑端加更具体的原因时旧平板
-  照样能显示——把整条回执判成坏格式会让界面永远停在「待创建」）；插件当前写这七个
-  `{E_REQUEST_INVALID, E_SESSION_CREATE_FAILED, E_HOST_UNAVAILABLE, E_SESSION_PRESET_UNKNOWN,
-  E_SESSION_PRESET_INVALID, E_SESSION_HOST_INTERNAL, E_SESSION_ID_UNUSABLE}`；`expired` 固定
-  `E_REQUEST_EXPIRED`。`code` / `message` 只取冻结常量（**绝不**含原始异常、路径或令牌——仓库是明文且永久）。
+1. 云端对话面板 / `pages/Chats` 的云端分段 → 弹层 `components/ChatCreateSheet.ets`（标题输入 + **种类选择**：
+   `纯云端对话` / `dots 对话`，词与分段逐字相同、默认 = 打开弹层时所处的分段）。输入框只住在这个组件里。
+2. `services/chatDeclarationStore.declare(title, kind)` 是**唯一**写口：单飞（双击不铸两个 id）→ 校验标题与 kind →
+   取**与 `hideChat` 同一把**提交锁（`bridgeGitRunner.withWriteLock`）→ 铸不撞名的 `tab-<16hex>`（最多 3 次）→
+   写 `<id>.json.tmp-<ts>` → 回读 → rename → **终态回读**。`ok:true` 只在磁盘上的字节与这条声明逐字一致之后成立；
+   任何一步失败都删掉自己的 tmp、正式文件一个字节都不动，返回「声明没有写成功，没有创建任何东西」。
+3. 成功后再把同一条事实记进**仓库之外**的本机待恢复记录（`<filesDir>/chat-declarations-pending.json`，见 §9.5 第 1 条），
+   然后触发**既有**后台周期（`globalRefreshCoordinator.runOnce` + `syncProtocolStore`）——不是新增的同步控件。
+4. 并发闸：`declare()` 是单飞的，第二次进入直接返回「上一条会话声明还在写入，请稍候再试」，零写入。
 
-### 9.2 谁在什么时候执行（确定性）
+### 9.3 列表与详情显示什么
 
-| 规则 | 值 | 强制点 |
+* `services/chatStore.listChats()` 把 `chat-declarations/*.json` 并到 `chats/index.jsonl` **旁边**（`mergeDeclaredRows`）：
+  **导出条目永远胜出**（一份真实会话载荷比一条声明权威），声明之间同 id 先到先得。
+* 声明行自带**派生** preset（声明 `chat` → 分段 `cloud`、`dots` → `dots`），因此 `filterChatPreset` 不会把它丢掉；
+  它的 `updatedAt` 由 `createdAt` 换算、`messageCount` 0、`sha256` 为空。
+* 声明行的详情句逐字是 b39 那一句 `已写进共享仓库；电脑下次同步会建好这个会话`（`DECLARED_DETAIL`，全仓唯一一份）；
+  创建成功的 toast 与列表行用的是同一份常量。
+  这句话只陈述**平板这一侧**已经发生的事：声明现在就在共享工作副本里，而这台设备会一直把这条事实重新写回去，
+  直到电脑把它发布出来。它**不是**说「电脑已经看到了」或「推送已经成功了」——点「创建」的那一刻，同步周期可能还没提交、
+  提交了也可能还没推送出去。这里没有「等待中」这种状态，也不承诺多久会建好。
+* `pages/ChatDetail`：声明行在本机声明之后、电脑导出之前**必然**读不到 `chats/<id>/{meta,session}.json`，这是设计里的
+  正常中间态。`chatStore.loadChat()` 不为它编造空会话（那会把「还没到」说成「是空的」），页面落诚实的「内容还没同步」
+  空态，且本页**没有任何输入框 / 发送按钮**（不给假入口）。导出回来后 `loadChat` 成功，这一支自然不再出现。
+
+### 9.4 电脑端做什么（确定性）
+
+一个周期内的顺序是硬约束：**pull / 至多一次快进之后 → 采纳阶段 → 导出阶段 → 唯一一次 `addPaths + commit + pushMain`**
+（`packages/dsh-dots/src/sync/cycle.ts` 的阶段 1.4 在阶段 1.5 之前）。采纳本身**零写入**，所以它不产生待提交路径。
+
+| 步骤 | 规则 | 强制点 |
 | --- | --- | --- |
-| 过期 | **本端不再写 `expired`**（b39：插件侧 24 h 规则与写回执分支已删除；只有历史回执还可能带着它，平板照原样渲染） | 无。声明一直待建，直到电脑下次拉取把它建成会话（`docs/CHAT-DECLARATION.md` §5） |
-| 待建上限 | **没有上限**（b39 删除：一条声明不是「申请许可」）。`MAX_PENDING_REQUESTS` / `createRefusal` / `REFUSE_PENDING_CAP` 已删除，第 6 条照常写盘 | 无（平板 store 只保留标题校验与写失败原因） |
-| 每轮处理上限 | 每周期最多**真正处理 5 条**（写出回执），按 `requestId` 升序；取消 / 已回执 / 读不到 / 名字非法的条目只跳过、**不占额度** | 插件阶段（`MAX_REQUESTS_PER_CYCLE`）。额度算动作不算枚举：请求文件两端都不删，按枚举切会把后来的请求永久饿死 |
-| 标题 | trim 后 1..80 字 | 平板拒绝 + 插件复核（`E_REQUEST_INVALID`） |
+| 跳过 | id 已有本机会话，**或**已发布（`chats/index.jsonl` 有该 id 的行 / `chats/<id>/session.jsonl` 存在）⇒ 不建会话、不改一个字节 | `adopt.ts` 的 `hasLocalSession` + `isPublished` |
+| 创建 | `create({sessionId: id, agentPreset: presetOfKind(kind)})`；入参只有这两个字段（不传 cwd / workspaceId） | `adopt.ts:321-353` |
+| 复核 | 返回的 id 必须等于声明 id（否则 `E_SESSION_ID_TAKEN`，**绝不 rename**）；返回带 `agentPreset` 时必须等于 `presetOfKind(kind)`（否则 `E_SESSION_PRESET_MISMATCH`，**绝不 rename**） | 同上 |
+| 标题 | `rename({sessionId, title})`；失败只记说明 `E_TITLE_NOT_APPLIED`，会话仍算建成 | 同上 |
+| 幂等 | ① 我们自己的本机检查；② 宿主复用**空白**命名会话（`dsh-api-session-controller/README.md:50`，条件：空白 + 同 cwd + 未被别的 owner 写过）；③ 返回 id 复核 | `adopt.ts` 头注释 |
+| 重试边界 | 按 id 的失败在本进程内只尝试一次（内存闩，重启即清）；**没有**每轮配额，成功的采纳没有上限 | `CHAT_ADOPT_CODE` / `isPerIdCode` |
+| 失败可见性 | 桌面面板一行一个冻结原因（`该 id 已被占用，未接管（E_SESSION_ID_TAKEN）`），同一份码→条数写进 `state.json` | `src/client.js::chatAdoptLinesOf`、`engine/settings.ts` |
 
-电脑端执行顺序在一个周期内是硬约束：**pull / 至多一次快进之后 → 创建阶段 → 导出阶段 → 唯一一次
-`addPaths + commit + pushMain`**（`packages/dsh-dots/src/sync/cycle.ts` 的 `阶段 1.4` 在 `阶段 1.5` 之前）。
-这样同一周期新建的会话能被同周期的导出接住，而回执仍走那唯一一笔提交——**没有第二条提交/推送路径**。
+**平板看不到任何一条失败码**——这是「没有回执文件」的代价，不是遗漏（`docs/CHAT-DECLARATION.md` §7.1）。
 
-### 9.3 平板界面
-
-* 云端对话面板与 `pages/Chats`（云端分段）各有一个全宽主操作 **「新建云端对话」**→ 弹层输入标题
-  （输入框只在 `components/ChatCreateSheet.ets` 里，面板源码里连 `TextInput(` 都不出现）。
-  dots 分段**没有**新建入口：请求固定创建 `chat` 预设，在 dots 下给按钮就是骗人。
-* 面板/页面上方一条 **「待建会话」** 区块（b39 从「新建请求」改名：里面同时有 pending 与 failed 行），每行只由纯模型给现状句（`model/chatRequest.ts`）：
-  `已写进共享仓库；电脑下次同步会建好这个会话` / `电脑已创建；会话会随下次同步出现在列表` /
-  `电脑未能创建：<回执里的固定中文>` / `已过期：24 小时内没有收到电脑的处理结果，可能没有创建会话`（**只**来自仓库里已有的历史回执） / `已请求取消；电脑若已开始处理，会话仍可能被创建`。后两句刻意**不给确定结论**：回执可能已提交未推送，取消窗口里电脑也可能已经建好会话。
-  只有 `pending` 行有「取消」；回执一到就是终态，按钮消失（不给假的可撤回）。
-* 创建成功的唯一提示是 `已写进共享仓库，电脑下次同步会建好`（b39：不再说「已请求，等电脑同步后创建」——
-  写文件本身就完成了平板这一侧的全部动作，见 `docs/CHAT-DECLARATION.md` §5）。
-* 提交后触发的是**已有**的后台周期（`globalRefreshCoordinator.runOnce` + `syncProtocolStore`），
-  与每次保存后跑的是同一条路，不是新增的同步控件。
-* 空态事实句相应改成「本页新建 → 电脑在同步后执行创建」，并保留「电脑上以 Chat 模式新建的会话也会同步过来」。
-
-### 9.4 白名单（三处必须同时精确，缺一处就静默失效）
+### 9.5 白名单、已删除的东西与边界
 
 | 位置 | 放行 | 拒绝 |
 | --- | --- | --- |
-| `apps/.../model/syncUploadScope.ts` | 文面量 `chat-requests/cr-<16hex>.json`（无论 days 范围都随周期走） | 裸目录、子目录、`.ack.json`、大写/15/17 位、`..`、空段、绝对路径、反斜杠 |
-| `apps/.../resources/rawfile/git/git-bridge.js`（`addCommit`） | 同一条整串正则 | 同上（不得改成 `chat-requests/` 前缀） |
-| `packages/dsh-dots/src/sync/cycle.ts`（`isConfinedSyncPath`） | **回执** `chat-requests/cr-<16hex>.ack.json` | 请求文件（插件永不写它） |
+| `apps/.../model/syncUploadScope.ts` | 字面量 `chats/index.jsonl`（隐藏行）与 `chat-declarations/tab-<16hex>.json` | 裸目录、子目录、`.tmp-` 残留、大写/15/17 位、`..`、空段、绝对路径、反斜杠 |
+| `apps/.../rawfile/git/git-bridge.js`（`addCommit`） | 同两条整串判定 + `timeline/**` | 同上，且**不再**接受 `chat-requests/**` |
+| `apps/.../rawfile/git/git-bridge.js`（`protectPathsFromJson`） | `timeline/**` 与 `chat-declarations/tab-<16hex>.json` | **故意不含** `chats/index.jsonl`（见 §9.1 末条） |
+| `packages/dsh-dots/src/sync/cycle.ts`（`isConfinedSyncPath`） | `timeline/**` 与字面量 `chats/index.jsonl` | **不为声明开例外**：插件从不写它，且平板提交不带 v2 尾注，永远不会被判成「我们的领先提交」 |
 
-### 9.5 已知边界（不假装已解决）
+**已删除（本批）**：`chat-requests/**` 的请求 + `.ack.json` 回执、24 h TTL 与 `expired` 状态/分支、每轮请求上限
+`MAX_REQUESTS_PER_CYCLE`、`isConfinedChatAckPath`、平板侧请求模型 / ack 读取 / 请求 store、`ChatPendingList` 区块、
+取消/撤回入口、`/model/chatAckRead.ts`。仓库历史里的旧 `chat-requests/**` **不迁移、不改写**，两端从本批起一律忽略。
 
-1. 回执已落盘但那一笔提交失败（commit/push 失败）时，下一轮靠「磁盘上有回执、HEAD 里没有」把它重新交给提交
-   （且**只认能解析的回执**：0 字节 / 半行按「没有」处理，既不建第二个会话也不把坏字节推上去）；
-   在那之前平板看到的是 `pending`（b39 起**不会**再自己判过期，声明一直待建）——**会话可能已经建好**，
-   这是本机制的诚实上限。
-2. **会话已建、回执未落盘的崩溃窗口**：电脑端先 `create()` 再写 ack。若进程正好在这两步之间死掉，
-   下一轮既看不到 HEAD 也看不到磁盘回执，会**再建一个**会话。窗口很小但真实存在（评审 P2-2，未修）。
-3. 「HEAD 读不到」按「本轮跳过」处理，不按「没有回执」处理——否则一次瞬时 git 失败就会给已有回执的请求
-   再建一个会话。**但生产端口把两种情况折叠成同一个值**：`GitRepoV2Port.showHead()` 在文件缺失与读取失败时
-   都返回空串（`sync/gitPort.ts` 的 `showFile` 对非零退出统一给 null），所以这条 fail-closed 只对**注入了可抛端口**
-   的实现生效；真实 git 瞬时失败仍会被当成「还没有回执」（评审 ΔP1-1，已登记未修）。真正的第二道防线是
-   「磁盘上有回执就跳过创建」，它不依赖 HEAD。
-4. 「本机读不到请求文件」是瞬时失败，不是终态：插件**不写**回执，下一轮重试；只有「读到了但内容不合法」
-   才写 `E_REQUEST_INVALID`（评审 P1-4，已修）。
-5. **没有待建上限**（b39 删除：一条声明不是「申请许可」，`MAX_PENDING_REQUESTS` / `createRefusal` /
-   `REFUSE_PENDING_CAP` 已删除）；插件也没有全局上限。
-6. 回执与请求文件**永不清理**（设计里 30 天 GC 未实现，属登记项）。每轮额度按「动作」而不是「枚举」算，
-   所以留着不删的终态文件不会饿死新请求；但每一轮仍会对**目录里每一条**请求做一次 `git show HEAD:<ack>`，
-   目录只增不减时这个开销线性增长（评审 ΔP2，已登记）。
-7. 电脑端若返回超过 200 字符或含换行的 `sessionId`，平板会拒绝解析该回执（行回落成 `pending`，
-   一直待建），而会话其实已创建。DSH 的 session id 由宿主生成且很短，这是理论边界（评审 P2-5）。
-8. 两端同时推同一分支时后推者被拒（非快进），按既有周期语义下一轮再收敛。
-9. 回执是随电脑的周期写回来的，**平板停在 `pages/Chats` 页面不动时不会自己重读**：页面的 `onPageShow` /
-   下拉 / 返回首页三处会重读，但页面停留期间的后台周期落地不会推进它（评审 ΔP2，已登记；面板侧由外壳 tick 覆盖）。
-10. 真机端到端「平板新建 → 电脑建会话 → 回执回来」尚未跑过：需要电脑端加载新 `dist`（重启 DSH）与一台可达的平板。
+**边界（不假装已解决）**：
+
+1. **push 被拒会连工作树一起回滚**：`resetHardOrigin` 把分支与工作树对齐 `origin/main`，那一轮提交里的声明文件随之消失，
+   而它不是 outbox 意图、没有东西重放它。b40 的修法不在文案里，而是把事实**另存一份在仓库之外**
+   （`<filesDir>/chat-declarations-pending.json`），由 `declarationJournalStore.reconcile()` 在周期开跑前补写回工作副本、
+   并在 `chats/<id>/meta.json` 出现后删除声明与记录。周期入口是 `syncProtocolStore.runConfiguredCycle()` 的第一句
+   （`services/syncProtocolStore.ets:300-304`），失败绝不阻断周期；**这条链路在真机上尚未验证 → `unverified`。**
+2. 一条永久失败的声明会让平板列表里那一行永远没有正文；原因只在电脑面板与 `state.json`（§9.4 末两行）。
+3. 两台电脑同时采纳同一个 id 不在本批范围：本机检查是逐机的。
+4. 声明写成功、`journal` 记录写失败时，`ok` 仍是 `true`（声明本身已经写好），`journal` 字段带 typed 原因——
+   这条路径没有用户可见文案，属诊断信息。
+5. 真机端到端「平板新建 → 电脑建会话 → 导出回来出现在列表」**尚未跑过**：需要电脑端加载新 `dist`（重启 DSH）与一台可达的平板。
+   本轮唯一的 live 证据是宿主探针（`docs/VERIFICATION.md` §15.26）。

@@ -2906,3 +2906,89 @@ before = `2026-11-28T05:44:26.074Z`（冻结了 5 天多）；after = `2026-12-0
 | `.tmp/b38/device/06-after-pull.png`、`07-postack.*`、`08-reenter.*` | ack 落库后平板仍 pending（端到端失败 + D-1） |
 | `.tmp/b38/device/drive.log` | 每次 dump / cap / tap 的坐标与时刻 |
 | `.tmp/b38/device/request-file-on-tablet.json` | 设备上请求文件原文 |
+
+### 15.26 b40 会话声明：宿主探针的五条事实与门闸表（2026-12-03；append-only，不改写 §15.1–§15.25）
+
+本节记录 b40（`mod-chat-declaration`）的 live 证据与门闸位置。**证据的边界要先说清**：这是一次**一次性
+`DSH_HOME` 探针**，验证的是**已安装宿主**对 `sessionController.create({sessionId})` 的行为；它**不是**真机验收，
+也**不是**我们自己的采纳相位跑过一次（探针只调宿主 `create`/`rename`，没有跑 `adopt.ts`）。
+
+#### 15.26.1 探针是什么
+
+- 被测宿主 = 已安装 asar；`DSH_HOME=<repo>\.tmp\b40\probe\home`，profile `b40probe` = `~\.dsh\profiles\desktop`
+  的副本 + 指向真 profile `node_modules` 的 junction；监听 `127.0.0.1:5399`；一行只用沙箱的探针插件
+  `b40-probe-a`（`inject=['sessionController']`），12 s 稳定 + `ctx.loader.await()` 后开始调用。
+- 全部捕获在 `.tmp/b40/probe/`（`.tmp/` 已 gitignore）：`RESULT.md`、`probe-result.json`（逐字测量）、
+  `probe.mjs`、`overlay-a.yml`、`sessions-headers.json`、`adopted-session.jsonl.txt`、`cleanup.log`、
+  `cleanup-after.txt`、`live-sessions-before.json`。运行窗口 `2026-12-03T14:55:40Z → 14:55:55Z`，只跑一次、未重复。
+
+#### 15.26.2 五条事实（verbatim，均来自 `probe-result.json`）
+
+1. **调用方给的 `sessionId` 被逐字采纳**：`create({sessionId:'tab-0123456789abcdef', agentPreset:'chat'})` →
+   `{"sessionId":"tab-0123456789abcdef","agentPreset":"chat"}`；flags `equalsLiteral:true`、`hasAgentPreset:true`。
+2. **重试 = 复用，不是第二个会话**：同进程第二次同参数 `create` 返回同一个 id；结束态
+   **一个 id 一个目录**（`session-9cda3bfd…`、`tab-0123456789abcdef`、`tab-fedcba9876543210`），`list()` 恰好 3 行。
+   （两条内部路径 `reuseLive` vs resume-from-disk 从外部不可分辨 → `unverified`。）
+3. **同一 id 换 preset 是原地切换**：`create({sessionId:'tab-…', agentPreset:'dots'})` 不抛、不铸新 id，返回
+   `{"sessionId":"tab-0123456789abcdef","agentPreset":"dots"}`；**header 保持创建时的 preset**（`"agentPreset":"chat"`），
+   而活投影报 `dots` —— 只读 header 判断模式的实现会误判。
+4. **没被 prompt 过的会话已经在盘上，且 header 可读**：`sessions/<projectKey>/tab-0123456789abcdef/session.v4.jsonl.zstd`，
+   首帧 header `{type:"session",version:4,id,…}`。因此插件的 `listLocalSessions()`
+   （`packages/dsh-dots/src/chats/readSessions.ts:189-209`）下一次周期能看见它、`hasLocalSession(id)` 会返回 true、
+   导出器也有它要的东西（`docs/CHAT-SYNC.md` §2.3）。
+5. **`rename` 回标题**：`rename({sessionId, title:'b40 probe title'})` → `{"title":"b40 probe title","seq":5}`；
+   `list()` 里标题在 `item.projections.values.title`（**不是**顶层字段），preset 在 `item.projections.values.agentPreset`。
+
+#### 15.26.3 清理证明（一次性沙箱，已删除）
+
+| 对象 | 结果 | 证据 |
+| --- | --- | --- |
+| 沙箱 `DSH_HOME`（`…\.tmp\b40\probe\home`） | 先删 junction、再 `Remove-Item -Recurse -Force`；`Test-Path` → **False** | `cleanup.log`（`sandboxExistsAfter=False`） |
+| junction → 真 profile `node_modules` | 只删链接；真目录仍有 **34** 项 | `cleanup-after.txt` |
+| 沙箱宿主（`:5399`） | 进程 `exit 0`；`Get-NetTCPConnection -LocalPort 5399` → **0** 行 | `cleanup-after.txt` |
+| 活宿主的 `~/.dsh/sessions` | 会话目录数 **2432 → 2432**，最新目录前后相同 | `live-sessions-before.json` / `cleanup-after.txt` |
+| 活宿主 | 未重启、未改配置：pid **29612**、GUI `127.0.0.1:5265` 仍监听 | `RESULT.md` §9 |
+| 仓库 | `git rev-parse HEAD` 前后均为 `c30208c`；本 lane 只写 `.tmp/` | `git-status-before.txt` / `git-status-after.txt` |
+
+#### 15.26.4 门闸（数字由设计师回填，本 lane 不自造）
+
+| 门闸 | 命令 | 结果 |
+| --- | --- | --- |
+| 插件套件 | `node --test "test/*.test.mjs"`（cwd `packages/dsh-dots`） | **1,235 tests / 1,233 pass / 0 fail / 2 skip**，exit 0（b39 基线 1,229 / 1,227 / 0 / 2） |
+| app 套件 | `node --test "apps/arkui-schedule/tools/test/*.test.mjs"`（仓库根） | **3,674 tests / 513 suites / 3,674 pass / 0 fail / 0 skip**，exit 0（b39 基线 3,609 / 497） |
+| 页面/样式校验 | `node apps/arkui-schedule/tools/validate-app.mjs` | **8/8**（JSON5/JSON 70、相对 import 677、main 静态 import 934、页面 12、rawfile/git 2），exit 0 |
+| `tsc` | `node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json` | exit 0（0 B 输出） |
+| overlay | `node apps/arkui-schedule/tools/overlay.mjs status` | `applied=false` / `orphans=0` |
+| 插件构建 | `node scripts/build.mjs`（cwd `packages/dsh-dots`） | exit 0，`dist` **81** 个文件（`dist/chats` 7 个：`declarations.js`、`adopt.js` 新增，`requests.js` / `createChat.js` 已删） |
+| Rule 9 构建 | `tools\build-harmony.ps1`（cwd `apps/arkui-schedule`） | `build-20261203-235716.log`（104,252 B，mtime 23:57:26 > 最新源 `declarationJournalStore.ets` 23:56:22）：`Finished :entry:default@CompileArkTS... after 4 s 909 ms` ×1、`UP-TO-DATE … CompileArkTS` **0**、`\bERROR\b` **0**、`BUILD SUCCESSFUL in 7 s`（42 tasks / 23 executed）；控制台 `[overlay] applied=false` / `orphans=0` / `Exit code: 0` / `✓ 产物验收通过`；HAP 6,197,795 B / 16 entries，内嵌 `ets/modules.abc` 3,559,744 B 含 `chat-declarations` ×2、`已写进共享仓库` ×1、`新建云端对话` ×1、`纯云端对话` ×1、`dots 对话` ×5，且 `待建会话` / `chat-requests` / `等待电脑` 各 **0** |
+
+> 捕获：`.tmp/b40/gates-plugin-suite-final2.out`（插件套件）、`.tmp/b40/gates-app-suite-final2.out`（app 套件）、
+> `.tmp/b40/gates-validate-final2.out`、`.tmp/b40/gates-tsc-final2.out`、`.tmp/b40/gates-overlay-final2.out`、
+> `.tmp/b40/gates-plugin-build.out`、`.tmp/b40/gates-build-console-r4.out`（Rule 9 控制台尾巴）。
+> 断言计数（同一口径 `assert.`）：app **15,512 → 15,864（+352）**，plugin **7,184 → 7,181**
+> （−284 随主题删除 +279 新增 +2 重定向，含评审修复与 N1 收口）；**weakened 0 / deleted 0**（除五个只测已删协议的文件）。
+> `gates-app-suite-final2.out` 是最新一次 app 运行；插件的最新一次是 `gates-plugin-suite-final3.out`
+> （N1 收口之后），`gates-plugin-suite-final2.out` 是它的前一次。
+> 前两次 `build-harmony.ps1` 是**红**的（`build-20261203-233157.log`：`chatStore.ets:37` 一个多余的 `*/` 让后续
+> `import` 变成「语句后的 import」；`build-20261203-233341.log`：`chatDeclarationStore.ets:232` 用了未导入的
+> `bridgeGitRunner`），两处都由设计师当批修好；评审修复轮又改了三个 `.ets`，绿灯是**最后那次**真实编译
+> （EXECUTED，不是 up-to-date）。本轮 `.ets` 只有一条 lane 在改，因此这份日志就是该模块的模块级编译证据。
+
+#### 15.26.5 未验证（不得升级为「已验证」）
+
+1. **没有真机、没有第二设备**：平板端 UI（弹层种类选择、声明行、详情诚实空态）本轮没有屏幕证据。
+2. **Rule 9 只覆盖「能编译」，不覆盖「跑起来对」**：最终构建 `build-20261203-235716.log` 是真实
+   `CompileArkTS`（EXECUTED，`UP-TO-DATE` 0），但本节写作时既没有装机也没有点过一次弹层。
+3. **我们自己的采纳相位从未对活宿主执行过**：探针调的是宿主 `create`/`rename` 本身，`adopt.ts` 的跳过/复核/闩
+   只由测试夹具证明。
+4. **跨进程重启之后的复用**：`unverified`（探针只在同一进程内重试）。
+5. **对「已开始」会话的再次采纳**：源侧会改用新铸的 `session-…` id，我们的 id 复核会拒绝为 `E_SESSION_ID_TAKEN`；
+   该分支的运行时行为 `unverified`（只有源码与测试支撑）。
+6. **`declarationJournal.reconcile` 的周期接线只由源码与单测证明**：入口是 `syncProtocolStore.runConfiguredCycle()`
+   的第一句（`services/syncProtocolStore.ets:300-304`），失败不阻断周期；真实设备上一次「push 被拒 → reset → 下一轮
+   补回声明」的完整链路 `unverified`。
+7. **本机扫描漏看一个已经开始的被采纳会话时，可能发布一条空会话**：`hasLocalSession` 对每个目录做 `stat`，
+   单个目录的错误被吞掉（`readSessions.ts:198-204`）；若因此漏看一个已开始的会话，采纳照常 `create({sessionId})`，
+   宿主拒绝复用已开始的命名会话、改铸 `session-<uuid>`，我们的 id 复核（`adopt.ts:336`）仍会**拒绝 rename**
+   （声明标题绝不会挂到错的会话上）；代价是那个新铸的空白会话是真实的本机会话，导出器会把它发布成一条无标题的空会话，
+   而面板那一行**不会点名**它。属登记边界，不是修复。
