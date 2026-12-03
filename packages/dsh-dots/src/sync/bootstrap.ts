@@ -34,8 +34,8 @@ import { GitRepoV2Port } from './gitPort.js'
 import { runV2Cycle, chatExportSuccessLineOf } from './cycle.js'
 import { CHAT_EXPORT_REPO_MISSING_LINE } from './cycle.js'
 import type {
-  AutoChatExportOutcome, ChatCreatePhasePort, ChatExportCycleView, ChatExportPhasePort, CycleOptions,
-  CycleResult,
+  AutoChatExportOutcome, ChatAdoptCycleView, ChatAdoptPhasePort, ChatExportCycleView, ChatExportPhasePort,
+  CycleOptions, CycleResult,
 } from './cycle.js'
 import {
   listLocalSessions,
@@ -44,8 +44,8 @@ import {
   selectAutoExportCandidates,
   writeChatExportPayloads,
 } from '../chats/index.js'
-import { createChatCreatePhase as createChatCreatePhaseFn } from '../chats/createChat.js'
-import type { ChatSessionCreator } from '../chats/createChat.js'
+import { createChatAdoptPhase as createChatAdoptPhaseFn, chatAdoptLineOf, isChatAdoptCode } from '../chats/adopt.js'
+import type { ChatSessionAdopter } from '../chats/adopt.js'
 // b37：激活身份落盘（「本进程加载了哪个构建」），纯诊断，从不 throw。
 import { writeHostLoadStamp } from './hostLoad.js'
 
@@ -213,12 +213,18 @@ export interface V2RuntimeOptions {
   /** 测试注入：替换唯一周期执行器，用来钉住「两个调用点共用一次落戳」。 */
   cycleRunner?: (options: CycleOptions) => Promise<CycleResult>
   /**
-   * mod-plugin-chat-create：宿主会话创建端口（由 `src/index.ts` 用 `hostSessionCreatorOf()`
-   * 惰性适配 `ctx.sessionController`）。不注入 / null ⇒ 每条创建请求都得到
-   * `E_HOST_UNAVAILABLE` 失败 ack——平板永远不会看到"已创建"的假象。
+   * mod-chat-declaration：宿主会话采纳端口（由 `src/index.ts` 用 `hostSessionAdopterOf()`
+   * 惰性适配 `ctx.sessionController`）。不注入 / null ⇒ 整轮短路成 `E_HOST_UNAVAILABLE`
+   * （剩下的声明记 `deferred`，下一轮重试）——平板永远不会看到"已创建"的假象。
    * 只在构造时**保存**这个适配器；真正的服务解析发生在每次 create 调用里。
    */
-  sessionCreator?: ChatSessionCreator | null
+  sessionAdopter?: ChatSessionAdopter | null
+  /**
+   * mod-chat-declaration：本机是否已有某个 id 的会话。
+   * 不注入时运行时用**导出相位那一套** `listLocalSessions()`（同 sessions 根、同两段扫描）
+   * 现扫一次，并在一个周期内复用扫描结果——绝不发明第二种"找本地会话"的办法。
+   */
+  hasLocalSession?: (id: string) => Promise<boolean>
 }
 
 export interface V2RuntimeStatus {
@@ -239,6 +245,18 @@ export interface V2RuntimeStatus {
    * 空串 = 这一轮没有 chat 自动发布结果（面板就不渲染那一行）；非空一定是 typed 安全文案。
    */
   chatExportLine: string
+  /**
+   * mod-chat-declaration：`status.chatAdoptLine` 的唯一生产物（面板那一行）。
+   * 空串 = 没有可展示的采纳结论（全干净 / 从未跑过）；非空一定是 `<冻结句子>（<冻结码>）`，
+   * 句子与码都来自 `chats/adopt.ts` 的唯一一张表——宿主原文、路径、token 没有任何上屏通道。
+   */
+  chatAdoptLine: string
+  /**
+   * mod-chat-declaration：这一轮**逐码**条数（码 → 条数，只含冻结码）。
+   * 面板按它一行一个原因渲染：两条声明因为两个原因失败时仍然分得清；
+   * `state.json` 存同一张表，所以重启后仍可诊断。空对象 = 没有结论。
+   */
+  chatAdoptCodes: Record<string, number>
 }
 
 /**
@@ -251,6 +269,48 @@ export function chatExportLineFromCycle(cycle: CycleResult | null | undefined): 
   const view: ChatExportCycleView | undefined = cycle.chatExport
   if (view === undefined) return ''
   return cycle.ok ? chatExportSuccessLineOf(view) : cycle.message
+}
+
+/**
+ * mod-chat-declaration：把一次周期的采纳视图投影成面板「最后一条」那一行。
+ * 只认冻结码（`chatAdoptLineOf` 对未知码返回空串），空码 = 空串——面板据此不渲染。
+ */
+export function chatAdoptLineFromCycle(cycle: CycleResult | null | undefined): string {
+  if (cycle === null || typeof cycle !== 'object' || Array.isArray(cycle)) return ''
+  const view: ChatAdoptCycleView | undefined = cycle.chatAdopt
+  if (view === undefined || typeof view.lastCode !== 'string') return ''
+  return chatAdoptLineOf(view.lastCode)
+}
+
+/**
+ * 逐码计数的**唯一**消毒器：只留冻结码与非负整数。
+ *
+ * 面板与 `state.json` 都只认这张表里的码，所以任何来路不明的 key（宿主文本、带路径的字符串）
+ * 在进入状态之前就被丢掉——这是"宿主文本永不上屏 / 永不落盘"的实现位置。
+ */
+export function adoptCodesOf(value: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return out
+  for (const [code, count] of Object.entries(value as Record<string, unknown>)) {
+    if (!isChatAdoptCode(code)) continue
+    if (typeof count !== 'number' || !Number.isInteger(count) || count <= 0) continue
+    out[code] = count
+  }
+  return out
+}
+
+/** 同上，从周期视图取（空对象 = 没有结论）。 */
+export function chatAdoptCodesFromCycle(cycle: CycleResult | null | undefined): Record<string, number> {
+  if (cycle === null || typeof cycle !== 'object' || Array.isArray(cycle)) return {}
+  const view: ChatAdoptCycleView | undefined = cycle.chatAdopt
+  if (view === undefined) return {}
+  return adoptCodesOf(view.codes)
+}
+
+/** 稳定的逐码比较用表单（code 升序的 `[code, count]` 对）：只用于"要不要重写 state.json"。 */
+function sortedCodes(value: unknown): Array<[string, number]> {
+  const table = adoptCodesOf(value)
+  return Object.keys(table).sort().map((code) => [code, table[code]!] as [string, number])
 }
 
 interface EffectContext {
@@ -276,8 +336,21 @@ export class V2SyncRuntime {
   private readonly clock: () => Date
   private readonly markSynced: MarkSyncedFn
   private readonly cycleRunner: ((options: CycleOptions) => Promise<CycleResult>) | undefined
-  /** 宿主会话创建端口（可为 null）：创建阶段每次 run 时读取，构造期只保存引用。 */
-  private readonly sessionCreator: ChatSessionCreator | null
+  /** 宿主会话采纳端口（可为 null）：采纳阶段每次 run 时读取，构造期只保存引用。 */
+  private readonly sessionAdopter: ChatSessionAdopter | null
+  /**
+   * 本地会话检查端口：注入版原样使用；未注入时用导出相位同一套 `listLocalSessions()`，
+   * 且每个周期只扫一次（见 `localSessionProbe()`）。null = 用默认实现。
+   */
+  private readonly injectedHasLocalSession: ((id: string) => Promise<boolean>) | null
+  /**
+   * 按 id 的失败闩（**每进程一份**）：key（声明 id，坏文件名用文件名）→ 冻结码。
+   * 只存内存、绝不落盘；重启即清。它保证一条坏声明不会每 5 分钟撞一次宿主，
+   * 同时**不限制**成功采纳的数量（成功从不入闩）。
+   */
+  private readonly adoptLatch = new Map<string, string>()
+  /** state.json 的唯一读写口：采纳失败记录（`{code, at, codes}`）落在这里，与 lastSyncAt 同一份文件。 */
+  private readonly stateStore: LocalStateStore
   /** 后台拉取节拍（毫秒）：options 未注入时 undefined，起点由 SYNC_INTERVAL_MS 兜底。 */
   private readonly intervalMs: number | undefined
   /** 本运行时实际落戳次数（供测试断言每个成功周期恰好 +1）。 */
@@ -304,7 +377,9 @@ export class V2SyncRuntime {
     // 保留字面的 `await runV2Cycle(...)`（WIR02 生产装配点守卫逐字钉住），注入只作测试覆盖。
     this.cycleRunner = options.cycleRunner
     // 只保存适配器本身：宿主服务可能比插件晚挂载，解析必须发生在每次 create 调用里。
-    this.sessionCreator = options.sessionCreator ?? null
+    this.sessionAdopter = options.sessionAdopter ?? null
+    this.injectedHasLocalSession = options.hasLocalSession ?? null
+    this.stateStore = new LocalStateStore(paths)
     // 缺省落戳器与 rpc.ts 的 markSynced() 共用同一 ISO 形状：Date.toISOString()。
     // state.json 写失败只影响展示，绝不让已成功的同步变成失败（与 v1 markSynced 同口径）。
     // 只传 `this.clock` 本身，不传构造时抓到的 Date：每个周期落的是"现在"，不是激活时刻。
@@ -358,25 +433,106 @@ export class V2SyncRuntime {
   }
 
   /**
-   * mod-plugin-chat-create：把平板请求的执行端适配成周期端口。
-   * 只做装配（工作副本根 + 宿主端口 + 唯一时钟）；读请求、裁决、写 ack 全在 `chats/createChat.ts`，
-   * 本文件不复制任何一条规则。写盘同样只有 ack 一件，commit / push 仍由 v2 周期独占。
+   * `hasLocalSession` 的生产实现：**复用导出相位那一套**扫描（同 sessions 根、同两段目录、同
+   * `session.v4.jsonl.zstd` 文件名，全在 `chats/readSessions.ts`），绝不另造一种"找本地会话"。
+   *
+   * 每个周期只扫一次：相位对每条声明都会问一次"本机有没有这个会话"，而一次扫描要 stat
+   * 全部会话（真实机器上数百个）。扫描结果按周期缓存（`scanned` 闭包），一个周期内的多次询问
+   * 共用同一份快照——本周期刚采纳出来的会话不在快照里也没关系：一条声明只有一个文件，
+   * 同一 id 不会被问第二次（重试落在下一个周期，那时快照是新的）。
+   *
+   * **扫描失败必须抛出去，绝不吞成空集**（评审冻结前的修正）：一次失败的扫描不是"本机没有
+   * 该会话"的证据。宿主对**已经开始**的命名会话不会复用，而是新铸一个 `session-<uuid>`
+   * （`.tmp/b40/probe/RESULT.md`），我们的 id 复核随后拒绝 rename，那个空转写就会留在本机、
+   * 被导出器当成一条空 chat 行发布出去——这正好是采纳唯一不幂等的那条路。所以这里让
+   * `listLocalSessions()` 的失败原样 reject：`chats/adopt.ts` 对 `hasLocalSession` 抛错的既有语义
+   * 是"计 failed、不编造码、文件留到下一轮"，与"绝不在没有这项检查时采纳"同一条纪律。
    */
-  private createChatCreatePhase(): ChatCreatePhasePort {
-    return createChatCreatePhaseFn({
+  private localSessionProbe(): (id: string) => Promise<boolean> {
+    const injected = this.injectedHasLocalSession
+    if (injected !== null) return injected
+    let scanned: Promise<Set<string>> | null = null
+    const snapshot = (): Promise<Set<string>> => {
+      if (scanned === null) {
+        // 不 catch：失败是事实，不是"空集"（见上面注释）。
+        scanned = listLocalSessions(this.homeDir === undefined ? {} : { homeDir: this.homeDir })
+          .then((list) => new Set(list.map((session) => session.sessionId)))
+      }
+      return scanned
+    }
+    return async (id: string): Promise<boolean> => (await snapshot()).has(id)
+  }
+
+  /**
+   * mod-chat-declaration：把声明采纳相位适配成周期端口。
+   * 只做装配（工作副本根 + 宿主端口 + 本地会话检查 + 每进程闩 + 唯一时钟）；
+   * 读声明、判 id、查已发布、调宿主、复核返回 id/preset 全在 `chats/adopt.ts`，
+   * 本文件不复制任何一条规则。相位**零写入**，commit / push 仍由 v2 周期独占。
+   */
+  private createChatAdoptPhase(): ChatAdoptPhasePort {
+    return createChatAdoptPhaseFn({
       workDir: this.repoDir,
-      host: this.sessionCreator ?? null,
+      host: this.sessionAdopter,
+      hasLocalSession: this.localSessionProbe(),
       now: (): number => this.clock().getTime(),
+      latch: this.adoptLatch,
     })
   }
 
-  /** 状态基线：未配置时点名「未配置同步仓库，自动发布暂停」，绝不伪装成已同步。 */
+  /**
+   * 状态基线：未配置时点名「未配置同步仓库，自动发布暂停」，绝不伪装成已同步。
+   * 采纳那一行与逐码计数从 `state.json` 的持久记录恢复：进程重启后，上一轮的失败仍然可见，
+   * 不必等下一次周期（码只可能来自冻结表，重新映射回去即可；`adoptCodesOf` 再过一遍白名单）。
+   */
   private statusBase(): V2RuntimeStatus {
+    let chatAdoptLine = ''
+    let chatAdoptCodes: Record<string, number> = {}
+    try {
+      const record = this.stateStore.readChatAdopt()
+      chatAdoptCodes = adoptCodesOf(record?.codes)
+      chatAdoptLine = chatAdoptLineOf(isChatAdoptCode(record?.code) ? record.code : '')
+    } catch {
+      chatAdoptLine = ''
+      chatAdoptCodes = {}
+    }
     return {
       ok: false, code: 'E_UNCONFIGURED', message: '尚未配置仓库地址，v2 同步未启动',
       repoDir: this.repoDir, repoRootSource: this.repoRootSource, repoRootLogLine: this.repoRootLogLine,
       outboxFile: this.outbox.filePath, migrated: false, synced: false,
       chatExportLine: CHAT_EXPORT_REPO_MISSING_LINE,
+      chatAdoptLine,
+      chatAdoptCodes,
+    }
+  }
+
+  /**
+   * state.json 的采纳记录：只在**内容变化**时写一次（不制造每 5 分钟一次的无意义写盘）。
+   * `{code, at, codes}` 里的 `at` 是这次观察到码的时刻（注入时钟），不是任何宿主时间；
+   * `codes` 已过白名单。写失败只影响事后诊断，绝不改变周期结果（与 lastSyncAt 同口径）。
+   *
+   * 清除的判据是"这一轮**真的干净**"：`code === ''`、`codes` 为空、**且 `failed === 0`**。
+   * 相位可以报 `failed: 1` 却**没有码**（读取瞬时失败 / 本机扫描失败，两者都刻意不落码，见
+   * `chats/adopt.ts` 的 F-P2-1 注释）：一次无码失败仍然是一次失败，抹掉上一条已知码会让面板与
+   * `state.json` 比周期结果更乐观——句子里说"没事"，而结果里写着 `failed: 1`。
+   * `deferred` 不参与判据：系统性短路一定带码，deferred 只出现在那种轮次之后。
+   */
+  private recordChatAdopt(view: ChatAdoptCycleView): void {
+    try {
+      const codes = adoptCodesOf(view.codes)
+      const code = isChatAdoptCode(view.lastCode) ? view.lastCode : ''
+      const previous = this.stateStore.readChatAdopt()
+      const sameCodes = JSON.stringify(sortedCodes(previous?.codes)) === JSON.stringify(sortedCodes(codes))
+      if (code === '' && Object.keys(codes).length === 0) {
+        // 无码失败：保留上一条已知的 typed 原因，绝不写 null。
+        if (typeof view.failed === 'number' && view.failed > 0) return
+        // 真干净：清掉陈旧记录（没有旧记录时连写都不写）。
+        if ((previous?.code ?? '') !== '' || !sameCodes) this.stateStore.writeChatAdopt(null)
+        return
+      }
+      if ((previous?.code ?? '') === code && sameCodes) return
+      this.stateStore.writeChatAdopt({ code, at: this.clock().getTime(), codes })
+    } catch {
+      /* state.json 只是诊断事实：写失败不影响同步结果 */
     }
   }
 
@@ -388,8 +544,8 @@ export class V2SyncRuntime {
   private async runCycle(days: string[], git: GitRepoV2Port): Promise<CycleResult> {
     const options: CycleOptions = {
       days, git, fs: new NodeTimelineFs(this.repoDir), outbox: this.outbox, now: this.clock(),
-      // 创建排在导出之前：本周期新建的会话能被同一周期的导出接住；提交仍是最后唯一一次。
-      chatCreate: this.createChatCreatePhase(),
+      // 采纳排在导出之前：本周期新建的会话能被同一周期的导出接住；提交仍是最后唯一一次。
+      chatAdopt: this.createChatAdoptPhase(),
       chatExport: this.createChatExportPhase(),
     }
     const cycle = await withCycleLock(async () => this.cycleRunner !== undefined
@@ -399,6 +555,10 @@ export class V2SyncRuntime {
       if (stampIfSynced(cycle, this.markSynced)) this.stampCount += 1
     } catch {
       /* P2-5：落戳失败只影响 UI 展示，绝不改变周期结果 / 让宿主保存失败 */
+    }
+    // 采纳结论落 state.json（`{code, at, codes}`）：失败在重启后仍然可诊断，面板那一行也从它恢复。
+    if (cycle !== null && typeof cycle === 'object' && cycle.chatAdopt !== undefined) {
+      this.recordChatAdopt(cycle.chatAdopt)
     }
     return cycle
   }
@@ -486,6 +646,8 @@ export class V2SyncRuntime {
           ...base, ok: cycle.ok, code: cycle.code, message: cycle.message,
           migrated: true, synced: cycle.ok, cycle,
           chatExportLine: chatExportLineFromCycle(cycle),
+          chatAdoptLine: chatAdoptLineFromCycle(cycle),
+          chatAdoptCodes: chatAdoptCodesFromCycle(cycle),
         }
         this.lastStatus = status
         return status
@@ -538,6 +700,8 @@ export class V2SyncRuntime {
       const status: V2RuntimeStatus = {
         ...this.statusBase(), ok: cycle.ok, code: cycle.code, message: cycle.message,
         migrated: true, synced: cycle.ok, cycle, chatExportLine: chatExportLineFromCycle(cycle),
+        chatAdoptLine: chatAdoptLineFromCycle(cycle),
+        chatAdoptCodes: chatAdoptCodesFromCycle(cycle),
       }
       this.lastStatus = status
       return status
@@ -607,6 +771,8 @@ export class V2SyncRuntime {
         this.lastStatus = {
           ...this.statusBase(), ok: cycle.ok, code: cycle.code, message: cycle.message,
           synced: cycle.ok, cycle, chatExportLine: chatExportLineFromCycle(cycle),
+          chatAdoptLine: chatAdoptLineFromCycle(cycle),
+          chatAdoptCodes: chatAdoptCodesFromCycle(cycle),
         }
         return cycle
       } finally {

@@ -261,6 +261,26 @@ export class SettingsStore {
         writeFilePrivate(this.paths.credentialsFile, JSON.stringify({ token }, null, 2) + '\n');
     }
 }
+/** 采纳记录的防御归一：码必须是非空字符串，`at` 必须是非负整数，`codes` 必须是正整数计数；其余一律 null。 */
+function normalizeChatAdopt(value) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value))
+        return null;
+    const record = value;
+    const code = record.code;
+    if (typeof code !== 'string' || code === '')
+        return null;
+    const at = record.at;
+    if (typeof at !== 'number' || !Number.isInteger(at) || at < 0)
+        return null;
+    const codes = {};
+    if (record.codes !== null && typeof record.codes === 'object' && !Array.isArray(record.codes)) {
+        for (const [key, count] of Object.entries(record.codes)) {
+            if (typeof count === 'number' && Number.isInteger(count) && count > 0)
+                codes[key] = count;
+        }
+    }
+    return { code, at, codes };
+}
 function normalizeReachable(value) {
     if (value === true)
         return true;
@@ -288,11 +308,12 @@ export class LocalStateStore {
     read() {
         const stored = asRecord(readJsonFile(this.paths.stateFile));
         if (stored === null)
-            return { lastSyncAt: null, reachable: null, repoError: null };
+            return { lastSyncAt: null, reachable: null, repoError: null, chatAdopt: null };
         return {
             lastSyncAt: normalizeIsoTime(stored.lastSyncAt),
             reachable: normalizeReachable(stored.reachable),
             repoError: typeof stored.repoError === 'string' && stored.repoError !== '' ? stored.repoError : null,
+            chatAdopt: normalizeChatAdopt(stored.chatAdopt),
         };
     }
     readLastSyncAt() {
@@ -319,6 +340,18 @@ export class LocalStateStore {
     }
     writeRepoError(code) {
         const state = { ...this.read(), repoError: code };
+        writeFilePrivate(this.paths.stateFile, JSON.stringify(state, null, 2) + '\n');
+    }
+    /**
+     * mod-chat-declaration：最近一次采纳结论（`{code, at, codes}`）；null = 全干净 / 没跑过。
+     * 写入会先归一化再合并，因此清除与覆盖都只有这一条路径。
+     */
+    readChatAdopt() {
+        return this.read().chatAdopt ?? null;
+    }
+    writeChatAdopt(value) {
+        const normalized = normalizeChatAdopt(value);
+        const state = { ...this.read(), chatAdopt: normalized };
         writeFilePrivate(this.paths.stateFile, JSON.stringify(state, null, 2) + '\n');
     }
 }

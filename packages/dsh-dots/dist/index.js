@@ -6,7 +6,7 @@ import { registerScheduleTools } from './schedule/tools.js';
 // v2 写半侧：首跑迁移门禁 + 同步周期接线；与 v1 日程工具完全平行，不重连 timeline_*。
 import { mountV2Sync } from './sync/bootstrap.js';
 // 平板创建请求的宿主适配：惰性解析 sessionController，preset 固定 'chat' 只在这个适配器里出现。
-import { hostSessionCreatorOf } from './chats/createChat.js';
+import { hostSessionAdopterOf } from './chats/adopt.js';
 export const inject = ['webServer', 'connection'];
 export const RPC_PATH = '/dsh-dots/rpc';
 /**
@@ -113,6 +113,13 @@ export function apply(ctx, config = {}) {
         // 每次调用都从 ctx 现取：服务晚到 / 未挂载都不影响插件启动，缺席 ⇒ E_SESSION_UNAVAILABLE。
         promptSessionController: () => ctx.sessionController ?? null,
         chatExportStatusLine: () => v2Runtime?.status?.chatExportLine ?? '',
+        // mod-chat-declaration：同一个惰性接缝投影"声明采纳"那一行与逐码计数（空值 = 不渲染）。
+        chatAdoptStatus: () => {
+            const status = v2Runtime?.status;
+            if (status === null || status === undefined)
+                return null;
+            return { line: status.chatAdoptLine, codes: status.chatAdoptCodes };
+        },
         // b24/R3+R7：同一惰性接缝投影最近一次 v2 结论；v2Runtime 在 apply 末尾才赋值，
         // 这里按调用时现取，晚到 / 未挂载都只是空串。不新增 ctx.effect（数量被既有测试钉住）。
         v2Status: () => v2Runtime?.status ?? null,
@@ -175,8 +182,9 @@ export function apply(ctx, config = {}) {
     v2Runtime = mountV2Sync(ctx, {
         homeDir: config.homeDir,
         allowLocalRepo: config.allowLocalRepo === true,
-        // 平板创建请求的宿主端口：闭包每次调用时才读 `ctx.sessionController`，
-        // 服务比插件晚挂载也能用上；没有服务就是 E_HOST_UNAVAILABLE 失败 ack（不崩、不假装成功）。
-        sessionCreator: hostSessionCreatorOf(() => ctx.sessionController),
+        // 会话声明的宿主端口（mod-chat-declaration）：闭包每次调用时才读 `ctx.sessionController`，
+        // 服务比插件晚挂载也能用上；没有服务 ⇒ 整轮短路成 E_HOST_UNAVAILABLE（不崩、不假装成功）。
+        // `hasLocalSession` 不注入：运行时用导出相位同一套 `listLocalSessions()` 现扫（不另造一种找法）。
+        sessionAdopter: hostSessionAdopterOf(() => ctx.sessionController),
     }, false);
 }

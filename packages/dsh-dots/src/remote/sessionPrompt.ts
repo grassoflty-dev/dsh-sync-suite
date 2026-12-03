@@ -38,9 +38,20 @@ import { statePaths } from '../engine/paths.js'
 import { defaultDeviceId } from '../engine/settings.js'
 import { INSTANCE_ID_PATTERN, TOOL_SESSION_PROMPT } from './grants.js'
 import { normalisePairingFingerprint } from './pairingPayload.js'
-// 只借类型：创建请求的入参形状与 `chats/createChat.ts` 里宿主适配器的形状必须逐字同形，
-// 抄第二份就会漂移（那个适配器是唯一调用点）。类型 import 编译后不产生运行时依赖。
-import type { ChatSessionCreateRequest, ChatSessionRenameRequest } from '../chats/createChat.js'
+// 只借形状：宿主 `sessionController` 的 create / rename 入参在 `chats/adopt.ts` 的适配器里
+// 有一份等价的窄定义。这里不 import 那个模块（它是采纳相位，不是投递路径），
+// 两个字段的请求体就写成本地类型，避免为一个可选成员把整条投递链路拖进转录域。
+/** 宿主 `create()` 的入参（只为结构兼容而声明；本文件从不自己发起创建）。 */
+export interface SessionCreateRequest {
+  sessionId?: string
+  agentPreset?: string
+}
+
+/** 宿主 `rename()` 的入参。 */
+export interface SessionRenameRequest {
+  sessionId: string
+  title: string
+}
 import { RemoteStore } from './store.js'
 import { LEASE_WORDING } from './lease.js'
 import { decideSessionPrompt } from './promptGate.js'
@@ -116,17 +127,19 @@ export interface SessionControllerLike {
     signal: AbortSignal,
   ): Promise<{ accepted: true }>
   /**
-   * 新建会话（mod-plugin-chat-create 用的宿主接口）。**可选**：老宿主只有 `prompt`。
-   * 缺了它，平板的创建请求一律得到 `E_HOST_UNAVAILABLE` 失败 ack——
-   * 绝不拿 `prompt` 去猜一个已有会话（那会把内容投进用户的其它会话）。
-   * 入参形状与 `ChatSessionCreateRequest` 同形，避免两处定义漂移。
+   * 新建会话（宿主接口成员）。**可选**：老宿主只有 `prompt`。
+   *
+   * b40 起插件的创建路径改为**会话声明采纳**（`chats/adopt.ts`）：平板写声明、电脑无条件按
+   * id 采纳，不再有条目经这里"征求同意"。这个成员保留是因为它描述的是**宿主**控制器的形状
+   * （`src/index.ts` 用它给 `ctx.sessionController` 定型），删掉会让类型与真实宿主不一致；
+   * 本文件从不调用它。
    */
-  create?: (request: ChatSessionCreateRequest) => Promise<{ sessionId: string }>
+  create?: (request: SessionCreateRequest) => Promise<{ sessionId: string }>
   /**
-   * 给会话改名。同样可选：缺席或抛错都只让标题停在默认值（ack 带 `E_TITLE_NOT_APPLIED`），
-   * 会话本身已经创建成功，绝不因此把整条请求判成失败（否则平板会再建一个）。
+   * 给会话改名（宿主接口成员，同样只是形状）。采纳相位在**成功且 id 相符**之后才 rename，
+   * 改名失败只记一条 `E_TITLE_NOT_APPLIED` 说明，绝不把采纳判成失败。
    */
-  rename?: (request: ChatSessionRenameRequest) => Promise<unknown>
+  rename?: (request: SessionRenameRequest) => Promise<unknown>
 }
 
 export interface SessionControllerDeliveryOptions {

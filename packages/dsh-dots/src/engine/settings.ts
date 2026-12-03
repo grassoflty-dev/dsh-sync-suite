@@ -291,6 +291,31 @@ export interface LocalState {
    * null = 没有已知阻断；成功保存或成功同步后清空。只存码与固定文案，绝不存 token / URL。
    */
   repoError?: string | null
+  /**
+   * mod-chat-declaration：最近一次**有结论**的会话声明采纳记录（`{code, at, codes}`）。
+   * 只存 `chats/adopt.ts` 那张冻结表里的码与时间戳，**绝不**存宿主原文 / 路径 / token。
+   * `codes` 是"码 → 条数"，让两条声明因为两个原因失败时仍然分得清。
+   * null = 最近一轮全干净（或从未跑过）。它让"上一轮为什么没建会话"在重启后仍然可诊断，
+   * 面板那一行也从它恢复。
+   */
+  chatAdopt?: { code: string; at: number; codes: Record<string, number> } | null
+}
+
+/** 采纳记录的防御归一：码必须是非空字符串，`at` 必须是非负整数，`codes` 必须是正整数计数；其余一律 null。 */
+function normalizeChatAdopt(value: unknown): { code: string; at: number; codes: Record<string, number> } | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as { code?: unknown; at?: unknown; codes?: unknown }
+  const code = record.code
+  if (typeof code !== 'string' || code === '') return null
+  const at = record.at
+  if (typeof at !== 'number' || !Number.isInteger(at) || at < 0) return null
+  const codes: Record<string, number> = {}
+  if (record.codes !== null && typeof record.codes === 'object' && !Array.isArray(record.codes)) {
+    for (const [key, count] of Object.entries(record.codes as Record<string, unknown>)) {
+      if (typeof count === 'number' && Number.isInteger(count) && count > 0) codes[key] = count
+    }
+  }
+  return { code, at, codes }
 }
 
 function normalizeReachable(value: unknown): boolean | null {
@@ -319,11 +344,12 @@ export class LocalStateStore {
 
   read(): LocalState {
     const stored = asRecord(readJsonFile(this.paths.stateFile))
-    if (stored === null) return { lastSyncAt: null, reachable: null, repoError: null }
+    if (stored === null) return { lastSyncAt: null, reachable: null, repoError: null, chatAdopt: null }
     return {
       lastSyncAt: normalizeIsoTime(stored.lastSyncAt),
       reachable: normalizeReachable(stored.reachable),
       repoError: typeof stored.repoError === 'string' && stored.repoError !== '' ? stored.repoError : null,
+      chatAdopt: normalizeChatAdopt(stored.chatAdopt),
     }
   }
 
@@ -355,6 +381,20 @@ export class LocalStateStore {
 
   writeRepoError(code: string | null): void {
     const state: LocalState = { ...this.read(), repoError: code }
+    writeFilePrivate(this.paths.stateFile, JSON.stringify(state, null, 2) + '\n')
+  }
+
+  /**
+   * mod-chat-declaration：最近一次采纳结论（`{code, at, codes}`）；null = 全干净 / 没跑过。
+   * 写入会先归一化再合并，因此清除与覆盖都只有这一条路径。
+   */
+  readChatAdopt(): { code: string; at: number; codes: Record<string, number> } | null {
+    return this.read().chatAdopt ?? null
+  }
+
+  writeChatAdopt(value: { code: string; at: number; codes: Record<string, number> } | null): void {
+    const normalized = normalizeChatAdopt(value)
+    const state: LocalState = { ...this.read(), chatAdopt: normalized }
     writeFilePrivate(this.paths.stateFile, JSON.stringify(state, null, 2) + '\n')
   }
 }

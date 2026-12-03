@@ -27,9 +27,6 @@ import { FRESH_SCHEMA_TEXT, byteCompare, canonicalRecordLine, decideFreshStart, 
 import { SCHEMA_MARKER_PATH, timelineRecordsPath, timelineDeletedPath, timelineRestorePath, timelineSummaryPath, } from '../timeline/paths.js';
 import { atomicReplace, conflictRowOf, deletedLedgerLine, isValidTsShape, mergeLedgerText, planUpsert, recordsTextOf, restoredLedgerLine, } from '../timeline/write.js';
 import { SYNC_GATE_REASON, decideSyncGate, refuseInvalidFacts, } from './syncGate.js';
-// 平板的创建请求：ack 路径收容谓词与常量都只有 requests.ts 一份，本模块只**引用**。
-// `createChat.ts` 只用 type 引入，避免 chats 域反向依赖周期（它是我们的端口实现方）。
-import { isConfinedChatAckPath } from '../chats/requests.js';
 // ---------------------------------------------------------------- typed 错误与常量
 export const V2_ERROR = {
     SCHEMA_UNKNOWN: 'E_SCHEMA_UNKNOWN',
@@ -226,17 +223,17 @@ export function isConfinedTimelinePath(p) {
     return parts[0] === 'timeline' && parts.length > 1;
 }
 /**
- * 严格路径收容（设计 §5）：`timeline/**`、**字面量恰好** `chats/index.jsonl`，
- * 或平板建会话请求的 ack（`chat-requests/cr-<16 hex>.ack.json`，谓词由 `requests.ts` 唯一提供）。
+ * 严格路径收容（设计 §5）：`timeline/**` 与**字面量恰好** `chats/index.jsonl`。
  * `chats/<id>/meta.json`、`chats/<id>/session.jsonl`、devices/**、配置载荷与
  * 绝对 / 归一化 / 反斜杠 / 空段 / `.` / `..` 形态一律拒绝。
  *
- * 为什么要连 ack 一起收容：本周期把 ack 写进**自己**的提交后，下一次 `isOursCommit()`
- * 要能认出这条领先提交是自己的；不认就会退化成 E_LOCAL_PENDING 拒绝，用户看到"同步不动了"。
- * 平板的请求文件 `<id>.json` **不在**这里——它不是本模块写的，也永远不由本模块改写。
+ * b40 起**没有** `chat-requests/**` 这个例外了（请求/回执机制整体删除），也**没有**为
+ * `chat-declarations/**` 新开例外：平板提交不带 v2 尾注，`isOursCommit()` 永远不会把它认成
+ * "我们的领先提交"（它经 fetch 到达，HEAD 只会落后），放行一个前缀只是死的放宽。
+ * 本模块从不改写声明文件（采纳相位零写入）。
  */
 export function isConfinedSyncPath(p) {
-    return p === 'chats/index.jsonl' || isConfinedTimelinePath(p) || isConfinedChatAckPath(p);
+    return p === 'chats/index.jsonl' || isConfinedTimelinePath(p);
 }
 /**
  * 导出类精确白名单（§10 条件 1）：**不是前缀判定**。只放行
@@ -351,6 +348,10 @@ export function describePendingOwnership(commits, instanceId = DEFAULT_V2_INSTAN
 export function isCommittedIntent(entry) {
     return (typeof entry.commitSha === 'string' && entry.commitSha !== '') || entry.attempts >= 1;
 }
+/** 空视图：没注入端口 / 没跑相位时 `CycleResult.chatAdopt` 取它（恒定的零值）。 */
+export const CHAT_ADOPT_EMPTY_VIEW = {
+    declared: 0, adopted: 0, skipped: 0, failed: 0, deferred: 0, codes: {}, lastCode: '',
+};
 // ---------------------------------------------------------------- outbox 纯操作
 /** 一条意图的唯一键 = (date,id,ts,op) 的内容哈希：同一四元组只入队一次。 */
 export function makeIntentId(date, id, ts, op) {
@@ -1048,6 +1049,8 @@ async function recoverPendingLocalCommit(ctx) {
                 ok: true, code: V2_ERROR.OK, message: '已同步（本地未推提交已恢复）',
                 days: [], applied: verifiedIds.length, dropped: 0, failed: countFailed(done),
                 pending: replayable(done).length, attempts, conflicts: 0, writtenPaths: [], outbox: done.slice(),
+                // 恢复通道没有跑采纳相位（它在更早的返回点上）：按空视图上报，字段永远在场。
+                chatAdopt: { ...CHAT_ADOPT_EMPTY_VIEW, codes: {} },
             };
         }
         await ctx.git.fetchMain();
@@ -1062,23 +1065,33 @@ async function recoverPendingLocalCommit(ctx) {
     return failure(V2_ERROR.LOCAL_PENDING, `${LOCAL_PENDING_MESSAGE}（${parts.join('；')}）`, all, attempts);
 }
 // ---------------------------------------------------------------- 周期
-function failure(code, message, all, attempts, chatExport, chatCreate) {
+function failure(code, message, all, attempts, chatExport, chatAdopt) {
     return {
         ok: false, code, message, days: [], applied: 0, dropped: 0,
         failed: countFailed(all), pending: replayable(all).length, attempts,
         conflicts: 0, writtenPaths: [], outbox: all.slice(),
         ...(chatExport !== undefined ? { chatExport } : {}),
-        ...(chatCreate !== undefined ? { chatCreate } : {}),
+        // 相位没跑（或端口没注入）= 零值空视图，绝不省略这个字段（面板靠它判断"这一轮有没有跑过"）。
+        chatAdopt: chatAdopt ?? { ...CHAT_ADOPT_EMPTY_VIEW, codes: {} },
     };
 }
 /**
- * 创建阶段结果 → `CycleResult.chatCreate` 的唯一投影。
- * 只留四个计数：会话 id、标题、ack 路径都不上抬（没有哪个调用方需要，泄露面越小越好）。
+ * 采纳阶段结果 → `CycleResult.chatAdopt` 的唯一投影。
+ * 只留五个计数与一个冻结码：会话 id、标题、文件名都不上抬（没有哪个调用方需要，泄露面越小越好）。
  */
-function chatCreateViewOf(outcome) {
+function chatAdoptViewOf(outcome) {
     if (outcome === undefined)
-        return undefined;
-    return { created: outcome.created, expired: outcome.expired, failed: outcome.failed, skipped: outcome.skipped };
+        return { ...CHAT_ADOPT_EMPTY_VIEW, codes: {} };
+    return {
+        declared: outcome.declared,
+        adopted: outcome.adopted,
+        skipped: outcome.skipped,
+        failed: outcome.failed,
+        deferred: outcome.deferred,
+        // 复制一份，别把相位的可变对象交给调用方。
+        codes: { ...outcome.codes },
+        lastCode: outcome.lastCode,
+    };
 }
 /**
  * 导出阶段之前的 typed E_CORRUPT（完整性 / 意图形状）：有导出端口时按唯一文案生成器
@@ -1428,33 +1441,32 @@ async function runV2CycleCore(options) {
         return preExportCorruptFailure(`E_CORRUPT: ${reason}`, all, options.chatExport !== undefined);
     }
     /*
-     * ── 阶段 1.4（写句柄）：平板创建请求（mod-plugin-chat-create）。
+     * ── 阶段 1.4（零写入）：会话声明采纳（mod-chat-declaration）。
      *
      * 位置同样是硬约束：pull / 至多一次快进之后、周期唯一 commitAll + pushMain 之前，
      * 并且**排在导出阶段之前**——本周期刚建出来的会话能被同一周期的导出接住，用户不必等下一轮。
-     * 这里唯一的写是 ack（`chat-requests/<id>.ack.json`）；平板的请求文件全程只读。
      *
-     * 失败语义也与导出阶段不同：本端口的契约是"永不抛、逐条收敛成一条 ack"，
+     * 相位**不写任何文件**（没有 ack、没有判决、没有 TTL）：它只读声明、对宿主建会话。
+     * 因此这里没有需要交给提交的路径——这也正是"不再有回执"的必然结果。
+     *
+     * 失败语义：本端口的契约是"永不抛、逐条收敛成计数 + 一个冻结码"，
      * 所以下面的 catch 只是**带兜底**（端口实现被换掉时也不许把时间线同步带崩）。
      */
-    let createOutcome;
-    if (options.chatCreate !== undefined) {
+    let adoptOutcome;
+    if (options.chatAdopt !== undefined) {
         try {
-            createOutcome = await options.chatCreate.run({ showHead: (rel) => git.showHead(rel) });
+            adoptOutcome = await options.chatAdopt.run();
         }
         catch {
-            // 端口契约是永不抛；这里是带兜底：一次请求处理失败绝不能替代时间线同步。
-            createOutcome = { paths: [], created: 0, expired: 0, failed: 1, skipped: 0 };
+            // 端口契约是永不抛；兜底：一次采纳失败绝不能替代时间线同步。
+            adoptOutcome = {
+                declared: 0, adopted: 0, skipped: 0, failed: 1, deferred: 0,
+                codes: {}, lastCode: '', lastAt: 0,
+            };
         }
     }
-    /*
-     * 路径卫生：本模块只写过 ack，所以只把通过 `isConfinedChatAckPath` 的条目交给提交。
-     * 其它形态（请求文件本身、越界 / 绝对 / 反斜杠路径）一律丢弃，且**不**让整周期失败：
-     * 那些东西不是本模块创建的，把它们 add 进来才是真正的越界。
-     */
-    const createAckPaths = createOutcome === undefined
-        ? []
-        : createOutcome.paths.filter((rel) => isConfinedChatAckPath(rel));
+    // 空视图（而不是 undefined）让面板与运维永远能区分"跑了、零条"和"没跑"。
+    const chatAdoptView = chatAdoptViewOf(adoptOutcome);
     /*
      * ── 阶段 1.5（写句柄）：会话自动导出（mod-plugin-chat-export-auto）。
      *
@@ -1473,24 +1485,19 @@ async function runV2CycleCore(options) {
         catch (error) {
             // P1-1：四类失败文案在这里**真正被生产代码使用**，不再只是测试里的孤儿常量。
             return failure('E_CHAT_EXPORT', chatExportFailureLineOf(typedError(error)), all, 0, { ...CHAT_EXPORT_EMPTY_VIEW }, 
-            // 创建阶段已经跑过：它写下的 ack 留在工作树里（不提交、不推送），下一轮由
-            // createChat.ts 的"磁盘已有 ack"分支重新接住；计数照实上报，不假装没发生。
-            chatCreateViewOf(createOutcome));
+            // 采纳阶段已经跑过：它不写文件，所以没有待提交的残留；计数照实上报，不假装没发生。
+            chatAdoptView);
         }
         if (exportOutcome.reason !== '') {
-            return failure('E_CHAT_EXPORT', chatExportFailureLineOf(exportOutcome.reason), all, 0, { ...CHAT_EXPORT_EMPTY_VIEW }, chatCreateViewOf(createOutcome));
+            return failure('E_CHAT_EXPORT', chatExportFailureLineOf(exportOutcome.reason), all, 0, { ...CHAT_EXPORT_EMPTY_VIEW }, chatAdoptView);
         }
     }
     // ── 门禁通过、完整性/形状校验通过后的第一个写：缺标记则幂等创建规范 schema（④）。
     const writtenPaths = [];
     /*
-     * 创建阶段的 ack 先入列：它走的是本周期**唯一**那一次 addPaths / commit / pushMain，
-     * 绝不另开一条提交路径。顺序排在导出载荷之前，与阶段执行顺序一致；重复路径只留一份。
+     * 采纳阶段**零写入**：没有 ack、没有判决文件，因此这里没有"它写下的路径"要入列。
+     * 唯一提交仍然是下面这一组（导出载荷 + schema 标记 + 时间线文件）。
      */
-    for (const rel of createAckPaths) {
-        if (!writtenPaths.includes(rel))
-            writtenPaths.push(rel);
-    }
     if (exportOutcome !== undefined) {
         for (const rel of exportOutcome.paths) {
             if (!writtenPaths.includes(rel))
@@ -1615,8 +1622,8 @@ async function runV2CycleCore(options) {
                     exported: exportOutcome.exported, remaining: exportOutcome.remaining,
                     truncated: exportOutcome.truncated, timedOut: exportOutcome.timedOut, wrote: true,
                 }, 
-                // 已提交未推送：创建计数照实上报（ack 已经进了那笔提交，平板下一轮才看得到）。
-                chatCreateViewOf(createOutcome));
+                // 已提交未推送：采纳计数照实上报（声明文件本身是平板提交的，本端只读）。
+                chatAdoptView);
             }
         }
         try {
@@ -1640,14 +1647,14 @@ async function runV2CycleCore(options) {
             return failure(decided.code, reason, all, attempts, exportOutcome === undefined ? undefined : {
                 exported: exportOutcome.exported, remaining: exportOutcome.remaining,
                 truncated: exportOutcome.truncated, timedOut: exportOutcome.timedOut, wrote: true,
-            }, chatCreateViewOf(createOutcome));
+            }, chatAdoptView);
         }
     }
     // 本地改动挡住了快进、本周期又没写出任何时间线文件：既不能推送、也绝不报成功。
     if (ffBlocked && writtenPaths.length === 0) {
         const after = await readSyncFacts(git, instanceId, await git.headSha(), await git.originMainSha());
         if (after.behind > 0) {
-            return failure(V2_ERROR.NOT_SYNCED, FF_BLOCKED_PENDING_MESSAGE, all, 0, undefined, chatCreateViewOf(createOutcome));
+            return failure(V2_ERROR.NOT_SYNCED, FF_BLOCKED_PENDING_MESSAGE, all, 0, undefined, chatAdoptView);
         }
     }
     all = dequeueIntents(all, applied);
@@ -1665,13 +1672,12 @@ async function runV2CycleCore(options) {
         // P1-1：面板状态行与周期 message 共用同一生成函数和同一条截断常量。
         successMessage = chatExportSuccessLineOf(chatExportView);
     }
-    const chatCreateView = chatCreateViewOf(createOutcome);
     return {
         ok: true, code: V2_ERROR.OK, message: successMessage, days: days.slice(),
         applied: applied.length, dropped: dropped.length, failed: countFailed(all),
         pending: replayable(all).length, attempts, conflicts, writtenPaths: writtenPaths.slice(), outbox: all.slice(),
         ...(chatExportView !== undefined ? { chatExport: chatExportView } : {}),
-        ...(chatCreateView !== undefined ? { chatCreate: chatCreateView } : {}),
+        chatAdopt: chatAdoptView,
     };
 }
 /** 供调用方枚举仓库内已有的日程日（只读，路径来自共享 timeline/paths.ts）。 */

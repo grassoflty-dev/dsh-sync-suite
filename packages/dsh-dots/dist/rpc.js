@@ -36,7 +36,7 @@ import { createSessionPromptService } from './remote/sessionPrompt.js';
 import { PROMPT_CODE_BY_KEY, PROMPT_WORDING } from './remote/promptWording.js';
 // mod-plugin-v2-marksynced：v1 / v2 共用同一成功判据与落戳动作。
 // 依赖方向只允许 rpc → sync：bootstrap 只收回调，绝不反向 import rpc（保持 sync 层可独立测试）。
-import { stampIfSynced } from './sync/bootstrap.js';
+import { adoptCodesOf, stampIfSynced } from './sync/bootstrap.js';
 // b24 / R3+R7：把 in-process v2 运行时结论投影成安全失败文案（唯一判定点在 sync/panelStatus.ts）。
 import { v2FailureTextOf } from './sync/panelStatus.js';
 /**
@@ -256,6 +256,17 @@ export function createRpcService(options = {}) {
         catch {
             v2Failure = '';
         }
+        let chatAdoptLine = '';
+        let chatAdoptCodes = {};
+        try {
+            const adopt = options.chatAdoptStatus?.() ?? null;
+            chatAdoptLine = asString(adopt !== null && typeof adopt === 'object' ? adopt.line : '');
+            chatAdoptCodes = adoptCodesOf(adopt !== null && typeof adopt === 'object' ? adopt.codes : null);
+        }
+        catch {
+            chatAdoptLine = '';
+            chatAdoptCodes = {};
+        }
         const status = {
             reachable: stateStore.readReachable(),
             branch: settings.branch,
@@ -269,6 +280,10 @@ export function createRpcService(options = {}) {
             repoBlockCode: stateStore.readRepoError(),
             // P1-1：面板那一行在这里拿到唯一生产者的文本；没有注入 = 空串 = 不渲染。
             chatExportLine: asString(options.chatExportStatusLine?.()),
+            // mod-chat-declaration：声明采纳那一行 + 冻结码（空串 = 没有可展示的结论）。
+            // 与导出行同一条接缝：只在 getState 里读取，本函数绝不联网、绝不触发周期。
+            chatAdoptLine,
+            chatAdoptCodes,
             // b24/R3+R7：失败优先于 lastSyncAt；投影只在 sync/panelStatus.ts 发生，这里不读 message 原文。
             v2Failure,
         };

@@ -110,6 +110,17 @@ export interface SyncStatus {
    */
   chatExportLine?: string
   /**
+   * mod-chat-declaration：最近一次会话声明采纳的结论行（b40）。
+   * 只由 rpc.ts 从 V2SyncRuntime 的注入接缝取得；空串 = 没有可展示的结论（面板不渲染那一行），
+   * 非空一定是 `<冻结句子>（<冻结码>）`——宿主原文 / 路径 / token 不上屏。
+   */
+  chatAdoptLine?: string
+  /**
+   * mod-chat-declaration：逐码条数（冻结码 → 条数，空对象 = 没有结论）。
+   * 客户端用它在自己的逐码表里取本地化文案并一行一个原因；两边都只认冻结码，绝不认宿主文本。
+   */
+  chatAdoptCodes?: Record<string, number>
+  /**
    * 最近一次 in-process v2 运行时结论的失败投影（b24 / R3 + R7）。
    * 非空 = typed 原因 + 下一步 + 「本轮未同步」的安全文案，面板据此压过陈旧的
    * `lastSyncAt`；空串 = 最新结论成功，或旧宿主未注入 v2Status 端口（行为与之前一致）。

@@ -121,6 +121,20 @@ window.__ModuleLoader__.load({
       "lean.chatExport.paused": "自动发布暂停：{reason}（已写入的提交保留；本轮不自动重试）",
       "lean.chatExport.partial": "部分发布：{n} 个；本轮超时，剩余 {m} 个下次同步继续",
       "lean.chatExport.skipped": "本轮跳过 {n} 个不完整会话",
+      // mod-chat-declaration（b40）：会话声明采纳的**逐码**文案表（冻结，与
+      // `chats/adopt.ts::CHAT_ADOPT_CODE_TEXT` 逐字同义；`{code}` 是冻结码，不是宿主原文）。
+      // 面板只在有码时渲染一行：`<句子>（E_SESSION_…）`，没有码就是空串。
+      "lean.chatAdopt.presetUnknown": "电脑端没有 chat 会话模式，未创建会话（{code}）",
+      "lean.chatAdopt.presetInvalid": "电脑端的 chat 会话模式加载失败，未创建会话（{code}）",
+      "lean.chatAdopt.presetMismatch": "该 id 的会话模式与声明不符，未接管（{code}）",
+      "lean.chatAdopt.hostInternal": "电脑端内部错误，未创建会话（{code}）",
+      "lean.chatAdopt.idUnusable": "电脑端没有返回可用的会话 id，未创建会话（{code}）",
+      "lean.chatAdopt.idConflict": "该 id 已被本机其它目录的会话占用，未创建会话（{code}）",
+      "lean.chatAdopt.idTaken": "该 id 已被占用，未接管（{code}）",
+      "lean.chatAdopt.createFailed": "电脑端创建会话失败，未创建会话（{code}）",
+      "lean.chatAdopt.hostUnavailable": "电脑端没有可用的会话创建接口，未创建会话（{code}）",
+      "lean.chatAdopt.declarationInvalid": "仓库里有一条读不懂的会话声明，已忽略（{code}）",
+      "lean.chatAdopt.titleNotApplied": "会话已创建，标题未设置（{code}）",
       "lean.remote.mode": "访问方式",
       "lean.remote.port": "端口",
       "lean.remote.token": "访问令牌",
@@ -249,6 +263,19 @@ window.__ModuleLoader__.load({
       "lean.chatExport.paused": "Auto-publish paused: {reason} (committed bytes are kept; no automatic retry this round)",
       "lean.chatExport.partial": "Partially published: {n}; stopped at the time limit, {m} left for the next sync",
       "lean.chatExport.skipped": "Skipped {n} incomplete session(s) this round",
+      // mod-chat-declaration (b40): the frozen per-code table for declaration adoption.
+      // Same semantics as `chats/adopt.ts::CHAT_ADOPT_CODE_TEXT`; `{code}` is a frozen code, never host text.
+      "lean.chatAdopt.presetUnknown": "The desktop has no chat session mode, so no session was created ({code})",
+      "lean.chatAdopt.presetInvalid": "The desktop's chat session mode failed to load, so no session was created ({code})",
+      "lean.chatAdopt.presetMismatch": "That id is already used by a session in a different mode, so it was not adopted ({code})",
+      "lean.chatAdopt.hostInternal": "Internal desktop error, so no session was created ({code})",
+      "lean.chatAdopt.idUnusable": "The desktop returned no usable session id, so no session was created ({code})",
+      "lean.chatAdopt.idConflict": "That id is already used by a session in another directory on this machine, so no session was created ({code})",
+      "lean.chatAdopt.idTaken": "That id is already taken; it was not adopted ({code})",
+      "lean.chatAdopt.createFailed": "The desktop failed to create the session ({code})",
+      "lean.chatAdopt.hostUnavailable": "The desktop has no usable session-creation interface, so no session was created ({code})",
+      "lean.chatAdopt.declarationInvalid": "A session declaration in the repository could not be read and was ignored ({code})",
+      "lean.chatAdopt.titleNotApplied": "The session was created but its title was not applied ({code})",
       "lean.remote.mode": "Access mode",
       "lean.remote.port": "Port",
       "lean.remote.token": "Access token",
@@ -300,6 +327,57 @@ window.__ModuleLoader__.load({
     }
 
     const DICTS = { zh: zh, en: en }
+
+    /**
+     * mod-chat-declaration（b40）：冻结码 → locale key 的**唯一**映射。
+     *
+     * 码来自 `chats/adopt.ts::CHAT_ADOPT_CODE`（服务端只能发这张表里的码），文案来自上面的
+     * 逐码表；两边都只有一份，改名会当场让 locale 测试变红。
+     * 为什么客户端要自己映射：服务端只发中文句子，英文界面需要一份自己的翻译；码本身是
+     * ASCII 且冻结，所以不必把宿主文本送上来（也绝不能送）。
+     */
+    const CHAT_ADOPT_CODE_KEYS = {
+      E_SESSION_PRESET_UNKNOWN: 'lean.chatAdopt.presetUnknown',
+      E_SESSION_PRESET_INVALID: 'lean.chatAdopt.presetInvalid',
+      E_SESSION_PRESET_MISMATCH: 'lean.chatAdopt.presetMismatch',
+      E_SESSION_HOST_INTERNAL: 'lean.chatAdopt.hostInternal',
+      E_SESSION_ID_UNUSABLE: 'lean.chatAdopt.idUnusable',
+      E_SESSION_ID_CONFLICT: 'lean.chatAdopt.idConflict',
+      E_SESSION_ID_TAKEN: 'lean.chatAdopt.idTaken',
+      E_SESSION_CREATE_FAILED: 'lean.chatAdopt.createFailed',
+      E_HOST_UNAVAILABLE: 'lean.chatAdopt.hostUnavailable',
+      E_DECLARATION_INVALID: 'lean.chatAdopt.declarationInvalid',
+      E_TITLE_NOT_APPLIED: 'lean.chatAdopt.titleNotApplied'
+    }
+
+    /**
+     * 面板采纳行（可能多行）：`<逐码文案>（<冻结码>）`，按码升序一行一个原因——两条声明因为
+     * 两个原因失败时必须都看得见（不是把原因压成一个）。
+     *
+     * 数据只来自服务端的冻结表：`status.chatAdoptCodes`（码 → 条数）优先；
+     * 老载荷没有这张表时退回 `status.chatAdoptLine`（服务端拼好的冻结句）。
+     * 两个字段都只可能含冻结码；客户端认不出的码宁可显示服务端的冻结句，也绝不显示码本身。
+     * 没有码 → 空数组（面板不渲染）。
+     */
+    function chatAdoptLinesOf(status, translate) {
+      if (!status || typeof status !== 'object') return []
+      const lines = []
+      const codes = status.chatAdoptCodes
+      if (codes && typeof codes === 'object' && !Array.isArray(codes)) {
+        Object.keys(codes).sort().forEach(function (code) {
+          const count = codes[code]
+          if (typeof count !== 'number' || !(count > 0)) return
+          const key = CHAT_ADOPT_CODE_KEYS[code]
+          const line = typeof key === 'string' ? translate(key, { code: code }) : ''
+          if (line !== '' && line !== key) lines.push(line)
+        })
+      }
+      if (lines.length === 0 && typeof status.chatAdoptLine === 'string' && status.chatAdoptLine !== '') {
+        // 旧载荷 / 未知码兜底：服务端给的是冻结句（不是宿主原文），照原样展示。
+        lines.push(status.chatAdoptLine)
+      }
+      return lines
+    }
 
     // ------------------------------------------------------------------
     // Translation
@@ -1139,6 +1217,8 @@ window.__ModuleLoader__.load({
 
       const view = leanStateView(state, hasToken)
       const line = leanStatusText(tr, view.settings, view.status, view.tokenPresent, busy, failure)
+      // mod-chat-declaration：采纳结论行（空数组 = 不渲染）。只从冻结码 + 逐码文案生成。
+      const chatAdoptLines = chatAdoptLinesOf(view.status, tr)
       const inferred = leanInferLogin(repoUrl)
 
       return h(
@@ -1194,6 +1274,11 @@ window.__ModuleLoader__.load({
         view && view.status && typeof view.status.chatExportLine === 'string' && view.status.chatExportLine !== ''
           ? h('div', { 'data-lean': 'chat-export-status', style: S.hint }, view.status.chatExportLine)
           : null,
+      // mod-chat-declaration：采纳结论行（可能有几行，一行一个冻结原因）。
+      // 只在有码时渲染；文本由冻结码表生成，宿主原文 / 路径 / token 永远不会出现在这里。
+      chatAdoptLines.map(function (text, index) {
+        return h('div', { 'data-lean': 'chat-adopt-status', key: 'adopt-' + index, style: S.hint }, text)
+      }),
         h(
           'div',
           { style: S.row },
@@ -1773,6 +1858,10 @@ window.__ModuleLoader__.load({
     DotsPanel.LEAN_MODE_HINT_KEYS = LEAN_MODE_HINT_KEYS
     // b24/R3+R7：纯渲染接缝（与上面同级）——用真实 zh/en 文案逐条钉住「失败压过陈旧成功」。
     DotsPanel.leanStatusText = leanStatusText
+    // b40 / mod-chat-declaration：采纳行的纯渲染接缝（与 leanStatusText 同级）——
+    // 用真实 zh/en 文案钉住「一行一个冻结原因」与「没有码就不渲染」。
+    DotsPanel.chatAdoptLinesOf = chatAdoptLinesOf
+    DotsPanel.CHAT_ADOPT_CODE_KEYS = CHAT_ADOPT_CODE_KEYS
 
     // ------------------------------------------------------------------
     // Plugin body

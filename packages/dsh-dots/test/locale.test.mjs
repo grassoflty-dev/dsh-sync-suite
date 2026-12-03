@@ -127,7 +127,13 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
     // retarget（mod-plugin-chat-export-auto）：常驻诚实声明与三条失败/部分发布文案，
     // 逐条点名（不靠计数代替），改名会当场失败。
     'lean.chatExport.honesty', 'lean.chatExport.scope', 'lean.chatExport.paused',
-    'lean.chatExport.partial', 'lean.chatExport.skipped'
+    'lean.chatExport.partial', 'lean.chatExport.skipped',
+    // b40 / mod-chat-declaration：声明采纳的逐码文案（一行一个冻结原因）。
+    // 逐条点名而不是靠计数：改一个 key 名会当场失败，等于钉住客户端码表与 locale 的对应。
+    'lean.chatAdopt.presetUnknown', 'lean.chatAdopt.presetInvalid', 'lean.chatAdopt.presetMismatch',
+    'lean.chatAdopt.hostInternal', 'lean.chatAdopt.idUnusable', 'lean.chatAdopt.idConflict',
+    'lean.chatAdopt.idTaken', 'lean.chatAdopt.createFailed', 'lean.chatAdopt.hostUnavailable',
+    'lean.chatAdopt.declarationInvalid', 'lean.chatAdopt.titleNotApplied'
   ]
   for (const [lang, dict] of [['en', en], ['zh', zh]]) {
     for (const key of shippedKeys) {
@@ -153,8 +159,23 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   // 与暂停 / 部分发布 / 跳过不完整会话三条文案 → **94**；
   // b24/R3+R7：新增 `lean.status.v2failed`（同步未完成：<typed 原因 + 下一步>）→ **95**。
   // R2-1：新增 `lean.status.lastSynced`（上次同步 {stamp} / Last synced {stamp}）→ **96**。
+  // b40 / mod-chat-declaration：新增 `lean.chatAdopt.*` 11 条逐码文案（10 条失败/说明 +
+  // 评审补的 `presetMismatch`）→ **107**。
   // 精确计数同时阻止整批复活与误删；新 key 还必须在上面逐条点名，改名会当场失败。
-  assert.equal(Object.keys(en).length, 96, `locale 应恰好 96 个 shipped key，实际 ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 107, `locale 应恰好 107 个 shipped key，实际 ${Object.keys(en).length}`)
+  // b40：逐码文案必须带 `{code}` 占位符（否则面板那一行只说"失败了"，看不出是哪个原因），
+  // 并且中英各自翻译（照抄英文算没做）。
+  for (const key of [
+    'lean.chatAdopt.presetUnknown', 'lean.chatAdopt.presetInvalid', 'lean.chatAdopt.presetMismatch',
+    'lean.chatAdopt.hostInternal', 'lean.chatAdopt.idUnusable', 'lean.chatAdopt.idConflict',
+    'lean.chatAdopt.idTaken', 'lean.chatAdopt.createFailed', 'lean.chatAdopt.hostUnavailable',
+    'lean.chatAdopt.declarationInvalid', 'lean.chatAdopt.titleNotApplied'
+  ]) {
+    for (const [lang, dict] of [['en', en], ['zh', zh]]) {
+      assert.ok(dict[key].includes('{code}'), `${lang}.${key} 必须含 {code} 占位符`)
+    }
+    assert.notEqual(en[key], zh[key], `${key} 中英文案必须各自翻译，不许照抄`)
+  }
   // 点名（不靠计数代替）：这一句两边都必须真的有翻译，照抄英文也算没做。
   assert.equal(typeof en['lean.remote.autostarted'], 'string')
   assert.equal(typeof zh['lean.remote.autostarted'], 'string')

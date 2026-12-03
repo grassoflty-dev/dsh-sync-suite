@@ -211,9 +211,12 @@ test('P8 成功周期之后才清理；CycleResult 全字段逐字不变', async
     logger: { info: (line) => lines.push(line) },
   })
   // 全字段期望快照：钉住 ok / code / attempts 及其余每个结果字段都不因清理而改变。
+  // retarget（b40 / mod-chat-declaration）：`chatAdopt` 是**每个**周期都带的字段（相位没跑时
+  // 是零值空视图），所以快照里必须逐字列出它——仍然是全字段 deepEqual，没有放宽。
   const expectedResult = {
     ok: true, code: 'ok', message: '已同步', days: [], applied: 0, dropped: 0,
     failed: 1, pending: 0, attempts: 0, conflicts: 0, writtenPaths: [], outbox: [dead],
+    chatAdopt: { declared: 0, adopted: 0, skipped: 0, failed: 0, deferred: 0, codes: {}, lastCode: '' },
   }
   assert.deepEqual(result, expectedResult)
   // 合成意图从注入端口出队，且只有一行纯计数日志。

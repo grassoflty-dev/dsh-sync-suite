@@ -142,7 +142,7 @@ export function writeHostLoadStamp(options: HostLoadOptions): boolean {
       // 首次装在还没有 `<dots 根>` 的机器上也要留下身份：建目录是幂等的，
       // 失败（权限 / 磁盘）只让本次落盘失败，绝不影响激活。
       mkdirSync(path.dirname(target), { recursive: true })
-      // 与 `chats/createChat.ts` 的 ack、`engine/settings.ts` 同口径：同目录 tmp + rename，
+      // 与 `engine/settings.ts`、`sync/outbox.ts` 同口径：同目录 tmp + rename，
       // 读者（事故里是拿着 `Get-Content` 的人）永远不会看到半截 JSON。
       const tmp = `${target}.tmp-${process.pid}`
       try {

@@ -78,7 +78,7 @@ import type {
 } from './remote/pairingProvision.js'
 // mod-plugin-v2-marksynced：v1 / v2 共用同一成功判据与落戳动作。
 // 依赖方向只允许 rpc → sync：bootstrap 只收回调，绝不反向 import rpc（保持 sync 层可独立测试）。
-import { stampIfSynced } from './sync/bootstrap.js'
+import { adoptCodesOf, stampIfSynced } from './sync/bootstrap.js'
 import type { MarkSyncedFn, V2RuntimeStatus } from './sync/bootstrap.js'
 import type { CycleResult } from './sync/cycle.js'
 // b24 / R3+R7：把 in-process v2 运行时结论投影成安全失败文案（唯一判定点在 sync/panelStatus.ts）。
@@ -212,6 +212,13 @@ export interface RpcServiceOptions {
    * 不注入时返回空串（面板就不渲染那一行），绝不在这里臆造「已同步」。
    */
   chatExportStatusLine?: () => string
+  /**
+   * mod-chat-declaration：`status.chatAdopt{Line,Codes}` 的**唯一**生产者——由 index.ts 从
+   * V2SyncRuntime 惰性取值（与 chatExportLine 同一条接缝）。不注入时两个字段都是空值
+   * （面板就不渲染那一行）。`line` 只可能是 `<冻结句子>（<冻结码>）`，`codes` 只可能是
+   * 冻结码 → 条数：没有宿主原文、没有路径、没有 token。
+   */
+  chatAdoptStatus?: () => { line?: unknown; codes?: unknown } | null
   /**
    * b24 / R3+R7：`status.v2Failure` 的**唯一**生产者——由 index.ts 从 V2SyncRuntime
    * 惰性取 `status`。可选：旧宿主 / 既有测试不注入时 `v2Failure` 恒为空串，面板行为不变。
@@ -452,6 +459,16 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
     } catch {
       v2Failure = ''
     }
+    let chatAdoptLine = ''
+    let chatAdoptCodes: Record<string, number> = {}
+    try {
+      const adopt = options.chatAdoptStatus?.() ?? null
+      chatAdoptLine = asString(adopt !== null && typeof adopt === 'object' ? adopt.line : '')
+      chatAdoptCodes = adoptCodesOf(adopt !== null && typeof adopt === 'object' ? adopt.codes : null)
+    } catch {
+      chatAdoptLine = ''
+      chatAdoptCodes = {}
+    }
     const status: SyncStatus = {
       reachable: stateStore.readReachable(),
       branch: settings.branch,
@@ -465,6 +482,10 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
       repoBlockCode: stateStore.readRepoError(),
       // P1-1：面板那一行在这里拿到唯一生产者的文本；没有注入 = 空串 = 不渲染。
       chatExportLine: asString(options.chatExportStatusLine?.()),
+      // mod-chat-declaration：声明采纳那一行 + 冻结码（空串 = 没有可展示的结论）。
+      // 与导出行同一条接缝：只在 getState 里读取，本函数绝不联网、绝不触发周期。
+      chatAdoptLine,
+      chatAdoptCodes,
       // b24/R3+R7：失败优先于 lastSyncAt；投影只在 sync/panelStatus.ts 发生，这里不读 message 原文。
       v2Failure,
     }
