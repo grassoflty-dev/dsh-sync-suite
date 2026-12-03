@@ -9,7 +9,7 @@
  * 本面板做三件事（b35 之后）：
  * 1. **读**：`services/chatStore` + `model/chatList` 的投影 → 可点的只读列表，点行进 `pages/ChatDetail`
  *    （只传 id，路由写法与 `pages/Chats.ets` 完全一致）；
- * 2. **建**：页头下方一个全宽 `新建云端对话` 按钮 → 弹层输入标题 → 写共享仓库里的「新建请求」文件
+ * 2. **建**：页头下方一个全宽 `新建云端对话` 按钮 → 弹层输入标题 → 写共享仓库里的待建声明文件
  *    （`services/chatRequestStore`）。会话本身由电脑端随同步创建，本面板**不写** `chats/**`；
  * 3. **等**：请求的现状（pending / created / failed / expired / cancelled）由 `ChatPendingList` 渲染，
  *    每一句现状都来自纯模型，页面不重写。
@@ -60,8 +60,11 @@ const EMPTY_CLOUD_DETAIL: string =
 /** 设备标识缺失时的禁用原因（不是错误：设置里补上即可，按钮仍可点并说出这句）。 */
 const DEVICE_HINT: string = '先完成设备标识设置';
 
-/** 创建成功的唯一提示（不承诺「马上出现」：会话要等电脑处理 + 下一次同步读回）。 */
-const CREATED_TOAST: string = '已请求，等电脑同步后创建';
+/**
+ * 创建成功的唯一提示（b39 / `docs/CHAT-DECLARATION.md` §5）：陈述「已经写进共享仓库」与
+ * 「电脑下次同步会建好」，不承诺马上出现，也不再说「已请求 / 等电脑处理」——那不是征求同意。
+ */
+const CREATED_TOAST: string = '已写进共享仓库，电脑下次同步会建好';
 
 /** 兜底失败句（与 store 的 typed 写失败文案同一句；store 对页面永不抛，这里只是 belt）。 */
 const WRITE_FAILED: string = '请求没有写成功，没有创建任何东西';
@@ -101,7 +104,7 @@ export struct CloudChatPane {
   @State createReason: string = '';
   /** 新建弹层开关（与 `bindSheet` 唯一绑定）。 */
   @State showCreateSheet: boolean = false;
-  /** 「新建请求」区块的重读信号：创建 / 取消成功后 +1，`ChatPendingList` 经 @Watch 重读。 */
+  /** 「待建会话」区块的重读信号：创建 / 取消成功后 +1，`ChatPendingList` 经 @Watch 重读。 */
   @State createTick: number = 0;
   /** 本机设备标识（`settingsStore.load().deviceId`）；空串 = 还没读到 / 还没设置，新建按钮可点但说出原因。 */
   @State deviceId: string = '';
@@ -124,7 +127,7 @@ export struct CloudChatPane {
   }
 
   /**
-   * 提交一次创建：写共享仓库里的请求文件，成功后关弹层、推进 tick（「新建请求」区块重读）并重读会话列表，
+   * 提交一次创建：写共享仓库里的请求文件，成功后关弹层、推进 tick（「待建会话」区块重读）并重读会话列表，
    * 失败则把模型的 typed 原因留在弹层里（不关、不 toast：用户还在输入，原因要能看见）。
    */
   private async submitCreate(title: string): Promise<void> {
@@ -157,8 +160,9 @@ export struct CloudChatPane {
    * Chats 页在途 pull 未落地时仍是上次结果（见文件头）。
    *
    * b35（评审 P1-2）：**同时推进 `createTick`**。回执是电脑端随同步写回来的，本面板之前只在
-   * 「本机新建 / 取消」时重读「新建请求」区块，于是电脑把会话建好、列表里已经出现它的时候，
-   * 同一屏上的请求行还写着「已请求，等电脑处理」；本地 24 h 过期也永远不会重新求值。
+   * 「本机新建 / 取消」时重读「待建会话」区块，于是电脑把会话建好、列表里已经出现它的时候，
+   * 同一屏上的声明行还写着「已写进共享仓库；电脑下次同步会建好这个会话」（b39 起没有 24 h
+   * 过期这一档，声明一直待建，只有回执到了才会变）。
    * 这里与 `reload()` 成对推进，两个来源（周期 settle / 回到首页）都会带上。
    */
   onGlobalRefreshTick(): void {
@@ -329,7 +333,7 @@ export struct CloudChatPane {
         .alignItems(VerticalAlign.Center)
         .border({ width: { bottom: DIVIDER }, color: $r('app.color.divider') })
 
-        // b35：页头与三态之间就是新建入口——一个全宽主操作 + 「新建请求」的现状。
+        // b35：页头与三态之间就是新建入口——一个全宽主操作 + 「待建会话」的现状。
         // 设备标识还没读到时按钮可点但说出原因（ActionButton 从不禁用点击）。
         ActionButton({
           label: '新建云端对话',
@@ -348,7 +352,7 @@ export struct CloudChatPane {
         ChatPendingList({
           deviceId: this.deviceId,
           tick: this.createTick,
-          title: '新建请求'
+          title: '待建会话'
         })
 
         if (this.errorText.length > 0) {

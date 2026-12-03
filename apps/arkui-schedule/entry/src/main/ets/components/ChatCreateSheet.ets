@@ -1,5 +1,5 @@
 /**
- * 「新建云端对话」的两个纯界面件（b35）：弹层正文 `ChatCreateSheet` + 「新建请求」列表 `ChatPendingList`。
+ * 「新建云端对话」的两个纯界面件（b35）：弹层正文 `ChatCreateSheet` + 「待建会话」列表 `ChatPendingList`（b39 改名）。
  *
  * 为什么输入框只住在这里：`pages/panes/CloudChatPane.ets` 被源码守卫禁止出现 `TextInput(`（面板不得
  * 自建输入 / 假发送入口）。所以标题输入收进本组件的 `@State`，面板只装配组件并把回调交进来。
@@ -124,7 +124,7 @@ export struct ChatPendingList {
   @Prop @Watch('onDeviceChanged') deviceId: string = '';
   /** 外部推进的重读信号（页面在创建成功 / 取消成功后 +1）。 */
   @Prop @Watch('onTick') tick: number = 0;
-  /** 区块标题（页面传「新建请求」，组件不写死第二份文案）。 */
+  /** 区块标题（页面传「待建会话」，组件不写死第二份文案）。 */
   @Prop title: string = '';
 
   /** 本机的请求行（已排序、已按 deviceId 过滤、已折叠 ack）。 */

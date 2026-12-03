@@ -9,7 +9,7 @@
  * 新建是**只在云端段**给的入口：一个请求在电脑端固定以 `chat` 预设创建会话，所以在 dots 段给同一个按钮
  * 就是骗人（那段永远等不到 dots 会话）。请求本身不写 `chats/**`——`submitCreate()` 只写共享仓库里的
  * `<requestId>.json`（`services/chatRequestStore`），电脑端随同步取走并创建；本页只把 pending / created /
- * failed / expired / cancelled 五种现状渲染在「新建请求」区块里，句子逐字来自纯模型。
+ * failed / expired / cancelled 五种现状渲染在「待建会话」区块里，句子逐字来自纯模型。
  *
  * 删除入口的形状是刻意的：`ChatRow` 内一行一个 `ActionButton`，`askHide(id)` 只接这一行的
  * 单个 id 字符串并写进单个 `@State pendingId`；没有长按、没有滑动、没有多选 / 批量 API，
@@ -93,8 +93,11 @@ const ERROR_NEXT: string = '先确认本机拉取过同步仓库（设置 → �
 /** 设备标识缺失时的禁用原因（b35：不是错误，设置里补上即可；按钮仍可点并说出这句）。 */
 const DEVICE_HINT: string = '先完成设备标识设置';
 
-/** 创建成功的唯一提示（不承诺「马上出现」：会话要等电脑处理 + 下一次同步读回）。 */
-const CREATED_TOAST: string = '已请求，等电脑同步后创建';
+/**
+ * 创建成功的唯一提示（b39 / `docs/CHAT-DECLARATION.md` §5）：陈述「已经写进共享仓库」与
+ * 「电脑下次同步会建好」，不承诺马上出现，也不再说「已请求 / 等电脑处理」——那不是征求同意。
+ */
+const CREATED_TOAST: string = '已写进共享仓库，电脑下次同步会建好';
 
 /** 兜底失败句（与 store 的 typed 写失败文案同一句；store 对页面永不抛，这里只是 belt）。 */
 const WRITE_FAILED: string = '请求没有写成功，没有创建任何东西';
@@ -136,7 +139,7 @@ struct Chats {
   @State createReason: string = '';
   /** 新建弹层开关（与删除确认共用同一个 `bindSheet`，见 `ActiveSheet()`）。 */
   @State showCreateSheet: boolean = false;
-  /** 「新建请求」区块的重读信号：创建 / 取消成功后 +1，`ChatPendingList` 经 @Watch 重读。 */
+  /** 「待建会话」区块的重读信号：创建 / 取消成功后 +1，`ChatPendingList` 经 @Watch 重读。 */
   @State createTick: number = 0;
   /** 本机设备标识（`settingsStore.load().deviceId`）；空串 = 还没读到 / 还没设置，新建按钮可点但说出原因。 */
   @State deviceId: string = '';
@@ -161,8 +164,8 @@ struct Chats {
    * 从详情页返回 / 从设置页回来：重读一次（文件很便宜，比让用户怀疑「怎么没更新」划算）。
    *
    * b35（评审 P1-2）：**同时推进 `createTick`**——回执是电脑端随同步写回本机仓库的，
-   * 只在「本机新建 / 取消」时重读会留下「列表已出现新会话、请求行还写着等电脑处理」的自相矛盾，
-   * 本地 24 h 过期也不会重新求值。两个重读点（本方法与 `pullAndReload`）都必须带上。
+   * 只在「本机新建 / 取消」时重读会留下「列表已出现新会话、声明行还写着待建」的自相矛盾，
+   * 而 b39 起也没有 24 h 过期会替它重新求值。两个重读点（本方法与 `pullAndReload`）都必须带上。
    */
   onPageShow(): void {
     if (!this.disposed) {
@@ -237,7 +240,7 @@ struct Chats {
 
   /**
    * 提交一次创建：写共享仓库里的请求文件（会话本身由电脑端随同步创建），成功后关弹层、
-   * 推进 tick（「新建请求」区块重读）并重读会话列表；失败把模型的 typed 原因留在弹层里（不关、不 toast）。
+   * 推进 tick（「待建会话」区块重读）并重读会话列表；失败把模型的 typed 原因留在弹层里（不关、不 toast）。
    */
   private async submitCreate(title: string): Promise<void> {
     if (this.creating) {
@@ -800,7 +803,7 @@ struct Chats {
     }
   }
 
-  /** 列表区：分段（常驻）→ 云端段新建入口 + 「新建请求」现状 → 失败说明 → 错误 → 搜索框 + 下拉刷新（空态/列表/无匹配三选一）。 */
+  /** 列表区：分段（常驻）→ 云端段新建入口 + 「待建会话」现状 → 失败说明 → 错误 → 搜索框 + 下拉刷新（空态/列表/无匹配三选一）。 */
   @Builder
   Body() {
     Column({ space: SPACING.md }) {
@@ -824,7 +827,7 @@ struct Chats {
         ChatPendingList({
           deviceId: this.deviceId,
           tick: this.createTick,
-          title: '新建请求'
+          title: '待建会话'
         })
       }
       // 删除失败说明：逐字取写者的 typed 文案；成功后清空，不伪造「已同步到其它设备」。

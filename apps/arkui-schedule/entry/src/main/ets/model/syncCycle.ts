@@ -143,8 +143,27 @@ export interface GitPort {
   branchName(): Promise<string>;
   /** HEAD 与 origin/main 的祖先关系：equal | behind | ahead | diverged。 */
   headRelation(): Promise<string>;
-  /** 仅 behind 调用：快进到 origin/main（绝不 rebase / merge 非 ff-only）。 */
-  fastForward(): Promise<void>;
+  /**
+   * 仅 behind 调用：快进到 origin/main（绝不 rebase / merge 非 ff-only）。
+   *
+   * `protect`（b39 / D-1）= 本机脏 / 待上传路径：快进后桥要把 index / 工作树对齐到新 HEAD，
+   * 但这些路径归本轮 union 与提交所有，绝不能被 checkout 覆盖。实现必须做到「要么对齐并成功，
+   * 要么把分支回滚到快进前再抛错」——留下陈旧 index 会让下一次 commit 删掉远端文件。
+   *
+   * `protectKnown`（终审 §15.1 A）= 这份 protect 是**真的拿到了**（`dirtyPathsOf()` 没抛），
+   * 而不是「拿不到就退回空数组」。只有它为 true 时实现才可以声明列表完整；false / 省略时
+   * 实现必须走「跳过同步」的安全路径（不 merge、不 checkout、不动 ref），绝不把空列表当完整。
+   */
+  fastForward(protect?: string[], protectKnown?: boolean): Promise<void>;
+  /**
+   * 可选（b39 / P1-1）：把「index 落后于 HEAD」的路径补齐到 HEAD，**不碰 ref、不 merge**。
+   *
+   * 为什么必须与 behind 无关：旧版 ref-only 快进留下的设备 `headRelation() === 'equal'`，快进分支
+   * 永远不会执行，而它的下一轮提交仍会用陈旧 index 造树、把电脑写进来的文件从远端删掉。
+   * 未实现的旧端口跳过这一步（`undefined` 检查），既有周期语义不变。
+   * `protectKnown` 语义同 `fastForward`。
+   */
+  alignWorktree?(protect?: string[], protectKnown?: boolean): Promise<void>;
   /** 可选：远端有 records.json 的日目录；服务用它合并出周期覆盖的 days。 */
   listRemoteDays?(): Promise<string[]>;
   /** 可选（首跑引导）：服务端引用快照；未注入的旧端口跳过引导、保持原有周期。 */
@@ -697,9 +716,27 @@ export async function runCyclePure(
   }
   // 步骤 3：behind（HEAD 是 origin/main 的祖先）→ 快进；失败在端口层抛错，此处 typed 返回。
   const relation: string = await port.headRelation();
+  // b39 / D-1（主修）：快进必须同时把 index / 工作树对齐到新 HEAD，否则平板下一次 commit
+  // 用旧 index 造树，会把快进带进来的文件（电脑写的 ack、chats/index.jsonl）从远端删掉。
+  // protect = 本轮「git 实测的脏路径」——与状态行「本地改动 N 处」、待上传诊断同一份事实，
+  // 这些路径由本轮 union / 提交负责，绝不能被 checkout 覆盖（桥侧再按白名单收窄到
+  // timeline/** 与 chat-requests/cr-*.json，见 git-bridge.js 的 protectPathsFromJson）。
+  let protect: string[] = [];
+  // 终审 §15.1 A：`protect` 必须带上「这份列表是不是真的拿到了」。`dirtyPathsOf()` 抛错时退回的
+  // 空数组**不是**「本机没有脏路径」，把它当完整声明会让 force checkout 覆盖已 stage 的改动。
+  let protectKnown: boolean = false;
+  if (dirtyPathsOf !== undefined) {
+    try {
+      protect = await dirtyPathsOf();
+      protectKnown = true;
+    } catch (error) {
+      protect = [];
+      protectKnown = false; // 拿不到 ⇒ 让端口走「跳过同步」的安全路径，绝不假装完整
+    }
+  }
   if (relation === 'behind') {
     try {
-      await port.fastForward();
+      await port.fastForward(protect, protectKnown);
     } catch (error) {
       const message: string = error instanceof Error ? error.message : String(error);
       return gateFailure({ ok: false, code: 'E_NOT_SYNCED', message: message }, outbox);
@@ -707,6 +744,18 @@ export async function runCyclePure(
     gate = await gateOf(port);
     if (!gate.ok) {
       return gateFailure(gate, outbox);
+    }
+  }
+  // 步骤 3b（b39 / P1-1，**与 behind 无关**）：把更早遗留的「index 落后于 HEAD」路径补齐。
+  // 设备真实现状是 refs 已前进、index 仍旧（§15.25.5），这种设备 headRelation 恒为 equal，
+  // 上面的快进分支永远不执行；不补这一步，它的下一轮提交照样会删掉电脑写进来的 ack。
+  // 端口没实现该能力时跳过（旧端口 / 测试假端口），行为与 b38 一致。
+  if (port.alignWorktree !== undefined) {
+    try {
+      await port.alignWorktree(protect, protectKnown);
+    } catch (error) {
+      const message: string = error instanceof Error ? error.message : String(error);
+      return gateFailure({ ok: false, code: 'E_NOT_SYNCED', message: message }, outbox);
     }
   }
   // ahead / diverged 已在 gateOf 里被 assertWritable 拒绝（E_NOT_SYNCED）。

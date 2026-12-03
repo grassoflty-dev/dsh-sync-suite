@@ -11,7 +11,11 @@
  *
  * 本模块只吃字符串 / 数字，不碰 IO，也不 import 任何鸿蒙 SDK：
  * 1. 请求侧：id 生成、标题校验、请求文件正文（键序固定）、取消改写正文；
- * 2. 读侧：请求 / 应答解析（fail-closed，绝不抛）、五种视图与逐字中文 detail、待创建计数与上限拒绝。
+ * 2. 读侧：请求 / 应答解析（fail-closed，绝不抛）、五种视图与逐字中文 detail、待建条数。
+ *
+ * b39（`docs/CHAT-DECLARATION.md` §5）：平板写下的是一条**声明**，不是「请求」，所以本模块
+ * 里没有 24 h 过期、也没有「最多 5 条」的名额（`REQUEST_TTL_MS` / `MAX_PENDING_REQUESTS` /
+ * `REFUSE_PENDING_CAP` / `createRefusal` 已删除）；`expired` 只剩「渲染仓库里已有的历史回执」。
  *
  * 三条硬约束：
  * - **字节形状是契约**：键序 `v, requestId, state, title, createdAt, deviceId`（应答是
@@ -23,6 +27,8 @@
  *   字段即使被写进文件也一概不读（preset 由桌面固定为 `chat`）。
  */
 
+import type { ChatAckSource } from './chatAckRead';
+
 // ---------------------------------------------------------------- 常量（与桌面插件同值）
 
 /** 请求文件目录（共享仓库里唯一新增的目录；平板只在这里写自己的请求文件）。 */
@@ -33,12 +39,6 @@ export const REQUEST_DOC_VERSION: number = 1;
 
 /** 请求 id：`cr-` + 16 位**小写**十六进制（必须等于文件名 basename）。 */
 export const REQUEST_ID_PATTERN: RegExp = /^cr-[0-9a-f]{16}$/;
-
-/** 有效期（24 h）：`now - createdAt >= REQUEST_TTL_MS` ⇒ 过期，绝不再创建会话。 */
-export const REQUEST_TTL_MS: number = 86400000;
-
-/** 同时在途的待创建请求上限（第 6 条被拒绝，一个字节都不写）。 */
-export const MAX_PENDING_REQUESTS: number = 5;
 
 /** 标题长度上限（trim 后按字符计）。 */
 export const MAX_REQUEST_TITLE_LENGTH: number = 80;
@@ -62,29 +62,78 @@ const ACK_SESSION_ID_MAX_LENGTH: number = 200;
 const ACK_CREATED_CODE: string = '';
 const ACK_TITLE_NOT_APPLIED_CODE: string = 'E_TITLE_NOT_APPLIED';
 
-/** `failed` 的三种 code（封闭集合：多一个都算格式不合法）。 */
-const ACK_FAILED_CODES: string[] = ['E_REQUEST_INVALID', 'E_SESSION_CREATE_FAILED', 'E_HOST_UNAVAILABLE'];
+/**
+ * `failed` 的 code **形状**（b39 / D-2：从封闭集合改成形状规则，**不是**放宽成任意字符串）。
+ *
+ * 旧实现把 `failed` 的 code 钉死成三个值（`E_REQUEST_INVALID` / `E_SESSION_CREATE_FAILED` /
+ * `E_HOST_UNAVAILABLE`）。电脑端一旦开始回更具体的原因（`E_SESSION_PRESET_UNKNOWN` 等），
+ * 旧平板会把整条 ack 判成「格式不合法」丢掉 —— 界面只会停在「待创建」（24 小时后变成
+ * 「已过期」），电脑真正给出的原因永远看不到，比任何措辞都糟。
+ * 所以解析只看形状：`E_` + 一个大写字母 + 1..63 个 `[A-Z0-9_]`（总长 4..66）。
+ *
+ * 仍然拒绝（测试逐条钉住）：空 code、小写（`e_x`）、数字开头（`E_1BAD`）、只有前缀（`E_`）、
+ * 超长（70 字符）、含换行的值 —— 这些都不是「新 code」，而是坏数据。
+ */
+const ACK_FAILED_CODE_PATTERN: RegExp = /^E_[A-Z][A-Z0-9_]{1,63}$/;
+
+/**
+ * 已知的 `failed` code（**只用于测试与文档，不参与解析**）。
+ *
+ * 前三个是旧插件会写的；后四个是 b39 另一条 lane 新增的具体原因。新版本电脑端再写第五个、
+ * 第六个 `E_…` 时，旧平板靠形状规则照样能显示 —— 这正是「不要让旧平板把新 ack 变成隐形」。
+ * 消息由电脑端给（冻结的单行中文句，≤200 字），平板逐字渲染在 `DETAIL_FAILED_PREFIX` 之后，
+ * 所以这里没有逐 code 的文案表。
+ */
+export const KNOWN_FAILED_CODES: string[] = [
+  'E_REQUEST_INVALID',
+  'E_SESSION_CREATE_FAILED',
+  'E_HOST_UNAVAILABLE',
+  'E_SESSION_PRESET_UNKNOWN',
+  'E_SESSION_PRESET_INVALID',
+  'E_SESSION_HOST_INTERNAL',
+  'E_SESSION_ID_UNUSABLE'
+];
 
 /** `expired` 的唯一 code。 */
 const ACK_EXPIRED_CODE: string = 'E_REQUEST_EXPIRED';
 
 // ---------------------------------------------------------------- 逐字中文文案（唯一来源）
 
-/** 待创建：还没被电脑处理，列表里也不会出现。 */
-export const DETAIL_PENDING: string = '已请求，等电脑处理；处理前不会出现在会话列表';
+/**
+ * 待建会话：声明**已经写进共享仓库**，电脑下次同步会把它建成会话。
+ *
+ * b39（`docs/CHAT-DECLARATION.md` §5）：这不是「请求」，没有等待同意这回事。写文件这件事本身
+ * 就已经完成了平板这一侧的全部动作，所以句子只陈述两件事实：已写进仓库 + 电脑会建好。
+ * 旧句「已请求，等电脑处理；处理前不会出现在会话列表」把状态说成了别人的决定，已删除。
+ */
+export const DETAIL_PENDING: string = '已写进共享仓库；电脑下次同步会建好这个会话';
 /** 已创建：会话在下一次同步后出现在列表。 */
 export const DETAIL_CREATED: string = '电脑已创建；会话会随下次同步出现在列表';
+/**
+ * 已创建，但回执是从 git 对象里读到的（b39 / D-3：工作树里还没有这份 ack）。
+ *
+ * 快进本身已经会同步工作树（b39 主修），所以这句只在**同步没赶上**的情况下出现：
+ * 平板不是 `origin/main` 祖先时周期第 3 步不跑、同步失败被回滚、或这一轮还没跑到。
+ * 它陈述的正是 `ackSource === 'object'` 在运行时证明的那件事——「回执已在对象里可读，
+ * 工作树那份还没更新」；`chats/**` 列表读的是工作树，所以「电脑已经建好」与「本机列表里
+ * 还没有」可以同时为真。这句话只陈述本机能证明的两件事，并给出下一步（下拉刷新）；
+ * 它**不**说会话不存在，也不说创建失败。
+ */
+export const DETAIL_CREATED_STALE: string = '电脑已创建；本机还没同步到，下拉刷新后出现在列表';
 /** 失败：固定前缀 + 电脑给的中文原因（原因缺失时用 `INVALID_REQUEST_DETAIL`）。 */
 export const DETAIL_FAILED_PREFIX: string = '电脑未能创建：';
 /**
- * 已过期：超过 24 h 未收到回执（插件没写 ack 时平板自己也这么渲染）。
+ * 已过期：**只**用于渲染历史回执（电脑端旧规则写过 `state:'expired'`）。
  *
- * 旧句是「…没有创建会话」，那是**平板证不了**的断言：回执可能已提交但还没推送
- * （`packages/dsh-dots/src/sync/cycle.ts` 的「已提交未推送」分支），会话其实已经存在；
- * 两端时钟不同步时，平板也可能在电脑仍会创建的那一刻先判过期。所以只陈述本机能证明的事实：
- * 「24 小时内没有收到电脑的处理结果」（评审 P1-5）。
+ * b39：平板自己**不再**判过期（`docs/CHAT-DECLARATION.md` §5 —— 一条声明不会因为时间过去
+ * 就变成「被拒绝」，它一直待建，直到电脑把它建成）。这条句子保留给仓库里已经存在的
+ * `expired` 回执文件：读到就照原样显示，不改写、不猜。
+ *
+ * P3-5：句子改成**历史**口吻。旧句「已过期：24 小时内没有收到…」读起来像一条仍在生效的规则，
+ * 而 24 h 规则已经不存在了；现在明确说出「这是旧规则下的历史回执」，同时保留本机能证明的部分
+ * （可能没有创建会话），不替电脑下结论。
  */
-export const DETAIL_EXPIRED: string = '已过期：24 小时内没有收到电脑的处理结果，可能没有创建会话';
+export const DETAIL_EXPIRED: string = '已过期：这是旧规则下的历史回执（24 小时未收到处理结果），可能没有创建会话';
 /**
  * 已取消：本机把请求改写成 cancelled。
  *
@@ -92,8 +141,6 @@ export const DETAIL_EXPIRED: string = '已过期：24 小时内没有收到电�
  * 之后它仍会写回 `created` 并覆盖这一行。本机只能保证「我撤回了请求」（评审 P1-3）。
  */
 export const DETAIL_CANCELLED: string = '已请求取消；电脑若已开始处理，会话仍可能被创建';
-/** 待创建达到上限时的拒绝语（第 6 条不写盘）。 */
-export const REFUSE_PENDING_CAP: string = '最多只能同时有 5 条待创建请求，请先取消或等电脑处理';
 /** 标题为空。 */
 export const TITLE_EMPTY: string = '请先填写会话标题';
 /** 标题超长。 */
@@ -109,7 +156,7 @@ export type ChatRequestState = 'pending' | 'cancelled';
 /** 应答文件里的 `state`（插件可写）：已创建 / 失败 / 过期。 */
 export type ChatAckState = 'created' | 'failed' | 'expired';
 
-/** 渲染视图：ack 胜过请求自己的 state，无 ack 时 TTL 决定 pending / expired。 */
+/** 渲染视图：ack 胜过请求自己的 state；无 ack 时声明就是 pending，**没有**时间上限。 */
 export type ChatRequestView = 'pending' | 'created' | 'failed' | 'expired' | 'cancelled';
 
 /** 请求文件正文（`chat-requests/<requestId>.json`，一行 LF 结尾）。 */
@@ -227,14 +274,6 @@ function parseRawDoc(text: string): RawChatDoc | null {
     return null;
   }
   return raw;
-}
-
-/** 当前时刻是否已过有效期（非有限时钟不判过期：显示层不因坏时钟谎报失败）。 */
-function isExpiredAt(createdAt: number, nowMs: number): boolean {
-  if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) {
-    return false;
-  }
-  return nowMs - createdAt >= REQUEST_TTL_MS;
 }
 
 // ---------------------------------------------------------------- 请求：id / 文件名 / 路径
@@ -480,10 +519,12 @@ export function parseRequest(text: string): ChatRequestDoc | null {
  * 接受规则 = 契约 §2：`v === 1`、id 形状、`state ∈ {created, failed, expired}`、整数 `at`，
  * 以及状态与 `sessionId` / `code` 的固定搭配：
  * - `created`：`sessionId` 非空，`code` 为空串或 `E_TITLE_NOT_APPLIED`；
- * - `failed`：`sessionId` 空串，`code ∈ {E_REQUEST_INVALID, E_SESSION_CREATE_FAILED, E_HOST_UNAVAILABLE}`；
+ * - `failed`：`sessionId` 空串，`code` 匹配 `ACK_FAILED_CODE_PATTERN`（**形状规则**，b39 / D-2：
+ *   不是封闭集合，新版本电脑端加更具体的原因不会被旧平板判成坏格式；见该常量的注释）；
  * - `expired`：`sessionId` 空串，`code === E_REQUEST_EXPIRED`。
  *
- * `message` 允许空串（渲染侧会回落 `INVALID_REQUEST_DETAIL`），但拒绝换行与超长文本。
+ * `message` 允许空串（渲染侧会回落 `INVALID_REQUEST_DETAIL`），但拒绝换行与超长文本
+ * （上限 `ACK_MESSAGE_MAX_LENGTH = 200`：电脑端的固定中文句远短于此，不需要放宽）。
  */
 export function parseAck(text: string): ChatAckDoc | null {
   const raw: RawChatDoc | null = parseRawDoc(text);
@@ -527,7 +568,7 @@ export function parseAck(text: string): ChatAckDoc | null {
       return null;
     }
   } else if (state === 'failed') {
-    if (sessionId.length !== 0 || ACK_FAILED_CODES.indexOf(code) < 0) {
+    if (sessionId.length !== 0 || !ACK_FAILED_CODE_PATTERN.test(code)) {
       return null;
     }
   } else {
@@ -549,11 +590,17 @@ export function parseAck(text: string): ChatAckDoc | null {
 // ---------------------------------------------------------------- 读侧：视图
 
 /**
- * 请求 → 视图 + 逐字 detail。判定优先级（契约 §3）：
- * 1. **ack 胜过**请求自己的 state：`created` / `failed` / `expired`；
+ * 请求 → 视图 + 逐字 detail。判定优先级（契约 §3，b39 起）：
+ * 1. **ack 胜过**请求自己的 state：`created` / `failed` / `expired`（`expired` 只来自仓库里
+ *    已存在的历史回执，见下）；
  * 2. 无 ack（或 ack 属于另一个 id）时，请求 `cancelled` ⇒ 已取消；
- * 3. 否则 `now - createdAt >= 24h` ⇒ 已过期（平板自己的诚实判定：插件也永不迟到创建它）；
- * 4. 其余 ⇒ 待创建。
+ * 3. 其余 ⇒ 待建会话（pending）。
+ *
+ * **平板不再自己判过期**（`docs/CHAT-DECLARATION.md` §5）：声明一旦写进共享仓库，就一直在那里
+ * 待建，不会因为「电脑 24 小时没吭声」变成拒绝——沉默不是回答，而且平板的时钟也证不了电脑
+ * 有没有处理。这里保留的非对称：**电脑写下的** `state:'expired'` 回执仍然照旧渲染成「已过期」，
+ * 因为那是仓库里一个既成事实（旧插件规则写下的历史文件），删掉它就等于抹掉别人写下的记录。
+ * `nowMs` 因此不再参与任何判定，只为签名兼容而保留（调用方与既有测试都不必改）。
  *
  * `request === null` 时返回 `{pending, detail: ''}`：这不是渲染失败，而是**调用方的输入本来
  * 就没有 doc**（文件读不到 / 解析失败）。那一步的措辞（例如「请求格式不合法」）属于调用方，
@@ -565,6 +612,7 @@ export function viewOf(
   ack: ChatAckDoc | null,
   nowMs: number
 ): { view: ChatRequestView; detail: string } {
+  void nowMs; // b39：时间不再是判定输入（无 TTL）；保留参数只为不改调用方签名
   const doc: ChatRequestDoc | null = request ? request : null;
   if (doc === null) {
     return { view: VIEW_PENDING, detail: '' };
@@ -585,32 +633,49 @@ export function viewOf(
   if (doc.state === 'cancelled') {
     return { view: VIEW_CANCELLED, detail: DETAIL_CANCELLED };
   }
-  if (isExpiredAt(doc.createdAt, nowMs)) {
-    return { view: VIEW_EXPIRED, detail: DETAIL_EXPIRED };
-  }
   return { view: VIEW_PENDING, detail: DETAIL_PENDING };
 }
 
-/** 请求 + 应答 → 列表行（视图 / detail / sessionId 都由 `viewOf` 决定，页面不再自己拼）。 */
-export function entryOf(request: ChatRequestDoc, ack: ChatAckDoc | null, nowMs: number): ChatRequestEntry {
+/**
+ * 请求 + 应答 → 列表行（视图 / detail / sessionId 都由 `viewOf` 决定，页面不再自己拼）。
+ *
+ * 第 4 个参数 `ackSource`（b39 / D-3）是可选的来源标注：只有 `'object'`（回执是从 git 对象
+ * 读到的，工作树里还没有这份文件）且视图为 `created` 时，detail 换成 `DETAIL_CREATED_STALE`
+ * ——「电脑已创建，但本机列表还没同步到」。省略该参数（或传 `'worktree'` / `''`）时输出与
+ * 今天**逐字相同**，页面与既有调用点不需要改动。
+ */
+export function entryOf(
+  request: ChatRequestDoc,
+  ack: ChatAckDoc | null,
+  nowMs: number,
+  ackSource: ChatAckSource = ''
+): ChatRequestEntry {
   const projection: { view: ChatRequestView; detail: string } = viewOf(request, ack, nowMs);
   let sessionId: string = '';
   const ackDoc: ChatAckDoc | null = ack ? ack : null;
   if (projection.view === VIEW_CREATED && ackDoc !== null && ackDoc.requestId === request.requestId) {
     sessionId = ackDoc.sessionId;
   }
+  const detail: string =
+    projection.view === VIEW_CREATED && ackSource === 'object' ? DETAIL_CREATED_STALE : projection.detail;
   return {
     requestId: request.requestId,
     title: request.title,
     createdAt: request.createdAt,
     deviceId: request.deviceId,
     view: projection.view,
-    detail: projection.detail,
+    detail: detail,
     sessionId: sessionId
   };
 }
 
-/** 待创建条数（只数 `view === 'pending'`；其它四种都已有确定结局，不占名额）。 */
+/**
+ * 待建条数（只数 `view === 'pending'`）。
+ *
+ * b39：**不再**是名额依据——`MAX_PENDING_REQUESTS` / `createRefusal` / `REFUSE_PENDING_CAP`
+ * 已删除（`docs/CHAT-DECLARATION.md` §5：声明不是请求，没有「你只能问 5 次」这种状态）。
+ * 这个函数只剩「数一数还有几条待建」这一个用途，供测试与将来的只读展示使用。
+ */
 export function pendingCount(entries: ChatRequestEntry[]): number {
   const list: ChatRequestEntry[] = Array.isArray(entries) ? entries : [];
   let count: number = 0;
@@ -624,30 +689,4 @@ export function pendingCount(entries: ChatRequestEntry[]): number {
     }
   }
   return count;
-}
-
-/**
- * 新建准入：达到上限返回拒绝语，`''` = 可以新建。
- *
- * 为什么还要 `nowMs`：行是**之前**渲染出来的（页面可能已经停留很久），一条当时待创建、现在
- * 已过 24 h 的请求不会再被电脑创建，也不该继续占名额。所以在同一时钟下重算一次「仍然活着的
- * 待创建」；`entries` 与 `nowMs` 同一时刻时，这就等于 `pendingCount(entries) >= 5`。
- */
-export function createRefusal(entries: ChatRequestEntry[], nowMs: number): string {
-  const list: ChatRequestEntry[] = Array.isArray(entries) ? entries : [];
-  let live: number = 0;
-  for (let index = 0; index < list.length; index++) {
-    const entry: ChatRequestEntry | null = list[index];
-    if (entry === null || entry === undefined) {
-      continue;
-    }
-    if (entry.view !== VIEW_PENDING) {
-      continue;
-    }
-    if (isExpiredAt(entry.createdAt, nowMs)) {
-      continue;
-    }
-    live += 1;
-  }
-  return live >= MAX_PENDING_REQUESTS ? REFUSE_PENDING_CAP : '';
 }

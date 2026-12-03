@@ -15,18 +15,20 @@ import { describe, test } from 'node:test';
 const ETS_ROOT = fileURLToPath(new URL('../../entry/src/main/ets/', import.meta.url));
 
 import {
-  CHAT_REQUESTS_DIR, DETAIL_CANCELLED, DETAIL_CREATED, DETAIL_EXPIRED, DETAIL_FAILED_PREFIX,
-  DETAIL_PENDING, INVALID_REQUEST_DETAIL, MAX_PENDING_REQUESTS, MAX_REQUEST_TITLE_LENGTH,
-  REFUSE_PENDING_CAP, REQUEST_TTL_MS, TITLE_EMPTY, TITLE_TOO_LONG, VIEW_CANCELLED, VIEW_CREATED,
-  VIEW_EXPIRED, VIEW_FAILED, VIEW_PENDING, ackPathOf, buildCancelledText, buildRequestText,
-  createRefusal, entryOf, isChatRequestFileName, isChatRequestId, isChatRequestUploadPath,
-  newChatRequestId, parseAck, parseRequest, pendingCount, requestPathOf, titleProblem, viewOf
+  CHAT_REQUESTS_DIR, DETAIL_CANCELLED, DETAIL_CREATED, DETAIL_CREATED_STALE, DETAIL_EXPIRED,
+  DETAIL_FAILED_PREFIX, DETAIL_PENDING, INVALID_REQUEST_DETAIL, KNOWN_FAILED_CODES,
+  MAX_REQUEST_TITLE_LENGTH, TITLE_EMPTY, TITLE_TOO_LONG, VIEW_CANCELLED, VIEW_CREATED, VIEW_EXPIRED,
+  VIEW_FAILED, VIEW_PENDING, ackPathOf, buildCancelledText, buildRequestText, entryOf,
+  isChatRequestFileName, isChatRequestId, isChatRequestUploadPath, newChatRequestId, parseAck,
+  parseRequest, pendingCount, requestPathOf, titleProblem, viewOf
 } from '../.build/model/chatRequest.js';
 
 const ID = 'cr-0123456789abcdef';
 const ID2 = 'cr-ffffffffffffffff';
 const T0 = 1780000000000;
 const DEVICE = 'tablet-a';
+/** 30 天（b39：平板不再有 24 h 过期，用它证明「很久以前写的声明仍是待建」）。 */
+const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
 
 /** 请求行（键序与契约一致；over 只用于构造坏样本）。 */
 const requestLine = (over = {}) => JSON.stringify({
@@ -166,7 +168,6 @@ describe('mod-app-chat-create：标题校验与请求正文（逐字节）', () 
   });
 
   test('CR-07 buildRequestText：键序固定、一行 + LF、与契约示例逐字节相同', () => {
-    assert.equal(REQUEST_TTL_MS, 86400000);
     const line = buildRequestText(ID, '周报提纲', DEVICE, T0);
     assert.equal(line,
       `{"v":1,"requestId":"${ID}","state":"pending","title":"周报提纲",` +
@@ -304,6 +305,9 @@ describe('mod-app-chat-create：解析（fail-closed，绝不抛）', () => {
   });
 
   test('CR-14 parseAck：14 类坏应答一律 null（code / sessionId / 时间 / 形状）', () => {
+    // 第 7 条在 b39 被**收紧改靶**：`failed` 的 code 从「封闭三值集合」改成形状规则
+    // （`^E_[A-Z][A-Z0-9_]{1,63}$`，见 CR-24），所以「不认识的 E_XXX」不再算坏应答；
+    // 这一格改钉「形状不合法」（小写开头），断言数与意图不变、规则更具体。
     const rejects = [
       ackLine({ v: 2 }),                                                // 1 版本
       ackLine({ state: 'pending' }),                                    // 2 请求状态混进应答
@@ -311,7 +315,7 @@ describe('mod-app-chat-create：解析（fail-closed，绝不抛）', () => {
       ackLine({ sessionId: '' }),                                       // 4 created 必须有 sessionId
       ackLine({ code: 'E_REQUEST_INVALID' }),                           // 5 created 不认这个 code
       ackLine({ state: 'failed', sessionId: 'sess-1', code: 'E_REQUEST_INVALID' }),
-      ackLine({ state: 'failed', sessionId: '', code: 'E_UNKNOWN' }),    // 7 code 不在封闭集合
+      ackLine({ state: 'failed', sessionId: '', code: 'e_unknown' }),    // 7 code 形状不合法（小写开头）
       ackLine({ state: 'expired', sessionId: '', code: 'E_REQUEST_INVALID' }),
       ackLine({ state: 'expired', sessionId: 'sess-1', code: 'E_REQUEST_EXPIRED' }),
       ackLine({ at: 1.5 }),                                             // 10 浮点时间
@@ -329,17 +333,64 @@ describe('mod-app-chat-create：解析（fail-closed，绝不抛）', () => {
       assert.equal(parseAck(bad), null);
     }
   });
+
+  test('CR-24 parseAck：failed 的 code 是**形状规则**（b39 / D-2），新 code 不再隐形', () => {
+    // 旧实现把 `failed` 的 code 钉死成三个值。电脑端开始回更具体的原因（b39 那条 lane 新增
+    // 四个）之后，旧平板会把整条 ack 判成「格式不合法」丢掉 —— 界面只会停在「待创建」
+    // （24 小时后变「已过期」），电脑给的原因永远看不到。现在只校验形状：
+    // `E_` + 大写字母 + 1..63 个 [A-Z0-9_]（总长 4..66）。
+    const known = [
+      'E_REQUEST_INVALID', 'E_SESSION_CREATE_FAILED', 'E_HOST_UNAVAILABLE',
+      'E_SESSION_PRESET_UNKNOWN', 'E_SESSION_PRESET_INVALID', 'E_SESSION_HOST_INTERNAL',
+      'E_SESSION_ID_UNUSABLE'
+    ];
+    assert.deepEqual(KNOWN_FAILED_CODES, known, 'KNOWN_FAILED_CODES 只用于文档 / 测试，不参与解析');
+    for (const code of known) {
+      const ack = ackDoc({ state: 'failed', sessionId: '', code, message: '电脑端没有 chat 会话模式，未创建会话' });
+      assert.equal(ack === null ? null : ack.code, code, `${code} 必须被解析`);
+      assert.equal(ack.state, 'failed');
+      assert.deepEqual(viewOf(docOf(ID), ack, T0),
+        { view: VIEW_FAILED, detail: `${DETAIL_FAILED_PREFIX}电脑端没有 chat 会话模式，未创建会话` });
+    }
+    // 前向兼容：未来电脑端加的、本机还不认识的 code，只要形状合法就必须能显示。
+    const future = ackDoc({ state: 'failed', sessionId: '', code: 'E_SOMETHING_NEW', message: '电脑端的新原因' });
+    assert.equal(future.code, 'E_SOMETHING_NEW');
+    const futureEntry = entryOf(docOf(ID), future, T0);
+    assert.equal(futureEntry.view, VIEW_FAILED);
+    assert.equal(futureEntry.detail, '电脑未能创建：电脑端的新原因');
+    // 形状不合法的仍然拒绝：这些不是「新 code」，是坏数据。
+    const rejects = [
+      ackLine({ state: 'failed', sessionId: '', code: '' }),                       // 空
+      ackLine({ state: 'failed', sessionId: '', code: 'e_x' }),                    // 小写
+      ackLine({ state: 'failed', sessionId: '', code: 'E_' }),                     // 只有前缀
+      ackLine({ state: 'failed', sessionId: '', code: 'E_1BAD' }),                 // 数字开头
+      ackLine({ state: 'failed', sessionId: '', code: `E_${'A'.repeat(68)}` }),    // 70 字符（上限 66）
+      ackLine({ state: 'failed', sessionId: '', code: 'E_BAD\nX' })                // 换行
+    ];
+    assert.equal(rejects.length, 6);
+    for (const bad of rejects) {
+      assert.equal(parseAck(bad), null, `坏 code 必须拒绝：${bad}`);
+    }
+    // 边界：66 字符合法（形状上限），67 字符不合法；`E_A`（3 字符）也不合法。
+    assert.notEqual(parseAck(ackLine({ state: 'failed', sessionId: '', code: `E_${'A'.repeat(64)}` })), null);
+    assert.equal(parseAck(ackLine({ state: 'failed', sessionId: '', code: `E_${'A'.repeat(65)}` })), null);
+    assert.equal(parseAck(ackLine({ state: 'failed', sessionId: '', code: 'E_A' })), null);
+    // sessionId 必须仍为空：形状放宽只针对 code，不能顺带放松搭配。
+    assert.equal(parseAck(ackLine({ state: 'failed', sessionId: 'sess-1', code: 'E_SOMETHING_NEW' })), null);
+  });
 });
 
 describe('mod-app-chat-create：视图 / detail / 上限', () => {
   test('CR-15 viewOf：五种视图与逐字中文 detail', () => {
     // 逐字锁定文案常量（任何改动都必须先改契约）。
-    assert.equal(DETAIL_PENDING, '已请求，等电脑处理；处理前不会出现在会话列表');
+    // b39：pending 句从「已请求，等电脑处理」改成「已写进共享仓库」（docs/CHAT-DECLARATION.md §5）。
+    assert.equal(DETAIL_PENDING, '已写进共享仓库；电脑下次同步会建好这个会话');
     assert.equal(DETAIL_CREATED, '电脑已创建；会话会随下次同步出现在列表');
     assert.equal(DETAIL_FAILED_PREFIX, '电脑未能创建：');
     // 评审 P1-3 / P1-5：这两句旧版都断言了「没有创建会话」——平板证不了（电脑可能已经建好，
     // 回执还在路上；取消窗口里电脑也可能已经读完请求）。现在只陈述本机能证明的事实。
-    assert.equal(DETAIL_EXPIRED, '已过期：24 小时内没有收到电脑的处理结果，可能没有创建会话');
+    // P3-5：句子改成历史口吻（24 h 规则已不存在，只有历史回执还会带着 expired）。
+    assert.equal(DETAIL_EXPIRED, '已过期：这是旧规则下的历史回执（24 小时未收到处理结果），可能没有创建会话');
     assert.equal(DETAIL_CANCELLED, '已请求取消；电脑若已开始处理，会话仍可能被创建');
     // 断言的是「不再给确定结论」：两句都必须带不确定性词，且不得以确定口吻收尾。
     assert.equal(DETAIL_EXPIRED.includes('可能没有创建会话'), true);
@@ -368,15 +419,25 @@ describe('mod-app-chat-create：视图 / detail / 上限', () => {
     assert.deepEqual(viewOf(cancelled, null, T0 + 1000), { view: VIEW_CANCELLED, detail: DETAIL_CANCELLED });
   });
 
-  test('CR-16 viewOf：24 h 边界（== TTL 过期，TTL-1 仍待创建）', () => {
+  test('CR-16 viewOf：平板不再自己判过期（30 天前的声明仍是待建）', () => {
+    // b39（docs/CHAT-DECLARATION.md §5）：删除平板自己的 24 h 过期。旧的 CR-16 钉的是
+    // 「== TTL 过期 / TTL-1 仍待建」，现在钉的是**相反**的规则：时间过去多久都还是 pending，
+    // 因为一条声明不会因为电脑沉默就变成拒绝。
     const doc = docOf(ID);
-    assert.deepEqual(viewOf(doc, null, T0 + REQUEST_TTL_MS - 1), { view: VIEW_PENDING, detail: DETAIL_PENDING });
-    assert.deepEqual(viewOf(doc, null, T0 + REQUEST_TTL_MS), { view: VIEW_EXPIRED, detail: DETAIL_EXPIRED });
-    assert.deepEqual(viewOf(doc, null, T0 + REQUEST_TTL_MS + 1), { view: VIEW_EXPIRED, detail: DETAIL_EXPIRED });
-    // 时钟倒退（createdAt 在未来）不算过期：显示层不因坏时钟谎报。
+    assert.deepEqual(viewOf(doc, null, T0 + THIRTY_DAYS), { view: VIEW_PENDING, detail: DETAIL_PENDING });
+    assert.deepEqual(viewOf(doc, null, T0 + THIRTY_DAYS * 12), { view: VIEW_PENDING, detail: DETAIL_PENDING });
+    assert.deepEqual(viewOf(doc, null, T0 + 1), { view: VIEW_PENDING, detail: DETAIL_PENDING });
+    // 时钟倒退（createdAt 在未来）也不谎报。
     assert.deepEqual(viewOf(doc, null, T0 - 5000), { view: VIEW_PENDING, detail: DETAIL_PENDING });
     assert.deepEqual(viewOf(doc, null, Number.NaN), { view: VIEW_PENDING, detail: DETAIL_PENDING });
-    assert.equal(REQUEST_TTL_MS, 24 * 60 * 60 * 1000);
+    // 非对称：**电脑写下的** expired 回执仍然渲染「已过期」（历史文件照原样显示）。
+    assert.deepEqual(viewOf(doc, ackDoc({ state: 'expired', sessionId: '', code: 'E_REQUEST_EXPIRED' }), T0 + THIRTY_DAYS),
+      { view: VIEW_EXPIRED, detail: DETAIL_EXPIRED });
+    // 常量确实删掉了：模块里不再有 REQUEST_TTL_MS（静态 import 会直接抛，所以用命名空间查）。
+    return import('../.build/model/chatRequest.js').then((mod) => {
+      assert.equal('REQUEST_TTL_MS' in mod, false, 'REQUEST_TTL_MS 必须已删除（平板不再判过期）');
+      assert.equal('isExpiredAt' in mod, false);
+    });
   });
 
   test('CR-17 viewOf：ack 胜过请求的 state；错配 requestId 的 ack 不生效', () => {
@@ -385,8 +446,8 @@ describe('mod-app-chat-create：视图 / detail / 上限', () => {
       'ack 一旦存在就结束这条请求，取消不再算数');
     assert.deepEqual(viewOf(cancelled, ackDoc({ requestId: ID2 }), T0),
       { view: VIEW_CANCELLED, detail: DETAIL_CANCELLED }, '别的 id 的 ack 不能左右这一条');
-    // 没有 ack 时，请求自己的 cancelled 胜过 TTL：过期不再改写「已取消」。
-    assert.deepEqual(viewOf(cancelled, null, T0 + REQUEST_TTL_MS * 2),
+    // 没有 ack 时，请求自己的 cancelled 一直有效（b39 起也没有 TTL 会来改写它）。
+    assert.deepEqual(viewOf(cancelled, null, T0 + THIRTY_DAYS * 2),
       { view: VIEW_CANCELLED, detail: DETAIL_CANCELLED });
   });
 
@@ -416,46 +477,84 @@ describe('mod-app-chat-create：视图 / detail / 上限', () => {
     const cancelled = parseRequest(buildCancelledText(doc, DEVICE));
     assert.equal(entryOf(cancelled, null, T0 + 1).view, VIEW_CANCELLED);
     assert.equal(entryOf(cancelled, null, T0 + 1).sessionId, '');
-    assert.equal(entryOf(doc, null, T0 + REQUEST_TTL_MS).view, VIEW_EXPIRED);
+    // b39：30 天前写的声明仍是 pending（平板不再自己判过期）。
+    assert.equal(entryOf(doc, null, T0 + THIRTY_DAYS).view, VIEW_PENDING);
   });
 
-  test('CR-20 pendingCount / createRefusal：4 条放行、5 条恰好拒绝、6 条仍拒绝', () => {
-    assert.equal(MAX_PENDING_REQUESTS, 5);
-    assert.equal(REFUSE_PENDING_CAP, '最多只能同时有 5 条待创建请求，请先取消或等电脑处理');
+  test('CR-25 entryOf：第 4 参 ackSource 只改 created 的 detail（b39 / D-3）', () => {
+    assert.equal(DETAIL_CREATED_STALE, '电脑已创建；本机还没同步到，下拉刷新后出现在列表');
+    const doc = docOf(ID, '周报提纲');
+    const created = ackDoc();
+    const failed = ackDoc({
+      state: 'failed', sessionId: '', code: 'E_SESSION_PRESET_UNKNOWN', message: '电脑端没有 chat 会话模式，未创建会话'
+    });
+    const expired = ackDoc({ state: 'expired', sessionId: '', code: 'E_REQUEST_EXPIRED' });
+    const base = entryOf(doc, created, T0 + 1);
+    // 3 参调用 = 今天的行为，逐字不变（这就是「省略第 4 参必须 byte-for-byte 相同」的断言）。
+    assert.deepEqual(base, {
+      requestId: ID, title: '周报提纲', createdAt: T0, deviceId: DEVICE,
+      view: VIEW_CREATED, detail: DETAIL_CREATED, sessionId: 'sess-1'
+    });
+    // 对象来源 ⇒ 只换 detail，其余字段（含 sessionId）逐字不变。
+    assert.deepEqual(entryOf(doc, created, T0 + 1, 'object'), { ...base, detail: DETAIL_CREATED_STALE });
+    for (const source of ['', 'worktree']) {
+      assert.deepEqual(entryOf(doc, created, T0 + 1, source), base, `来源「${source}」与 3 参完全一致`);
+    }
+    // 非 created 一律不受来源影响：失败 / 过期 / 无 ack 的 detail 与 3 参逐字相同。
+    for (const ack of [failed, expired, null]) {
+      for (const source of ['', 'worktree', 'object']) {
+        assert.deepEqual(entryOf(doc, ack, T0 + 1, source), entryOf(doc, ack, T0 + 1));
+      }
+    }
+    // 「逐字相同」的机器可读版本：3 参与传 '' 的 JSON 完全相等。
+    assert.equal(JSON.stringify(entryOf(doc, created, T0 + 1)), JSON.stringify(entryOf(doc, created, T0 + 1, '')));
+    // 已取消的行也不会因为来源变成「已创建」。
+    const cancelled = parseRequest(buildCancelledText(doc, DEVICE));
+    assert.deepEqual(entryOf(cancelled, null, T0 + 1, 'object'), entryOf(cancelled, null, T0 + 1));
+  });
+
+  test('CR-20 没有名额：6 条声明都算待建，名额 API 已删除（b39）', () => {
+    // b39（docs/CHAT-DECLARATION.md §5）：一条声明不是「申请许可」，所以没有「最多 5 条」。
+    // 旧的 CR-20 钉「第 6 条被拒绝」；现在钉**相反**的规则：6 条全部待建、没有任何拒绝函数。
     const ids = Array.from({ length: 6 }, (_v, index) => `cr-${String(index).padStart(16, '0')}`);
     const entriesOf = (count) => ids.slice(0, count).map((id) => entryOf(docOf(id, `题目-${id}`), null, T0 + 1));
     assert.equal(pendingCount([]), 0);
     assert.equal(pendingCount(entriesOf(4)), 4);
-    assert.equal(createRefusal(entriesOf(4), T0 + 1), '', '4 条必须放行');
     assert.equal(pendingCount(entriesOf(5)), 5);
-    assert.equal(createRefusal(entriesOf(5), T0 + 1), REFUSE_PENDING_CAP, '第 6 条被拒绝');
-    assert.equal(createRefusal(entriesOf(6), T0 + 1), REFUSE_PENDING_CAP);
-    // 已有结局的请求不占名额：created / failed / expired / cancelled 都数 0。
+    assert.equal(pendingCount(entriesOf(6)), 6, '第 6 条也是合法声明（不再有名额）');
+    // 已有结局的行不算待建：created / failed / expired(存储回执) / cancelled 都数 0。
     const settled = [
       entryOf(docOf(ids[0], '题目'), ackDoc({ requestId: ids[0] }), T0 + 1),
       entryOf(docOf(ids[1], '题目'), ackDoc({
         requestId: ids[1], state: 'failed', sessionId: '', code: 'E_REQUEST_INVALID', message: ''
       }), T0 + 1),
-      entryOf(docOf(ids[2], '题目'), null, T0 + REQUEST_TTL_MS),
+      entryOf(docOf(ids[2], '题目'), ackDoc({
+        requestId: ids[2], state: 'expired', sessionId: '', code: 'E_REQUEST_EXPIRED'
+      }), T0 + 1),
       entryOf(parseRequest(buildCancelledText(docOf(ids[3], '题目'), DEVICE)), null, T0 + 1)
     ];
     assert.deepEqual(settled.map((entry) => entry.view), [VIEW_CREATED, VIEW_FAILED, VIEW_EXPIRED, VIEW_CANCELLED]);
     assert.equal(pendingCount(settled), 0);
-    assert.equal(createRefusal(settled, T0 + 1), '');
     // 非数组 / 空值不抛，也不假装有请求。
     for (const bad of [null, undefined, {}]) {
       assert.equal(pendingCount(bad), 0);
-      assert.equal(createRefusal(bad, T0), '');
     }
+    // 名额相关的导出确实消失了（静态 import 会直接抛，所以用命名空间查）。
+    return import('../.build/model/chatRequest.js').then((mod) => {
+      for (const gone of ['createRefusal', 'MAX_PENDING_REQUESTS', 'REFUSE_PENDING_CAP']) {
+        assert.equal(gone in mod, false, `${gone} 必须已删除（声明没有名额）`);
+      }
+    });
   });
 
-  test('CR-21 createRefusal 用同一时钟重算：5 条都已过期就不占名额', () => {
-    const ids = Array.from({ length: 5 }, (_v, index) => `cr-${String(index).padStart(16, '0')}`);
+  test('CR-21 待建计数不受时间影响：同一批声明 30 天后仍是 6 条待建', () => {
+    const ids = Array.from({ length: 6 }, (_v, index) => `cr-${String(index).padStart(16, '0')}`);
     const entries = ids.map((id) => entryOf(docOf(id, '题目'), null, T0 + 1));
-    assert.equal(createRefusal(entries, T0 + 1), REFUSE_PENDING_CAP);
-    // 页面停留超过 24 h：这些行当时是 pending，现在电脑永不会再处理它们 ⇒ 让位给新请求。
-    assert.equal(createRefusal(entries, T0 + REQUEST_TTL_MS), '');
-    assert.equal(createRefusal(entries, T0 + REQUEST_TTL_MS - 1), REFUSE_PENDING_CAP, '边界内仍然占名额');
+    assert.equal(pendingCount(entries), 6);
+    // 同一批行在 30 天后再算一遍：没有 TTL，就没有「过期让位」这回事。
+    const later = ids.map((id) => entryOf(docOf(id, '题目'), null, T0 + THIRTY_DAYS));
+    assert.equal(pendingCount(later), 6);
+    assert.deepEqual(later.map((entry) => entry.view), entries.map((entry) => entry.view));
   });
 });
 
@@ -467,12 +566,65 @@ describe('mod-app-chat-create：写口与页面的一次性守卫（评审 P2-9 
     assert.equal(writes.length, 2, `写调用必须恰好两处（create / cancel），实测 ${writes.length}`);
     // 写目标的唯一构造方式是「请求目录 + <id>.json」；ack 只能被读，绝不能被写。
     assert.equal(/writeRequestText\([^)]*ACK_SUFFIX/.test(STORE), false, '写目标不得拼出 ack 路径');
-    assert.equal(/ackPathOf\(/.test(STORE), false, 'store 不构造 ack 路径（ack 由插件写一次）');
+    // b39 起 ack 路径由 `model/chatAckRead.ackRelPathOf` 提供（本层不再自带 id 正则），
+    // 但它只能出现在**读**侧、只出现一次，且绝不能被当成写目标 —— 比旧的「完全不出现」更具体。
+    assert.equal(/ackPathOf\(/.test(STORE), false, 'store 不自己拼 ack 路径（委托 ackRelPathOf）');
+    assert.equal((STORE.match(/ackRelPathOf\(/g) ?? []).length, 1, 'ack 路径只构造一次（readAck 里）');
+    assert.equal(/writeRequestText\([^)]*ackRelPathOf/.test(STORE), false, 'ack 路径不得成为写目标');
     assert.match(STORE, /const tmp: string = `\$\{path\}\.tmp-\$\{Date\.now\(\)\}`;/, '写必须走 tmp + 回读 + rename');
     assert.match(STORE, /fs\.renameSync\(tmp, path\)/);
     // 反向：请求文件后缀只能是 `.json`，ack 后缀只出现在读侧。
     assert.match(STORE, /const REQUEST_SUFFIX: string = '\.json';/);
-    assert.match(STORE, /private readAck\(dir: string, id: string\): ChatAckDoc \| null/, 'ack 只有读函数');
+    // 读函数签名：b39 把返回类型从 `ChatAckDoc | null` 放宽成 `AckReadResult`（回执 + 来源），
+    // 修复轮再加一个「本次刷新预算」参数（P3-3）；参数语义与「唯一的 ack 读函数」这条约束不变。
+    assert.match(STORE, /private async readAck\(dir: string, id: string, budget: AckReadBudget\): Promise<AckReadResult>/,
+      'ack 只有读函数');
+  });
+
+  test('CR-26 store 的回执读法：工作树优先、对象兜底，且端口只读不写（b39 / D-1）', () => {
+    // 端口接线在 store 自己身上（单例构造处），页面一行未改。
+    assert.match(STORE, /configureUpstreamAckRead\(port: AckReadPort \| null\): void/);
+    assert.equal(
+      STORE.includes('this.ackReadPort = (relPath: string): Promise<string> => this.readAckFromObjects(relPath);'),
+      true, '默认端口必须在构造处接上（否则对象读法永远不会生效）');
+    const portStart = STORE.indexOf('private async readAckFromObjects');
+    const readStart = STORE.indexOf('private async readAck(');
+    assert.notEqual(portStart, -1);
+    assert.equal(portStart < readStart, true);
+    const portBody = STORE.slice(portStart, readStart);
+    // (a) 仓库没配好 ⇒ 什么都不做；(b) 桥没就绪 ⇒ 不等 10 秒预算，直接空串。
+    assert.match(portBody, /const root: string = this\.repoRoot\(\);/, '端口必须先看仓库根');
+    assert.match(portBody, /!this\.fileExists\(`\$\{root\}\/\.git`\)/, '没有 .git ⇒ 不碰桥');
+    assert.match(portBody, /if \(!bridgeGitRunner\.available\(\)\) \{\s*return '';/, '桥没就绪 ⇒ 直接空串');
+    // (b) showMain 优先、showHead 兜底；(c) 任何异常都吞成空串。
+    assert.match(portBody, /const fromMain: string = await bridgeGitRunner\.showMain\(relPath\);/);
+    assert.match(portBody, /return await bridgeGitRunner\.showHead\(relPath\);/);
+    assert.equal(portBody.indexOf('showMain') < portBody.indexOf('showHead'), true, 'origin/main 优先，HEAD 兜底');
+    assert.match(portBody, /catch \(error\) \{\s*return '';/, '端口异常必须吞成空串（fail-closed）');
+    // 读序：先读工作树（与 b38 逐字相同），工作树没有可用文本时才问端口；两份文本交给 resolveAckText。
+    const readBody = STORE.slice(readStart, STORE.indexOf('private prepareWriteDir'));
+    assert.match(readBody, /worktreeText = fs\.readTextSync\(path\);/);
+    assert.equal(readBody.indexOf('fs.readTextSync(path)') < readBody.indexOf('await port(relPath)'), true,
+      '工作树必须优先于对象（今天的读法不许被绕过）');
+    assert.match(readBody, /const relPath: string = ackRelPathOf\(id\);/);
+    // P3-1：判据是「工作树那份**能解析**」，不是「文本非空」——半行文件不许挡住对象里的好回执。
+    assert.match(readBody, /if \(worktreeAck !== null && worktreeAck\.requestId === id\) \{/);
+    assert.equal(readBody.indexOf('worktreeAck = parseAck(worktreeText)') < readBody.indexOf('await port(relPath)'),
+      true, '工作树必须先自己解析一次（P3-1）');
+    // P3-3：对象读取受本次刷新预算约束（名额删掉后声明可以很多）。
+    assert.match(STORE, /const MAX_OBJECT_ACK_READS: number = 32;/);
+    assert.match(readBody, /budget\.remaining > 0/);
+    assert.match(readBody, /budget\.remaining -= 1/);
+    // P3-b：预算按环形窗口发放，起点每次刷新前移（否则列目录顺序固定时尾部行永远饿死）。
+    assert.match(STORE, /const window: AckReadWindow = ackReadWindow\(names\.length, this\.ackReadCursor, MAX_OBJECT_ACK_READS\);/);
+    assert.match(STORE, /this\.ackReadCursor = window\.next;/);
+    assert.match(STORE, /const index: number = \(window\.start \+ step\) % names\.length;/);
+    assert.match(readBody, /const resolved: ChatAckText = resolveAckText\(/);
+    assert.match(STORE, /entryOf\(request, ackRead\.ack, nowMs, ackRead\.source\)/,
+      '来源必须传给 entryOf（否则 D-3 的文案永远不会出现）');
+    // 读法不得变成写：整份 store 里没有任何 checkout / reset / 额外写盘的动作。
+    assert.equal(/\.checkout\(|\.resetHard\(|writeFileSync/.test(STORE), false,
+      'store 不做 checkout / reset / 额外写盘');
   });
 
   test('CR-23 两个视图都不自己写盘：只有 store 决定请求字节', () => {
