@@ -292,7 +292,16 @@ describe('mod-home-entries · 两段空态文案', () => {
     // b24：Lead 批准的新事实句逐字钉住——配置仓库 + 电脑端预设新建 + 只读本地投影，不引入时效 / 发指令承诺。
     assert.match(CHATS, /const EMPTY_CLOUD_DETAIL: string =\s*'先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';/,
       '云端空态逐字给出 b35 的事实句（本页新建 → 电脑执行 + 电脑端 Chat 预设也会同步过来）');
-    assert.match(CHATS, /dots 会话要在电脑上以 Dots 模式新建/, 'dots 空态说明会话只能在电脑端以 Dots 预设新建');
+    // b40（old→new，收紧；不是删除）：dots 也能在本页声明（新建弹层里选「dots 对话」），
+    // 所以旧句「dots 会话要在电脑上以 Dots 模式新建」不再成立。新钉子双向：
+    // (a) 必须说出本页声明的路径并逐字点名弹层里的选项；(b) 必须仍保留电脑端 Dots 预设这条来源；
+    // (c) 旧「只能在电脑建」的说法必须绝迹。
+    assert.match(CHATS, /dots 会话也可以在本页新建（在新建弹层里选「dots 对话」）/,
+      'dots 空态必须说出 b40 真实存在的本页声明路径，并逐字点名弹层里的「dots 对话」选项');
+    assert.match(CHATS, /电脑上以 Dots 模式新建的会话也会同步过来/,
+      'dots 空态必须仍说明电脑端 Dots 预设新建的会话会同步过来');
+    assert.equal(/dots 会话要在电脑上以 Dots 模式新建/.test(CHATS), false,
+      '旧句「dots 只能在电脑上新建」必须绝迹（b40 起平板可以声明 dots 会话）');
     assert.match(CHATS, /本页只读查看，暂不能发指令/, 'dots 空态说明今天只能只读查看、不能发指令');
     assert.equal(CHATS.includes('可查看实例并对会话发指令'), false, 'dots 空态不得残留发指令能力承诺');
     assert.equal(CHATS.includes('所有操作需你确认'), false, 'dots 空态不得残留「所有操作需你确认」旧承诺');

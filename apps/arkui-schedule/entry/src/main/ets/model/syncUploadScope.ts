@@ -19,17 +19,18 @@
  * - **两个同样窄的例外**（都按原始字面量精确判定，**不是**目录前缀放宽）：
  *   1. mod-app-chat-hide：恰好 `chats/index.jsonl`（一条隐藏行追加），与
  *      `docs/CHAT-DELETE-DESIGN.md` §5 的精确白名单同口径；
- *   2. mod-app-chat-create：恰好 `chat-requests/<cr-16 位小写十六进制>.json`（平板新建云端会话的
- *      请求文件），与 `docs/CHAT-APP.md` §9 及桥侧 `addCommit` 白名单同口径；应答文件
- *      `chat-requests/<id>.ack.json` 是插件的文件，平板**永不**提交（一写者一文件）；
- * - 不可上传：`chats/<id>/meta.json`、`chats/<id>/session.jsonl`、裸 `chats/`、裸 `chat-requests/`、
- *   `chat-requests/<id>.ack.json`、`devices/**`（v2 零写入）、仓库根下的其它文件、
- *   非法路径（绝对路径 / `..` 穿越 / `chats//index.jsonl` / `chat-requests//cr-….json` / `.bak`），
+ *   2. mod-chat-declaration：恰好 `chat-declarations/<tab-16 位小写十六进制>.json`（平板新建云端会话
+ *      写下的声明文件，一条声明 = 一个文件 = 一个写者），与 `docs/CHAT-DECLARATION.md` §3 及桥侧
+ *      `addCommit` 白名单同口径；
+ * - 不可上传：`chats/<id>/meta.json`、`chats/<id>/session.jsonl`、裸 `chats/`、裸 `chat-declarations/`、
+ *   `chat-declarations/` 下的残留（`.tmp-` / `.bak-` 中间件）、`chat-requests/**`（请求/回执协议已删除）、
+ *   `devices/**`（v2 零写入）、仓库根下的其它文件、
+ *   非法路径（绝对路径 / `..` 穿越 / `chats//index.jsonl` / `chat-declarations//tab-….json` / `.bak`），
  *   以及 `timeline/**` 里的写入残留（`.tmp-` / `.bak-` 中间件）——残留不推给共享仓库，
  *   也不假装它会「待上传」。
  */
 
-import { isChatRequestUploadPath } from './chatRequest';
+import { isChatDeclarationUploadPath } from './chatDeclaration';
 import { normalizeRepoPath } from './syncScope';
 
 /** 仓库内时间线根目录名（与 timelineWriteStore / 桥侧白名单同一个字面量）。 */
@@ -52,18 +53,18 @@ export const CHAT_HIDE_INDEX_PATH: string = 'chats/index.jsonl';
 
 /**
  * 可上传的**窄例外**（都只认原始字面量，绝不按目录前缀放宽）：
- * `chats/index.jsonl`（mod-app-chat-hide 的隐藏行）与 `chat-requests/<cr-id>.json`
- * （mod-app-chat-create 的平板请求文件）。
+ * `chats/index.jsonl`（mod-app-chat-hide 的隐藏行）与 `chat-declarations/<tab-id>.json`
+ * （mod-chat-declaration 的平板声明文件）。
  *
- * 第二个例外**直接复用** `model/chatRequest.ts` 的 `isChatRequestUploadPath`：模型本身零依赖
- * （不反向依赖服务层），共用同一个判据才不会出现「上传范围接受、请求模型拒绝」的两套口径。
+ * 第二个例外**直接复用** `model/chatDeclaration.ts` 的 `isChatDeclarationUploadPath`：模型本身零依赖
+ * （不反向依赖服务层），共用同一个判据才不会出现「上传范围接受、声明模型拒绝」的两套口径。
  */
 function isUploadExceptionPath(path: string): boolean {
-  return path === CHAT_HIDE_INDEX_PATH || isChatRequestUploadPath(path);
+  return path === CHAT_HIDE_INDEX_PATH || isChatDeclarationUploadPath(path);
 }
 
 /**
- * 归一化同形路径冒充窄例外（`chats//index.jsonl`、`chat-requests//cr-….json`、
+ * 归一化同形路径冒充窄例外（`chats//index.jsonl`、`chat-declarations//tab-….json`、
  * 带反斜杠或首尾空白的写法）：归一化后会与合法字面量同键，但**原始串不是字面量**，
  * 因此不算可上传 —— 与 `isUploadableTimelinePath` 的原始串判定同口径。
  */
@@ -135,8 +136,8 @@ function timelineParts(path: string): string[] | null {
  * 该路径本设备应当上传吗（口径见文件头；残留不算）。
  *
  * 两个窄例外先按**原始字符串**判定，只有 `chats/index.jsonl` 与
- * `chat-requests/<cr-id>.json` 这两种形状能过；`chats//index.jsonl`、`chats/index.jsonl.bak`、
- * `chat-requests//cr-….json`、`chat-requests/<id>.ack.json`、裸 `chat-requests/`、
+ * `chat-declarations/<tab-id>.json` 这两种形状能过；`chats//index.jsonl`、`chats/index.jsonl.bak`、
+ * `chat-declarations//tab-….json`、`chat-declarations/<id>.json.tmp-1`、裸 `chat-declarations/`、
  * `chats/<id>/**` 全走下面的时间线判定并失败（时间线分支只认 `timeline/` 根）。
  */
 export function isUploadableTimelinePath(path: string): boolean {
@@ -174,7 +175,7 @@ export function partitionDirtyPaths(paths: string[]): DirtyPartition {
     return { uploadable: uploadable, notUploadable: notUploadable };
   }
   // 两个窄例外都只认原始字面量：归一化同形路径（如 chats//index.jsonl、
-  // chat-requests//cr-….json）与精确字面量同键，不能让先到的别名占住去重键、
+  // chat-declarations//tab-….json）与精确字面量同键，不能让先到的别名占住去重键、
   // 压制后到的合法路径。先确认全量里是否真有字面量：
   // 有 → 别名直接跳过且不占 seen 键（两种到达顺序都优先字面量）；
   // 没有 → 别名仍按原口径进 notUploadable，并在别名之间照旧去重（计数不丢失）。
@@ -248,7 +249,7 @@ export function stagePathsForCycle(
       continue;
     }
     // 与下面脏路径循环同一口径：先挡归一化同形路径，再过上传范围谓词。
-    // 本函数对任意调用方都要自身满足「只有 chats/index.jsonl 与 chat-requests/<cr-id>.json
+    // 本函数对任意调用方都要自身满足「只有 chats/index.jsonl 与 chat-declarations/<tab-id>.json
     // 两个窄例外」。
     if (isUploadExceptionAlias(rawChanged, normalized)) {
       continue;
@@ -276,14 +277,14 @@ export function stagePathsForCycle(
       continue;
     }
     if (isUploadExceptionAlias(rawDirty, normalized)) {
-      continue; // 只认原始字面量，不把归一化同形路径当隐藏行 / 请求文件
+      continue; // 只认原始字面量，不把归一化同形路径当隐藏行 / 声明文件
     }
     if (!isUploadableTimelinePath(normalized)) {
       continue;
     }
-    // mod-app-chat-hide / mod-app-chat-create：这两个窄例外都不属于任何日，与 schema.json
-    // 同口径「总是随周期走」；这样工作副本里已落盘的墓碑 / 请求文件不会因为 days 范围之外
-    // 而被长期遗漏（否则本机永远推不上去、电脑永远等不到请求）。
+    // mod-app-chat-hide / mod-chat-declaration：这两个窄例外都不属于任何日，与 schema.json
+    // 同口径「总是随周期走」；这样工作副本里已落盘的墓碑 / 声明文件不会因为 days 范围之外
+    // 而被长期遗漏（否则本机永远推不上去、电脑永远看不到声明）。
     if (isUploadExceptionPath(normalized)) {
       seen[normalized] = true;
       ordered.push(normalized);

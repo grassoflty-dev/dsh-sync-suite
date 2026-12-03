@@ -769,7 +769,8 @@
    *
    * 只认本轮真的**重新推导或提交**的路径，这是白名单而不是「所有脏路径」（评审 P2-1）：
    * - `timeline/**`：union 会重算这些字节，提交集合也来自它们；
-   * - `chat-requests/cr-<16 位小写十六进制>.json`：平板自己的声明文件，本层唯一另一个写口。
+   * - `chat-declarations/tab-<16 位小写十六进制>.json`：平板自己的声明文件
+   *   （mod-chat-declaration），本层唯一另一个写口，提交集合也总是带上它。
    * 其余（`chats/index.jsonl`、`devices/**`、仓库根文件……）**不保护**：它们没有 union，
    * 「保护」等于让下一轮提交把电脑导出的旧字节再推上去。`chats/index.jsonl` 尤其如此。
    *
@@ -788,8 +789,8 @@
         continue;
       }
       var isTimeline = p.indexOf('timeline/') === 0;
-      var isChatRequest = /^chat-requests\/cr-[0-9a-f]{16}\.json$/.test(p);
-      if (!isTimeline && !isChatRequest) {
+      var isChatDeclaration = /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(p);
+      if (!isTimeline && !isChatDeclaration) {
         continue;
       }
       out.push(p);
@@ -2853,18 +2854,19 @@
     if (op === 'addCommit') {
       var paths = pathsFromJson(args.paths);
       // 只接受 timeline/** 或**两个窄例外**：字面量恰好 chats/index.jsonl（mod-app-chat-hide，
-      // docs/CHAT-DELETE-DESIGN.md §5），以及 chat-requests/cr-<16 位小写十六进制>.json
-      // （mod-app-chat-create：平板新建云端会话的请求文件，见 docs/CHAT-APP.md §9）。
-      // chats/<id>/**、chat-requests/<id>.ack.json（那是插件的文件，平板永不提交）、
-      // devices/**、仓库外路径、归一化同形路径与 .. 穿越一律被拒（契约：devices/ 零写入、
-      // 载荷不可写；ack 一写者一文件）。
+      // docs/CHAT-DELETE-DESIGN.md §5），以及 chat-declarations/tab-<16 位小写十六进制>.json
+      // （mod-chat-declaration：平板新建云端会话写下的声明文件，一条声明 = 一个文件 = 一个写者，
+      // 见 docs/CHAT-DECLARATION.md §3）。旧的请求/回执协议已随模块删除，这里**不再**接受它，
+      // 也不接受任何目录前缀（平板只写这两种路径，其余一律是越界）。
+      // chats/<id>/**、chat-declarations/ 下的残留（.tmp-/.bak-）、devices/**、仓库外路径、
+      // 归一化同形路径与 .. 穿越一律被拒（契约：devices/ 零写入、载荷不可写、声明一写者一文件）。
       for (var i = 0; i < paths.length; i++) {
         var isHideIndex = paths[i] === 'chats/index.jsonl';
         var isTimeline = typeof paths[i] === 'string' && paths[i].indexOf('timeline/') === 0 &&
           paths[i].indexOf('..') < 0;
-        var isChatRequest = typeof paths[i] === 'string' &&
-          /^chat-requests\/cr-[0-9a-f]{16}\.json$/.test(paths[i]);
-        if (!isHideIndex && !isTimeline && !isChatRequest) {
+        var isChatDeclaration = typeof paths[i] === 'string' &&
+          /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(paths[i]);
+        if (!isHideIndex && !isTimeline && !isChatDeclaration) {
           throw bridgeError('E_GIT', 'v2 提交路径越界：' + String(paths[i]));
         }
         await git.add({ fs: session.fs, dir: root, filepath: paths[i] });

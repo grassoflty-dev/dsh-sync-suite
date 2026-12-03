@@ -1,27 +1,32 @@
 /**
- * 「新建云端对话」的两个纯界面件（b35）：弹层正文 `ChatCreateSheet` + 「待建会话」列表 `ChatPendingList`（b39 改名）。
+ * 「新建云端会话」弹层正文（b35 引入，b40 改成声明机制）：标题输入 + **种类选择**。
  *
  * 为什么输入框只住在这里：`pages/panes/CloudChatPane.ets` 被源码守卫禁止出现 `TextInput(`（面板不得
  * 自建输入 / 假发送入口）。所以标题输入收进本组件的 `@State`，面板只装配组件并把回调交进来。
  *
- * 两件都**不写规则、不写状态句子**：
- * - 标题长度 / 上限 / 过期 / 失败措辞全部来自纯模型 `model/chatRequest.ts`（另一条 lane 维护），
- *   这里只渲染 store 给的 `detail`；失败原因由调用方（页面）经 `reason` 传回，组件原样显示；
- * - 取消按钮只在 `entry.view === 'pending'` 的行出现：ack 已存在的请求是终态，界面不给撤回的错觉；
- *   行本身不可点进会话（`sessionId` 为空时没有可跳的目标，干脆不给点击）。
+ * b40（docs/CHAT-DECLARATION.md §3）：弹层里**没有**「待建会话」列表了 —— 声明行现在直接出现在
+ * 会话列表里（`model/chatDeclaration` + `model/chatList.mergeDeclaredRows`，由 `services/chatStore`
+ * 的列表读取合并）。所以本文件也不再有逐行「取消」：一条声明是写者自己的追加，界面不给撤回的错觉。
+ *
+ * 种类选择的词逐字来自 `pages/Chats.ets` 顶部分段（`纯云端对话` / `dots 对话`），选中态也沿用同一套
+ * 档位（选中 `secondary`、未选中 `ghost`）；默认种类 = **打开弹层时所处的分段**（`initialSegment`），
+ * 组件不猜。`dots` 之所以在 b40 才可达：b35 的创建路径固定写 chat 预设，给 dots 一个按钮就是骗人；
+ * 现在 `kind` 是声明的显式字段，电脑端按 `kind` 选预设，两段都成立。
+ *
+ * 本组件**不写规则、不写状态句子**：
+ * - 标题长度 / 上限 / 失败措辞来自纯模型 `model/chatDeclaration`（另一条 lane 维护），store 判定后
+ *   把 typed 原因经页面 `reason` 传回，组件原样显示；
+ * - 创建成功后的现状句只有 `DECLARED_DETAIL` 一份（b39 措辞），页面 toast 与列表行都读它。
  *
  * 视觉沿用全站约定：白底无卡片、颜色只走 `$r('app.color.*')`、字号只走 `FONT`、触控目标 ≥ `TOUCH_MIN`。
  *
- * 评审 b35 之后的两条纪律（改这里之前先读）：① 全仓只有 `services/chatRequestStore` 写请求文件，
- * 这两个件连 `fileIo` 都不 import；② 状态句子只有 `model/chatRequest.ts` 一份，这里只渲染 store 给的 `detail`。
+ * 评审 b35 之后的两条纪律（改这里之前先读）：① 全仓只有 `services/chatDeclarationStore` 写声明文件，
+ * 本组件连 `fileIo` 都不 import；② 状态句子只有 `model/chatDeclaration` 一份，这里只渲染 store 给的正文。
  */
-import { promptAction } from '@kit.ArkUI';
-import { toastMsFor } from '../common/copy';
 import { FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { DECLARED_KIND_CHAT, DECLARED_KIND_DOTS } from '../model/chatDeclaration';
+import type { DeclarationKind } from '../model/chatDeclaration';
 import { ActionButton } from './ActionButton';
-import type { ChatRequestEntry } from '../model/chatRequest';
-import { chatRequestStore } from '../services/chatRequestStore';
-import type { ChatRequestOutcome } from '../services/chatRequestStore';
 
 /** 弹层标题（CONTRACT §3：逐字固定，页面与组件都不得改写）。 */
 const SHEET_TITLE: string = '新建云端对话';
@@ -29,20 +34,42 @@ const SHEET_TITLE: string = '新建云端对话';
 /** 输入框占位符（CONTRACT §3 的说明句；长度上限由模型 `titleProblem` 判定，不在这里再加一条规则）。 */
 const TITLE_PLACEHOLDER: string = '会话标题，最多 80 个字';
 
+/** 种类选项的文案：与 `pages/Chats.ets` 顶部分段逐字相同（不新造名词，不写「工作 / 助手」这类别名）。 */
+const SEGMENT_CLOUD_LABEL: string = '纯云端对话';
+const SEGMENT_DOTS_LABEL: string = 'dots 对话';
+
+/** 分段取值（与 `model/chatList.ChatKind` 同值；这里只当字符串用，避免把联合类型塞进 `@State`）。 */
+const SEGMENT_CLOUD: string = 'cloud';
+const SEGMENT_DOTS: string = 'dots';
+
 @Component
 export struct ChatCreateSheet {
   /** 创建进行中：重复点击不产生第二次写。 */
   @Prop busy: boolean = false;
   /** 失败原因（来自模型的 typed 中文句子；空串 = 不显示）。 */
   @Prop reason: string = '';
+  /** 打开弹层时所处的分段（`cloud` / `dots`）：默认种类 = 这一段，组件不自己猜。 */
+  @Prop initialSegment: string = SEGMENT_CLOUD;
   /** 输入框里正在编辑的标题（组件自己持有，页面只在提交时拿到最终文本）。 */
   @State title: string = '';
+  /** 当前选中的分段（`cloud` = 纯云端对话，`dots` = dots 对话）。 */
+  @State segment: string = SEGMENT_CLOUD;
 
-  /** 「创建」：把当前输入原样交给页面（trim / 长度判定只在模型里做一次）。 */
-  onSubmit: (title: string) => void = () => {};
+  /** 「创建」：把当前输入与**选中的种类**原样交给页面（trim / 长度判定只在模型里做一次）。 */
+  onSubmit: (title: string, kind: DeclarationKind) => void = () => {};
 
   /** 「取消」：只关闭弹层，不碰任何数据。 */
   onClose: () => void = () => {};
+
+  /** 默认选中打开它的那一段（`@State` 不会自动跟着 `@Prop` 走，必须在这里显式取一次）。 */
+  aboutToAppear(): void {
+    this.segment = this.initialSegment === SEGMENT_DOTS ? SEGMENT_DOTS : SEGMENT_CLOUD;
+  }
+
+  /** 选中分段 → 声明种类：`cloud` 在共享仓库里叫 `chat`（两值白名单，逐字取模型常量）。 */
+  private declaredKind(): DeclarationKind {
+    return this.segment === SEGMENT_DOTS ? DECLARED_KIND_DOTS : DECLARED_KIND_CHAT;
+  }
 
   build() {
     Column({ space: SPACING.md }) {
@@ -65,6 +92,43 @@ export struct ChatCreateSheet {
         .onChange((value: string) => {
           this.title = value;
         })
+
+      // 种类：与 `pages/Chats.ets` 的顶部分段同一套词与同一套选中态（选中灰底，未选中白底品牌字）。
+      Row({ space: SPACING.sm }) {
+        Column() {
+          ActionButton({
+            label: SEGMENT_CLOUD_LABEL,
+            actionEnabled: true,
+            disabledReason: '',
+            busy: false,
+            variant: this.segment === SEGMENT_CLOUD ? 'secondary' : 'ghost',
+            block: true,
+            onTap: (): void => {
+              this.segment = SEGMENT_CLOUD;
+            },
+            onBlockedTap: null
+          })
+        }
+        .layoutWeight(1)
+
+        Column() {
+          ActionButton({
+            label: SEGMENT_DOTS_LABEL,
+            actionEnabled: true,
+            disabledReason: '',
+            busy: false,
+            variant: this.segment === SEGMENT_DOTS ? 'secondary' : 'ghost',
+            block: true,
+            onTap: (): void => {
+              this.segment = SEGMENT_DOTS;
+            },
+            onBlockedTap: null
+          })
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       // 失败原因只在真的失败后出现；文案由页面从 store 的 typed 原因原样转来，组件不拼句子。
       if (this.reason.length > 0) {
@@ -102,7 +166,7 @@ export struct ChatCreateSheet {
             variant: 'primary',
             block: true,
             onTap: (): void => {
-              this.onSubmit(this.title);
+              this.onSubmit(this.title, this.declaredKind());
             },
             onBlockedTap: null
           })
@@ -115,146 +179,5 @@ export struct ChatCreateSheet {
     .width('100%')
     .padding(SPACING.lg)
     .alignItems(HorizontalAlign.Start)
-  }
-}
-
-@Component
-export struct ChatPendingList {
-  /** 本机 deviceId：空串时既读不到也证明不了所有权，直接不渲染。 */
-  @Prop @Watch('onDeviceChanged') deviceId: string = '';
-  /** 外部推进的重读信号（页面在创建成功 / 取消成功后 +1）。 */
-  @Prop @Watch('onTick') tick: number = 0;
-  /** 区块标题（页面传「待建会话」，组件不写死第二份文案）。 */
-  @Prop title: string = '';
-
-  /** 本机的请求行（已排序、已按 deviceId 过滤、已折叠 ack）。 */
-  @State entries: ChatRequestEntry[] = [];
-  /** 正在取消的 requestId（空串 = 没有在途取消；避免重复点击发两次写）。 */
-  @State cancellingId: string = '';
-
-  aboutToAppear(): void {
-    this.load();
-  }
-
-  /** tick 变化 = 页面要求重读一次（创建成功 / 取消成功后）。 */
-  onTick(): void {
-    this.load();
-  }
-
-  /** deviceId 从空串变成真值（设置读回来的那一刻）也要重读，否则会一直显示空区块。 */
-  onDeviceChanged(): void {
-    this.load();
-  }
-
-  /** 只读 store：失败 / 空目录都落成空数组（本区块是加法信息，读不到就不渲染）。 */
-  private async load(): Promise<void> {
-    const device: string = this.deviceId;
-    if (device.length === 0) {
-      this.entries = [];
-      return;
-    }
-    try {
-      const rows: ChatRequestEntry[] = await chatRequestStore.entries(device, Date.now());
-      if (device !== this.deviceId) {
-        return; // 回来时 deviceId 已换人：这份结果作废，不覆盖新设备的视图
-      }
-      this.entries = rows;
-    } catch (error) {
-      this.entries = [];
-    }
-  }
-
-  /** 取消一条 pending：写口在 store（ack 已存在会被拒绝），随后无条件重读，绝不留乐观状态。 */
-  private async cancelOne(requestId: string): Promise<void> {
-    if (this.cancellingId.length > 0) {
-      return;
-    }
-    this.cancellingId = requestId;
-    try {
-      const outcome: ChatRequestOutcome = await chatRequestStore.cancel(requestId);
-      if (!outcome.ok) {
-        promptAction.showToast({ message: outcome.reason, duration: toastMsFor(true) });
-      }
-    } catch (error) {
-      // 写者对页面永不抛；兜底静默，重读会给出磁盘上的真相
-    }
-    this.cancellingId = '';
-    await this.load();
-  }
-
-  /**
-   * 一行请求：标题 + 模型给的现状句（+ pending 时一个行内「取消」）。
-   *
-   * 参数只收**基础类型**（id / 标题 / 现状句 / 是否 pending）：`@Builder` 传对象属于按值快照，
-   * 重读后容易被旧快照粘住（与 `pages/Chats.ChatRow` 同一条理由）。
-   */
-  @Builder
-  PendingRow(requestId: string, title: string, detail: string, cancellable: boolean) {
-    Column({ space: SPACING.xs }) {
-      Text(title)
-        .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-        .textAlign(TextAlign.Start)
-      Text(detail)
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
-        .fontColor($r('app.color.text_secondary'))
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-        .textAlign(TextAlign.Start)
-      // 只有还没被电脑处理的请求能取消；ack 一到就是终态，按钮直接消失（不给假的可撤回）。
-      if (cancellable) {
-        Row() {
-          ActionButton({
-            label: '取消',
-            actionEnabled: true,
-            disabledReason: '',
-            busy: this.cancellingId === requestId,
-            variant: 'ghost',
-            block: false,
-            onTap: (): void => {
-              this.cancelOne(requestId);
-            },
-            onBlockedTap: null
-          })
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.End)
-      }
-    }
-    .width('100%')
-    .constraintSize({ minHeight: TOUCH_MIN })
-    .padding({ top: SPACING.sm, bottom: SPACING.sm })
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  build() {
-    Column({ space: SPACING.sm }) {
-      Text(this.title)
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_secondary'))
-        .width('100%')
-        .textAlign(TextAlign.Start)
-
-      ForEach(
-        this.entries,
-        (item: ChatRequestEntry) => {
-          this.PendingRow(item.requestId, item.title, item.detail, item.view === 'pending')
-        },
-        (item: ChatRequestEntry) => `chat-request-${item.requestId}`
-      )
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-    // 没有请求行时整块不占位（Visibility.None 既不渲染也不参与布局）：空列表不制造 12vp 空档。
-    .visibility(this.entries.length > 0 ? Visibility.Visible : Visibility.None)
   }
 }

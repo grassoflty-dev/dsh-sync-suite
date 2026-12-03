@@ -4,11 +4,29 @@
 //   node --test apps/arkui-schedule/tools/test/chatHide.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { describe, test } from 'node:test';
 
-import {
+// tsc 产出的 .build 是「无扩展名相对 import」的 ESM（与 pendingUploadDiagnosis.test.mjs 同一套解析钩子）：
+// b40 起 chatList.js 会 import './chatDeclaration'，不补这个钩子 Node 直接 ERR_MODULE_NOT_FOUND。
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (error !== null && typeof error === 'object' &&
+          error.code === 'ERR_MODULE_NOT_FOUND' &&
+          specifier.startsWith('.') && !specifier.endsWith('.js')) {
+        return nextResolve(`${specifier}.js`, context);
+      }
+      throw error;
+    }
+  }
+});
+
+const {
   filterBySegment, filterChatPreset, foldChatIndex, parseChatIndex, sessionPresetOf
-} from '../.build/model/chatList.js';
+} = await import('../.build/model/chatList.js');
 // mod-app-hide-commit-reconcile：三态决策从纯模型导入（用命名空间，pre-fix 时只让 HCR 用例红，
 // 不把本文件其它既有断言一起拖下水）。
 import * as chatHideModel from '../.build/model/chatHide.js';
@@ -23,6 +41,9 @@ import { matchBrace, stripComments } from './helpers/etsSource.mjs';
 // mod-app-three-kind：ArkTS 服务不能直接 import，下面的用例从真实 .ets 截方法本体转译执行。
 const ts = (await import('typescript')).default;
 const { isPushStage } = await import('../.build/model/gitCommitLock.js');
+// b40：声明行可隐藏的准入证据（真实模型：目录名 / id 判据 / 解析）。
+const { CHAT_DECLARATIONS_DIR, isChatSessionId, parseDeclaration } =
+  await import('../.build/model/chatDeclaration.js');
 
 const normal = (id, extra = {}) => JSON.stringify({
   id, title: `标题-${id}`, updatedAt: '2026-11-27T10:00:00.000Z', messageCount: 2, sha256: 'a'.repeat(64), ...extra
@@ -535,31 +556,36 @@ describe('mod-app-three-kind：hideChat 写口准入（真实源码执行）', (
   const SAFE_ID_FN = storeMember(STRIPPED, /export function isSafeChatId\(/, 'isSafeChatId')
     .replace(/^export\s+/, '');
   const READ_PRESET_FN = storeMember(STRIPPED, /private readSessionPreset\(/, 'readSessionPreset');
+  const HAS_DECLARATION_FN = storeMember(STRIPPED, /private hasDeclaration\(/, 'hasDeclaration');
   const HIDE_CHAT_FN = storeMember(STRIPPED, /async hideChat\(/, 'hideChat');
   const CONST_LINES = [
     /const ID_PATTERN: RegExp = [^;]+;/,
     /const ID_MAX_LENGTH: number = [^;]+;/,
     /const INDEX_FILE_NAME: string = [^;]+;/,
-    /const SESSION_FILE_NAME: string = [^;]+;/
+    /const SESSION_FILE_NAME: string = [^;]+;/,
+    /const DECLARATION_SUFFIX: string = [^;]+;/
   ].map((re) => {
     const matched = re.exec(STRIPPED);
     assert.ok(matched !== null, `必须读到真实常量：${re.source}`);
     return matched[0];
   });
   const HARNESS_JS = ts.transpileModule(
-    `${CONST_LINES.join('\n')}\n${SAFE_ID_FN}\nclass HideChatHarness {\n${READ_PRESET_FN}\n${HIDE_CHAT_FN}\n}`,
+    `${CONST_LINES.join('\n')}\n${SAFE_ID_FN}\nclass HideChatHarness {\n${READ_PRESET_FN}\n` +
+      `${HAS_DECLARATION_FN}\n${HIDE_CHAT_FN}\n}`,
     { compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None } }
   ).outputText;
 
   /**
    * 假 IO + 真 runner 形状：只记录写口调用，不碰磁盘；HEAD 默认无隐藏行 ⇒ 走 add→commit→push。
-   * preset 来自真实 session.jsonl 原文，经生产 readSessionPreset → sessionPresetOf 投影。
+   * preset 来自真实 session.jsonl 原文，经生产 readSessionPreset → sessionPresetOf 投影；
+   * 声明行（b40）来自真实 `hasDeclaration` 读到的 `chat-declarations/<id>.json` 原文。
    */
-  function makeHideStore(sessionText, indexText, headText = '') {
+  function makeHideStore(sessionText, indexText, headText = '', declarationText = '') {
     const trace = { writes: [], added: [], commits: [], pushes: [] };
     const fsStub = {
       readTextSync(path) {
         if (typeof path === 'string' && path.endsWith('/session.jsonl')) return sessionText;
+        if (typeof path === 'string' && path.indexOf('/chat-declarations/') >= 0) return declarationText;
         return indexText;
       }
     };
@@ -575,15 +601,18 @@ describe('mod-app-three-kind：hideChat 写口准入（真实源码执行）', (
       'fs', 'sessionPresetOf', 'isHideId', 'hideLineOf', 'appendHideLine',
       'hideCommitMessageOf', 'hasHideLine', 'decideHideReconcile', 'hideReasonOf',
       'isPushStage', 'HIDE_INDEX_PATH', 'bridgeGitRunner',
+      'isChatSessionId', 'parseDeclaration', 'CHAT_DECLARATIONS_DIR',
       `${HARNESS_JS}\nreturn HideChatHarness;`
     );
     const Store = Factory(
       fsStub, sessionPresetOf, isHideId, hideLineOf, appendHideLine,
       hideCommitMessageOf, chatHideModel.hasHideLine, chatHideModel.decideHideReconcile,
-      hideReasonOf, isPushStage, HIDE_INDEX_PATH, runner
+      hideReasonOf, isPushStage, HIDE_INDEX_PATH, runner,
+      isChatSessionId, parseDeclaration, CHAT_DECLARATIONS_DIR
     );
     const store = new Store();
     store.chatsDir = () => '/fake/git-repo';
+    store.repoRoot = () => '/fake/git-repo';
     store.fileExists = () => true;
     store.hideFailure = (stage) => ({ ok: false, stage: stage, reason: hideReasonOf(stage) });
     store.writeHideText = (path, text) => { trace.writes.push({ path: path, text: text }); };
@@ -646,18 +675,58 @@ describe('mod-app-three-kind：hideChat 写口准入（真实源码执行）', (
     }
   });
 
-  test('TK-04 源码守卫：写口白名单恰好接受 chat / dots，绝不放宽成「不是 other」', () => {
+  test('TK-04 源码守卫：写口白名单恰好接受 chat / dots（或一条可读声明），绝不放宽成「不是 other」', () => {
     const writer = STRIPPED.slice(STRIPPED.indexOf('async hideChat('));
     assert.match(writer, /const preset: ChatSessionPreset = this\.readSessionPreset\(safeId\);/,
       '写口必须先取真实投影 preset');
-    assert.match(writer, /if \(preset !== 'chat' && preset !== 'dots'\)/,
-      '白名单必须恰好是 chat / dots 两个字面量');
+    // b40：声明行没有 session 投影，第二证据必须是**一条可读声明**（不是任意 preset 字段）。
+    assert.match(writer, /const declared: boolean = this\.hasDeclaration\(safeId\);/,
+      '写口必须显式取「本机有没有可读声明」');
+    assert.match(writer, /if \(!declared && preset !== 'chat' && preset !== 'dots'\)/,
+      '白名单必须恰好是 chat / dots 两个字面量，且声明是唯一额外证据');
     assert.doesNotMatch(writer, /preset !== 'other'/,
       '不得改成黑名单：unknown / 空值也会混进来');
     assert.match(STORE_SRC, /工作种类（other）没有行可点；两种云端种类（chat \/ dots）都可隐藏/,
       '中文规则注释必须跟随产品规则更新');
+    // hasDeclaration 自身也必须 fail-closed：id 命名空间 + 解析 + 正文 id 与目录名一致，缺一不可。
+    const guard = STRIPPED.slice(STRIPPED.indexOf('private hasDeclaration('));
+    assert.match(guard, /if \(!isChatSessionId\(id\)\)/);
+    assert.match(guard, /parseDeclaration\(fs\.readTextSync\(path\)\)/);
+    assert.match(guard, /doc !== null && doc\.id === id/);
     const writeIndex = writer.indexOf('this.writeHideText(');
-    const presetCheck = writer.indexOf("preset !== 'chat' && preset !== 'dots'");
-    assert.ok(presetCheck >= 0 && presetCheck < writeIndex, 'preset 检查必须在任何写动作之前');
+    const presetCheck = writer.indexOf("const declared: boolean = this.hasDeclaration(safeId);");
+    assert.ok(presetCheck >= 0 && presetCheck < writeIndex, 'preset / 声明检查必须在任何写动作之前');
+  });
+
+  test('TK-05 声明行可隐藏（b40）：没有 session 投影时，可读声明就是云端证据', async () => {
+    const declarationId = 'tab-0123456789abcdef';
+    assert.equal(isChatSessionId(declarationId), true, '前置：合法声明 id');
+    const declaration = `${JSON.stringify({
+      id: declarationId, title: '刚写的会话', kind: 'chat', createdAt: 1796296628993,
+      origin: 'tablet', messageCount: 0, sha256: ''
+    })}\n`;
+    assert.notEqual(parseDeclaration(declaration), null, '前置：声明文本必须可解析');
+    // 没有 chats/<id>/session.jsonl ⇒ 投影是 other；只有声明文件。
+    const { store, trace } = makeHideStore('', indexText, '', declaration);
+    assert.equal(sessionPresetOf(''), 'other', '前置：空投影就是 other（声明行没有 session 文件）');
+    const outcome = await store.hideChat(declarationId);
+    assert.deepEqual(outcome, { ok: true, stage: 'done', reason: '' },
+      '声明行是用户刚写下的可点行，必须可按 id 隐藏（不是不可用的按钮）');
+    assert.equal(trace.writes.length, 1, '必须真的追加索引行');
+    const tombstone = JSON.parse(trace.writes[0].text.slice(indexText.length).trim());
+    assert.deepEqual(tombstone, { op: 'archive', id: declarationId, deletedAt: tombstone.deletedAt },
+      '隐藏行仍只写 chats/index.jsonl 一条 archive op 行，不碰声明文件');
+    assert.equal(trace.commits.length, 1);
+    assert.equal(trace.pushes.length, 1);
+    // fail-closed 不变：读不懂的声明不算证据 —— other 投影 + 坏声明仍是 prepare 早退、零写入。
+    const broken = makeHideStore('', indexText, '', '{不是声明');
+    const refused = await broken.store.hideChat(declarationId);
+    assert.deepEqual(refused, { ok: false, stage: 'prepare', reason: HIDE_FAIL_PREPARE });
+    assert.equal(broken.trace.writes.length, 0, '坏声明不得换来一次隐藏写入');
+    // 命名空间之外的行（工作会话 id）即使有同名文件也不放行。
+    const foreign = makeHideStore('', indexText, '', declaration);
+    const foreignOutcome = await foreign.store.hideChat('session-1');
+    assert.deepEqual(foreignOutcome, { ok: false, stage: 'prepare', reason: HIDE_FAIL_PREPARE },
+      '声明文件只对本机 tab- 命名空间成立');
   });
 });

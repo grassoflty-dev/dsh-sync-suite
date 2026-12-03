@@ -717,10 +717,10 @@ export async function runCyclePure(
   // 步骤 3：behind（HEAD 是 origin/main 的祖先）→ 快进；失败在端口层抛错，此处 typed 返回。
   const relation: string = await port.headRelation();
   // b39 / D-1（主修）：快进必须同时把 index / 工作树对齐到新 HEAD，否则平板下一次 commit
-  // 用旧 index 造树，会把快进带进来的文件（电脑写的 ack、chats/index.jsonl）从远端删掉。
+  // 用旧 index 造树，会把快进带进来的文件（电脑导出的 chats/**、别的设备写的声明）从远端删掉。
   // protect = 本轮「git 实测的脏路径」——与状态行「本地改动 N 处」、待上传诊断同一份事实，
   // 这些路径由本轮 union / 提交负责，绝不能被 checkout 覆盖（桥侧再按白名单收窄到
-  // timeline/** 与 chat-requests/cr-*.json，见 git-bridge.js 的 protectPathsFromJson）。
+  // timeline/** 与 chat-declarations/tab-*.json，见 git-bridge.js 的 protectPathsFromJson）。
   let protect: string[] = [];
   // 终审 §15.1 A：`protect` 必须带上「这份列表是不是真的拿到了」。`dirtyPathsOf()` 抛错时退回的
   // 空数组**不是**「本机没有脏路径」，把它当完整声明会让 force checkout 覆盖已 stage 的改动。

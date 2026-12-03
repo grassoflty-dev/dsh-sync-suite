@@ -23,7 +23,15 @@
  * - `tool/call`           → `data.name`（**只压成一行摘要，不渲染完整参数**：参数里常含绝对路径/命令输出）；
  * - `system/message` / 其它 `*​/message` → 也当消息展示（角色 `system` / `other`）；
  * - `usage` / `status` / `tool/result` / `turn/*` / `step/*` 等 → 跳过（列表页/详情页都不展示）。
+ *
+ * mod-chat-declaration（b40）：列表还有**第二个来源** —— `chat-declarations/<tab-id>.json`
+ * （平板自己写下的声明）。它只补「`chats/index.jsonl` 里还没有这个 id」的行：导出条目永远胜出
+ * （一份真实会话的载荷比一条声明权威）。声明行的 `preset` 由声明自己的 `kind` 派生（`chat` → `chat`、
+ * `dots` → `dots`），这是**准入时派生**的同一条规则，不是从标题 / 工作区猜出来的。
  */
+
+import { DECLARED_DETAIL, parseDeclaration } from './chatDeclaration';
+import type { DeclarationKind } from './chatDeclaration';
 
 // ---------------------------------------------------------------- 列表投影
 
@@ -67,6 +75,35 @@ export interface ChatIndexEntry {
    * **绝不认上面来自 `chats/index.jsonl` 的 `kind`**（投影与索引冲突时投影胜出）。
    */
   preset?: ChatSessionPreset;
+  /**
+   * mod-chat-declaration：这一行来自 `chat-declarations/<id>.json`（还没有导出的会话载荷）。
+   *
+   * 它只可能由 `mergeDeclaredRows` 置为 `true`；`chats/index.jsonl` 的导出行永远不带这个标记。
+   * 页面据此渲染「待建」现状句，不据此猜任何桌面事实。
+   */
+  declared?: boolean;
+  /** 声明行的现状句（逐字 `DECLARED_DETAIL`）；导出条目没有它（`undefined`）。 */
+  detail?: string;
+}
+
+/**
+ * 一条声明解析出来的行（只保留列表合并需要的四个字段）。
+ *
+ * `kind` 是**声明自己的**事实：它是准入时派生 preset 的唯一依据（电脑端负责 `kind → preset` 的映射，
+ * 平板只按同一个两值白名单分段）。
+ */
+export interface DeclarationRow {
+  id: string;
+  title: string;
+  kind: DeclarationKind;
+  createdAt: number;
+}
+
+/** `parseDeclarationTexts` 的结果：坏声明只计数，不抛（与 `parseChatIndex` 同口径）。 */
+export interface DeclarationParse {
+  rows: DeclarationRow[];
+  /** 读不懂的声明条数（坏 JSON / 键集合不符 / 任何一条值规则不符）。 */
+  errors: number;
 }
 
 /** `parseChatIndex` 的结果：坏行只计数，不抛。 */
@@ -290,6 +327,24 @@ function isoAt(time: number | undefined): string {
   return date.toISOString();
 }
 
+/**
+ * epoch 毫秒 → ISO 8601（UTC），与 `chats/index.jsonl` 里 `updatedAt` 的写法**同一个形状**。
+ *
+ * 声明只有 `createdAt`（整数毫秒），列表排序 / 摘要都读 `updatedAt` 字符串，所以合并时在**这里**
+ * 换算一次（`toISOString()` 与插件侧 `exportChats.ts` 的 `new Date().toISOString()` 同形）。
+ * 非法输入返回空串（页面回落「时间未知」），绝不抛。
+ */
+function isoFromEpochMs(millis: number): string {
+  if (typeof millis !== 'number' || !Number.isFinite(millis) || millis < 0) {
+    return '';
+  }
+  const date: Date = new Date(millis);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  return date.toISOString();
+}
+
 /** 内容字段 → 可读文本：**同时支持 string 与 `[{type:'text',text}]` 两种形态**。 */
 function contentText(content: string | ChatPart[] | null | undefined): string {
   if (typeof content === 'string') {
@@ -430,6 +485,97 @@ export function parseChatIndex(jsonlText: string): ChatIndexParse {
   return { entries: folded.entries, errors: folded.errors };
 }
 
+// ---------------------------------------------------------------- 声明（mod-chat-declaration）
+
+/**
+ * 解析一批声明文件正文（`chat-declarations/*.json`），坏文本只计数、绝不抛。
+ *
+ * 顺序 = 传入顺序（调用方按文件名字节序传进来，因此结果是确定的）；同一 id 出现两次时这里**不去重**
+ * （去重属于合并，见 `mergeDeclaredRows`：导出条目胜出、声明之间先到先得）。
+ *
+ * 计数是给人看的诊断事实：一条读不懂的声明会被电脑端忽略（`E_DECLARATION_INVALID`），
+ * 平板不能因此整页失败 —— 少一行声明，绝不少整张列表。
+ */
+export function parseDeclarationTexts(texts: string[]): DeclarationParse {
+  const rows: DeclarationRow[] = [];
+  let errors: number = 0;
+  const list: string[] = Array.isArray(texts) ? texts : [];
+  for (let index = 0; index < list.length; index++) {
+    const text: string = typeof list[index] === 'string' ? list[index] : '';
+    const doc = parseDeclaration(text);
+    if (doc === null) {
+      errors++;
+      continue;
+    }
+    rows.push({ id: doc.id, title: doc.title, kind: doc.kind, createdAt: doc.createdAt });
+  }
+  return { rows: rows, errors: errors };
+}
+
+/** 只要行、不要计数的读法（`parseDeclarationTexts(...).rows` 的同义词）。 */
+export function parseDeclarations(texts: string[]): DeclarationRow[] {
+  return parseDeclarationTexts(texts).rows;
+}
+
+/**
+ * 把声明行并进 `chats/index.jsonl` 的条目（**union by id**）。
+ *
+ * 规则（顺序即优先级）：
+ * 1. 导出条目永远胜出：`chats/index.jsonl` 里已经有这个 id ⇒ 声明行被丢弃（一份真实会话的载荷
+ *    比一条声明权威；这也保证声明不会把已经到达的会话行「降级」成待建）；
+ * 2. 声明之间同 id 先到先得（同一份声明被复制成两个文件时不产生两行）；
+ * 3. 声明行的字段：`kind` 由声明映射（`chat` → `cloud`、`dots` → `dots`），`preset` 由声明自己的
+ *    `kind` 派生（准入时派生，与 `filterChatPreset` 同一条规则），`updatedAt` 由 `createdAt`
+ *    换算成与索引同一个 ISO 形状，`messageCount` 0、`sha256` ''，并带上 `declared` 标记 +
+ *    逐字现状句 `DECLARED_DETAIL`。
+ *
+ * 纯函数：不改入参、不抛；`entries` / `rows` 不是数组时按空处理。
+ */
+export function mergeDeclaredRows(
+  entries: ChatIndexEntry[],
+  rows: DeclarationRow[]
+): ChatIndexEntry[] {
+  const list: ChatIndexEntry[] = Array.isArray(entries) ? entries : [];
+  const merged: ChatIndexEntry[] = list.slice();
+  const seen: Record<string, boolean> = {};
+  for (let index = 0; index < list.length; index++) {
+    const entry: ChatIndexEntry | null = list[index];
+    if (entry === null || entry === undefined) {
+      continue;
+    }
+    if (typeof entry.id === 'string' && entry.id.length > 0) {
+      seen[entry.id] = true;
+    }
+  }
+  const declaredRows: DeclarationRow[] = Array.isArray(rows) ? rows : [];
+  for (let index = 0; index < declaredRows.length; index++) {
+    const declared: DeclarationRow | null = declaredRows[index];
+    if (declared === null || declared === undefined) {
+      continue;
+    }
+    if (typeof declared.id !== 'string' || declared.id.length === 0) {
+      continue;
+    }
+    if (seen[declared.id] === true) {
+      continue; // 导出条目胜出
+    }
+    seen[declared.id] = true;
+    const preset: ChatSessionPreset = declared.kind === 'dots' ? 'dots' : 'chat';
+    merged.push({
+      id: declared.id,
+      title: normalizeTitle(declared.title),
+      updatedAt: isoFromEpochMs(declared.createdAt),
+      messageCount: 0,
+      sha256: '',
+      kind: preset === 'dots' ? 'dots' : 'cloud',
+      preset: preset,
+      declared: true,
+      detail: DECLARED_DETAIL
+    });
+  }
+  return merged;
+}
+
 /**
  * 排序（返回新数组，**不改入参**）。
  *
@@ -565,6 +711,13 @@ export function sessionPresetOf(sessionJsonl: string): ChatSessionPreset {
  * 缺映射 / `other` / 未知 id 一律丢弃。工作会话即使被误写进索引也不会渲染，
  * 因此没有可点的行、也就没有可隐藏的目标。
  *
+ * mod-chat-declaration（b40）：**声明行**没有 `chats/<id>/session.jsonl`，所以投影必然是 `other`。
+ * 它的 preset 来自声明自己的 `kind`（`mergeDeclaredRows` 在准入时派生），这是**证据**而不是猜测：
+ * 声明是平板写下的两值白名单事实。因此本函数在「投影为 chat/dots」之外，只对
+ * `declared === true` 且自带 chat/dots preset 的行放行；**没有声明、也没有可读 session 的行
+ * 仍然被丢弃**（fail-closed 不变）。声明行不会因为这里放行就被当成真实会话载荷 ——
+ * 读载荷的 `loadChat` 只认 `chats/<id>/{meta,session}.json`。
+ *
  * mod-app-three-kind：准入时把投影 preset 派生到条目的 `preset` 字段，并把 `kind` 同步成投影
  * 对应的分段（`chat` → `cloud`、`dots` → `dots`）。`chats/index.jsonl` 的 `kind` 只是第二来源，
  * 与投影冲突时**投影胜出**；这里从不按 `kind` 放行，所以索引谎称 `kind:'dots'` 的工作会话
@@ -583,9 +736,16 @@ export function filterChatPreset(
     if (entry === null || entry === undefined) {
       continue;
     }
-    const preset: ChatSessionPreset | undefined = presets[entry.id];
+    const projected: ChatSessionPreset | undefined = presets[entry.id];
+    // 投影（session.jsonl）优先；只有「带声明标记且自带合法 preset」的行才用声明自己的事实。
+    const declaredPreset: ChatSessionPreset | undefined =
+      entry.declared === true ? entry.preset : undefined;
+    const preset: ChatSessionPreset =
+      projected === 'chat' || projected === 'dots'
+        ? projected
+        : (declaredPreset === 'chat' || declaredPreset === 'dots' ? declaredPreset : 'other');
     if (preset === 'chat' || preset === 'dots') {
-      // 返回新对象，不改调用方入参；分段事实只来自 preset 投影，不来自索引行的 kind。
+      // 返回新对象，不改调用方入参；分段事实只来自投影 / 声明的 kind，不来自索引行的 kind。
       const admitted: ChatIndexEntry = {
         id: entry.id,
         title: entry.title,
@@ -595,6 +755,11 @@ export function filterChatPreset(
         kind: preset === 'dots' ? 'dots' : 'cloud',
         preset: preset
       };
+      // 声明行的现状句必须跟着行走（页面只渲染 `detail`，不自己拼句子）。
+      if (entry.declared === true) {
+        admitted.declared = true;
+        admitted.detail = typeof entry.detail === 'string' ? entry.detail : DECLARED_DETAIL;
+      }
       kept.push(admitted);
     }
   }

@@ -8,17 +8,41 @@
 // §2.3（`session.jsonl` 明文事件流）、`docs/RESEARCH-session-import.md` §3.2（事件行字段）。
 // 断言里的文案逐字对应页面展示（「42 条消息」「未命名会话」），改文案就是改契约。
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { describe, test } from 'node:test';
 
-import {
+// tsc 产出的 .build 是「无扩展名相对 import」的 ESM（与 pendingUploadDiagnosis.test.mjs 同一套解析钩子）：
+// b40 起 chatList.js 会 import './chatDeclaration'，不补这个钩子 Node 直接 ERR_MODULE_NOT_FOUND。
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (error) {
+      if (error !== null && typeof error === 'object' &&
+          error.code === 'ERR_MODULE_NOT_FOUND' &&
+          specifier.startsWith('.') && !specifier.endsWith('.js')) {
+        return nextResolve(`${specifier}.js`, context);
+      }
+      throw error;
+    }
+  }
+});
+
+const {
   chatSummaryLine,
   filterBySegment,
+  filterChatPreset,
   filterChats,
   formatChatTime,
+  mergeDeclaredRows,
   parseChatIndex,
+  parseDeclarationTexts,
+  parseDeclarations,
   sortChats,
   toMessages
-} from '../.build/model/chatList.js';
+} = await import('../.build/model/chatList.js');
+// mod-chat-declaration：声明行的现状句是 b39 的逐字文案，只从模型拿（测试不另写一份）。
+const { buildDeclarationText, DECLARED_DETAIL } = await import('../.build/model/chatDeclaration.js');
 
 // ---------------------------------------------------------------- 测试数据
 
@@ -517,5 +541,208 @@ describe('chatSummaryLine / formatChatTime', () => {
       sha256: ''
     });
     assert.equal(line, '2026-11-18 00:00 · 1 条消息');
+  });
+});
+
+// ---------------------------------------------------------------- 声明读侧（mod-chat-declaration）
+
+const DECL_ID = 'tab-0123456789abcdef';
+const DECL_ID2 = 'tab-ffffffffffffffff';
+const DECL_AT = 1796296628993;
+
+/** 一条合法声明文本（字节形状由 `buildDeclarationText` 自己的单测钉住）。 */
+function declarationText(id, title, kind, createdAt = DECL_AT) {
+  const text = buildDeclarationText(id, title, kind, createdAt);
+  assert.notEqual(text, '', `夹具必须是合法声明：${id} / ${title} / ${kind}`);
+  return text;
+}
+
+describe('parseDeclarations（声明读侧）', () => {
+  test('CL-01 空 / 非数组：零行零错，绝不抛', () => {
+    assert.deepEqual(parseDeclarationTexts([]), { rows: [], errors: 0 });
+    assert.deepEqual(parseDeclarationTexts(undefined), { rows: [], errors: 0 });
+    assert.deepEqual(parseDeclarationTexts(null), { rows: [], errors: 0 });
+    assert.deepEqual(parseDeclarationTexts('not an array'), { rows: [], errors: 0 });
+    assert.deepEqual(parseDeclarations(undefined), []);
+    assert.deepEqual(parseDeclarations([]), []);
+  });
+
+  test('CL-02 合法文本逐条读出（顺序 = 传入顺序）', () => {
+    const rows = parseDeclarations([
+      declarationText(DECL_ID, '云端一', 'chat'),
+      declarationText(DECL_ID2, '点一', 'dots', 1796296000000)
+    ]);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0], { id: DECL_ID, title: '云端一', kind: 'chat', createdAt: DECL_AT });
+    assert.deepEqual(rows[1], { id: DECL_ID2, title: '点一', kind: 'dots', createdAt: 1796296000000 });
+  });
+
+  test('CL-03 坏声明只计数、不抛（少一行，不少整张列表）', () => {
+    const good = declarationText(DECL_ID, '好的', 'chat');
+    const extraKey = `${good.trim().slice(0, -1)},"cwd":"/tmp"}\n`;
+    const badJson = '{不是 JSON';
+    const parsed = parseDeclarationTexts([good, badJson, extraKey, '']);
+    assert.equal(parsed.rows.length, 1, '只有那一条合法声明成行');
+    assert.equal(parsed.errors, 3, '坏 JSON / 多一个键 / 空文本各计一次');
+    assert.doesNotThrow(() => parseDeclarationTexts([null, undefined, 42, {}]));
+    assert.equal(parseDeclarationTexts([null, undefined, 42, {}]).errors, 4);
+    assert.deepEqual(parseDeclarationTexts([good]).rows, parseDeclarations([good]), '两个读法同源');
+  });
+
+  test('CL-04 同 id 的两条声明都保留（去重属于合并，不属于解析）', () => {
+    const rows = parseDeclarations([
+      declarationText(DECL_ID, '先写', 'chat'),
+      declarationText(DECL_ID, '后写', 'chat', DECL_AT + 1)
+    ]);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map((row) => row.title), ['先写', '后写']);
+  });
+});
+
+describe('mergeDeclaredRows（声明并入列表，导出条目胜出）', () => {
+  /** 一行导出的索引条目（`chats/index.jsonl` 的读侧结果）。 */
+  function exported(id, title, updatedAt = '2026-11-18T14:03:00.000Z') {
+    return { id, title, updatedAt, messageCount: 12, sha256: 'f'.repeat(64), kind: 'cloud' };
+  }
+
+  test('CL-10 kind=chat 的声明 → cloud 段 / preset chat / createdAt 换成索引同形 ISO', () => {
+    const merged = mergeDeclaredRows([], [{ id: DECL_ID, title: '新会话', kind: 'chat', createdAt: DECL_AT }]);
+    assert.equal(merged.length, 1);
+    const row = merged[0];
+    assert.equal(row.id, DECL_ID);
+    assert.equal(row.title, '新会话');
+    assert.equal(row.kind, 'cloud', 'kind chat 映射到 cloud 段');
+    assert.equal(row.preset, 'chat', 'preset 由声明自己的 kind 派生');
+    assert.equal(row.updatedAt, new Date(DECL_AT).toISOString());
+    assert.match(row.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, '与索引同一个 ISO 形状');
+    assert.equal(row.messageCount, 0);
+    assert.equal(row.sha256, '');
+    assert.equal(row.declared, true, '声明行必须带 declared 标记');
+    assert.equal(row.detail, DECLARED_DETAIL, '现状句逐字来自模型（b39 措辞）');
+    assert.equal(DECLARED_DETAIL, '已写进共享仓库；电脑下次同步会建好这个会话');
+  });
+
+  test('CL-11 kind=dots 的声明 → dots 段 / preset dots', () => {
+    const merged = mergeDeclaredRows([], [{ id: DECL_ID2, title: '点会话', kind: 'dots', createdAt: DECL_AT }]);
+    assert.equal(merged[0].kind, 'dots');
+    assert.equal(merged[0].preset, 'dots');
+    assert.equal(merged[0].declared, true);
+  });
+
+  test('CL-12 导出条目胜出：同 id 只有一行，字段全来自导出、且没有 declared 标记', () => {
+    const entry = exported(DECL_ID, '真实标题');
+    const merged = mergeDeclaredRows([entry], [{ id: DECL_ID, title: '声明标题', kind: 'dots', createdAt: DECL_AT }]);
+    assert.equal(merged.length, 1, '声明不得把真实会话行复制成两行');
+    assert.equal(merged[0], entry, '导出条目原样保留（同一个对象）');
+    assert.equal(merged[0].title, '真实标题');
+    assert.equal(merged[0].messageCount, 12);
+    assert.equal(merged[0].sha256, 'f'.repeat(64));
+    assert.equal(merged[0].declared, undefined, '导出条目没有 declared 标记');
+    assert.equal(merged[0].detail, undefined);
+    assert.equal(merged[0].preset, undefined, '导出条目的 preset 仍由 session 投影在准入时派生');
+  });
+
+  test('CL-13 union：导出在前、声明追加；入参不被修改', () => {
+    const entries = [exported('s1', 'A'), exported('s2', 'B')];
+    const rows = [{ id: DECL_ID, title: '声明', kind: 'chat', createdAt: DECL_AT }];
+    const snapshot = JSON.parse(JSON.stringify(entries));
+    const merged = mergeDeclaredRows(entries, rows);
+    assert.deepEqual(merged.map((row) => row.id), ['s1', 's2', DECL_ID]);
+    assert.deepEqual(entries, snapshot, '不得就地改入参');
+    assert.equal(entries.length, 2);
+  });
+
+  test('CL-14 声明之间同 id 先到先得（复制成两个文件也只一行）', () => {
+    const merged = mergeDeclaredRows([], [
+      { id: DECL_ID, title: '先到', kind: 'chat', createdAt: DECL_AT },
+      { id: DECL_ID, title: '后到', kind: 'chat', createdAt: DECL_AT + 1 }
+    ]);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].title, '先到');
+  });
+
+  test('CL-15 坏输入不抛：非数组 / 空行 / 空 id / 空标题', () => {
+    assert.deepEqual(mergeDeclaredRows(undefined, undefined), []);
+    assert.deepEqual(mergeDeclaredRows(null, null), []);
+    const merged = mergeDeclaredRows([], [
+      null, undefined, { id: '', title: 'x', kind: 'chat', createdAt: DECL_AT },
+      { title: '没有 id', kind: 'chat', createdAt: DECL_AT },
+      { id: DECL_ID, title: '   ', kind: 'chat', createdAt: DECL_AT }
+    ]);
+    assert.equal(merged.length, 1, '只有那条有 id 的声明成行');
+    assert.equal(merged[0].title, '未命名会话', '空标题回落既有兜底，不留空行');
+  });
+
+  test('CL-16 createdAt 非法 → updatedAt 空串（页面回落「时间未知」），不抛', () => {
+    const merged = mergeDeclaredRows([], [
+      { id: DECL_ID, title: 'x', kind: 'chat', createdAt: Number.NaN },
+      { id: DECL_ID2, title: 'y', kind: 'chat', createdAt: -1 }
+    ]);
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].updatedAt, '');
+    assert.equal(merged[1].updatedAt, '');
+    assert.doesNotThrow(() => mergeDeclaredRows([], [{ id: 'x' }]));
+  });
+});
+
+describe('filterChatPreset（声明行的准入）', () => {
+  function merged() {
+    return mergeDeclaredRows(
+      [{ id: 's1', title: '导出', updatedAt: '2026-11-18T10:00:00.000Z', messageCount: 3, sha256: 'a'.repeat(64), kind: 'cloud' }],
+      [
+        { id: DECL_ID, title: '云端声明', kind: 'chat', createdAt: DECL_AT },
+        { id: DECL_ID2, title: '点声明', kind: 'dots', createdAt: DECL_AT }
+      ]
+    );
+  }
+
+  test('CL-20 声明行被准入（没有 session 投影时用它自己的 kind），detail 跟着走', () => {
+    const kept = filterChatPreset(merged(), { s1: 'chat' });
+    assert.deepEqual(kept.map((row) => row.id), ['s1', DECL_ID, DECL_ID2]);
+    const declaredChat = kept.find((row) => row.id === DECL_ID);
+    assert.equal(declaredChat.preset, 'chat');
+    assert.equal(declaredChat.kind, 'cloud');
+    assert.equal(declaredChat.declared, true);
+    assert.equal(declaredChat.detail, DECLARED_DETAIL, '准入后现状句不能丢（页面只渲染 detail）');
+    const declaredDots = kept.find((row) => row.id === DECL_ID2);
+    assert.equal(declaredDots.preset, 'dots');
+    assert.equal(declaredDots.kind, 'dots');
+    // 显式把声明 id 标成 other（模拟「读不到 session」的现状）也照样准入。
+    assert.deepEqual(
+      filterChatPreset(merged(), { s1: 'chat', [DECL_ID]: 'other', [DECL_ID2]: 'other' })
+        .map((row) => row.id),
+      ['s1', DECL_ID, DECL_ID2]
+    );
+  });
+
+  test('CL-21 没有声明、也没有可读 session 的行仍被丢弃（fail-closed 不变，自带 preset 也不算）', () => {
+    const forged = [
+      { id: 'forged', title: '假装是云端', updatedAt: '', messageCount: 0, sha256: '', kind: 'cloud', preset: 'chat' }
+    ];
+    assert.deepEqual(filterChatPreset(forged, {}), [], '裸条目上的 preset 字段不构成证据');
+    assert.deepEqual(filterChatPreset(forged, { forged: 'other' }), [], 'other 不因自带 preset 而放行');
+    // 只有带 declared 标记的条目才能用自带 preset。
+    const declaredOnly = [{ ...forged[0], id: 'decl', declared: true }];
+    assert.deepEqual(filterChatPreset(declaredOnly, {}).map((row) => row.id), ['decl']);
+    // declared=true 但 preset 不是 chat/dots 仍然丢弃（不放宽成任意 preset）。
+    const badPreset = [{ ...forged[0], id: 'decl2', declared: true, preset: 'other' }];
+    assert.deepEqual(filterChatPreset(badPreset, {}), []);
+    assert.deepEqual(filterChatPreset(badPreset, { decl2: 'other' }), []);
+  });
+
+  test('CL-22 投影（session.jsonl）优先于声明自己的 kind', () => {
+    const rows = mergeDeclaredRows([], [{ id: DECL_ID, title: 'x', kind: 'chat', createdAt: DECL_AT }]);
+    assert.equal(filterChatPreset(rows, { [DECL_ID]: 'dots' })[0].preset, 'dots', '投影胜出');
+    assert.equal(filterChatPreset(rows, { [DECL_ID]: 'chat' })[0].preset, 'chat');
+    assert.equal(filterChatPreset(rows, {})[0].preset, 'chat', '没有投影时用声明自己的 kind');
+  });
+
+  test('CL-23 声明行进入正确分段，并按 createdAt 参与 updated 排序', () => {
+    const kept = filterChatPreset(merged(), { s1: 'chat' });
+    assert.deepEqual(filterBySegment(kept, 'cloud').map((row) => row.id), ['s1', DECL_ID]);
+    assert.deepEqual(filterBySegment(kept, 'dots').map((row) => row.id), [DECL_ID2]);
+    const sorted = sortChats(kept, 'updated').map((row) => row.id);
+    assert.equal(sorted[0], DECL_ID, '声明时间（2026-12）比导出行（2026-11）新，排最前');
+    assert.equal(sorted.length, 3, '排序不丢行');
   });
 });

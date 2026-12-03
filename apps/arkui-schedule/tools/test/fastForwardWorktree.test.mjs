@@ -37,16 +37,31 @@ const nodeRequire = createRequire(import.meta.url);
 /** 夹具根：`.tmp/b39/app/`（`.tmp/` 已 gitignore）。 */
 const FIXTURE_ROOT = join(REPO_ROOT, '.tmp', 'b39', 'app');
 
-const GIT_ID = ['-c', 'user.name=b39', '-c', 'user.email=b39@localhost'];
-const ACK_REL = 'chat-requests/cr-0000000000000001.ack.json';
-const REQUEST_REL = 'chat-requests/cr-0000000000000001.json';
+const GIT_ID = ['-c', 'user.name=b40', '-c', 'user.email=b40@localhost'];
+// b40：`chat-requests/**` 协议已删除（请求 + 回执两个文件都不再存在）。本文件原先用 ack 文件当
+// 「快进带进来、下一轮提交绝不许删」的样板，现在换成本轮真实的单写者文件：声明文件。
+// 两个 id 分别是「另一个写者（电脑/另一台设备）写的」与「平板自己已经提交的」。
+const DECL_ID_REMOTE = 'tab-0000000000000001';
+const DECL_ID_OWN = 'tab-0000000000000002';
+const DECL_ID_NEW = 'tab-000000000000000a';
+const DECL_ID_INLINE = 'tab-000000000000000b';
+const DECL_REL = `chat-declarations/${DECL_ID_REMOTE}.json`;
+const OWN_DECL_REL = `chat-declarations/${DECL_ID_OWN}.json`;
+const NEW_DECL_REL = `chat-declarations/${DECL_ID_NEW}.json`;
 const CHAT_INDEX_REL = 'chats/index.jsonl';
 const SCHEMA_REL = 'timeline/schema.json';
-const ACK_TEXT = `${JSON.stringify({
-  v: 1, requestId: 'cr-0000000000000001', state: 'failed', sessionId: '',
-  code: 'E_SESSION_PRESET_UNKNOWN', message: '电脑端没有 chat 会话模式，未创建会话', at: 1796296628993
-})}\n`;
-const CHAT_INDEX_TEXT = '{"id":"chat-1","title":"b39-ack-from-objects","updatedAt":1796296628993}\n';
+
+/** 一条声明正文（键序 / 一行 + LF 与 `model/chatDeclaration.buildDeclarationText` 逐字相同）。 */
+function declarationText(id, title, kind = 'chat', createdAt = 1796296628993) {
+  return `${JSON.stringify({
+    id, title, kind, createdAt, origin: 'tablet', messageCount: 0, sha256: ''
+  })}\n`;
+}
+
+const DECL_TEXT = declarationText(DECL_ID_REMOTE, '另一台设备写的声明');
+const OWN_DECL_TEXT = declarationText(DECL_ID_OWN, '平板自己已提交的声明');
+const NEW_DECL_TEXT = declarationText(DECL_ID_NEW, '平板刚写、还没提交的声明');
+const CHAT_INDEX_TEXT = '{"id":"chat-1","title":"b40-two-writers","updatedAt":1796296628993}\n';
 
 const tempDirs = [];
 after(() => {
@@ -135,8 +150,11 @@ function bridgeOf(repoRoot, source = BRIDGE_SOURCE) {
 }
 
 /**
- * 设备状态夹具：bare 远端 + tablet（落后 1 提交）+ desktop（写了 ack 与 chats/index.jsonl 并推送）。
+ * 设备状态夹具：bare 远端 + tablet（落后 1 提交）+ desktop（写了一条声明与 chats/index.jsonl 并推送）。
  * tablet 的 origin/main 用系统 git fetch 更新（桥的 fetch 走 HTTP，本套不验证传输）。
+ *
+ * b40：平板自己那条已提交的文件是**声明**（它自己的单写者文件），电脑带进来的是**另一条**声明
+ * （另一台设备写的）+ 桌面导出的索引行 —— 两条声明文件各有自己的 id，永不互相覆盖。
  */
 function makeFixture() {
   const work = makeTempDir();
@@ -145,13 +163,10 @@ function makeFixture() {
   const desktop = join(work, 'desktop');
   g(['init', '-b', 'main', '--bare', remote], work);
   g(['clone', remote, tablet], work);
-  mkdirSync(join(tablet, 'chat-requests'), { recursive: true });
+  mkdirSync(join(tablet, 'chat-declarations'), { recursive: true });
   mkdirSync(join(tablet, 'timeline'), { recursive: true });
   mkdirSync(join(tablet, 'chats'), { recursive: true });
-  writeFileSync(join(tablet, REQUEST_REL), `${JSON.stringify({
-    v: 1, requestId: 'cr-0000000000000001', state: 'pending', title: 'b39-ack-from-objects',
-    createdAt: 1796296586092, deviceId: 'tablet'
-  })}\n`);
+  writeFileSync(join(tablet, OWN_DECL_REL), OWN_DECL_TEXT);
   writeFileSync(join(tablet, SCHEMA_REL), '{"schemaVersion":2}\n');
   writeFileSync(join(tablet, CHAT_INDEX_REL), '');
   g(['add', '-A'], tablet);
@@ -160,7 +175,8 @@ function makeFixture() {
   const beforeSha = g(['rev-parse', 'HEAD'], tablet).trim();
 
   g(['clone', remote, desktop], work);
-  writeFileSync(join(desktop, ACK_REL), ACK_TEXT);
+  mkdirSync(join(desktop, 'chat-declarations'), { recursive: true });
+  writeFileSync(join(desktop, DECL_REL), DECL_TEXT);
   writeFileSync(join(desktop, CHAT_INDEX_REL), CHAT_INDEX_TEXT);
   g(['add', '-A'], desktop);
   g(['commit', '-m', '[v2] sync 0 days'], desktop);
@@ -171,28 +187,36 @@ function makeFixture() {
   return { work, remote, tablet, desktop, beforeSha, originSha };
 }
 
+/** 远端 bare 仓库里某个提交的某个文件正文（用于断言「远端也真的拿到 / 保住了」）。 */
+function remoteFile(remote, revPath) {
+  return execFileSync('git', ['--git-dir', remote, 'show', revPath], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+  });
+}
+
 describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库）', () => {
-  test('FF-01 快进后 ack 进工作树/index，平板下一轮提交不再删它', async () => {
+  test('FF-01 快进后另一台设备的声明进工作树/index，平板下一轮提交不再删它', async () => {
     const fx = makeFixture();
     const call = bridgeOf(fx.tablet);
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), false, '快进前工作树里不该有 ack');
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), false, '快进前工作树里不该有那条声明');
     const ff = await call('v2Git', { op: 'fastForward' });
     assert.equal(ff.ok, true, `fastForward 必须 typed 成功：${JSON.stringify(ff.error)}`);
     // 主修的直接证据：分支、index、工作树三者一致。
     assert.equal(g(['rev-parse', 'HEAD'], fx.tablet).trim(), fx.originSha);
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), true, '快进后 ack 必须落到工作树（D-1 的修复点）');
-    assert.equal(readFileSync(join(fx.tablet, ACK_REL), 'utf8'), ACK_TEXT);
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), true, '快进后声明必须落到工作树（D-1 的修复点）');
+    assert.equal(readFileSync(join(fx.tablet, DECL_REL), 'utf8'), DECL_TEXT);
     const status = g(['status', '--porcelain'], fx.tablet).trim();
     assert.equal(status, '', `快进后工作区必须干净（index 已对齐），实测：${status}`);
-    // 平板下一轮提交：本地改动 + 从 index 造树。旧代码在这里会把 ack 从树上删掉。
+    // 平板下一轮提交：本地改动 + 从 index 造树。旧代码在这里会把声明从树上删掉。
     writeFileSync(join(fx.tablet, 'timeline/2026-12-03.json'), '{"id":"local-1"}\n');
     g(['add', '-A'], fx.tablet);
     g(['commit', '-m', '[v2] sync 1 days'], fx.tablet);
-    const tree = g(['ls-tree', '-r', '--name-only', 'HEAD', '--', 'chat-requests/'], fx.tablet);
-    assert.match(tree, /cr-0000000000000001\.ack\.json/, `下一轮提交必须保留 ack，实测：${tree}`);
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), true);
+    const tree = g(['ls-tree', '-r', '--name-only', 'HEAD', '--', 'chat-declarations/'], fx.tablet);
+    assert.match(tree, /tab-0000000000000001\.json/, `下一轮提交必须保留那条声明，实测：${tree}`);
+    assert.match(tree, /tab-0000000000000002\.json/, '平板自己那条声明也必须还在');
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), true);
     const deletions = g(['log', '--diff-filter=D', '--name-only', '--format=%H', '-1'], fx.tablet).trim();
-    assert.equal(deletions.includes('.ack.json'), false, `提交历史里不得出现 ack 的删除：${deletions}`);
+    assert.equal(deletions.includes('chat-declarations/'), false, `提交历史里不得出现声明的删除：${deletions}`);
   });
 
   test('FF-02 同一轮提交后 chats/index.jsonl 仍是电脑那一版', async () => {
@@ -225,7 +249,7 @@ describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库�
     assert.equal(g(['rev-parse', 'HEAD'], fx.tablet).trim(), originSha, '分支仍应前进');
     assert.equal(readFileSync(join(fx.tablet, SCHEMA_REL), 'utf8'), '{"schemaVersion":2,"localNote":"keep-me"}\n',
       'protect 名单里的本机改动不得被 checkout 覆盖');
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), true, '没被 protect 的改动路径仍要同步');
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), true, '没被 protect 的改动路径仍要同步');
     // 对照：不带 protect 时，同一个脏路径会被远端版本覆盖（这就是 protect 存在的理由）。
     const fx2 = makeFixture();
     writeFileSync(join(fx2.tablet, SCHEMA_REL), '{"schemaVersion":2,"localNote":"keep-me"}\n');
@@ -266,33 +290,33 @@ describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库�
     assert.equal(g(['rev-parse', 'refs/remotes/origin/main'], fx.tablet).trim(), fx.originSha);
     assert.equal(g(['rev-list', '--count', 'HEAD..origin/main'], fx.tablet).trim(), '1',
       '下一轮必须仍看到 behind，才能重试');
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), false, '失败时不得留下半个同步结果');
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), false, '失败时不得留下半个同步结果');
   });
 
   test('FF-07 b38 遗留态（refs 已前进、index 陈旧）被下一轮对齐治好（P1-1，本树修复前红）', async () => {
     // 复现设备真实现状（§15.25.5）：旧版 ref-only 快进把 refs 推到 origin，index/工作树没动。
     // 这种设备 headRelation() === 'equal'，所以「只在 behind 时对齐」永远不会修它 —— 它的下一轮
-    // 提交仍会用陈旧 index 造树，把电脑写的 ack 从远端删掉。
+    // 提交仍会用陈旧 index 造树，把电脑写进来的声明从远端删掉。
     const fx = makeFixture();
     g(['update-ref', 'refs/heads/main', 'refs/remotes/origin/main'], fx.tablet);
     assert.equal(g(['rev-parse', 'HEAD'], fx.tablet).trim(), fx.originSha, '夹具：refs 已与 origin 相同');
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), false, '夹具：ack 不在工作树（设备现状）');
-    assert.match(g(['status', '--porcelain'], fx.tablet), /D\s+chat-requests\/.*\.ack\.json/,
-      '夹具：HEAD 有 ack、index/工作树没有');
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), false, '夹具：另一台设备的声明不在工作树（设备现状）');
+    assert.match(g(['status', '--porcelain'], fx.tablet), /D\s+chat-declarations\/.*\.json/,
+      '夹具：HEAD 有声明、index/工作树没有');
     const call = bridgeOf(fx.tablet);
     const aligned = await call('v2Git', { op: 'alignWorktree' });
     assert.equal(aligned.ok, true, `alignWorktree 必须成功：${JSON.stringify(aligned.error)}`);
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), true, '对齐后 ack 必须回到工作树（遗留 backlog 被治好）');
-    assert.equal(readFileSync(join(fx.tablet, ACK_REL), 'utf8'), ACK_TEXT);
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), true, '对齐后声明必须回到工作树（遗留 backlog 被治好）');
+    assert.equal(readFileSync(join(fx.tablet, DECL_REL), 'utf8'), DECL_TEXT);
     assert.equal(g(['status', '--porcelain'], fx.tablet).trim(), '', '对齐后工作区必须干净');
     // 下一轮提交不得删掉它。
     writeFileSync(join(fx.tablet, 'timeline/2026-12-04.json'), '{"id":"local-2"}\n');
     g(['add', '-A'], fx.tablet);
     g(['commit', '-m', '[v2] sync 1 days'], fx.tablet);
-    const tree = g(['ls-tree', '-r', '--name-only', 'HEAD', '--', 'chat-requests/'], fx.tablet);
-    assert.match(tree, /cr-0000000000000001\.ack\.json/, `遗留态设备的下一轮提交必须保留 ack，实测：${tree}`);
-    assert.equal(g(['log', '--diff-filter=D', '--name-only', '--format=%H', '-1'], fx.tablet).includes('.ack.json'),
-      false, '提交历史里不得出现 ack 的删除');
+    const tree = g(['ls-tree', '-r', '--name-only', 'HEAD', '--', 'chat-declarations/'], fx.tablet);
+    assert.match(tree, /tab-0000000000000001\.json/, `遗留态设备的下一轮提交必须保留声明，实测：${tree}`);
+    assert.equal(g(['log', '--diff-filter=D', '--name-only', '--format=%H', '-1'], fx.tablet)
+      .includes('chat-declarations/'), false, '提交历史里不得出现声明的删除');
   });
 
   test('FF-09 protect 看着被截断时**只降级不卡死**：跳过同步、周期继续（修复轮 P2）', async () => {
@@ -303,7 +327,7 @@ describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库�
     // 旧实现抛错 → 周期 return gateFailure → 永远不 union / 不提交 / 不推送（永久卡死）。
     assert.equal(aligned.ok, true, `必须降级而不是失败：${JSON.stringify(aligned.error)}`);
     assert.match(String(aligned.data.value), /protect-may-be-truncated/, '返回值必须点明这次被跳过');
-    assert.equal(existsSync(join(fx.tablet, ACK_REL)), false, '跳过时一个文件都不许动');
+    assert.equal(existsSync(join(fx.tablet, DECL_REL)), false, '跳过时一个文件都不许动');
     // 对照：调用方声明 protect 完整（生产路径）时，条数再多也照做。
     const declared = await call('v2Git', {
       op: 'alignWorktree', protect: JSON.stringify(tooMany), protectFull: 'true'
@@ -378,6 +402,139 @@ describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库�
     assert.equal(readFileSync(join(fx.tablet, 'timeline/schema.json'), 'utf8'), '{"schemaVersion":2}\n',
       '已知边界：staged 的 schema.json 被回退，且没有 outbox 意图可重放（本轮不修）');
   });
+
+  /**
+   * b40 / mod-chat-declaration 的**设计证据**：两个写者各写各的文件，谁也丢不了谁的行。
+   *
+   * 夹具：远端 `chats/index.jsonl` 有电脑写的行 E；平板工作树里有一条**未提交**的声明文件 D。
+   * 周期顺序 = status(full) → fastForward(protect=脏路径) → alignWorktree(protect) → addCommit → push。
+   */
+  test('T-B40-1 独立声明文件：电脑那一行与平板未提交的声明都活着（本地 + 远端，逐字节）', async () => {
+    const fx = makeFixture();
+    // 平板刚写完、还没提交的那条声明（声明的正常形态：自己的文件）。
+    writeFileSync(join(fx.tablet, NEW_DECL_REL), NEW_DECL_TEXT);
+    const call = bridgeOf(fx.tablet);
+
+    // 1. status(full)：D 是未跟踪脏路径；protect 用生产口径 = 全量脏路径。
+    const status = await call('status', { fetchRemote: 'false', full: 'true' });
+    assert.equal(status.ok, true);
+    const dirty = status.data.changed.map((row) => row.path);
+    assert.ok(dirty.includes(NEW_DECL_REL), `D 必须是脏路径，实测：${JSON.stringify(dirty)}`);
+    const protect = JSON.stringify(dirty);
+
+    // 2. fastForward(protect)：E 进工作树；D 的字节一个都不许变。
+    const beforeBytes = readFileSync(join(fx.tablet, NEW_DECL_REL), 'utf8');
+    const ff = await call('v2Git', { op: 'fastForward', protect, protectFull: 'true' });
+    assert.equal(ff.ok, true, `fastForward 必须成功：${JSON.stringify(ff.error)}`);
+    assert.equal(g(['rev-parse', 'HEAD'], fx.tablet).trim(), fx.originSha, '分支必须前进到电脑那一版');
+    assert.equal(readFileSync(join(fx.tablet, CHAT_INDEX_REL), 'utf8'), CHAT_INDEX_TEXT,
+      '电脑那一行 E 必须逐字节进工作树');
+    assert.equal(readFileSync(join(fx.tablet, NEW_DECL_REL), 'utf8'), beforeBytes,
+      'D 在 fastForward 之后必须逐字节不变（它不在 checkout 名单里，也不可能被覆盖）');
+
+    // 3. alignWorktree(protect)：backlog 修复也不许碰 D。
+    const aligned = await call('v2Git', { op: 'alignWorktree', protect, protectFull: 'true' });
+    assert.equal(aligned.ok, true, `alignWorktree 必须成功：${JSON.stringify(aligned.error)}`);
+    assert.equal(readFileSync(join(fx.tablet, NEW_DECL_REL), 'utf8'), beforeBytes,
+      'D 在 alignWorktree 之后必须逐字节不变');
+
+    // 4. addCommit([D])：只加这一条声明；父提交里已有 E。
+    const commit = await call('v2Git', {
+      op: 'addCommit', paths: JSON.stringify([NEW_DECL_REL]), message: '[v2] sync 0 days'
+    });
+    assert.equal(commit.ok, true, `addCommit 必须成功：${JSON.stringify(commit.error)}`);
+    assert.equal(g(['show', `HEAD:${CHAT_INDEX_REL}`], fx.tablet), CHAT_INDEX_TEXT,
+      '提交后的树里 E 必须逐字节保留（旧 index 造树会把它删掉）');
+    assert.equal(g(['show', `HEAD:${NEW_DECL_REL}`], fx.tablet), NEW_DECL_TEXT, 'D 必须真的进了提交');
+    assert.equal(g(['status', '--porcelain'], fx.tablet).trim(), '', '这一轮之后工作区干净');
+
+    // 5. push：远端也必须同时拿到 E 与 D。
+    g(['push', 'origin', 'main'], fx.tablet);
+    assert.equal(remoteFile(fx.remote, `main:${CHAT_INDEX_REL}`), CHAT_INDEX_TEXT,
+      '远端 chats/index.jsonl 必须仍是电脑那一行（逐字节）');
+    assert.equal(remoteFile(fx.remote, `main:${NEW_DECL_REL}`), NEW_DECL_TEXT,
+      '远端必须拿到平板这条声明（逐字节相同）');
+    assert.equal(remoteFile(fx.remote, `main:${OWN_DECL_REL}`), OWN_DECL_TEXT,
+      '平板先前提交的声明也不许丢');
+  });
+
+  /**
+   * b40 / T-B40-2 —— **红对照，本设计的取舍证据**（方向见 DESIGN §0-ADDENDUM r2）。
+   *
+   * 同样的夹具，但把声明写成 `chats/index.jsonl` 里的一行（§3 字面形状）。这个文件**故意不在**
+   * `protect` 白名单里（它没有 union，保护它就会把电脑那一版退回旧字节）：快进的工作树对齐会把平板
+   * 自己那一行**静默回退**成远端字节 —— 没有 outbox 意图，什么都不会重放它（FF-12 同类）。
+   * 电脑那一行 E 反而活着。所以共享追加文件既不能保护也不能不保护：声明必须独立成文件。
+   */
+  test('T-B40-2 §3 的行内声明会被工作树对齐静默回退（本设计的取舍证据）', async () => {
+    const fx = makeFixture();
+    // 平板按 §3 字面形状「往 index 追加一行」：工作树 = 空底稿 + 自己那一行（未提交）。
+    const inlineLine = declarationText(DECL_ID_INLINE, '行内声明').trim();
+    const inlineIndexText = `${inlineLine}\n`;
+    writeFileSync(join(fx.tablet, CHAT_INDEX_REL), inlineIndexText);
+    const call = bridgeOf(fx.tablet);
+
+    const status = await call('status', { fetchRemote: 'false', full: 'true' });
+    assert.equal(status.ok, true);
+    const dirty = status.data.changed.map((row) => row.path);
+    assert.ok(dirty.includes(CHAT_INDEX_REL), '行内声明让 index 变脏');
+    const protect = JSON.stringify(dirty);
+
+    const ff = await call('v2Git', { op: 'fastForward', protect, protectFull: 'true' });
+    assert.equal(ff.ok, true, `fastForward 必须成功：${JSON.stringify(ff.error)}`);
+    const aligned = await call('v2Git', { op: 'alignWorktree', protect, protectFull: 'true' });
+    assert.equal(aligned.ok, true, `alignWorktree 必须成功：${JSON.stringify(aligned.error)}`);
+
+    // 平板的行没了：工作树被对齐成远端字节（protect 白名单里没有 chats/index.jsonl）。
+    const afterCycle = readFileSync(join(fx.tablet, CHAT_INDEX_REL), 'utf8');
+    assert.equal(afterCycle, CHAT_INDEX_TEXT, '工作树里的 index 必须就是电脑那一版（逐字节）');
+    assert.equal(afterCycle.includes(DECL_ID_INLINE), false,
+      '平板自己那一行必须**不在**了：它被工作树对齐静默回退，且没有 outbox 意图可重放');
+    // 电脑那一行 E 活着（这才是与「另一个方向」的对照）。
+    assert.match(afterCycle, /"id":"chat-1"/, '电脑导出的那一行 E 必须仍在（逐字节相等已由上一行断言）');
+
+    // 周期随后照旧 add/commit/push：既然平板的行已被回退，这一轮没有任何新东西可提交。
+    const stage = [] // 生产口径：stagePathsForCycle 只收脏路径，回退后 index 已干净
+    const commit = await call('v2Git', {
+      op: 'addCommit', paths: JSON.stringify(stage), message: '[v2] sync 0 days'
+    });
+    assert.equal(commit.ok, true);
+    g(['push', 'origin', 'main'], fx.tablet);
+    assert.equal(remoteFile(fx.remote, `main:${CHAT_INDEX_REL}`), CHAT_INDEX_TEXT,
+      '远端 index 仍是电脑那一行：平板那一行从来没到过分支上');
+    assert.equal(readFileSync(join(fx.tablet, CHAT_INDEX_REL), 'utf8').includes(DECL_ID_INLINE), false,
+      '结论：行内声明在「电脑先前进」的这类周期里会消失 —— 声明必须独立成文件');
+    const tracked = g(['ls-tree', '-r', '--name-only', 'HEAD'], fx.tablet);
+    assert.equal(tracked.includes(DECL_ID_INLINE), false,
+      '行内声明从未成为文件（它的 id 不在任何 chat-declarations 路径里）');
+    assert.match(tracked, /tab-0000000000000002\.json/,
+      '对照：夹具里已提交的声明文件仍在（独立文件不会消失）');
+  });
+
+  test('T-B40-3 addCommit 白名单：只接受声明字面量，旧协议与载荷路径一律 typed 拒绝', async () => {
+    const fx = makeFixture();
+    const call = bridgeOf(fx.tablet);
+    writeFileSync(join(fx.tablet, NEW_DECL_REL), NEW_DECL_TEXT);
+    const ok = await call('v2Git', { op: 'addCommit', paths: JSON.stringify([NEW_DECL_REL]) });
+    assert.equal(ok.ok, true, `合法的声明路径必须能提交：${JSON.stringify(ok.error)}`);
+    assert.equal(g(['show', `HEAD:${NEW_DECL_REL}`], fx.tablet), NEW_DECL_TEXT);
+    const rejects = [
+      'chat-requests/cr-0123456789abcdef.json',
+      'chat-requests/cr-0123456789abcdef.ack.json',
+      'chats/session-1/meta.json',
+      'chats/session-1/session.jsonl',
+      'chat-declarations/tab-0123456789ABCDEF.json',
+      'chat-declarations/tab-0123456789abcde.json',
+      'chat-declarations//tab-0123456789abcdef.json',
+      'devices/tablet-a/open.jsonl',
+      '../escape.json'
+    ];
+    for (const path of rejects) {
+      const result = await call('v2Git', { op: 'addCommit', paths: JSON.stringify([path]) });
+      assert.equal(result.ok, false, `必须拒绝越界路径：${path}`);
+      assert.match(String(result.error && result.error.message), /越界/, `typed 错误必须点明越界：${path}`);
+    }
+  });
 });
 
 describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 / 回滚）', () => {
@@ -408,16 +565,53 @@ describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 /
   test('FF-08 protect 只认本轮 union / 提交真正拥有的路径（P2-1）', () => {
     const bridge = loadBridge(createHost(makeTempDir()));
     const protect = bridge.internals.protectPathsFromJson;
-    // timeline/** 与 chat-requests/cr-<16 小写 hex>.json 之外的一律不保护：
+    // timeline/** 与 chat-declarations/tab-<16 小写 hex>.json 之外的一律不保护：
     // chats/index.jsonl 没有 union，保护它等于让下一轮提交把电脑导出的行退回旧 blob。
     assert.deepEqual(protect(JSON.stringify([
       'timeline/2026-12-03/records.json',
-      'chat-requests/cr-0123456789abcdef.json',
+      'chat-declarations/tab-0123456789abcdef.json',
       'chats/index.jsonl',
-      'chat-requests/cr-0123456789ABCDEF.json',
+      'chat-declarations/tab-0123456789ABCDEF.json',
+      'chat-requests/cr-0123456789abcdef.json',
       'devices/phone-a/schedules/x.jsonl',
       'timelineish/x.json'
-    ])), ['timeline/2026-12-03/records.json', 'chat-requests/cr-0123456789abcdef.json']);
+    ])), ['timeline/2026-12-03/records.json', 'chat-declarations/tab-0123456789abcdef.json']);
+  });
+
+  /**
+   * FF-14（b40 评审 P9 收口）：`protectPathsFromJson` 的**白名单边界**必须由源码形状钉住。
+   *
+   * 为什么需要这一条：T-B40-1 里的声明文件是**未跟踪**的，永远不会出现在快进/对齐的
+   * `changed` / `stale` 名单里，所以拿掉白名单里的声明字面量，所有行为用例仍然全绿 —— 这条边界
+   * 是防御性的，只有源码形状能证明它真的在。反过来，把共享追加索引晒进来会推回电脑那一版的旧
+   * 字节（FF-12 同类），所以 `chats/index.jsonl` 必须**不在**名单里；旧的请求路径也必须真的
+   * 消失，而不是「留着但没人用」。
+   */
+  test('FF-14 protect 白名单：单写者声明文件在、共享 index 与旧请求路径不在', () => {
+    const start = BRIDGE_SOURCE.indexOf('function protectPathsFromJson(');
+    assert.ok(start >= 0, '桥必须仍有 protectPathsFromJson（否则无法证明边界）');
+    // 切片到下一个声明为止：只审这一个函数的策略，不把文件里别处的字符串算进来。
+    const nextAnchor = BRIDGE_SOURCE.indexOf('var PROTECT_MAX_ROWS', start);
+    assert.ok(nextAnchor > start, 'protectPathsFromJson 之后必须紧跟行数上限常量（切片锚点）');
+    const body = BRIDGE_SOURCE.slice(start, nextAnchor);
+    assert.ok(body.length > 200, '切片必须包含整个函数体（不能 vacuous pass）');
+    // ① 声明文件的白名单槽位存在（平板自己的单写者文件属于「本轮提交真正拥有的路径」）。
+    assert.equal(body.includes('^chat-declarations\\/tab-[0-9a-f]{16}\\.json$'), true,
+      'protect 白名单必须含声明文件的整条字面量正则（否则该路径不再受保护）');
+    assert.match(body, /var isChatDeclaration = \/\^chat-declarations/,
+      '声明槽位必须是命名变量 isChatDeclaration（可读的边界，不是匿名正则）');
+    // ② 共享追加索引**不在**名单里：保护它就会把电脑那一版的旧字节推回去（FF-12 同一种丢失）。
+    assert.equal(body.includes('chats/index.jsonl'), false,
+      'protect 不得接受 chats/index.jsonl：该文件是共享追加索引，保护它等于推回桌面旧字节');
+    assert.equal(body.includes("indexOf('chats/')"), false,
+      'protect 不得用 chats/ 前缀兜底（那会把载荷路径一起保护起来）');
+    // ③ 旧请求路径必须真的消失（不是留着但没人调）。
+    assert.equal(body.includes('chat-requests'), false,
+      'protect 不得再接受 chat-requests/**：旧请求/回执协议已随模块删除');
+    // ④ 只有两个槽位：timeline/** 与声明文件；条件里不允许出现第三个或「不是 other」式放宽。
+    assert.match(body, /if \(!isTimeline && !isChatDeclaration\)/,
+      '白名单必须恰好是两个槽位（timeline + 声明），第三槽一律拒绝');
+    assert.equal(/isChatRequest/.test(body), false, '旧命名不得残留（改名必须是真的改名）');
   });
 
   test('FF-10 周期在两个分支上都会对齐：behind 走 fastForward，之后无条件 alignWorktree（P1-1）', () => {

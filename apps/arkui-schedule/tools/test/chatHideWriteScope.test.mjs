@@ -28,13 +28,15 @@ const {
   CHAT_HIDE_INDEX_PATH, daysInStageSet, isUploadableTimelinePath,
   partitionDirtyPaths, stagePathsForCycle, timelineDayOfPath
 } = await import('../.build/model/syncUploadScope.js');
-// mod-app-chat-create：请求文件的判据（上传范围层直接复用这一个实现，测试在此对照两边同口径）。
-const { isChatRequestUploadPath } = await import('../.build/model/chatRequest.js');
+// mod-chat-declaration：声明文件的判据（上传范围层直接复用这一个实现，测试在此对照两边同口径）。
+const { isChatDeclarationUploadPath, CHAT_DECLARATIONS_DIR } =
+  await import('../.build/model/chatDeclaration.js');
 
 const APP_ROOT = join(ETS_ROOT, '..', '..', '..', '..');
 const chatsPage = readFileSync(join(ETS_ROOT, 'pages', 'Chats.ets'), 'utf8');
 const chatListModel = readFileSync(join(ETS_ROOT, 'model', 'chatList.ts'), 'utf8');
 const chatStore = readFileSync(join(ETS_ROOT, 'services', 'chatStore.ets'), 'utf8');
+const declarationStore = readFileSync(join(ETS_ROOT, 'services', 'chatDeclarationStore.ets'), 'utf8');
 const bridgePath = join(APP_ROOT, 'entry/src/main/resources/rawfile/git/git-bridge.js');
 const bridge = readFileSync(bridgePath, 'utf8');
 
@@ -62,14 +64,19 @@ function confirmHideBody(src) {
 }
 
 describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chats/ 前缀）', () => {
-  test('WS-01 isUploadableTimelinePath 的窄例外只有两个精确字面量形状（隐藏行 + 请求文件）', () => {
+  test('WS-01 isUploadableTimelinePath 的窄例外只有两个精确字面量形状（隐藏行 + 声明文件）', () => {
     assert.equal(CHAT_HIDE_INDEX_PATH, 'chats/index.jsonl');
     assert.equal(isUploadableTimelinePath('chats/index.jsonl'), true);
+    assert.equal(CHAT_DECLARATIONS_DIR, 'chat-declarations');
+    assert.equal(isUploadableTimelinePath('chat-declarations/tab-0123456789abcdef.json'), true,
+      '平板自己写的声明文件必须随周期上传（否则电脑永远看不到它）');
     for (const path of [
       'chats/<id>/meta.json', 'chats/s1/meta.json', 'chats/s1/session.jsonl',
       'chats/', 'chats', 'chats//index.jsonl', 'chats/index.jsonl.bak',
       'chats/../chats/index.jsonl', '/chats/index.jsonl', 'C:\\repo\\chats\\index.jsonl',
-      'devices/tablet-a/open.jsonl', 'README.md', 'timeline/notes.txt'
+      'devices/tablet-a/open.jsonl', 'README.md', 'timeline/notes.txt',
+      'chat-declarations/', 'chat-declarations', 'chat-declarations//tab-0123456789abcdef.json',
+      'chat-requests/cr-0123456789abcdef.json'
     ]) {
       assert.equal(isUploadableTimelinePath(path), false, `不得接受：${path}`);
     }
@@ -78,6 +85,7 @@ describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chat
     assert.equal(isUploadableTimelinePath('timeline/2026-11-28/records.json'), true);
     assert.equal(isUploadableTimelinePath('timeline/2026-11-28/records.json.tmp-1-2'), false);
     assert.equal(timelineDayOfPath('chats/index.jsonl'), null, '隐藏行不属于任何日');
+    assert.equal(timelineDayOfPath('chat-declarations/tab-0123456789abcdef.json'), null, '声明不属于任何日');
   });
 
   test('WS-02 partitionDirtyPaths / stagePathsForCycle 只把那一个路径放进提交集合', () => {
@@ -131,51 +139,56 @@ describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chat
     assert.equal(daysInStageSet(malformedFirst), 0, '隐藏行仍不属于任何日');
   });
 
-  test('WS-03 桥侧 addCommit 白名单同样只多字面量（隐藏行 + 创建请求，各有精确形状）', () => {
+  test('WS-03 桥侧 addCommit 白名单同样只多字面量（隐藏行 + 声明文件，各有精确形状）', () => {
     assert.equal(bridge.includes("paths[i] === 'chats/index.jsonl'"), true);
     assert.equal(bridge.includes("paths[i].indexOf('timeline/') === 0"), true);
     assert.equal(bridge.includes("paths[i].indexOf('chats/') === 0"), false, '不得改成 chats/ 前缀');
     assert.equal(bridge.includes("paths[i].indexOf('..') < 0"), true, '穿越仍被拒');
-    // b35：第二个窄例外必须是**整条字面量正则**（不是 chat-requests/ 前缀），且只放行 `<id>.json`。
-    assert.ok(bridge.includes('/^chat-requests\\/cr-[0-9a-f]{16}\\.json$/'),
-      '桥侧必须用整条字面量正则放行创建请求文件（不得放宽成目录前缀）');
-    assert.equal(bridge.includes("indexOf('chat-requests/') === 0"), false,
-      '桥侧不得按 chat-requests/ 前缀放行');
+    // b40：第二个窄例外必须是**整条字面量正则**（不是 chat-declarations/ 前缀），且只放行 tab- 命名空间。
+    assert.ok(bridge.includes('/^chat-declarations\\/tab-[0-9a-f]{16}\\.json$/'),
+      '桥侧必须用整条字面量正则放行声明文件（不得放宽成目录前缀）');
+    assert.equal(bridge.includes("indexOf('chat-declarations/') === 0"), false,
+      '桥侧不得按 chat-declarations/ 前缀放行');
+    // 已删除的请求/回执协议在桥里一个字节都不许剩下（注释也算：那是死路一条的假白名单）。
+    assert.equal(bridge.includes('chat-requests'), false, '桥里不得再出现 chat-requests（协议已删除）');
     assert.equal(bridge.includes('.ack.json$'), false,
-      '桥侧白名单不得放行 ack（那是插件的文件，平板永不提交）');
+      '桥侧白名单不得放行 ack（回执协议已删除，平板永不提交）');
   });
 });
 
-// mod-app-chat-create：第二个**同样窄**的例外 —— 平板的请求文件 `chat-requests/<cr-id>.json`。
+// mod-chat-declaration（b40）：第二个**同样窄**的例外 —— 平板的声明文件 `chat-declarations/<tab-id>.json`。
 // 它与隐藏行共用同一条窄通道：字面量精确相等、不按目录前缀放宽、不因 days 范围被漏提交；
-// 应答文件 `chat-requests/<id>.ack.json` 是插件的文件（一写者一文件），平板永不提交。
-describe('mod-app-chat-create：请求文件的上传范围（与隐藏行同一条窄通道）', () => {
-  const CR_ID = 'cr-0123456789abcdef';
-  const CR_ID2 = 'cr-ffffffffffffffff';
-  const REQ = `chat-requests/${CR_ID}.json`;
-  const ACK = `chat-requests/${CR_ID}.ack.json`;
+// `chat-requests/**`（旧请求/回执协议）已随模块删除，任何位置都不再接受它。
+describe('mod-chat-declaration：声明文件的上传范围（与隐藏行同一条窄通道）', () => {
+  const ID = 'tab-0123456789abcdef';
+  const ID2 = 'tab-ffffffffffffffff';
+  const DECL = `chat-declarations/${ID}.json`;
+  const BAK = `${DECL}.bak`;
 
-  test('WS-10 isUploadableTimelinePath：只多接受请求文件这一个字面量形状，12 类越界照拒', () => {
-    assert.equal(isUploadableTimelinePath(REQ), true);
-    assert.equal(isUploadableTimelinePath(`chat-requests/${CR_ID2}.json`), true);
+  test('WS-10 isUploadableTimelinePath：只多接受声明文件这一个字面量形状，12 类越界照拒', () => {
+    assert.equal(isUploadableTimelinePath(DECL), true);
+    assert.equal(isUploadableTimelinePath(`chat-declarations/${ID2}.json`), true);
     const rejects = [
-      'chat-requests/',                                    // 1 裸目录（带尾斜杠）
-      'chat-requests',                                     // 2 裸目录
-      `${REQ}/`,                                           // 3 当成目录
-      ACK,                                                 // 4 插件写的应答文件
-      `chat-requests/${CR_ID}/x`,                          // 5 子目录
-      'chat-requests/CR-0123456789ABCDEF.json',            // 6 大写 hex
-      'chat-requests/cr-0123456789abcde.json',             // 7 15 位
-      'chat-requests/cr-0123456789abcdef0.json',           // 8 17 位
-      'chat-requests/../x',                                // 9 穿越
-      `chat-requests//${CR_ID}.json`,                      // 10 空段别名
-      `/chat-requests/${CR_ID}.json`,                      // 11 绝对路径
-      `C:\\repo\\chat-requests\\${CR_ID}.json`              // 12 盘符 + 反斜杠
+      'chat-declarations/',                                 // 1 裸目录（带尾斜杠）
+      'chat-declarations',                                  // 2 裸目录
+      `${DECL}/`,                                           // 3 当成目录
+      BAK,                                                  // 4 原子替换残留守卫
+      `chat-declarations/${ID}/x`,                          // 5 子目录
+      'chat-declarations/TAB-0123456789ABCDEF.json',        // 6 大写前缀
+      'chat-declarations/tab-0123456789ABCDEF.json',        // 7 大写十六进制
+      'chat-declarations/tab-0123456789abcde.json',         // 8 15 位
+      'chat-declarations/tab-0123456789abcdef0.json',       // 9 17 位
+      'chat-declarations/../x.json',                        // 10 穿越
+      `chat-declarations//${ID}.json`,                      // 11 空段别名
+      `/chat-declarations/${ID}.json`                       // 12 绝对路径
     ];
     assert.equal(rejects.length, 12);
     for (const path of rejects) {
       assert.equal(isUploadableTimelinePath(path), false, `不得接受：${path}`);
     }
+    // 已删除的协议路径不再可上传（字面量与旧别名都不行）。
+    assert.equal(isUploadableTimelinePath('chat-requests/cr-0123456789abcdef.json'), false);
+    assert.equal(isUploadableTimelinePath('chat-requests/cr-0123456789abcdef.ack.json'), false);
     // 既有时间线口径与隐藏行口径一条都没放松。
     assert.equal(isUploadableTimelinePath('chats/index.jsonl'), true);
     assert.equal(isUploadableTimelinePath('timeline/schema.json'), true);
@@ -183,55 +196,55 @@ describe('mod-app-chat-create：请求文件的上传范围（与隐藏行同一
     assert.equal(isUploadableTimelinePath('devices/tablet-a/open.jsonl'), false);
   });
 
-  test('WS-11 partitionDirtyPaths：请求文件进 uploadable，应答文件 / 子目录 / 裸目录进 notUploadable', () => {
-    const dirty = [REQ, ACK, `chat-requests/${CR_ID}/x`, 'chat-requests/',
+  test('WS-11 partitionDirtyPaths：声明文件进 uploadable，残留 / 子目录 / 裸目录进 notUploadable', () => {
+    const dirty = [DECL, BAK, `chat-declarations/${ID}/x`, 'chat-declarations/',
       'timeline/2026-11-28/records.json', 'chats/index.jsonl'];
     const split = partitionDirtyPaths(dirty);
-    assert.deepEqual(split.uploadable, [REQ, 'timeline/2026-11-28/records.json', 'chats/index.jsonl']);
-    // 裸目录按既有归一化口径报成 `chat-requests`（尾斜杠本来就不是路径形状）。
-    assert.deepEqual(split.notUploadable, [ACK, `chat-requests/${CR_ID}/x`, 'chat-requests']);
+    assert.deepEqual(split.uploadable, [DECL, 'timeline/2026-11-28/records.json', 'chats/index.jsonl']);
+    // 裸目录按既有归一化口径报成 `chat-declarations`（尾斜杠本来就不是路径形状）。
+    assert.deepEqual(split.notUploadable, [BAK, `chat-declarations/${ID}/x`, 'chat-declarations']);
     // 归一化同形路径与精确字面量同键：不能让先到的别名占住去重键、压制合法路径（两种到达顺序）。
-    const aliasFirst = partitionDirtyPaths([`chat-requests//${CR_ID}.json`, REQ]);
-    assert.deepEqual(aliasFirst.uploadable, [REQ]);
+    const aliasFirst = partitionDirtyPaths([`chat-declarations//${ID}.json`, DECL]);
+    assert.deepEqual(aliasFirst.uploadable, [DECL]);
     assert.deepEqual(aliasFirst.notUploadable, [], '别名不冒充不可上传项');
-    const literalFirst = partitionDirtyPaths([REQ, `chat-requests//${CR_ID}.json`]);
-    assert.deepEqual(literalFirst.uploadable, [REQ]);
+    const literalFirst = partitionDirtyPaths([DECL, `chat-declarations//${ID}.json`]);
+    assert.deepEqual(literalFirst.uploadable, [DECL]);
     assert.deepEqual(literalFirst.notUploadable, []);
     // 没有真字面量时，别名仍计入 notUploadable，且自身之间照旧去重。
-    const onlyAlias = partitionDirtyPaths([`chat-requests//${CR_ID}.json`, `chat-requests//${CR_ID}.json`]);
+    const onlyAlias = partitionDirtyPaths([`chat-declarations//${ID}.json`, `chat-declarations//${ID}.json`]);
     assert.deepEqual(onlyAlias.uploadable, []);
-    assert.deepEqual(onlyAlias.notUploadable, [`chat-requests//${CR_ID}.json`]);
+    assert.deepEqual(onlyAlias.notUploadable, [`chat-declarations//${ID}.json`]);
   });
 
-  test('WS-12 stagePathsForCycle：请求文件总是随周期走（与 days 无关），别名与应答文件不进集合', () => {
-    const dirty = [REQ, 'timeline/2026-11-28/records.json', ACK, 'chats/index.jsonl'];
-    assert.deepEqual(stagePathsForCycle([], dirty, []), [REQ, 'chats/index.jsonl'],
-      '请求文件不受 days 为空影响');
+  test('WS-12 stagePathsForCycle：声明文件总是随周期走（与 days 无关），别名与残留不进集合', () => {
+    const dirty = [DECL, 'timeline/2026-11-28/records.json', BAK, 'chats/index.jsonl'];
+    assert.deepEqual(stagePathsForCycle([], dirty, []), [DECL, 'chats/index.jsonl'],
+      '声明文件不受 days 为空影响');
     assert.deepEqual(stagePathsForCycle([], dirty, ['2026-11-28']),
-      [REQ, 'timeline/2026-11-28/records.json', 'chats/index.jsonl']);
-    assert.deepEqual(stagePathsForCycle([], [`chat-requests//${CR_ID}.json`, REQ], []), [REQ],
-      '归一化别名不算请求文件');
-    assert.deepEqual(stagePathsForCycle([`chat-requests//${CR_ID}.json`], undefined, []), [],
+      [DECL, 'timeline/2026-11-28/records.json', 'chats/index.jsonl']);
+    assert.deepEqual(stagePathsForCycle([], [`chat-declarations//${ID}.json`, DECL], []), [DECL],
+      '归一化别名不算声明文件');
+    assert.deepEqual(stagePathsForCycle([`chat-declarations//${ID}.json`], undefined, []), [],
       'changedPaths 也必须过原始字面量守卫');
-    assert.deepEqual(stagePathsForCycle([REQ], undefined, []), [REQ]);
-    assert.equal(timelineDayOfPath(REQ), null, '请求文件不属于任何日');
-    assert.equal(daysInStageSet([REQ]), 0, '不改变 [v2] sync <n> days 的日数');
+    assert.deepEqual(stagePathsForCycle([DECL], undefined, []), [DECL]);
+    assert.equal(timelineDayOfPath(DECL), null, '声明文件不属于任何日');
+    assert.equal(daysInStageSet([DECL]), 0, '不改变 [v2] sync <n> days 的日数');
   });
 
-  test('WS-13 两个窄例外互不冒充，且上传范围与 model/chatRequest 的判断完全一致', () => {
-    // 既不是隐藏行也不是请求文件的目录级写法一律拒绝（没有 chats/ 或 chat-requests/ 前缀放宽）。
+  test('WS-13 两个窄例外互不冒充，且上传范围与 model/chatDeclaration 的判断完全一致', () => {
+    // 既不是隐藏行也不是声明文件的目录级写法一律拒绝（没有 chats/ 或 chat-declarations/ 前缀放宽）。
     assert.equal(isUploadableTimelinePath('chats'), false);
-    assert.equal(isUploadableTimelinePath('chat-requests'), false);
+    assert.equal(isUploadableTimelinePath('chat-declarations'), false);
     assert.equal(isUploadableTimelinePath('chats/chats.jsonl'), false);
-    assert.equal(isUploadableTimelinePath(`chat-requests/timeline/${CR_ID}.json`), false);
-    assert.equal(isUploadableTimelinePath(`${REQ}.bak`), false, '残留后缀照拒');
-    assert.equal(isUploadableTimelinePath(`${REQ}.tmp-1-2`), false);
+    assert.equal(isUploadableTimelinePath(`chat-declarations/timeline/${ID}.json`), false);
+    assert.equal(isUploadableTimelinePath(`${DECL}.tmp-1-2`), false, '残留后缀照拒');
     // 两处判据必须是同一个（模型侧与上传范围侧不能各写一份正则再漂移）。
-    for (const path of [REQ, ACK, 'chat-requests/', `chat-requests//${CR_ID}.json`,
-      `chat-requests/${CR_ID}/x`, `${REQ}.bak`, 'chats/index.jsonl']) {
-      const expected = isChatRequestUploadPath(path);
+    for (const path of [DECL, BAK, 'chat-declarations/', `chat-declarations//${ID}.json`,
+      `chat-declarations/${ID}/x`, `${DECL}.tmp-1-2`, 'chats/index.jsonl',
+      'chat-requests/cr-0123456789abcdef.json']) {
+      const expected = isChatDeclarationUploadPath(path);
       assert.equal(isUploadableTimelinePath(path), expected || path === 'chats/index.jsonl',
-        `上传范围与 chatRequest 必须同口径：${path}`);
+        `上传范围与 chatDeclaration 必须同口径：${path}`);
     }
   });
 });
@@ -283,7 +296,9 @@ describe('mod-app-chat-hide：**逐条**入口与写者形状（源码守卫）'
     assert.match(chatListModel, /export function filterChatPreset\(/);
     assert.match(chatListModel, /preset === 'chat' \|\| preset === 'dots'/, '两种云端种类都准入');
     assert.match(chatListModel, /preset: preset/, '准入时把投影派生到条目字段，供分段使用');
-    assert.match(chatStore, /filterChatPreset\(parsed\.entries, presets\)/, '列表只返回云端 preset 条目');
+    assert.match(chatStore, /filterChatPreset\(merged, presets\)/, '列表只返回云端 preset 条目（声明行带上自己的 preset 一起过准入）');
+    assert.match(chatStore, /mergeDeclaredRows\(exported, this\.readDeclarations\(\)\)/,
+      '声明行必须在准入之前并进列表');
     assert.match(chatStore, /this\.readSessionPreset\(entry\.id\)/, '每条索引行都要查 preset');
     const writer = chatStore.slice(chatStore.indexOf('async hideChat('));
     // 这条守卫管的是「只有云端种类可写」，不是「写口必须长得像 chat」：
@@ -292,12 +307,15 @@ describe('mod-app-chat-hide：**逐条**入口与写者形状（源码守卫）'
     // 任何第三种 preset（standard / null / 缺字段 / 未知值）都不允许通过。
     assert.match(writer, /const preset: ChatSessionPreset = this\.readSessionPreset\(safeId\)/,
       '写口必须先取真实投影 preset');
-    assert.match(writer, /if \(preset !== 'chat' && preset !== 'dots'\)/,
-      '写口白名单必须恰好接受 chat / dots 两种云端种类');
+    // b40：声明行没有投影，第二证据只允许是「一条可读声明」（不是任意 preset 字段）。
+    assert.match(writer, /const declared: boolean = this\.hasDeclaration\(safeId\)/,
+      '写口必须显式取「本机有没有可读声明」');
+    assert.match(writer, /if \(!declared && preset !== 'chat' && preset !== 'dots'\)/,
+      '写口白名单必须恰好接受 chat / dots 两种云端种类（声明行是唯一额外证据）');
     assert.doesNotMatch(writer, /preset !== 'other'/, '不得放宽成「不是 other」的黑名单');
     const writeIndex = writer.indexOf('this.writeHideText(');
-    const presetCheck = writer.indexOf("preset !== 'chat' && preset !== 'dots'");
-    assert.ok(presetCheck >= 0 && presetCheck < writeIndex, 'preset 检查必须在任何写动作之前');
+    const presetCheck = writer.indexOf("const declared: boolean = this.hasDeclaration(safeId)");
+    assert.ok(presetCheck >= 0 && presetCheck < writeIndex, 'preset / 声明检查必须在任何写动作之前');
     // 没有从标题 / 工作区 / index.kind 猜测 preset 的第二来源
     assert.equal(/presetOf\(\s*entry\.title|presetOf\(\s*entry\.kind/.test(chatListModel), false);
   });
@@ -403,5 +421,95 @@ describe('mod-app-chat-hide：**逐条**入口与写者形状（源码守卫）'
       assert.equal(kindDestructure.test(code), false,
         `${file} 助手不得解构 kind`);
     }
+  });
+});
+
+// mod-chat-declaration（b40）：服务层接线。声明行没有 `chats/<id>/session.jsonl`，所以
+// ① 合并必须发生在准入之前、② 声明自己的 kind 在合并时就派生成 preset、③ 详情页不许把它
+// 当成一份空会话；否则「刚写下的那一行」会在准入/详情两处被静默吞掉。
+describe('mod-chat-declaration：listChats 合并顺序 / loadChat 诚实态 / 唯一写者（源码守卫）', () => {
+  const listBody = chatStore.slice(chatStore.indexOf('async listChats('), chatStore.indexOf('async loadChat('));
+  const detailBody = chatStore.slice(chatStore.indexOf('async loadChat('),
+    chatStore.indexOf('mod-app-chat-hide 窄写通道'));
+
+  test('WS-20 列表：读声明 → mergeDeclaredRows → filterChatPreset，且索引缺失时不再提前 return', () => {
+    assert.match(chatStore, /private readDeclarations\(\): DeclarationRow\[\]/);
+    assert.match(chatStore, /CHAT_DECLARATIONS_DIR/, '声明目录名只能来自模型常量');
+    assert.match(chatStore, /isChatSessionId\(id\)/, '文件名必须是合法 tab- id');
+    assert.match(chatStore, /parseDeclarations\(texts\)/, '解析只能走纯模型（不在这里重写规则）');
+    assert.match(chatStore, /mergeDeclaredRows\(exported, this\.readDeclarations\(\)\)/);
+    const mergeAt = listBody.indexOf('mergeDeclaredRows(exported, this.readDeclarations())');
+    const gateAt = listBody.indexOf('filterChatPreset(merged, presets)');
+    assert.ok(mergeAt >= 0, '列表必须真的合并声明');
+    assert.ok(gateAt > mergeAt, '声明必须在准入之前合并（否则没有 session 投影的声明行会被丢掉）');
+    assert.equal(listBody.includes('if (!this.fileExists(path))'), false,
+      '索引不存在时不得提前返回空列表：刚写下的声明必须能出现（还没拉过仓库的设备）');
+    assert.match(listBody, /if \(this\.fileExists\(path\)\)/, '索引存在才读它，不存在就直接读声明');
+    assert.match(chatListModel, /export function mergeDeclaredRows\(/);
+    assert.match(chatListModel, /preset: preset/, '合并时就要把声明自己的 kind 派生成 preset');
+  });
+
+  test('WS-21 loadChat：声明行只得到「会话文件不完整」，绝不伪造一份空会话', () => {
+    assert.match(detailBody, /if \(!this\.fileExists\(metaPath\) \|\| !this\.fileExists\(sessionPath\)\)/,
+      '详情只认 chats\/<id>\/{meta,session}.json 两件齐备');
+    assert.match(detailBody, /REASON_INCOMPLETE/);
+    assert.equal(/declared|hasDeclaration|chat-declarations/i.test(detailBody), false,
+      '详情分支不得为声明行开任何后门（ok:true + 空消息会撒谎说「会话是空的」）');
+    const okBranches = (detailBody.match(/ok: true/g) || []).length;
+    assert.equal(okBranches, 1, '只有一个成功出口，且在两件文件读出之后');
+    assert.ok(detailBody.indexOf('const parsed: ChatMessageParse = toMessages(sessionText);') > 0);
+  });
+
+  test('WS-22 唯一写者：chatDeclarationStore 原子写 + 撞名重铸 + 失败清理 + 触发既有周期', () => {
+    assert.match(declarationStore, /async declare\(title: string, kind: DeclarationKind\): Promise<ChatDeclareOutcome>/);
+    assert.match(declarationStore, /const ID_MAX_TRIES: number = 3;/, '撞名最多重铸 3 次');
+    assert.match(declarationStore, /newChatSessionId\(randomHex16\(\)\)/);
+    assert.match(declarationStore, /const tmp: string = `\$\{path\}\.tmp-\$\{Date\.now\(\)\}`/,
+      'tmp 写：正式文件在 rename 之前不会被创建');
+    assert.match(declarationStore, /if \(!this\.readBackMatches\(tmp, text\)\)/,
+      '回读校验：写不一致就失败关闭');
+    assert.match(declarationStore, /fs\.renameSync\(tmp, path\)/, '只有回读一致才 rename');
+    assert.match(declarationStore, /if \(!this\.readBackMatches\(path, text\)\)/,
+      '终态回读：ok 只在磁盘上那份字节与声明一致之后成立');
+    assert.match(declarationStore, /buildDeclarationText\(id, title, kind, Date\.now\(\)\)/,
+      '字节形状只由模型生成');
+    assert.match(declarationStore, /globalRefreshCoordinator\.runOnce\(/,
+      '写完之后触发的是**既有**后台周期（没有新按钮 / 新触发器）');
+    assert.equal(declarationStore.includes('chat-requests'), false, '旧请求协议不得在这里复活');
+    // 每个失败路径都收拾自己的 tmp：写入失败 / 回读不一致 / rename 失败 / 终态不一致 四处各一次，
+    // 再加上 removeFileQuietly 自身的实现，共 ≥4 次调用。
+    const cleanups = (declarationStore.match(/this\.removeFileQuietly\(/g) || []).length;
+    assert.ok(cleanups >= 4, `失败路径必须删掉自己的 tmp（实测 ${cleanups} 处清理调用）`);
+    assert.match(declarationStore, /fs\.unlinkSync\(path\)/, '清理用的是文件删除');
+    assert.equal(declarationStore.includes('现场保留'), false,
+      '不许再把 tmp 留在声明目录里（下一次列目录会把它当坏声明）');
+    // 全仓只有一个写者：services 里只有两个文件提到声明目录，且只有 chatDeclarationStore 写它。
+    const mentioning = listFiles(join(ETS_ROOT, 'services'))
+      .filter((file) => /\.ets$/.test(file) && readFileSync(file, 'utf8').includes('CHAT_DECLARATIONS_DIR'));
+    assert.deepEqual(mentioning.map((file) => file.replace(/\\/g, '/').split('/').pop()).sort(),
+      ['chatDeclarationStore.ets', 'chatStore.ets'],
+      'chatStore 只读目录名，写者只有 chatDeclarationStore');
+    assert.equal(chatStore.includes('writeDeclarationText'), false, 'chatStore 不得成为第二个声明写者');
+    assert.equal(/mkdirSync\([^;]*CHAT_DECLARATIONS_DIR/.test(chatStore), false, 'chatStore 不得建声明目录');
+    assert.match(declarationStore, /private writeDeclarationText\(/);
+    assert.match(declarationStore, /fs\.mkdirSync\(dir, true\)/);
+  });
+
+  test('WS-23 declare() 单飞 + 与 hideChat 同一把提交锁 + ok 只在落盘之后', () => {
+    assert.match(declarationStore, /private inFlight: boolean = false;/);
+    assert.match(declarationStore, /if \(this\.inFlight\) \{\s*return \{ ok: false, id: '', reason: REASON_BUSY \};/,
+      '双击必须直接返回 typed 原因，不铸第二个 id');
+    assert.match(declarationStore, /this\.inFlight = true;/);
+    assert.match(declarationStore, /finally \{\s*this\.inFlight = false;/,
+      '闸必须在 finally 释放（任何失败都不能把新建永久卡死）');
+    assert.match(declarationStore, /bridgeGitRunner\.withWriteLock\(/,
+      'declare 必须拿 hideChat 的同一把提交锁');
+    assert.match(declarationStore, /const outcome: ChatDeclareOutcome = await this\.declareUnderLock\(title, kind\);/);
+    assert.match(declarationStore, /if \(outcome\.ok\) \{\s*void this\.kickCycle\(\);/,
+      '只有写成功之后才触发周期（失败不打扰后台）');
+    const okIndex = declarationStore.indexOf("return { ok: true, id: id, reason: '' };");
+    const readBackIndex = declarationStore.indexOf('if (!this.readBackMatches(path, text))');
+    assert.ok(okIndex > readBackIndex, 'ok:true 必须排在终态回读之后');
+    assert.equal(declarationStore.includes('REASON_BUSY'), true);
   });
 });

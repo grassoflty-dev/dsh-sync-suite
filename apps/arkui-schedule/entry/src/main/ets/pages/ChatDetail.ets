@@ -19,19 +19,29 @@
  * 三态（`docs/STATE-UI.md` §4）：`LoadingState`（可取消，只停止等待）/
  * `EmptyState`（没有可读消息 → 「返回列表」）/ `ErrorState`（三段式 + 诊断 + 重试 + 「返回列表」）。
  * 顶部只读提示 `ReadOnlyNotice` 是产品约束，**永远保留**（在滚动区之外）。
+ *
+ * b40（`docs/CHAT-DECLARATION.md` §3）：本机声明的行（`tab-<16 位小写十六进制>`）在电脑把它建成会话
+ * 之前，`chats/<id>/` 两个文件都还不存在——那不是错误，也不是「这个会话不存在」。这时本页渲染
+ * `DeclaredPending`：标题只陈述「内容还没同步过来」，正文逐字取模型的 `DECLARED_DETAIL`
+ * （b39 措辞，与列表行同一句），出口仍是「返回列表」。会话一旦被导出回来，`loadChat` 成功，
+ * 这一支自然不再出现。
+ * **id 形状不是证据**（评审 F-P3-2）：载荷读失败时还要向 store 复核声明是否真的可读
+ * （`declaresThisId()`，走 `chatStore.listChats()` 的 `declared` 标记）；声明不在就落回原有的
+ * 「会话文件不完整」错误态——陈旧路由、发布后已清理的声明、手输的 id 都不会被说成「内容待同步」。
  */
 import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
 import { formatChatTime } from '../model/chatList';
-import type { ChatMessage } from '../model/chatList';
+import type { ChatIndexEntry, ChatMessage } from '../model/chatList';
+import { DECLARED_DETAIL, isChatSessionId } from '../model/chatDeclaration';
 import { normalizeRemoteUrl, routeToRemote } from '../model/remoteUrl';
 import type { RemoteUrlCheck } from '../model/remoteUrl';
 import { formatDiagnostics } from '../model/stateView';
 import type { DiagnosticsInput } from '../model/stateView';
 import { chatStore } from '../services/chatStore';
-import type { ChatDetailResult } from '../services/chatStore';
+import type { ChatDetailResult, ChatListResult } from '../services/chatStore';
 import { describeError } from '../services/scheduleStore';
 import { settingsStore } from '../services/settingsStore';
 import { ActionButton } from '../components/ActionButton';
@@ -53,6 +63,11 @@ const CHAT_DETAIL_ERROR_CODE: string = 'CHAT_DETAIL';
 /** 空态文案：文件完整但没有可读消息（全是工具/用量事件也会这样）。 */
 const EMPTY_TITLE: string = '这个会话没有可读的消息内容';
 const EMPTY_DETAIL: string = '工具输出、用量统计等事件不在只读视图里展示；换个会话看看';
+/**
+ * 声明行的空态标题（b40）：内容**还没到本机**，既不是「没有内容」也不是「会话不存在」。
+ * 正文不在这里写：逐字用模型的 `DECLARED_DETAIL`（b39 措辞，与列表行同一句，只有一份）。
+ */
+const DECLARED_TITLE: string = '这个会话的内容还没同步过来';
 const BACK_LABEL: string = '返回列表';
 
 /** 错误态文案：为什么失败由 `errorText` 运行时给。 */
@@ -74,6 +89,8 @@ struct ChatDetail {
   @State errorText: string = '';
   /** 首次读取中。 */
   @State loading: boolean = true;
+  /** 本机声明、电脑还没建好会话（`chats/<id>/` 还不存在）：渲染诚实的空态，不报「会话不存在」。 */
+  @State declaredPending: boolean = false;
   /** 远程控制可用的地址；空串 = 不可用，按钮禁用并给原因。 */
   @State remoteUrl: string = '';
 
@@ -110,9 +127,55 @@ struct ChatDetail {
     }
   }
 
-  /** 读会话：成功后铺标题/副标题/消息；失败只落 `errorText`（不抛、不留半截内容）。 */
+  /**
+   * 这条 id 是不是**真的还有一条可读的声明**（b40 / 评审 F-P3-2）。
+   *
+   * `tab-` 形状只说明「可能是一条声明」，证明不了声明文件还在：陈旧路由、声明在载荷发布后被清理、
+   * 手输的 id 都会命中形状。所以判据只走 store 的公开读 —— `chatStore.listChats()` 把
+   * `chat-declarations/*.json` 并进列表，**可读的**声明才带 `declared: true`
+   * （文件不存在 / 解析失败的声明不带标记，也不会被准入放行）。本页不自己拼路径、不自己解析目录，
+   * 那份知识只有 `services/chatStore` 一份。
+   *
+   * 为什么不用 `chatStore.hasDeclaration()`：它是 `private`（`services/chatStore.ets:258`，
+   * 供 `hideChat` 内部复核用），页面调不到；本批不允许改别的文件，因此取同一个 store 的公开
+   * 列表读取同一个事实。差别只有一处且更保守：若该 id 同时有导出的索引行与声明文件，索引行胜出
+   * （`declared` 为 false），此时载荷读失败落到「会话文件不完整」——索引声称载荷存在过，
+   * 报「还没同步过来」才是错的。
+   */
+  private async declaresThisId(id: string): Promise<boolean> {
+    if (!isChatSessionId(id)) {
+      return false;
+    }
+    try {
+      const result: ChatListResult = await chatStore.listChats();
+      if (!result.ok) {
+        return false;
+      }
+      for (let index = 0; index < result.entries.length; index++) {
+        const entry: ChatIndexEntry = result.entries[index];
+        if (entry.id === id && entry.declared === true) {
+          return true;
+        }
+      }
+      return false;
+    } catch (error) {
+      // 读不到列表就不是「有声明」：宁可走原有的错误态，也不凭形状声称内容待同步。
+      return false;
+    }
+  }
+
+  /**
+   * 读会话：成功后铺标题/副标题/消息；失败只落 `errorText`（不抛、不留半截内容）。
+   *
+   * b40（含评审 F-P3-2）：`chat-declarations/<tab-id>.json` 那一族 id 在本机声明之后、电脑导出之前
+   * **必然**读不到 `chats/<id>/` 两个文件 —— 但「读不到载荷」本身不是证据：声明文件可能早就不在了。
+   * 所以这一支先向 store 复核声明是否真的可读，**只有声明还在**才落 `declaredPending`（诚实的
+   * 未同步空态）；声明不在（陈旧路由 / 已清理 / 手输 id）便走原来的「会话文件不完整」错误态。
+   * `loading` 在这两次判断都完成之前保持 true：屏幕先给「正在读取…」，绝不先渲染一个占位再改口。
+   */
   private async load(): Promise<void> {
     this.errorText = '';
+    this.declaredPending = false;
     this.loading = true;
     if (this.chatId.length === 0) {
       this.errorText = '会话 ID 缺失：请从云端对话列表重新进入';
@@ -126,6 +189,15 @@ struct ChatDetail {
       }
       if (!result.ok) {
         this.messages = [];
+        const pendingDeclaration: boolean = await this.declaresThisId(this.chatId);
+        if (this.disposed) {
+          return;
+        }
+        if (pendingDeclaration) {
+          this.declaredPending = true;
+          this.loading = false;
+          return;
+        }
         this.errorText = result.reason === undefined ? '会话文件不完整' : result.reason;
         this.loading = false;
         return;
@@ -137,6 +209,15 @@ struct ChatDetail {
         return;
       }
       this.messages = [];
+      const pendingDeclaration: boolean = await this.declaresThisId(this.chatId);
+      if (this.disposed) {
+        return;
+      }
+      if (pendingDeclaration) {
+        this.declaredPending = true;
+        this.loading = false;
+        return;
+      }
       this.errorText = `读取会话失败：${describeError(error)}`;
     }
     this.loading = false;
@@ -325,6 +406,24 @@ struct ChatDetail {
   }
 
   /**
+   * 声明行、内容还没到本机（b40）：**不是错误**，也不声称会话不存在。
+   *
+   * 正文逐字取模型的 `DECLARED_DETAIL`（与列表行同一句，b39 措辞），标题只陈述内容还没同步过来；
+   * 出口与「没有可读消息」那支一样是「返回列表」（本页没有任何可点的会话内容）。
+   */
+  @Builder
+  DeclaredPending() {
+    EmptyState({
+      title: DECLARED_TITLE,
+      detail: DECLARED_DETAIL,
+      actionLabel: BACK_LABEL,
+      onAction: (): void => {
+        router.back();
+      }
+    })
+  }
+
+  /**
    * 错误态：三段式 + 诊断行 + 「重试」。
    *
    * 第二按钮**不**走 `ErrorState.onOpenSettings`（文案固定「去设置」，本页要的是「返回列表」），
@@ -433,6 +532,8 @@ struct ChatDetail {
             this.ErrorBlock()
           } else if (this.loading) {
             this.LoadingHint()
+          } else if (this.declaredPending) {
+            this.DeclaredPending()
           } else if (this.messages.length === 0) {
             this.EmptyMessages()
           } else {

@@ -71,8 +71,8 @@ const {
   timelineDayOfPath,
   daysInStageSet
 } = await import('../.build/model/syncUploadScope.js');
-// mod-app-chat-create：请求文件的判据（上传范围层复用同一个实现，这里对照两边同口径）。
-const { isChatRequestUploadPath } = await import('../.build/model/chatRequest.js');
+// mod-chat-declaration：声明文件的判据（上传范围层复用同一个实现，这里对照两边同口径）。
+const { isChatDeclarationUploadPath } = await import('../.build/model/chatDeclaration.js');
 const { describeChangedCount, describeSyncStatus } = await import('../.build/model/syncError.js');
 
 const DAY = '2026-11-20';
@@ -365,25 +365,30 @@ test('PUD-05 stagePathsForCycle：可上传口径 / days 范围 / 去重 / union
   assert.deepEqual(stagePathsForCycle([], [], [DAY]), []);
 });
 
-// mod-app-chat-create：第二个窄例外（平板请求文件）与 timeline 口径互不影响；
-// 请求文件与隐藏行同一条「总是随周期走」的通道，否则本机永远推不上去、电脑永远等不到请求。
-test('PUD-05A chat-requests 请求文件同样可上传且随周期走；应答文件与归一化别名照拒', () => {
-  const CR = 'chat-requests/cr-0123456789abcdef.json';
-  const ACK = 'chat-requests/cr-0123456789abcdef.ack.json';
-  assert.equal(isUploadableTimelinePath(CR), true);
-  assert.equal(isChatRequestUploadPath(CR), true);
-  assert.equal(isUploadableTimelinePath(ACK), false, '应答文件是插件的文件，平板永不提交');
-  assert.equal(isUploadableTimelinePath('chat-requests/'), false);
-  assert.equal(isUploadableTimelinePath('chat-requests//cr-0123456789abcdef.json'), false,
+// mod-chat-declaration（b40）：第二个窄例外（平板声明文件）与 timeline 口径互不影响；
+// 声明文件与隐藏行同一条「总是随周期走」的通道，否则本机永远推不上去、电脑永远看不到声明。
+// 旧的请求/回执协议（`chat-requests/**`）已随模块删除，任何别名都不再可上传。
+test('PUD-05A chat-declarations 声明文件同样可上传且随周期走；旧协议路径与归一化别名照拒', () => {
+  const DECL = 'chat-declarations/tab-0123456789abcdef.json';
+  const BAK = `${DECL}.bak`;
+  assert.equal(isUploadableTimelinePath(DECL), true);
+  assert.equal(isChatDeclarationUploadPath(DECL), true);
+  assert.equal(isUploadableTimelinePath('chat-requests/cr-0123456789abcdef.json'), false,
+    '旧请求文件已不可上传（协议删除）');
+  assert.equal(isUploadableTimelinePath('chat-requests/cr-0123456789abcdef.ack.json'), false,
+    '旧回执文件从未由平板提交，现在也不存在');
+  assert.equal(isUploadableTimelinePath('chat-declarations/'), false);
+  assert.equal(isUploadableTimelinePath('chat-declarations//tab-0123456789abcdef.json'), false,
     '归一化别名不算（与 chats//index.jsonl 同口径）');
-  assert.equal(timelineDayOfPath(CR), null, '请求文件不属于任何日');
+  assert.equal(isUploadableTimelinePath(BAK), false, '原子替换残留照拒');
+  assert.equal(timelineDayOfPath(DECL), null, '声明文件不属于任何日');
 
-  const split = partitionDirtyPaths([CR, ACK, `timeline/${DAY}/records.json`]);
-  assert.deepEqual(split.uploadable, [CR, `timeline/${DAY}/records.json`]);
-  assert.deepEqual(split.notUploadable, [ACK]);
+  const split = partitionDirtyPaths([DECL, BAK, `timeline/${DAY}/records.json`]);
+  assert.deepEqual(split.uploadable, [DECL, `timeline/${DAY}/records.json`]);
+  assert.deepEqual(split.notUploadable, [BAK]);
 
-  const staged = stagePathsForCycle([], [CR, ACK, 'timeline/2026-01-01/records.json'], []);
-  assert.deepEqual(staged, [CR], '请求文件不因 days 为空 / 范围外而被漏提交；应答文件不进集合');
+  const staged = stagePathsForCycle([], [DECL, BAK, 'timeline/2026-01-01/records.json'], []);
+  assert.deepEqual(staged, [DECL], '声明文件不因 days 为空 / 范围外而被漏提交；残留不进集合');
   assert.equal(daysInStageSet(staged), 0, '不改变 [v2] sync <n> days 的日数');
 });
 

@@ -24,17 +24,28 @@
  * 两种云端会话（读 `chats/<id>/session.jsonl`，缺字段 / 读不到 / standard 一律 fail-closed
  * 不渲染）；分段只认准入时派生的 preset，不认 `chats/index.jsonl` 的 `kind` —— 索引与投影
  * 冲突时投影胜出。`hideChat` 在写前复核 preset 判据，工作会话既没有可点的行也无法被隐藏。
- * 平板只读取与隐藏，没有创建会话的入口。
+ *
+ * mod-chat-declaration（b40）：本层**仍然只读会话载荷 + 只写隐藏行**；新建会话不是本层的写口，
+ * 而是另一条写路径 —— 平板的 `services/chatDeclarationStore.declare()` 往
+ * `chat-declarations/<tab-id>.json` 写一条声明（一条声明 = 一个文件 = 一个写者），电脑端随同步
+ * 接管成会话。`listChats` 会把声明行**在准入之前**并进列表（`model/chatList.mergeDeclaredRows`）：
+ * 声明自己没有 `chats/<id>/session.jsonl`，投影必然是 `other`，所以它的 preset 来自声明自己的
+ * `kind`（准入时派生，见 `filterChatPreset`）—— 否则刚写下的那一行会被准入静默丢掉。
+ * 声明行不是载荷：`loadChat` 只认 `chats/<id>/{meta,session}.json`，打不开就照实说
+ * 「会话文件不完整」（详情页据此显示诚实的空态），绝不假装读到一份空会话。
  *
  * 为什么不用 `router` 参数直接传会话内容：参数是字符串表，长会话会被截断/超限；
  * 详情页只接 `id`，每次重新读文件（旋转、返回都靠 `@State` 保内容，见页面注释）。
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
-import { filterChatPreset, parseChatIndex, sessionPresetOf, toMessages } from '../model/chatList';
+import { filterChatPreset, mergeDeclaredRows, parseChatIndex, parseDeclarations, sessionPresetOf, toMessages } from '../model/chatList';
 import type {
-  ChatIndexEntry, ChatIndexParse, ChatMessage, ChatMessageParse, ChatMeta, ChatSessionPreset
+  ChatIndexEntry, ChatIndexParse, ChatMessage, ChatMessageParse, ChatMeta, ChatSessionPreset, DeclarationRow
 } from '../model/chatList';
+// mod-chat-declaration：声明文件的目录名 / id 判据 / 解析（纯模型，本层只读它们，不重写规则）。
+import { CHAT_DECLARATIONS_DIR, isChatSessionId, parseDeclaration } from '../model/chatDeclaration';
+import type { ChatDeclaration } from '../model/chatDeclaration';
 // mod-app-chat-hide：写侧只复用 chatHide 的纯逻辑（确认文案 / 行形状 / 只追加 / 四阶段原因），
 // 不在此处重写折叠，也不产生任何 unarchive 行。
 import {
@@ -50,6 +61,9 @@ const CHATS_DIR_NAME: string = 'chats';
 const INDEX_FILE_NAME: string = 'index.jsonl';
 const META_FILE_NAME: string = 'meta.json';
 const SESSION_FILE_NAME: string = 'session.jsonl';
+/** 声明文件后缀（与模型里的同名常量同值；本层只用它从文件名切出 id）。 */
+const DECLARATION_SUFFIX: string = '.json';
+const DECLARATION_SUFFIX_LENGTH: number = 5;
 
 /** 缺文件 / 坏 JSON 的统一原因（详情页直接展示这一句，不再拼技术细节）。 */
 const REASON_INCOMPLETE: string = '会话文件不完整';
@@ -194,11 +208,83 @@ export class ChatStore {
   }
 
   /**
-   * 列出云端会话（只读 `chats/index.jsonl`）。
+   * 读本机工作副本里的声明文件（`chat-declarations/<tab-id>.json`），交给纯模型解析。
    *
-   * - 文件不存在 → `{ok:true, entries: []}`（**空态**，页面给操作指引）；
-   * - 文件存在但读失败 / 目录拿不到 → `{ok:false, reason}`（页面给「重试」）；
-   * - 坏行由纯函数 `parseChatIndex` 计数丢弃，不影响其它行。
+   * 只读、绝不抛：目录不存在（还没建过声明 / 还没拉过仓库）⇒ 空数组；单个文件读不出 ⇒ 当作没有
+   * 这一条（坏文本由 `parseDeclarations` 计数，不让整张列表失败）。文件名必须是 `<合法 id>.json`，
+   * 别的名字（`.tmp-` 残留、子目录名、大写 id）根本不进解析。
+   *
+   * 声明行的 id 由**文件正文**给出（`parseDeclaration` 校验 `tab-` 命名空间）；文件名与正文不一致
+   * 时不在这里改写或纠正 —— 只透传正文里的 id，任何一条可疑声明都不会被这里「修好」。
+   */
+  private readDeclarations(): DeclarationRow[] {
+    const root: string = this.repoRoot();
+    if (root.length === 0) {
+      return [];
+    }
+    const dir: string = `${root}/${CHAT_DECLARATIONS_DIR}`;
+    let names: string[] = [];
+    try {
+      names = fs.listFileSync(dir);
+    } catch (error) {
+      // ENOENT 与其它 IO 错误都当「没有声明」：列表是加法信息，读不到就不渲染这一路
+      return [];
+    }
+    const texts: string[] = [];
+    for (let index = 0; index < names.length; index++) {
+      const name: string = names[index];
+      if (name.length <= DECLARATION_SUFFIX_LENGTH || !name.endsWith(DECLARATION_SUFFIX)) {
+        continue;
+      }
+      const id: string = name.slice(0, name.length - DECLARATION_SUFFIX_LENGTH);
+      if (!isChatSessionId(id)) {
+        continue;
+      }
+      try {
+        texts.push(fs.readTextSync(`${dir}/${name}`));
+      } catch (error) {
+        // 单条读不出 ⇒ 少了这一条声明，不影响其它行（坏文本计数在模型里）
+      }
+    }
+    return parseDeclarations(texts);
+  }
+
+  /**
+   * 这一行是不是一条**本机可读的声明**（b40）：`chat-declarations/<id>.json` 存在且解析成功、
+   * 正文 id 与目录名一致。
+   *
+   * 读不出的声明不算「有声明」（fail-closed）：那样它既不会被准入显示，也不该被隐藏写入引用。
+   */
+  private hasDeclaration(id: string): boolean {
+    if (!isChatSessionId(id)) {
+      return false;
+    }
+    const root: string = this.repoRoot();
+    if (root.length === 0) {
+      return false;
+    }
+    const path: string = `${root}/${CHAT_DECLARATIONS_DIR}/${id}${DECLARATION_SUFFIX}`;
+    if (!this.fileExists(path)) {
+      return false;
+    }
+    try {
+      const doc: ChatDeclaration | null = parseDeclaration(fs.readTextSync(path));
+      return doc !== null && doc.id === id;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * 列出云端会话（`chats/index.jsonl` + `chat-declarations/*.json` 的并集）。
+   *
+   * - 索引文件不存在 → 仍然继续读声明（**刚写下的声明不能被「还没拉过仓库」挡住**），
+   *   某一路为空就是空态，页面给操作指引；
+   * - 索引文件存在但读失败 → `{ok:false, reason}`（页面给「重试」）；声明文件的读失败**不**升级成
+   *   整页失败（它只是加法信息）；
+   * - 坏行由纯函数 `parseChatIndex` / `parseDeclarations` 计数丢弃，不影响其它行；
+   * - 顺序：导出条目在前、声明行在后（页面 `sortChats` 按 `updatedAt` 重排）；
+   * - 导出条目与声明同 id 时导出条目胜出（`mergeDeclaredRows`，声明绝不覆盖真实载荷）。
    */
   async listChats(): Promise<ChatListResult> {
     try {
@@ -208,26 +294,28 @@ export class ChatStore {
         return empty;
       }
       const path: string = `${dir}/${INDEX_FILE_NAME}`;
-      if (!this.fileExists(path)) {
-        // 空态不是错误：插件还没导出过 / 本机还没拉取过仓库
-        const empty: ChatListResult = { ok: true, entries: [] };
-        return empty;
+      let exported: ChatIndexEntry[] = [];
+      if (this.fileExists(path)) {
+        let text: string = '';
+        try {
+          text = fs.readTextSync(path);
+        } catch (error) {
+          const failed: ChatListResult = { ok: false, entries: [], reason: REASON_INDEX };
+          return failed;
+        }
+        const parsed: ChatIndexParse = parseChatIndex(text);
+        exported = parsed.entries;
       }
-      let text: string = '';
-      try {
-        text = fs.readTextSync(path);
-      } catch (error) {
-        const failed: ChatListResult = { ok: false, entries: [], reason: REASON_INDEX };
-        return failed;
-      }
-      const parsed: ChatIndexParse = parseChatIndex(text);
       // 云端准入：只渲染投影为 chat / dots 的会话；工作会话即使在索引里（哪怕 kind 写成 dots）也不可见。
       const presets: Record<string, ChatSessionPreset> = {};
-      for (let index = 0; index < parsed.entries.length; index++) {
-        const entry: ChatIndexEntry = parsed.entries[index];
+      for (let index = 0; index < exported.length; index++) {
+        const entry: ChatIndexEntry = exported[index];
         presets[entry.id] = this.readSessionPreset(entry.id);
       }
-      const result: ChatListResult = { ok: true, entries: filterChatPreset(parsed.entries, presets) };
+      // b40：声明行在准入之前并进来。它没有 session 文件（投影会是 other），preset 由声明自己的
+      // kind 派生；filterChatPreset 只对带 declared 标记的行使用那份事实（fail-closed 不变）。
+      const merged: ChatIndexEntry[] = mergeDeclaredRows(exported, this.readDeclarations());
+      const result: ChatListResult = { ok: true, entries: filterChatPreset(merged, presets) };
       return result;
     } catch (error) {
       const failed: ChatListResult = { ok: false, entries: [], reason: REASON_INDEX };
@@ -240,6 +328,10 @@ export class ChatStore {
    *
    * 任一文件缺失 / 任一 JSON 坏掉 → `{ok:false, reason:'会话文件不完整'}`（P1 不做「半个会话」
    * 的降级展示：用户看到的必须是一份完整的历史，缺一半比空着更容易误导）。
+   *
+   * b40：声明行**没有**载荷（`chats/<id>/{meta,session}.json` 要等电脑端接管后才由导出产生），
+   * 所以打开一条声明必然走上面这条「文件不完整」早退 —— 绝不在这里为声明返回 `ok:true` 加一份
+   * 空消息列表：那会把「还没到」说成「是空的」。详情页据此渲染诚实的未同步空态。
    */
   async loadChat(id: string): Promise<ChatDetailResult> {
     try {
@@ -327,6 +419,12 @@ export class ChatStore {
    * ④ push：`pushMain()`，不 force、不 reset。
    * 任何阶段失败即停并给出对应中文原因；本方法**不缓存隐藏状态**，页面每次从索引重读。
    * 不写 `chats/<id>/**`，不产出 `unarchive`，不删除载荷，不改写历史。
+   *
+   * b40：**声明行同样可隐藏**。它是列表里的可点行（用户自己刚写下的会话），把「删除」变成
+   * 「因为会话文件还没到所以拒绝」会是一个不可用的按钮。准入判据因此有第二来源：投影 preset 为
+   * `other` 时，本机可读的声明文件（正文 `tab-` id 与目录名一致）就足以证明它是云端会话；
+   * 两者都没有的行仍然 `prepare` 早退（fail-closed 不变）。隐藏写下的仍是 `chats/index.jsonl`
+   * 一条 archive op 行，不碰声明文件本身。
    */
   async hideChat(id: string): Promise<HideOutcome> {
     try {
@@ -336,7 +434,8 @@ export class ChatStore {
       }
       // 工作种类（other）没有行可点；两种云端种类（chat / dots）都可隐藏。
       const preset: ChatSessionPreset = this.readSessionPreset(safeId);
-      if (preset !== 'chat' && preset !== 'dots') {
+      const declared: boolean = this.hasDeclaration(safeId);
+      if (!declared && preset !== 'chat' && preset !== 'dots') {
         return this.hideFailure('prepare');
       }
       const dir: string = this.chatsDir();
