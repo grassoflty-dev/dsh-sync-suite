@@ -330,7 +330,8 @@ describe('ArkTS 映射：固定中文给用户，原始文案只进诊断', () =
 describe('本机与远端都移动：typed 拒绝而非 TypeError', () => {
   test('分叉时 gate 拒绝（E_NOT_SYNCED），快进只在 behind 调用', () => {
     const cycle = readFileSync(join(APP_ROOT, 'entry/src/main/ets/model/syncCycle.ts'), 'utf8');
-    assert.match(cycle, /if \(relation === 'behind'\)[\s\S]{0,120}fastForward\(\)/);
+    // b39：快进调用带 protect + protectKnown（后者是「脏路径真的拿到了」这个事实，终审 §15.1 A）。
+    assert.match(cycle, /if \(relation === 'behind'\)[\s\S]{0,600}fastForward\(protect, protectKnown\)/);
     assert.match(cycle, /code: 'E_NOT_SYNCED'/);
     const bridge = BRIDGE_SOURCE.slice(BRIDGE_SOURCE.indexOf("op === 'fastForward'"), BRIDGE_SOURCE.indexOf("op === 'addCommit'"));
     assert.match(bridge, /fastForwardOnly:\s*true/);

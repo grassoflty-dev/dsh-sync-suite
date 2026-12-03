@@ -1690,6 +1690,11 @@ export class GitSyncService {
   async v2DirtyPaths(): Promise<string[]> {
     const args: Record<string, string> = this.configArgs();
     args['fetchRemote'] = 'false';
+    // b39 修复轮（P2）：这里要的是**完整**脏路径集合（周期用它算 protect），
+    // 不能要状态行那份「前 100 行」的展示投影 —— 被截断的 protect 会让剩下的脏路径
+    // 被 force checkout 静默覆盖，而周期又不能因此停摆（旧实现于是永久卡死）。
+    // 显示 / 诊断路径（`status()`）不传这个参数，上限与字节完全不变。
+    args['full'] = 'true';
     const event: BridgeEvent = await this.callBridge('status', args);
     const data: StatusPayload = event.data === undefined ? {} : event.data as StatusPayload;
     const rows: StatusChangedRow[] | null | undefined = data.changed;

@@ -156,9 +156,46 @@ export class BridgeGitRunner implements GitPort {
     return 'diverged';
   }
 
-  async fastForward(): Promise<void> {
+  /**
+   * behind 快进（b39 / D-1）：桥在 `merge --ff-only` 之后**同时**把 index / 工作树对齐到新 HEAD。
+   *
+   * `protect` = 本机脏 / 待上传路径：它们由本轮的 union 与提交负责，桥的 checkout 绝不覆盖。
+   * 为什么必须由桥来做：isomorphic-git 1.25.3 的 merge 只写分支引用，留下陈旧 index；平板下一次
+   * commit 用旧 index 造树，会把快进带进来的文件从远端静默删掉（电脑写的 ack 就是被这么删的）。
+   * 桥内失败会先回滚分支再抛 typed 错，这里不吞、不重试。
+   */
+  async fastForward(protect?: string[], protectKnown?: boolean): Promise<void> {
     const args: Record<string, string> = {};
+    const list: string[] = Array.isArray(protect) ? protect : [];
+    if (list.length > 0) {
+      args['protect'] = JSON.stringify(list);
+    }
+    // 终审 §15.1 A：完整性必须是**事实**而不是断言。只有周期真的拿到了脏路径清单
+    // （`protectKnown === true`）才声明 `protectFull`；拿不到时显式给 'false'，
+    // 桥于是走「跳过这次同步」的安全路径（不 merge / 不 checkout / 不动 ref），
+    // 绝不把「拿不到就退回空数组」当成「本机没有脏路径」。
+    args['protectFull'] = protectKnown === true ? 'true' : 'false';
     await (await this.requireService()).v2Git('fastForward', args);
+  }
+
+  /**
+   * 工作副本 backlog 对齐（b39 / P1-1）：把「index 落后于 HEAD」的路径补齐到 HEAD。
+   *
+   * 与 `fastForward` 的分工：那个只在 behind 时跑（并会移动 ref）；本方法**不碰 ref、不 merge**，
+   * 专门治「ref 早就前进、index 仍旧」的现存设备——它们 `headRelation() === 'equal'`，快进分支
+   * 永远不会执行，而下一轮提交会用陈旧 index 造树，把电脑写进来的文件从远端删掉。
+   *
+   * `protect` 与快进同义：本机脏路径里由 union / 提交拥有的那些，不得被 checkout 覆盖。
+   * 桥侧失败即 typed 抛错（ref 没动过，无需回滚），调用方 fail-closed、零写入。
+   */
+  async alignWorktree(protect?: string[], protectKnown?: boolean): Promise<void> {
+    const args: Record<string, string> = {};
+    const list: string[] = Array.isArray(protect) ? protect : [];
+    if (list.length > 0) {
+      args['protect'] = JSON.stringify(list);
+    }
+    args['protectFull'] = protectKnown === true ? 'true' : 'false'; // 同 fastForward：完整性是事实
+    await (await this.requireService()).v2Git('alignWorktree', args);
   }
 
   async listRemoteDays(): Promise<string[]> {

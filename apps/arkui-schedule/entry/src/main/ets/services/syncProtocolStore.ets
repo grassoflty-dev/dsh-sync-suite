@@ -552,6 +552,13 @@ export class SyncProtocolStore {
 
     // 步骤 3：behind（HEAD 是 origin/main 的祖先）→ `git merge --ff-only origin/main`。
     // 这是全文件唯一的 merge 形式：不改写历史；失败即 typed E_NOT_SYNCED + 零写入。
+    //
+    // b39 / D-1 说明：本分支是**未注入 GitPort** 时的旧 exec 路径（`runCycle` 在 runner 非空时
+    // 直接走 `runWiredCycle`，`runConfiguredCycle` 又先挡掉 runner 为空的情况，所以生产永远走
+    // wired 周期）。「快进同时对齐 index / 工作树 + protect 名单 + 失败回滚」实现在 wired 周期的
+    // 步骤 3（`model/syncCycle.ts` 的 `port.fastForward(protect)` → `services/gitRunner.ets`
+    // → 桥的 `fastForward` op）；exec 形态的 `GitRunner` 只有 argv，没有承载 protect 的通道，
+    // 所以这里不复制第二套（复制出来是死代码，且两套实现迟早会漂移）。
     if (isFastForwardable(firstInput)) {
       try {
         await git(['merge', '--ff-only', 'origin/main']);

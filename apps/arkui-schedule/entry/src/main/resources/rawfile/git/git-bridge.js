@@ -761,6 +761,88 @@
     }
   }
 
+  /**
+   * args.protect（JSON 字符串）→ 受保护路径数组（b39 / D-1，P2-1 收紧）。
+   *
+   * 语义：调用方声明「这些路径本机有未提交改动（脏 / 待上传），快进后的工作副本同步**不得**
+   * 覆盖它们」——它们的归属是这一轮的 union / 提交，不是远端那份。
+   *
+   * 只认本轮真的**重新推导或提交**的路径，这是白名单而不是「所有脏路径」（评审 P2-1）：
+   * - `timeline/**`：union 会重算这些字节，提交集合也来自它们；
+   * - `chat-requests/cr-<16 位小写十六进制>.json`：平板自己的声明文件，本层唯一另一个写口。
+   * 其余（`chats/index.jsonl`、`devices/**`、仓库根文件……）**不保护**：它们没有 union，
+   * 「保护」等于让下一轮提交把电脑导出的旧字节再推上去。`chats/index.jsonl` 尤其如此。
+   *
+   * 解析口径与 `pathsFromJson` 相同，之后再挡越界：含 `..`、反斜杠、以 `/` 开头、盘符开头的
+   * 一律丢弃（这类字符串绝不交给 checkout）。
+   */
+  function protectPathsFromJson(raw) {
+    var list = pathsFromJson(raw);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var p = typeof list[i] === 'string' ? list[i] : '';
+      if (p.length === 0 || p.indexOf('..') >= 0 || p.indexOf('\\') >= 0 || p.charAt(0) === '/') {
+        continue;
+      }
+      if (/^[A-Za-z]:/.test(p)) {
+        continue;
+      }
+      var isTimeline = p.indexOf('timeline/') === 0;
+      var isChatRequest = /^chat-requests\/cr-[0-9a-f]{16}\.json$/.test(p);
+      if (!isTimeline && !isChatRequest) {
+        continue;
+      }
+      out.push(p);
+    }
+    return out;
+  }
+
+  /**
+   * protect 输入的行数上限（b39 / P3-2，修复轮改为「只降级、绝不卡死」）。
+   *
+   * 桥的 `status` op 默认只回前 100 行脏路径；生产调用方（`GitSyncService.v2DirtyPaths`）现在传
+   * `full:'true'` 拿**完整**列表，所以下面这个上限只是兜底。历史教训：上一版在这里抛错拒绝，
+   * 而 `dirtyPathsOf()` 当时被截断在 100 行 —— 一旦设备脏路径 ≥100，每一轮都抛、周期永远不
+   * union / 不提交 / 不推送，用户侧又没有「提交或撤销」的控件，等于永久卡死。
+   * 现在的语义：调用方声明 `protectFull:'true'`（列表完整）⇒ 条数再多也照做；
+   * 没声明且看着像被截断 ⇒ **跳过这次工作副本同步**（不 merge、不 checkout、不动 ref），
+   * 返回 `skipped` 让周期继续跑 —— 少一次快进，绝不让整轮同步停摆。
+   */
+  var PROTECT_MAX_ROWS = 100;
+
+  /** protect 原始条数是否可能被 status 的 100 行上限截断。 */
+  function protectMayBeTruncated(raw) {
+    return pathsFromJson(raw).length >= PROTECT_MAX_ROWS;
+  }
+
+  /** 调用方是否声明 protect 列表完整（`'true'` = 真的拿到了；`'false'` = 显式不知道）。 */
+  function protectIsComplete(args) {
+    return String(args.protectFull || '') === 'true';
+  }
+
+  /** 调用方是否**显式**说「我不知道这份列表完不完整」（终审 §15.1 A：空数组 ≠ 没有脏路径）。 */
+  function protectIsDeclaredUnknown(args) {
+    return String(args.protectFull || '') === 'false';
+  }
+
+  /**
+   * 这次工作副本同步是否应当跳过。
+   *
+   * - 声明完整（`protectFull:'true'`）⇒ 不跳过（生产路径：`protect` 来自 `v2DirtyPaths()` 全量行）；
+   * - 显式声明不知道（`'false'`）⇒ **跳过**：`protect` 可能只是「拿不到就退回的空数组」，
+   *   这时候做 force checkout 会覆盖已 stage 的改动；
+   * - 两个都没给（老调用方 / 直接调桥的测试）⇒ 退回旧口径：只有看着像被 100 行截断才跳过。
+   */
+  function protectIsUnsafe(args) {
+    if (protectIsComplete(args)) {
+      return false;
+    }
+    if (protectIsDeclaredUnknown(args)) {
+      return true;
+    }
+    return protectMayBeTruncated(args.protect);
+  }
+
   /** git.log 结果 → 可展示的提交列表。 */
   function commitsToReports(commits) {
     var out = [];
@@ -2403,7 +2485,10 @@
       var matrix = await git.statusMatrix({ fs: session.fs, dir: root });
       var status = changedFromStatusMatrix(matrix);
       report.changedCount = status.changed.length;
-      report.changed = status.changed.slice(0, 100);
+      // b39 修复轮（P2）：默认仍然只回前 100 行（状态行 / 诊断的既有字节与上限不变）；
+      // `full:'true'` 是**周期自己**的opt-in —— 它要拿完整的脏路径集合来算 protect，
+      // 被截断的 protect 会让剩下的脏路径被 force checkout 静默覆盖。显示路径永不传这个参数。
+      report.changed = String(args.full || '') === 'true' ? status.changed : status.changed.slice(0, 100);
       report.conflicts = status.conflicts;
     } catch (error) {
       report.statusError = sanitizeMessage(error && error.message !== undefined ? error.message : error);
@@ -2467,9 +2552,10 @@
   // 硬约束（与契约 §9 一致）：分支恒为 main；force 恒为 false；只有一个 resetHard，
   // 且它只把本地分支指回 origin/main（远端文件一个都不删、历史不改写）。
   // args.op ∈ fetch | resolveRef | currentBranch | readBlob | mergeBase |
-  //           fastForward | addCommit | push | resetHard |
-  //           remoteLayout | listLocalTimeline | readLocalTimelineSchema
+  //           fastForward | alignWorktree | addCommit | push | resetHard |
+  //           listDays | remoteLayout | listLocalTimeline | readLocalTimelineSchema
   //           （首跑引导：远端引用探测 / 本地初始树枚举 / §11 schema 标记读取）
+  //           （b39：alignWorktree = 只补「index 落后于 HEAD」的路径，不动 ref、不 merge）
 
   /** 把一个 oid/ref 解析成 sha；已经是 40 位十六进制时直接返回。 */
   async function v2OidOf(git, ref) {
@@ -2478,6 +2564,70 @@
     }
     var oid = await git.resolveRef({ fs: session.fs, dir: session.repoRoot, ref: ref });
     return oid === undefined || oid === null ? '' : String(oid);
+  }
+
+  /**
+   * 两棵树之间**内容不同**的 blob 路径（b39 / D-1）：新增、修改、删除都算。
+   *
+   * 为什么需要它：`merge --ff-only` 只写分支引用，index / 工作树仍是旧树；要「只把这次快进
+   * 真的改过的路径」对齐到新 HEAD，就得先知道是哪些路径。目录节点不进入结果（目录 oid 变化
+   * 只是子项变化的结果，walk 会自己递归到具体文件），所以这里只收集 blob 的差集。
+   * 纯读：不写 ref、不写 index、不写工作树。
+   */
+  async function changedPathsBetween(git, root, fromOid, toOid) {
+    var out = [];
+    await git.walk({
+      fs: session.fs,
+      dir: root,
+      trees: [git.TREE({ ref: fromOid }), git.TREE({ ref: toOid })],
+      map: async function (filepath, entries) {
+        if (filepath === '.') {
+          return;
+        }
+        var a = entries && entries[0] ? entries[0] : null;
+        var b = entries && entries[1] ? entries[1] : null;
+        var aIsBlob = a !== null && (await a.type()) === 'blob';
+        var bIsBlob = b !== null && (await b.type()) === 'blob';
+        if (!aIsBlob && !bIsBlob) {
+          return;
+        }
+        var aOid = aIsBlob ? await a.oid() : '';
+        var bOid = bIsBlob ? await b.oid() : '';
+        if (aOid !== bOid) {
+          out.push(String(filepath));
+        }
+      }
+    });
+    return out;
+  }
+
+  /**
+   * 「index 落后于 HEAD」的路径（b39 / P1-1）：HEAD 有它，而 index 与工作树彼此一致、却与 HEAD 不同。
+   *
+   * statusMatrix 行 = `[path, head, workdir, stage]`：
+   * - ack 被旧版 ref-only 快进漏掉 → `[1,0,0]`（HEAD 有、index/工作树没有）；
+   * - 陈旧内容 → `[1,2,2]`（index 与工作树一致，但都不是 HEAD 那版）；
+   * - 真正本机改动 → `[1,2,1]`（stage 与 HEAD 相同）→ **不是** backlog，交给 union / 提交；
+   * - 未跟踪 → `[0,2,0]`；暂存的新文件 → `[0,2,2]`（head=0，不是「HEAD 有而 index 没有」）。
+   * 所以判据是 `head === 1 && stage !== 1 && workdir === stage`。
+   *
+   * 纯读：不写 ref、不写 index、不写工作树。
+   */
+  async function staleIndexPaths(git, root) {
+    var rows = await git.statusMatrix({ fs: session.fs, dir: root });
+    var list = asArray(rows);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var row = list[i];
+      if (!Array.isArray(row) || row.length < 4) {
+        continue;
+      }
+      if (row[1] !== 1 || row[3] === 1 || row[2] !== row[3]) {
+        continue;
+      }
+      out.push(String(row[0]));
+    }
+    return out;
   }
 
   async function opV2Git(args) {
@@ -2602,6 +2752,19 @@
       if (target.length === 0) {
         throw bridgeError('E_GIT', '缺少 origin/main，无法快进');
       }
+      // 快进前的本地分支 sha：既是回滚锚点，也是「这次快进改了哪些路径」的差集左端。
+      var before = '';
+      try {
+        before = await v2OidOf(git, 'HEAD');
+      } catch (error) {
+        before = '';
+      }
+      // P3-2（修复轮）：protect 可能被截断且调用方没声明完整 ⇒ **跳过**这次快进（不 merge、不动 ref），
+      // 返回 skipped 让周期继续。绝不抛错 —— 抛错会让整轮同步停摆，而脏路径数不会自己下降。
+      if (protectIsUnsafe(args)) {
+        out.value = JSON.stringify({ skipped: 'protect-may-be-truncated' });
+        return out;
+      }
       // isomorphic-git 的 merge 入参是 `theirs`（要合进来的提交），不是 `oid`。
       // 旧版传 `oid` 会让 merge 内部拿到 ref=undefined，在 GitRefManager.expand 里
       // 读 `ref.length` 抛 V8 TypeError（真机「Cannot read properties of undefined」的根因）。
@@ -2609,6 +2772,82 @@
         fs: session.fs, dir: root, theirs: target,
         fastForwardOnly: true, author: authorOf(config)
       });
+      // 没有可比较的父提交（空仓首拉）或本来就已经是最新：维持旧行为，不碰工作树。
+      if (before.length === 0 || before === target) {
+        return out;
+      }
+      // merge 没有移动分支（非 ff，理论上已被 fastForwardOnly 拦下）：没有可同步的路径。
+      var moved = await v2OidOf(git, 'HEAD');
+      if (moved !== target) {
+        return out;
+      }
+      // b39 / D-1（**主修**）：isomorphic-git 1.25.3 的 `merge --ff-only` 只写分支引用，
+      // index 与工作树仍是旧树。下一次 `git.commit` 是用 **index** 造树的，父提交却是新 HEAD
+      // —— 于是快进带进来的文件会在平板下一轮提交里被**静默删掉**（真机：电脑写的
+      // `<id>.ack.json` 被删；`chats/index.jsonl` 退回旧 blob，桌面导出的会话行消失）。
+      // 所以这里必须把 index + 工作树对齐到新 HEAD：
+      // 1. 这次快进真的改过的路径（`before..target` 的差集）；
+      // 2. 加上**更早遗留的**「index 落后于 HEAD」行（P1-1：设备上已经存在的 backlog，
+      //    它们不在本次差集里，但下一次提交照样会把它们删掉）。
+      // 两者都排除调用方给的 protect 名单（本机脏 / 待上传路径，归属本轮的 union 与提交）。
+      try {
+        var changed = await changedPathsBetween(git, root, before, target);
+        var stale = await staleIndexPaths(git, root);
+        var protect = protectPathsFromJson(args.protect);
+        var wanted = changed.concat(stale);
+        var paths = [];
+        for (var idx = 0; idx < wanted.length; idx++) {
+          if (protect.indexOf(wanted[idx]) < 0 && paths.indexOf(wanted[idx]) < 0) {
+            paths.push(wanted[idx]);
+          }
+        }
+        if (paths.length > 0) {
+          // force:true 是唯一可行的旗标：force:false 在本机有改动时抛 CheckoutConflictError，
+          // 设备上没有 shell 就是永久卡死。之所以安全：checkout 不碰未跟踪文件，而「用户意图」
+          // 的唯一真值在仓库外的 outbox 里，随时可重放；protect 名单已经挡掉了本机脏路径。
+          await git.checkout({ fs: session.fs, dir: root, ref: 'main', force: true, filepaths: paths });
+        }
+      } catch (error) {
+        // 回滚：ref 退回快进前。留下「ref 已前进、index 陈旧」是禁态 —— 下一轮 headRelation 会看到
+        // equal 而永远跳过快进，那个陈旧 index 就会一直把远端文件删掉。回滚失败也照样抛 typed 错。
+        try {
+          await git.writeRef({ fs: session.fs, dir: root, ref: 'refs/heads/main', value: before, force: true });
+        } catch (rollbackError) {
+          // 回滚也失败：仍然抛 typed 错（调用方 fail-closed、零写入），绝不假装成功
+        }
+        throw bridgeError('E_GIT', '快进后同步工作副本失败，已回滚本地分支：请重试同步');
+      }
+      return out;
+    }
+    if (op === 'alignWorktree') {
+      // b39 / P1-1：**不依赖 behind** 的 backlog 修复。
+      //
+      // 真机现状（§15.25.5）：旧版 ref-only 快进已经把 `refs/heads/main` 推到 origin，index 与
+      // 工作树却仍是更早的树。这种设备 `headRelation() === 'equal'`，周期根本不会走快进分支，
+      // 于是它的下一轮提交仍会用陈旧 index 造树，把电脑写的 ack 从远端删掉；而且**再后来的**
+      // 一次 behind 快进也救不了它（那次只同步「新提交改过的路径」）。所以修复必须与 behind 无关：
+      // 本 op 只做一件事 —— 把「index 落后于 HEAD」的路径对齐到 HEAD，不动 ref、不 merge。
+      if (protectIsUnsafe(args)) {
+        out.value = JSON.stringify({ skipped: 'protect-may-be-truncated' });
+        return out;
+      }
+      var protectList = protectPathsFromJson(args.protect);
+      var backlog = await staleIndexPaths(git, root);
+      var repair = [];
+      for (var r = 0; r < backlog.length; r++) {
+        if (protectList.indexOf(backlog[r]) < 0) {
+          repair.push(backlog[r]);
+        }
+      }
+      if (repair.length > 0) {
+        try {
+          await git.checkout({ fs: session.fs, dir: root, ref: 'main', force: true, filepaths: repair });
+        } catch (error) {
+          // ref 没动过，不需要回滚；typed 失败让调用方 fail-closed（零写入）并显示可重试原因。
+          throw bridgeError('E_GIT', '工作副本对齐失败（index 落后于 HEAD）：请重试同步');
+        }
+      }
+      out.value = JSON.stringify(repair);
       return out;
     }
     if (op === 'addCommit') {
@@ -3017,6 +3256,7 @@
     changedFromStatusMatrix: changedFromStatusMatrix,
     daysFromListFiles: daysFromListFiles,
     pathsFromJson: pathsFromJson,
+    protectPathsFromJson: protectPathsFromJson,
     commitsToReports: commitsToReports,
     sanitizeStack: sanitizeStack,
     toBridgeFailure: toBridgeFailure,
