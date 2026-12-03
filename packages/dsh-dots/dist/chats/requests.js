@@ -8,7 +8,7 @@
  * 所以下面的路径构造一律「先用白名单 id 校验、再拼字面量」，绝不把未受信名字拼进路径。
  *
  * 全部导出都是 fail-closed 且**永不抛**：平板与插件由不同的人按不同的节奏改，
- * 任何一端的坏行都必须变成「跳过 / 拒绝 / 过期」这种可展示的结论，而不是把同步周期炸掉。
+ * 任何一端的坏行都必须变成「跳过 / 拒绝 / 采纳」这种可展示的结论，而不是把同步周期炸掉。
  * 代价是这里的解析比 `JSON.parse` + 类型断言啰嗦：`v` / `state` / 数字都逐字段验，
  * 因为「看起来能跑」的坏 doc 会以 `sessionController.create()` 带进宿主。
  *
@@ -35,8 +35,6 @@ const ACK_FILE_SUFFIX = '.ack.json';
  * 真正的白名单是下面逐段的全等判断。
  */
 const ACK_PATH_MAX_LENGTH = CHAT_REQUESTS_DIR.length + 1 + 'cr-'.length + 16 + ACK_FILE_SUFFIX.length;
-/** 过期阈值：24 小时（毫秒）。两端必须共用同一个数（契约 §3 第一行）。 */
-export const REQUEST_TTL_MS = 86_400_000;
 /** 单轮最多检查 5 个请求文件（按 `requestId` 升序）。它是上限，不是「最近 5 条」的挑法。 */
 export const MAX_REQUESTS_PER_CYCLE = 5;
 /** 标题去掉首尾空白后的字符上限（1..80）。平板上限与插件拒绝用的是同一个数。 */
@@ -46,9 +44,6 @@ const MAX_DEVICE_ID_LENGTH = 32;
 /** 请求格式不合法（插件侧）。 */
 export const REQUEST_INVALID_CODE = 'E_REQUEST_INVALID';
 export const REQUEST_INVALID_MESSAGE = '请求格式不合法，未创建会话';
-/** 请求已过期（插件侧）。 */
-export const REQUEST_EXPIRED_CODE = 'E_REQUEST_EXPIRED';
-export const REQUEST_EXPIRED_MESSAGE = '请求已超过 24 小时未处理，未创建会话';
 /** 宿主创建会话失败（插件侧）。 */
 export const SESSION_CREATE_FAILED_CODE = 'E_SESSION_CREATE_FAILED';
 export const SESSION_CREATE_FAILED_MESSAGE = '电脑端创建会话失败，未创建会话';
@@ -58,6 +53,78 @@ export const HOST_UNAVAILABLE_MESSAGE = '电脑端没有可用的会话创建接
 /** 会话已建好但标题没设上：仍是 `created`，只是带一条说明。 */
 export const TITLE_NOT_APPLIED_CODE = 'E_TITLE_NOT_APPLIED';
 export const TITLE_NOT_APPLIED_MESSAGE = '会话已创建，标题未设置';
+/*
+ * 下面四对是「创建失败」的可解释原因（缺陷 D-2）。宿主 `RemoteError.code` 是稳定机器码，
+ * 本仓库只把它翻成**自己冻结的**码与句子：原始错误文本、路径、token 一律不进 ack
+ * （ack 落在共享公开仓库里，还会永久留在 Git 历史里）。
+ * 只有本项目调用路径上**真的可达**的三个宿主码才配一条原因，其余一律落到 `E_SESSION_CREATE_FAILED`。
+ */
+/** 宿主没有注册 `chat` 这个 agent preset（`agent-preset/not-found`）。 */
+export const SESSION_PRESET_UNKNOWN_CODE = 'E_SESSION_PRESET_UNKNOWN';
+export const SESSION_PRESET_UNKNOWN_MESSAGE = '电脑端没有 chat 会话模式，未创建会话';
+/** `chat` preset 已注册但挂载 / 装载失败（`agent-preset/invalid`）。 */
+export const SESSION_PRESET_INVALID_CODE = 'E_SESSION_PRESET_INVALID';
+export const SESSION_PRESET_INVALID_MESSAGE = '电脑端的 chat 会话模式加载失败，未创建会话';
+/** 宿主把内部错误包成了 `gateway/internal`（`rejectCreation()` 走这条）。 */
+export const SESSION_HOST_INTERNAL_CODE = 'E_SESSION_HOST_INTERNAL';
+export const SESSION_HOST_INTERNAL_MESSAGE = '电脑端内部错误，未创建会话';
+/** `create` 解析了，但 `sessionId` 不是非空字符串（空串 / 缺字段 / 非对象 / 非字符串）。 */
+export const SESSION_ID_UNUSABLE_CODE = 'E_SESSION_ID_UNUSABLE';
+export const SESSION_ID_UNUSABLE_MESSAGE = '电脑端没有返回可用的会话 id，未创建会话';
+/**
+ * 唯一一张表：原因 → 回执字段。
+ *
+ * 写 ack 的地方只能经 `ackFieldsOfCause()` 读它，**不许**自己拼码或句子——
+ * 这是「共享公开仓库里只可能出现冻结文本」这条硬约束的实现位置。
+ * 表里只放本项目调用路径上可达的原因；`session/conflict`、`agent-preset/conflict`、
+ * `session/agent-busy`、`workspace/not-found` 在这条路径上不可达（我们不传
+ * `sessionId` / `workspaceId`），因此**不**给它们发明码。
+ */
+const CAUSE_ACK_FIELDS = {
+    'preset-unknown': { code: SESSION_PRESET_UNKNOWN_CODE, message: SESSION_PRESET_UNKNOWN_MESSAGE },
+    'preset-invalid': { code: SESSION_PRESET_INVALID_CODE, message: SESSION_PRESET_INVALID_MESSAGE },
+    'host-internal': { code: SESSION_HOST_INTERNAL_CODE, message: SESSION_HOST_INTERNAL_MESSAGE },
+    'id-unusable': { code: SESSION_ID_UNUSABLE_CODE, message: SESSION_ID_UNUSABLE_MESSAGE },
+    failed: { code: SESSION_CREATE_FAILED_CODE, message: SESSION_CREATE_FAILED_MESSAGE },
+};
+/**
+ * 纯分类器：只读 `error.code` 这一个字段（先 `typeof === 'string'`，再白名单**全等**），
+ * 绝不读 `message` / `stack` / 任何其他字段——原始错误文本因此没有任何进入 ack 的通道。
+ *
+ * 白名单外的码、没有 `code`、`code` 不是字符串、甚至抛出的根本不是对象，一律 `failed`：
+ * 猜错的码比兜底句更糟（平板会照着一条错原因去修一个不存在的问题）。
+ */
+export function causeOfHostError(error) {
+    const code = error?.code;
+    if (typeof code !== 'string')
+        return 'failed';
+    if (code === 'agent-preset/not-found')
+        return 'preset-unknown';
+    if (code === 'agent-preset/invalid')
+        return 'preset-invalid';
+    if (code === 'gateway/internal')
+        return 'host-internal';
+    return 'failed';
+}
+/**
+ * `create` 解析了但 `sessionId` 不是非空字符串。
+ * 单列成函数，是为了让「码从表里来」这条规则连一个分支都不用例外。
+ */
+export function causeOfUnusableSessionId() {
+    return 'id-unusable';
+}
+/**
+ * 原因 → 冻结的 ack 字段（返回新对象，调用方改不动这张表）。
+ * 未知原因（越界调用 / 运行时坏值）fail-closed 到 `E_SESSION_CREATE_FAILED`：
+ * 宁可写兜底句，也绝不返回空码或把任何未知文本写进仓库。
+ */
+export function ackFieldsOfCause(cause) {
+    const known = Object.prototype.hasOwnProperty.call(CAUSE_ACK_FIELDS, cause)
+        ? cause
+        : 'failed';
+    const fields = CAUSE_ACK_FIELDS[known];
+    return { code: fields.code, message: fields.message };
+}
 /* -------------------------------------------------------------------------- */
 /* id / 文件名 / 路径：白名单先行，再拼字面量                                     */
 /* -------------------------------------------------------------------------- */
@@ -200,6 +267,8 @@ export function parseChatAck(text) {
     const requestId = record.requestId;
     if (typeof requestId !== 'string' || !isChatRequestId(requestId))
         return null;
+    // 读侧仍收历史里的 `expired`（旧平板 / Git 历史里真有这一行），写侧永远不再产出它。
+    // 收窄这里会把一条**已经发生**的回执变成坏行，平板就只能显示"读不懂"。
     const state = record.state;
     if (state !== 'created' && state !== 'failed' && state !== 'expired')
         return null;
@@ -230,6 +299,8 @@ export function parseChatAck(text) {
  * 逐字节断言（含中文），出现格式漂移时测试会直接红，而不是让平板侧「偶尔解析失败」。
  *
  * 缺省字段落成空串，`at` 必须由调用方给出 `atMs`（不在这里读时钟：纯函数、可重放）。
+ * 写侧状态类型里没有 `expired`：本端只写 `created` / `failed`；历史里的 `expired` 行
+ * 只能经 `parseChatAck` 读回（`ChatAckStoredState`），这一个入口写不出来。
  * 永不抛：`requestId` 不合法的调用属于调用方 bug，本函数只负责产出可被
  * `parseChatAck` 读回的行；真正的门在 `parseChatAck` 与路径白名单上。
  */
@@ -249,7 +320,7 @@ export function ackTextOf(input) {
 /* 判定：一个文件 + 一行文本 + 当前时钟 → 唯一结论                              */
 /* -------------------------------------------------------------------------- */
 /**
- * 纯函数：把「文件名 + 文本 + 当前时间」折成一个结论，调用方只按 `action` 分派。
+ * 纯函数：把「文件名 + 文本」折成一个结论，调用方只按 `action` 分派。
  *
  * 顺序即语义，改顺序就是改行为：
  *   1. 文件名不合法 → `skip invalid-name`（绝不因为一个怪名字去读另一个路径）；
@@ -260,12 +331,12 @@ export function ackTextOf(input) {
  *   3. 解析失败 → `reject`（回执照写，平板由此看到确切原因）；
  *   4. `cancelled` → `skip cancelled`（不写 ack：平板自己知道已取消，写 ack 反而会
  *      在两端产生第二条真相）；
- *   5. `now - createdAt >= REQUEST_TTL_MS` → `expired`（边界取 `>=`：正好 24 小时算过期，
- *      与契约 §3 同一行字面一致）；
- *   6. 其余 → `create`，doc 已 trim。
+ *   5. 其余 → `create`，doc 已 trim。
  *
- * `nowMs` 不是有限数时按 `reject` 处理（fail-closed）：时钟坏了就不该凭一个 NaN
- * 去判「还没过期」，那会把一条陈旧请求真的建成会话。
+ * b39 删掉了第 5 步的 24 小时「沉默即拒绝」：仓库里的一条待处理请求**没有有效期**，
+ * 桌面端下一次 pull 就采纳，多旧都算数（`docs/CHAT-DECLARATION.md` §2）。
+ * 因此 `nowMs` 仍被接受（调用方与既有测试的形状不变），但**不参与判定**：时间不是同意与否的输入，
+ * 时钟坏了（NaN / Infinity）也不再拒绝一条合法请求——否则坏时钟会变成一次拒绝。
  */
 export function verdictOf(input) {
     if (!isChatRequestFileName(input.fileName))
@@ -277,11 +348,6 @@ export function verdictOf(input) {
         return { action: 'reject', code: REQUEST_INVALID_CODE, message: REQUEST_INVALID_MESSAGE };
     if (doc.state === 'cancelled')
         return { action: 'skip', reason: 'cancelled' };
-    if (typeof input.nowMs !== 'number' || !Number.isFinite(input.nowMs)) {
-        return { action: 'reject', code: REQUEST_INVALID_CODE, message: REQUEST_INVALID_MESSAGE };
-    }
-    if (input.nowMs - doc.createdAt >= REQUEST_TTL_MS)
-        return { action: 'expired' };
     return { action: 'create', doc };
 }
 /**

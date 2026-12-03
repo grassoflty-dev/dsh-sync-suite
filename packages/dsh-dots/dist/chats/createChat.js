@@ -17,9 +17,51 @@
  */
 import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { CHAT_REQUESTS_DIR, HOST_UNAVAILABLE_CODE, HOST_UNAVAILABLE_MESSAGE, MAX_REQUESTS_PER_CYCLE, REQUEST_EXPIRED_CODE, REQUEST_EXPIRED_MESSAGE, SESSION_CREATE_FAILED_CODE, SESSION_CREATE_FAILED_MESSAGE, TITLE_NOT_APPLIED_CODE, TITLE_NOT_APPLIED_MESSAGE, ackPathOf, ackTextOf, parseChatAck, sortRequestFileNames, verdictOf, } from './requests.js';
+import { CHAT_REQUESTS_DIR, HOST_UNAVAILABLE_CODE, HOST_UNAVAILABLE_MESSAGE, MAX_REQUESTS_PER_CYCLE, SESSION_CREATE_FAILED_CODE, SESSION_CREATE_FAILED_MESSAGE, SESSION_HOST_INTERNAL_CODE, SESSION_HOST_INTERNAL_MESSAGE, SESSION_ID_UNUSABLE_CODE, SESSION_ID_UNUSABLE_MESSAGE, SESSION_PRESET_INVALID_CODE, SESSION_PRESET_INVALID_MESSAGE, SESSION_PRESET_UNKNOWN_CODE, SESSION_PRESET_UNKNOWN_MESSAGE, TITLE_NOT_APPLIED_CODE, TITLE_NOT_APPLIED_MESSAGE, ackFieldsOfCause, ackPathOf, ackTextOf, causeOfHostError, causeOfUnusableSessionId, parseChatAck, sortRequestFileNames, verdictOf, } from './requests.js';
 /** 请求文件名后缀（`<id>.json`；ack 是 `<id>.ack.json`，由 `sortRequestFileNames` 排除）。 */
 const REQUEST_SUFFIX = '.json';
+/**
+ * 相位**自己认得**的六个失败码：`catch` 只允许把落在这张表里的码写进 ack，`message` 一律取表里
+ * 的冻结句子。这是第二道闸（第一道在 `hostSessionCreatorOf` 的翻译处）：`catch` 收到的是任意
+ * `unknown`，可能是别的模块塞进来的对象，若直接采信它的 `code`/`message`，一段原始错误文本就能
+ * 顺着 ack 进共享公开仓库。码不认识（含空串 / 非字符串）⇒ `E_SESSION_CREATE_FAILED`。
+ */
+const KNOWN_SESSION_FAILURE_FIELDS = [
+    { code: HOST_UNAVAILABLE_CODE, message: HOST_UNAVAILABLE_MESSAGE },
+    { code: SESSION_PRESET_UNKNOWN_CODE, message: SESSION_PRESET_UNKNOWN_MESSAGE },
+    { code: SESSION_PRESET_INVALID_CODE, message: SESSION_PRESET_INVALID_MESSAGE },
+    { code: SESSION_HOST_INTERNAL_CODE, message: SESSION_HOST_INTERNAL_MESSAGE },
+    { code: SESSION_ID_UNUSABLE_CODE, message: SESSION_ID_UNUSABLE_MESSAGE },
+    { code: SESSION_CREATE_FAILED_CODE, message: SESSION_CREATE_FAILED_MESSAGE },
+];
+/** 把 `catch` 到的任意值折成一条冻结回执字段：只认六个已知码，`message` 只从表里取。 */
+function sessionFailureAck(error) {
+    const code = error?.code;
+    if (typeof code === 'string') {
+        for (const fields of KNOWN_SESSION_FAILURE_FIELDS) {
+            if (fields.code === code)
+                return fields;
+        }
+    }
+    return { code: SESSION_CREATE_FAILED_CODE, message: SESSION_CREATE_FAILED_MESSAGE };
+}
+/**
+ * 端口返回值是别人实现的：按 `unknown` 防御，`null` / 非对象 / 缺字段 / 非字符串一律当"没有 id"。
+ * 契约要求 `created` 的 `sessionId` 非空；返回空的只能落 `E_SESSION_ID_UNUSABLE`，绝不伪造成功。
+ */
+function sessionIdOf(created) {
+    if (created === null || created === undefined || typeof created !== 'object')
+        return '';
+    const value = created.sessionId;
+    return typeof value === 'string' ? value : '';
+}
+/** 适配器把"标题没应用"折进 `note`；端口给的 `note` 不是字符串就等于没有。 */
+function noteOf(created) {
+    if (created === null || created === undefined || typeof created !== 'object')
+        return '';
+    const value = created.note;
+    return typeof value === 'string' ? value : '';
+}
 function emptyOutcome() {
     return { paths: [], created: 0, expired: 0, failed: 0, skipped: 0 };
 }
@@ -86,7 +128,7 @@ export function createChatCreatePhase(options) {
     }
     /**
      * 写一条 ack 并按结果计数。
-     * ack 落盘成功才 push 路径 + 计入 created/expired/failed；落盘失败一律计 failed（请求仍 pending）。
+     * ack 落盘成功才 push 路径 + 计入 created/failed；落盘失败一律计 failed（请求仍 pending）。
      */
     async function ack(outcome, requestId, ackRel, fields, atMs) {
         const text = ackTextOf({
@@ -105,8 +147,6 @@ export function createChatCreatePhase(options) {
         pushAck(outcome, ackRel);
         if (fields.state === 'created')
             outcome.created += 1;
-        else if (fields.state === 'expired')
-            outcome.expired += 1;
         else
             outcome.failed += 1;
     }
@@ -155,7 +195,9 @@ export function createChatCreatePhase(options) {
             outcome.skipped += 1;
             return false;
         }
-        // ③ 裁决只由纯函数给出：取消 / 非法 / 过期 / 该创建。
+        // ③ 裁决只由纯函数给出：取消 / 非法 / 该采纳。**没有**"过期"这一条——
+        //    仓库里的一条待处理请求多久都算数，桌面端下一次 pull 就处理（b39，见
+        //    docs/CHAT-DECLARATION.md §2：这是采纳，不是等桌面点头）。
         const nowMs = options.now();
         const text = await readTextOrNull(path.join(dir, name));
         const verdict = verdictOf({ fileName: name, text, nowMs });
@@ -173,12 +215,6 @@ export function createChatCreatePhase(options) {
             return false;
         }
         // 到这里才是"本轮真的处理了一条"：只有下面这些写回执的分支会消耗 MAX_REQUESTS_PER_CYCLE。
-        if (verdict.action === 'expired') {
-            await ack(outcome, id, ackRel, {
-                state: 'expired', sessionId: '', code: REQUEST_EXPIRED_CODE, message: REQUEST_EXPIRED_MESSAGE,
-            }, nowMs);
-            return true;
-        }
         if (verdict.action === 'reject') {
             await ack(outcome, id, ackRel, {
                 state: 'failed', sessionId: '', code: verdict.code, message: verdict.message,
@@ -196,25 +232,30 @@ export function createChatCreatePhase(options) {
         try {
             created = await options.host.create(verdict.doc.title);
         }
-        catch {
-            // 抛错原因可能是路径 / 令牌 / 宿主原文：一律不进 ack，只留冻结的那句中文。
+        catch (error) {
+            // 抛错原因可能是路径 / 令牌 / 宿主原文：只有表里的冻结码与句子能进 ack。
+            // 适配器已把宿主错误翻译过一次；这里再按六个已知码验一遍，来路不明的对象只能落到兜底。
+            const fields = sessionFailureAck(error);
             await ack(outcome, id, ackRel, {
-                state: 'failed', sessionId: '', code: SESSION_CREATE_FAILED_CODE, message: SESSION_CREATE_FAILED_MESSAGE,
+                state: 'failed', sessionId: '', code: fields.code, message: fields.message,
             }, nowMs);
             return true;
         }
-        // 空 sessionId 不能写进 `created`（契约要求非空），否则平板会把一条死记录当成功。
-        if (typeof created.sessionId !== 'string' || created.sessionId === '') {
+        // 空 / 缺 / 非字符串的 sessionId 不能写进 `created`（契约要求非空），否则平板会把一条
+        // 死记录当成功。端口是别人实现的，运行时要按 `unknown` 防御（`null` / 字符串也能被返回）。
+        const sessionId = sessionIdOf(created);
+        if (sessionId === '') {
+            const fields = ackFieldsOfCause(causeOfUnusableSessionId());
             await ack(outcome, id, ackRel, {
-                state: 'failed', sessionId: '', code: SESSION_CREATE_FAILED_CODE, message: SESSION_CREATE_FAILED_MESSAGE,
+                state: 'failed', sessionId: '', code: fields.code, message: fields.message,
             }, nowMs);
             return true;
         }
-        const note = typeof created.note === 'string' ? created.note : '';
+        const note = noteOf(created);
         const titled = note === '';
         await ack(outcome, id, ackRel, {
             state: 'created',
-            sessionId: created.sessionId,
+            sessionId,
             code: titled ? '' : TITLE_NOT_APPLIED_CODE,
             message: titled ? '' : TITLE_NOT_APPLIED_MESSAGE,
         }, nowMs);
@@ -241,7 +282,7 @@ export function createChatCreatePhase(options) {
              * 而两端都不删请求文件（取消的、已回执的都永久留在目录里），于是字典序最小的 5 条被每轮
              * 反复重看，后来的请求永远排在切片外——一条请求被跳过一次就是永久饿死，5 条取消就能让功能失效。
              * 现在：枚举全部（取消 / 已回执 / 读不到 / 名字非法都只 skipped、不占额度），
-             * 只有 expired / reject / created / failed 这些**会落下回执**的结论才 `+1`，到上限即停。
+             * 只有 reject / created / failed 这些**会落下回执**的结论才 `+1`，到上限即停。
              * 这样每一轮至少向前推进一条，等待中的请求不会被终态文件挤掉。
              */
             const cap = capOf(options);
@@ -291,12 +332,20 @@ export function hostSessionCreatorOf(lookup) {
             if (controller === null || controller === undefined || typeof controller.create !== 'function') {
                 throw sessionError(HOST_UNAVAILABLE_CODE, HOST_UNAVAILABLE_MESSAGE);
             }
-            const created = await controller.create({ agentPreset: 'chat' });
-            const sessionId = created !== null && typeof created === 'object' && typeof created.sessionId === 'string'
-                ? created.sessionId
-                : '';
+            let created;
+            try {
+                created = await controller.create({ agentPreset: 'chat' });
+            }
+            catch (error) {
+                // 宿主错误在这里**翻译一次**：码只走白名单，句子只走冻结表。原始错误对象到此为止，
+                // 绝不会带着路径 / token / 宿主原文继续向上走（它最终会落进共享公开仓库的 ack）。
+                const fields = ackFieldsOfCause(causeOfHostError(error));
+                throw sessionError(fields.code, fields.message);
+            }
+            const sessionId = sessionIdOf(created);
             if (sessionId === '') {
-                throw sessionError(SESSION_CREATE_FAILED_CODE, SESSION_CREATE_FAILED_MESSAGE);
+                const fields = ackFieldsOfCause(causeOfUnusableSessionId());
+                throw sessionError(fields.code, fields.message);
             }
             if (typeof controller.rename !== 'function') {
                 return { sessionId, note: TITLE_NOT_APPLIED_CODE };

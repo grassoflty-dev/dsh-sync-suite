@@ -18,10 +18,7 @@ import test from 'node:test'
 
 import {
   MAX_REQUESTS_PER_CYCLE,
-  REQUEST_EXPIRED_CODE,
-  REQUEST_EXPIRED_MESSAGE,
   REQUEST_INVALID_CODE,
-  REQUEST_TTL_MS,
   SESSION_CREATE_FAILED_CODE,
   SESSION_CREATE_FAILED_MESSAGE,
   TITLE_NOT_APPLIED_CODE,
@@ -157,32 +154,43 @@ test('CRC-02 已取消的请求 → 不调宿主、不写 ack、只计 skipped',
   assert.equal(readdirSync(path.join(workDir, 'chat-requests')).some((n) => n.endsWith(ACK_SUFFIX)), false)
 })
 
-/* ============================================================ CRC-03 过期边界 */
+/* ============================================================ CRC-03 没有有效期 */
 
-test('CRC-03 过期边界：正好 24h ⇒ expired ack 且不建会话；晚 1ms ⇒ created', async (t) => {
-  // 边界取 `>=`：正好 24 小时算过期（契约 §3 同一行字面）。
-  const expiredDir = tempDir(t)
-  writeRequest(expiredDir, requestLine({ requestId: reqId(3), createdAt: NOW_MS - REQUEST_TTL_MS }).doc)
-  const expired = await createChatCreatePhase({
-    workDir: expiredDir, host: fakeHost().host, now: () => NOW_MS,
-  }).run(NO_HEAD)
-  assert.deepEqual(expired.paths, [ackPathOf(reqId(3))])
-  assert.equal(expired.expired, 1)
-  assert.equal(expired.created, 0)
-  const expiredAck = parseChatAck(readFileSync(path.join(expiredDir, ackPathOf(reqId(3))), 'utf8'))
-  assert.equal(expiredAck.state, 'expired')
-  assert.equal(expiredAck.code, REQUEST_EXPIRED_CODE)
-  assert.equal(expiredAck.message, REQUEST_EXPIRED_MESSAGE)
-  assert.equal(expiredAck.sessionId, '')
+test('CRC-03 没有有效期：24 小时前 / 一年前的请求照样采纳（created），本端绝不写 expired；历史 expired ack 仍算已处理', async (t) => {
+  // 旧规则「沉默 24 小时 = 拒绝」已删除（b39，docs/CHAT-DECLARATION.md §2）：多旧的待处理请求，
+  // 桌面端下一次 pull 就采纳。时间不再是"同意与否"的输入。
+  const DAY_MS = 86_400_000
+  for (const [index, age] of [[3, DAY_MS], [4, 365 * DAY_MS]]) {
+    const dir = tempDir(t)
+    const id = reqId(index)
+    writeRequest(dir, requestLine({ requestId: id, createdAt: NOW_MS - age }).doc)
+    const { host, calls } = fakeHost()
+    const outcome = await createChatCreatePhase({ workDir: dir, host, now: () => NOW_MS }).run(NO_HEAD)
+    assert.equal(calls.length, 1, `age=${age}: 必须真的建会话`)
+    assert.equal(outcome.created, 1, `age=${age}: 计数为 created`)
+    assert.equal(outcome.expired, 0, '过期计数不再是可发生的结论')
+    assert.deepEqual(outcome.paths, [ackPathOf(id)])
+    const raw = readFileSync(path.join(dir, ackPathOf(id)), 'utf8')
+    const ack = parseChatAck(raw)
+    assert.equal(ack.state, 'created', `age=${age}: 回执必须是 created`)
+    assert.notEqual(ack.sessionId, '')
+    assert.equal(ack.code, '')
+    assert.equal(raw.includes('expired'), false, '本端绝不写 expired')
+  }
 
-  const freshDir = tempDir(t)
-  writeRequest(freshDir, requestLine({ requestId: reqId(4), createdAt: NOW_MS - REQUEST_TTL_MS + 1 }).doc)
-  const fresh = await createChatCreatePhase({
-    workDir: freshDir, host: fakeHost().host, now: () => NOW_MS,
-  }).run(NO_HEAD)
-  assert.equal(fresh.created, 1)
-  assert.equal(fresh.expired, 0)
-  assert.equal(parseChatAck(readFileSync(path.join(freshDir, ackPathOf(reqId(4))), 'utf8')).state, 'created')
+  // 历史 `expired` ack 仍在磁盘上：它是"已处理"的历史事实（读侧仍认得），相位只重新提交，
+  // 绝不改写它、也绝不再建一个会话。这就是「读侧收、写侧不产」在相位层的实证。
+  const priorDir = tempDir(t)
+  const priorId = reqId(5)
+  writeRequest(priorDir, requestLine({ requestId: priorId }).doc)
+  const historical = `{"v":1,"requestId":"${priorId}","state":"expired","sessionId":"","code":"E_REQUEST_EXPIRED","message":"请求已超过 24 小时未处理，未创建会话","at":${NOW_MS - 2 * DAY_MS}}\n`
+  writeFileSync(path.join(priorDir, ackPathOf(priorId)), historical, 'utf8')
+  const priorHost = fakeHost()
+  const prior = await createChatCreatePhase({ workDir: priorDir, host: priorHost.host, now: () => NOW_MS }).run(NO_HEAD)
+  assert.deepEqual(priorHost.calls, [], '已有（历史的）ack ⇒ 不再建会话')
+  assert.deepEqual(prior.paths, [ackPathOf(priorId)], '历史 ack 仍需重新交给提交')
+  assert.equal(prior.skipped, 1)
+  assert.equal(readFileSync(path.join(priorDir, ackPathOf(priorId)), 'utf8'), historical, '绝不改写历史 ack')
 })
 
 /* ============================================================ CRC-04 非法请求 */

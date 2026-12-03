@@ -34,7 +34,6 @@ after(() => rmSync(tmpRoot, { recursive: true, force: true }))
 const {
   CHAT_REQUESTS_DIR,
   REQUEST_ID_PATTERN,
-  REQUEST_TTL_MS,
   MAX_REQUESTS_PER_CYCLE,
   MAX_REQUEST_TITLE_LENGTH,
   isChatRequestId,
@@ -49,8 +48,6 @@ const {
   sortRequestFileNames,
   REQUEST_INVALID_CODE,
   REQUEST_INVALID_MESSAGE,
-  REQUEST_EXPIRED_CODE,
-  REQUEST_EXPIRED_MESSAGE,
   SESSION_CREATE_FAILED_CODE,
   SESSION_CREATE_FAILED_MESSAGE,
   HOST_UNAVAILABLE_CODE,
@@ -181,7 +178,7 @@ test('CRQ-02c REQUEST_ID_PATTERN 没有 g 标志，重复调用不受 lastIndex 
 
 /* ------------------------------------------------------------------ CRQ-03 */
 
-test('CRQ-03a ackTextOf 三种状态都能被 parseChatAck 读回，键序逐字节固定', () => {
+test('CRQ-03a ackTextOf 两个可写状态读回、键序逐字节固定；历史 `expired` 行仍能读回（但写不出来）', () => {
   const created = ackTextOf({ requestId: ID, state: 'created', sessionId: 'sess-1', atMs: CREATED_AT })
   assert.equal(
     created,
@@ -198,8 +195,10 @@ test('CRQ-03a ackTextOf 三种状态都能被 parseChatAck 读回，键序逐字
     v: 1, requestId: ID, state: 'failed', sessionId: '', code: 'E_SESSION_CREATE_FAILED', message: '电脑端创建会话失败，未创建会话', at: 7,
   })
 
-  const expired = ackTextOf({ requestId: ID, state: 'expired', code: REQUEST_EXPIRED_CODE, message: REQUEST_EXPIRED_MESSAGE, atMs: 8 })
-  assert.deepEqual(parseChatAck(expired), {
+  // b39：`expired` 不在写侧了，但 Git 历史 / 旧平板里真的有这一行——读侧必须继续认得，
+  // 否则一条**已经发生**的回执会变成坏行。这一行只能是历史字节，不能由 ackTextOf 产出。
+  const historicalExpired = '{"v":1,"requestId":"cr-0123456789abcdef","state":"expired","sessionId":"","code":"E_REQUEST_EXPIRED","message":"请求已超过 24 小时未处理，未创建会话","at":8}\n'
+  assert.deepEqual(parseChatAck(historicalExpired), {
     v: 1, requestId: ID, state: 'expired', sessionId: '', code: 'E_REQUEST_EXPIRED', message: '请求已超过 24 小时未处理，未创建会话', at: 8,
   })
 
@@ -212,12 +211,13 @@ test('CRQ-03a ackTextOf 三种状态都能被 parseChatAck 读回，键序逐字
 })
 
 test('CRQ-03b ackTextOf 缺省字段落成空串、恰好一行且 LF 结尾', () => {
-  const line = ackTextOf({ requestId: ID, state: 'expired', atMs: 0 })
-  assert.equal(line, '{"v":1,"requestId":"cr-0123456789abcdef","state":"expired","sessionId":"","code":"","message":"","at":0}\n')
+  const line = ackTextOf({ requestId: ID, state: 'failed', atMs: 0 })
+  assert.equal(line, '{"v":1,"requestId":"cr-0123456789abcdef","state":"failed","sessionId":"","code":"","message":"","at":0}\n')
   assert.equal(line.split('\n').length, 2, '只有末尾一个换行')
   assert.equal(line.endsWith('\n'), true)
   assert.equal(line.includes('\r'), false)
-  assert.equal(parseChatAck(line).state, 'expired')
+  assert.equal(parseChatAck(line).state, 'failed')
+  // 写侧只有 `created` / `failed` 两个状态：历史 `expired` 只能经 parseChatAck 读回（CRQ-03a）。
 })
 
 /* ------------------------------------------------------------------ CRQ-04 */
@@ -326,18 +326,20 @@ test('CRQ-06a verdictOf：cancelled 跳过（不写 ack、不建会话）', () =
   assert.deepEqual(verdict, { action: 'skip', reason: 'cancelled' })
 })
 
-test('CRQ-06b verdictOf：24 小时边界——正好 TTL 过期，TTL-1 创建', () => {
+test('CRQ-06b verdictOf：没有有效期——TTL-1 / 正好 24h / 一年后 / 十年后都是 create，坏时钟也照样 create', () => {
   const text = requestText()
-  assert.deepEqual(verdictOf({ fileName: `${ID}.json`, text, nowMs: CREATED_AT + REQUEST_TTL_MS - 1 }), {
+  const expectedCreate = {
     action: 'create',
     doc: { v: 1, requestId: ID, state: 'pending', title: TITLE, createdAt: CREATED_AT, deviceId: 'tablet-a' },
-  })
-  assert.deepEqual(verdictOf({ fileName: `${ID}.json`, text, nowMs: CREATED_AT + REQUEST_TTL_MS }), { action: 'expired' })
-  assert.deepEqual(verdictOf({ fileName: `${ID}.json`, text, nowMs: CREATED_AT + REQUEST_TTL_MS + 1 }), { action: 'expired' })
-  assert.deepEqual(verdictOf({ fileName: `${ID}.json`, text, nowMs: CREATED_AT }), {
-    action: 'create',
-    doc: { v: 1, requestId: ID, state: 'pending', title: TITLE, createdAt: CREATED_AT, deviceId: 'tablet-a' },
-  })
+  }
+  // 旧的「沉默 24 小时 = 拒绝」已删除：仓库里的待处理请求没有有效期，桌面端下次 pull 就采纳。
+  for (const age of [0, 86_400_000 - 1, 86_400_000, 86_400_000 + 1, 365 * 86_400_000, 3_650 * 86_400_000]) {
+    assert.deepEqual(verdictOf({ fileName: `${ID}.json`, text, nowMs: CREATED_AT + age }), expectedCreate, `age=${age}`)
+  }
+  // 时间不再是判定输入：时钟坏了（NaN / Infinity）也不许变成一次拒绝，否则坏时钟就成了"不同意"。
+  for (const nowMs of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1]) {
+    assert.deepEqual(verdictOf({ fileName: `${ID}.json`, text, nowMs }), expectedCreate, `clock=${nowMs}`)
+  }
 })
 
 test('CRQ-06c verdictOf：文件名不合法跳过（绝不因文件名去读别的路径）', () => {
@@ -405,17 +407,19 @@ test('CRQ-07b sortRequestFileNames 重复项稳定、不改入参、非数组安
 /* ------------------------------------------------------------------ CRQ-08 */
 
 test('CRQ-08a 冻结常量：改一个值必须是有意改测试', () => {
-  assert.equal(REQUEST_TTL_MS, 86_400_000)
-  assert.equal(MAX_REQUESTS_PER_CYCLE, 5)
+  // b39 删除：24 小时有效期不是本侧的概念了（请求没有有效期，过期状态只留作历史读取）。
+  assert.equal('REQUEST_TTL_MS' in mod, false, 'REQUEST_TTL_MS 必须已从模块消失')
+  assert.equal(MAX_REQUESTS_PER_CYCLE, 5, '每轮 5 条仍是吞吐上限，与同意与否无关')
   assert.equal(MAX_REQUEST_TITLE_LENGTH, 80)
   assert.equal(CHAT_REQUESTS_DIR, 'chat-requests')
 })
 
-test('CRQ-08b 中文文案与错误码逐字冻结（契约 §3 表格）', () => {
+test('CRQ-08b 中文文案与错误码逐字冻结（契约 §3 表格）；过期码与文案已删除', () => {
   assert.equal(REQUEST_INVALID_CODE, 'E_REQUEST_INVALID')
   assert.equal(REQUEST_INVALID_MESSAGE, '请求格式不合法，未创建会话')
-  assert.equal(REQUEST_EXPIRED_CODE, 'E_REQUEST_EXPIRED')
-  assert.equal(REQUEST_EXPIRED_MESSAGE, '请求已超过 24 小时未处理，未创建会话')
+  // 过期码与「请求已超过 24 小时…」文案随状态一起消失：ack 里不再可能有第二句"没被处理"的话。
+  assert.equal('REQUEST_EXPIRED_CODE' in mod, false, 'E_REQUEST_EXPIRED 必须已从模块消失')
+  assert.equal('REQUEST_EXPIRED_MESSAGE' in mod, false, '过期文案必须已从模块消失')
   assert.equal(SESSION_CREATE_FAILED_CODE, 'E_SESSION_CREATE_FAILED')
   assert.equal(SESSION_CREATE_FAILED_MESSAGE, '电脑端创建会话失败，未创建会话')
   assert.equal(HOST_UNAVAILABLE_CODE, 'E_HOST_UNAVAILABLE')
