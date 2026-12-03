@@ -2776,3 +2776,133 @@ powershell -ExecutionPolicy Bypass -File .tmp\b36\device\drive.ps1
 | `device/` | `b36lock.png/.json`、`b36lock2.png/.json`、`b36-state1.json`、`b36-state2.json`、`b36-chk*.json`、`repo-ls-before.txt`、`chat-requests-before.txt`、`repo-gitrefs-before.txt`、`tablet-settings-redacted.txt`、`drive.ps1`、`drive.log`（解锁后生成）、`01-boot … 06-dots`（解锁后生成） | 锁屏阻塞 + 解锁后 a–d |
 | `dev-notes/` | `layout.mjs`、`pick.mjs`（dumpLayout 解析与取点）、`dsh-processes.txt` | 工具与非机密桌面事实 |
 | `review/` | `source-claims.md`（独立只读源码审计，路由 `dsh-opencode-go/deepseek-v4.1-flash/high`，未写本 diff 的执行子代理） | 源码层事实（不能替代屏幕证据） |
+
+
+### 15.25 b38 真机验证（2026-12-03 19:12–19:30）：周期触发已生效，平板 a–d 全通过；端到端创建**请求被取走但会话创建失败**，且 ack 回不到平板工作树
+
+前两轮（b36 §15.24）的两个阻塞已同时消失：DSH 真重启（新宿主 pid 29612，`~/.dsh/dots/host-load.json` 首次出现），
+平板可达（`hdc tconn 192.168.1.11:33023`，bundle `com.itwill.schedule`，装的是 `46d9470` 那版 HAP）。
+本轮只做观测，**没有改任何产品代码**。
+
+#### 15.25.1 结论速览
+
+| 项 | 结论 | 关键证据 |
+| --- | --- | --- |
+| 用户头条 bug：周期触发是否真跑 | **已验证（不再复现）** | `lastSyncAt` `2026-11-28T05:44:26.074Z` → `2026-12-03T11:17:31.462Z` → `2026-12-03T11:22:27.984Z`（连续两跳） |
+| a 云端对话有「新建云端对话」且能开标题面板 | verified | `02-cloud.json` / `03-sheet.json` / `02-cloud.png` / `03-sheet.png` |
+| b 提交写出 `cr-<16hex>.json` + 诚实 pending 文案 | verified | 设备文件 135 B；`05-submitted.json` / `05-submitted.png` |
+| c dots 面板无新建入口 | verified | `01-boot.json`：指针面板 0 个新建控件 |
+| d ack 到之前不宣称会话存在 | verified | 列表仍「还没有云端对话」，行文案「已请求，等电脑处理…」 |
+| 端到端创建 | **失败（不是没跑）** | phase 1.4 取走请求并写 ack：`state:"failed"` / `E_SESSION_CREATE_FAILED`；无 `chats/**`；无新会话 |
+| 平板看到回执 | **未发生** | ack 在 HEAD 里但不在平板工作树，平板读不到 → 仍是 pending 文案 |
+
+#### 15.25.2 周期触发器：`lastSyncAt` 真的前进了（两跳）
+
+`~/.dsh/dots/host-load.json`（本轮首次存在）：`{"pid":29612,"loadedAt":"2026-12-03T11:12:06.503Z",
+"distBuiltAt":"2026-12-02T16:22:44.961Z","pluginVersion":"1.0.0","syncIntervalMs":300000}`；
+`distBuiltAt` 与磁盘 `packages/dsh-dots/dist/index.js` 的 mtime **逐字相等**（`2026-12-02T16:22:44.9611662Z`），
+所以跑的就是当前这版 dist，不是陈旧构建。
+
+| 事件 | UTC | 本地 |
+| --- | --- | --- |
+| `loadedAt`（挂载 + 起表） | 11:12:06.503 | 19:12:06.503 |
+| 第 1 次到期（+300000 ms） | 11:17:06.503 | 19:17:06.503 |
+| 第 1 次盖章 `lastSyncAt` | **11:17:31.462** | 19:17:31.462 |
+| 第 2 次到期 | 11:22:06.503 | 19:22:06.503 |
+| 第 2 次盖章 `lastSyncAt` | **11:22:27.984** | 19:22:27.984 |
+
+before = `2026-11-28T05:44:26.074Z`（冻结了 5 天多）；after = `2026-12-03T11:17:31.462Z` 与 `2026-12-03T11:22:27.984Z`。
+两次盖章都比到期晚 21–25 s，这个差值正是「一轮周期跑完（fetch→phase 1.4→commit→push）才盖章」的形状，
+不是空闲 tick。b33/b37 的 `mod-plugin-v2-periodic-pull` + `mod-plugin-activation-stamp` 在真宿主上**成立**。
+
+旁证：插件 RPC 路由在新宿主可解析——`GET http://127.0.0.1:5265/dsh-dots/rpc` → **401**（鉴权围栏先于路由），
+`/dsh-dots/panel` → 404（不是该路径）；b37 记录的旧宿主端口是 42795。
+
+#### 15.25.3 平板 a–d（每次点击的坐标都来自当帧 `uitest dumpLayout` 的 bounds）
+
+- **a verified**：`02-cloud.json` 有 `Button "新建云端对话"` `[608,1106][1562,1201]` `clickable=true` `enabled=true`，
+  点它的中心 `1085,1154` → `03-sheet.json` 出现面板标题 `"新建云端对话"` `[268,653][1332,719]`、
+  `TextInput` `[268,748][1333,843]` `hint="会话标题，最多 80 个字"`、`取消 [268,871][791,966]` / `创建 [810,871][1333,966]`。
+- **b verified**：`inputText b38-tablet-create` 后 `04-typed.json` 的 TextInput `text="b38-tablet-create"`；
+  点 `创建`（中心 `1071,918`）后 `05-submitted.json` 出现三行：
+  区块标题 `"新建请求"`、标题 `"b38-tablet-create"`、诚实文案 **`"已请求，等电脑处理；处理前不会出现在会话列表"`**。
+  设备侧文件 `chat-requests/cr-50e930951c08b470.json`（135 B，mtime 19:16）：
+  `{"v":1,"requestId":"cr-50e930951c08b470","state":"pending","title":"b38-tablet-create","createdAt":1796296586092,"deviceId":"phone-a"}`
+  （`cr-` + 16 位小写十六进制，符合契约）。
+- **c verified**：`01-boot.json`（dots 面板）全帧只有 **1 个 Button 且 text 为空**（`Resource:/RAWFILE/git/index.html` 那个 Web 容器），
+  没有任何新建/创建控件；唯一含「新建」二字的是说明句 `"…dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里…"`；
+  `"发指令（请先选择一个已配对的实例）"` 是 `enabled=false`。与设计一致（请求只会建 `chat` preset，dots 有按钮就会撒谎）。
+- **d verified**：提交后列表主文案仍是 `"还没有云端对话"`（`05-submitted.json`）——应用没有在 ack 之前声称任何会话存在，
+  更没有把 pending 行渲染成会话行。
+
+#### 15.25.4 端到端创建：请求被取走、ack 写出并推送，但**会话创建失败**
+
+时间线（本地时间）：
+
+1. 19:16:26 平板写出请求文件；19:16:31 平板自己提交并推送 `8a8c7df` `[v2] sync 0 days`，只含
+   `A chat-requests/cr-50e930951c08b470.json`。
+2. 19:17:06 桌面第一跳到期；同一轮里 pull 到 `8a8c7df` → `runV2CycleCore` phase 1.4 处理请求 →
+   19:17:08.993 写 ack → 19:17:29 提交 `2aac734` `[v2] sync 0 days`，只含
+   `A chat-requests/cr-50e930951c08b470.ack.json` → 推送 → 19:17:31 盖章。
+3. ack 原文（按字节 UTF-8 读，184 B）：
+   `{"v":1,"requestId":"cr-50e930951c08b470","state":"failed","sessionId":"","code":"E_SESSION_CREATE_FAILED","message":"电脑端创建会话失败，未创建会话","at":1796296628993}`
+4. **没有会话被创建**：克隆里**没有** `chats/**` 目录；本机会话存储 19:17 前后只有 lead 的 `486a5e0a…` 与本设计会话
+   `5885ea3e…`（标题 `"You are the single chief"`），没有任何标题为 `b38-tablet-create` 的会话。
+5. 平板最终状态：**仍是 pending**——`07-postack.json` / `08-reenter.json` 与 `05-submitted.json` 逐字相同，
+   下拉刷新三次、切到 dots 再切回来都不变。桌面端「电脑已创建；会话会随下次同步出现在列表」这句本轮**从未出现**。
+
+推送是否真到远端：平板在 19:21 的拉取里 fetch 到了 `2aac734` 并把它写进 `refs/remotes/origin/main`，
+同时 `objects/pack` 新增 `pack-a970afd9…`（19:21，584 B）——说明桌面那次 push 确实到了 gitee。
+
+#### 15.25.5 本轮发现的缺陷（只登记，不改）
+
+- **D-1（P1，平板侧）快进只动 ref、不落工作树**：三次下拉刷新 + 一次面板重进之后，
+  `refs/heads/main` 与 `refs/remotes/origin/main` 都已是 `2aac734`（mtime 19:21），
+  `objects/pack` 有 19:21 的新包，但 `.git/index` 仍是 `19:16 / 1176 B`（无 `chat-requests/*.ack.json` 条目），
+  工作树 `chat-requests/` 里**始终只有**请求文件。
+  而 ack 的读取走的是工作树文件系统（`apps/arkui-schedule/entry/src/main/ets/services/chatRequestStore.ets:226-236`
+  `readAck()` → `fs.readTextSync(dir/id.ack.json)`），所以平板**结构上不可能**看到回执，
+  这条「平板新建 → 电脑创建 → 平板看到结果」的闭环在真机上不成立。
+  `syncProtocolStore.ets:553-557` 声明的合并形式是 `git merge --ff-only origin/main`，按语义应当 checkout 出新文件；
+  实际观察到 ref 前进而索引/工作树不动。**根因 unverified**：设备上没有 `git` 可执行文件
+  （`/bin/sh: git: inaccessible or not found`），也没有同步日志，我无法在设备侧看到 merge 的返回。
+- **D-2（P1，插件/宿主侧）`E_SESSION_CREATE_FAILED` 没有原因**：`createChat.ts:279-286`（`host.create()` 抛出）
+  与 `:289-293`（返回空 `sessionId`）都写同一条冻结常量 `requests.ts:102-103`，
+  按红线（仓库明文 + 永久历史）故意不带原始异常——代价是「建失败」在真机上**不可诊断**。
+  候选原因（都未证实）：宿主 `ctx.sessionController.create` 的形状与 b24 研究记录的创建入口
+  （`.tmp/b24/research-preset.md:166-178`：`ctx.agents.create({…})` / `sessions.create(id, options)`）不一致，
+  或 `agentPreset:'chat'` 在运行宿主里没注册。适配器在 `sessionController` 缺失/无 `create` 时会走
+  `E_HOST_UNAVAILABLE`（`createChat.ts:398-400`），而 ack 里是 `E_SESSION_CREATE_FAILED`，
+  说明控制器与 `create` 方法都存在、是**调用本身**失败或返回了空 id。
+- **D-3（P2，观测）** 当回执没落到平板工作树时，界面上没有任何「回执未同步」的提示，
+  pending 文案会无限期挂着——用户看不出是「电脑没处理」还是「处理完了但回执没下来」。
+
+#### 15.25.6 未验证 / 边界
+
+- 会话创建失败的**宿主侧真实原因**：无宿主日志（`~/.dsh/logs` 只有 2026-11-17 一份启动失败日志）、
+  无设备侧堆栈、插件按红线不记录原因。
+- 平板在工作树补齐 ack 之后是否真的显示「电脑已创建；会话会随下次同步出现在列表」——该文案本轮从未渲染，
+  也就没有屏幕证据；同时因为 ack 是 `failed`，即使能读到，按契约应当显示失败文案而不是「已创建」。
+- 桌面 GUI 里 `chat` / `dots` preset 行是否可见（未打开 GUI 面板核对）。
+
+#### 15.25.7 留在设备与仓库里的东西
+
+- **没有创建任何会话**，因此没有需要清理的临时会话。
+- 平板工作副本与 gitee 仓库 `main` 历史里新增两条提交：`8a8c7df`（请求文件 135 B）、`2aac734`（失败 ack 184 B）。
+  两者都是终态（ack 写一次即终局，不会再重试），属于本轮的**测试残留**，没有删除——删掉会改写已推送历史。
+- 平板应用停在「云端对话」面板、未锁定；未改任何设置，未写任何日程记录。
+- `/data/local/tmp/b38-*` 临时文件每步取回后即删。
+
+#### 15.25.8 证据索引（`.tmp/` 已 gitignore）
+
+| 文件 | 内容 |
+| --- | --- |
+| `.tmp/b38/device/00-pre.json` | 唤醒前的系统设置页（证明初始不在应用内） |
+| `.tmp/b38/device/01-boot.json` / `.png` | dots 面板：无新建入口（c） |
+| `.tmp/b38/device/02-cloud.json` / `.png` | 云端对话面板：`Button 新建云端对话` + 空态（a） |
+| `.tmp/b38/device/03-sheet.json` / `.png` | 标题面板：标题 + TextInput hint + 取消/创建（a） |
+| `.tmp/b38/device/04-typed.json` / `.png` | 输入框内容 `b38-tablet-create`（b） |
+| `.tmp/b38/device/05-submitted.json` / `.png`、`05a-submitted.png` | 提交后的「新建请求」三行 + 列表仍空（b/d） |
+| `.tmp/b38/device/06-after-pull.png`、`07-postack.*`、`08-reenter.*` | ack 落库后平板仍 pending（端到端失败 + D-1） |
+| `.tmp/b38/device/drive.log` | 每次 dump / cap / tap 的坐标与时刻 |
+| `.tmp/b38/device/request-file-on-tablet.json` | 设备上请求文件原文 |
