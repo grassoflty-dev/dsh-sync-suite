@@ -2992,3 +2992,58 @@ before = `2026-11-28T05:44:26.074Z`（冻结了 5 天多）；after = `2026-12-0
    宿主拒绝复用已开始的命名会话、改铸 `session-<uuid>`，我们的 id 复核（`adopt.ts:336`）仍会**拒绝 rename**
    （声明标题绝不会挂到错的会话上）；代价是那个新铸的空白会话是真实的本机会话，导出器会把它发布成一条无标题的空会话，
    而面板那一行**不会点名**它。属登记边界，不是修复。
+
+### 15.27 b41 活宿主上的采纳实测：**被证伪**——`E_HOST_UNAVAILABLE`（2026-12-04；append-only，不改写 §15.1–§15.26）
+
+**结论**：在 b40 构建确实跑在活宿主上的前提下，把一份「平板形态」的声明文件写进同步克隆、用插件自己的提交端口推上 `origin/main`，**连续两个周期都没有采纳**：没有会话目录、没有 `chats/**`、`state.json` 只记下 `E_HOST_UNAVAILABLE`。§4.0f 与 `CHAT-DECLARATION.md` §3.2 的「桌面下一轮按 id 建会话」在本机**被证伪**（不是「还没轮到」：见 §15.27.3）。本轮**零产品代码改动**，缺陷只登记。
+
+#### 15.27.1 运行中的宿主（实测，非推断）
+
+| 事实 | 证据 |
+| --- | --- |
+| 活宿主 pid **4412**，启动 `2026-12-04 20:41:55`（本地） | `Get-Process -Id 4412` → `DeepSeek Harness`；`host-load.json` `pid: 4412` |
+| 该进程加载的是 b40 构建 | `host-load.json` `loadedAt 2026-12-04T12:42:10.960Z`、`distBuiltAt 2026-12-03T16:08:06.675Z` 与磁盘 `packages/dsh-dots/dist/index.js` mtime `2026-12-03T16:08:06.6745394Z` 相差 **0.46 ms**（`hostLoad.ts:105` 用 `statSync().mtime` 取到毫秒），即同一构建；`dist/chats/adopt.js` 25,066 B 存在，`dist` 共 81 个文件 |
+| 5 分钟周期在跑 | 本轮观察窗口 `14:18:59Z → 14:33:27Z` 内 `state.json.lastSyncAt` 依次为 `14:17:32.217Z` / `14:22:32.600Z` / `14:27:32.231Z` / `14:32:32.418Z` |
+
+#### 15.27.2 声明（平板形态，字节由插件自己的函数生成）
+
+- **路径** `chat-declarations/tab-3edaa930108b4dc9.json`；**147 B**，末字节 `0x0A`；sha256 `A6745C348D274E05D3C4A0A72299F7D9790580C93F595347A0D626C4E1C4446C`。
+- **逐字内容**：`{"id":"tab-3edaa930108b4dc9","title":"自检-声明采纳","kind":"chat","createdAt":1796393905927,"origin":"tablet","messageCount":0,"sha256":""}` + LF。
+- **不是手写字节**：由 `packages/dsh-dots/dist/chats/declarations.js` 的 `declarationTextOf()` 生成，再用同一个模块的 `parseDeclaration()` 回读 → `parseOk:true`、`parseEqual:true`（`.tmp/b41/declare.out`）。
+- **提交/推送走的是 shipped 端口**（不是手搓 git 命令）：`GitRepoV2Port.addPaths` → `commit('[v2] sync 0 days')` → `pushMain({remote:'origin',branch:'main',force:false})`（`.tmp/b41/declare.mjs`）。
+- **提交** `a93c6fa32f65fda0ad9d047665e42872b13d2f70`，作者 `dsh-dots <sync@localhost>`，body 为空，`1 file changed, 1 insertion(+)`；推送后 `remoteAfter == headAfterCommit == a93c6fa…`，`aheadBehind {ahead:0,behind:0}`，前一次远端 `2aac734`。
+
+#### 15.27.3 两个周期里发生了什么
+
+| 周期（`lastSyncAt`） | `state.json` 的 `chatAdopt` | 会话目录（`sessions/**/tab-*`） | `chats/<id>/` | `chats/index.jsonl` |
+| --- | --- | --- | --- | --- |
+| `2026-12-04T14:22:32.600Z` | `{"code":"E_HOST_UNAVAILABLE","at":1796394152599,"codes":{"E_HOST_UNAVAILABLE":1}}` | **无** | **无** | **无**（`chats/` 目录整个不存在） |
+| `2026-12-04T14:27:32.231Z` | 同一记录（`at` 未变） | **无** | **无** | **无** |
+
+第二个周期 `at` 未变是**设计**，不是没跑：`sync/bootstrap.ts:519-537`（`recordChatAdopt`）只在**内容变化**时写盘（`if ((previous?.code ?? '') === code && sameCodes) return`），所以「同一码的第二轮」不会刷新 `at`；而 `lastSyncAt` 已推进到 `14:27:32.231Z`，且采纳相位是无条件注入的（`sync/bootstrap.ts:548` `chatAdopt: this.createChatAdoptPhase(),`）。
+
+**这不是「还没轮到」，是「取不到宿主端口」**：
+
+1. `E_HOST_UNAVAILABLE` 只有两个产生点：`chats/adopt.ts:347`（`ports.host === null`）与 `chats/adopt.ts:533`（`controller === null || typeof controller.create !== 'function'`）。端口对象本身非 null（`src/index.ts:274` 恒返回 `hostSessionAdopterOf(...)`），所以落点是 `:533`：**`ctx.sessionController` 取到的是 `undefined`（或其 `create` 不是函数）**。
+2. 它是**系统性码**（`chats/adopt.ts:100-107` `SYSTEMIC_CODES`），整轮声明短路、不入按 id 的闩，所以下一轮会照常再试——两轮结果一致，说明它是**确定性**的，不是抖动。
+3. 宿主侧能力是有的（同一 asar 的既证事实，`.tmp/b40/probe/probe-result.json`）：`M0_shape.hasCreate:true` / `hasRename:true`；`M1` `create({sessionId:'tab-0123456789abcdef',agentPreset:'chat'})` → `{"sessionId":"tab-0123456789abcdef","agentPreset":"chat"}`，即宿主支持调用方指定 id。
+4. **根因定位（推断，未在活进程内证实）**：插件没有把 `sessionController` 写进 `inject`。`src/index.ts:78` = `export const inject = ['webServer', 'connection']`；同一个文件 `:274` = `sessionAdopter: hostSessionAdopterOf(() => ctx.sessionController)`。旁证：同 profile 里另一个**能工作**的插件用空注入 + 显式取用器读同一个服务——`dsh-codex-subscription/lib/index.js`：`const inject = []` 且 `controller: () => ctx.get?.("sessionController")`。修复方向（本批**未改**）：把 `'sessionController'` 加进 `src/index.ts:78` 的 `inject`，或改走 `ctx.get('sessionController')`——两者都会影响插件激活契约，属产品改动。
+5. **反向对照**：删掉声明文件之后，下一个周期（`14:32:32.418Z`）的 `state.json` 变成 `"chatAdopt": null`（`sync/bootstrap.ts:525-530`「真干净」分支），**同一相位同一进程**。这证明相位本身每轮都在跑、且错误确实是被那个声明文件触发的。
+
+#### 15.27.4 清理证明
+
+| 对象 | 动作 | 结果 |
+| --- | --- | --- |
+| 宿主会话 `~/.dsh/sessions/<slug>/tab-3edaa930108b4dc9/` | 从未创建，无需删除 | 全盘 `sessions/**/tab-*` 目录 **0** 个；会话 id 列表前后**逐行相同** |
+| `chats/tab-3edaa930108b4dc9/{session.jsonl,meta.json}` 与 `chats/index.jsonl` | 从未创建 | `chats/` 目录**不存在**；`git ls-files` 无 `chats/` 条目 |
+| `chat-declarations/tab-3edaa930108b4dc9.json` | 删除 → `GitRepoV2Port.addPaths` → `commit('[v2] sync 0 days')` → `pushMain` → `fetchMain` | 提交 **`cf21a76d39e71130b4a338ef352e9237d9281394`**（`1 file changed, 1 deletion(-)`）；`remoteAfter == head == origin/main == cf21a76`，`aheadBehind {0,0}`；磁盘上文件与 `chat-declarations/` 目录都已消失（`.tmp/b41/cleanup.out`） |
+| 用户既有会话 | 只读计数 | `session.v4.jsonl.zstd` 目录 **1106 → 1106**（`785 + 314 + 7` 分目录计数前后相同；id 列表 `Compare-Object` 差异 0；两份快照各 42,255 B 且逐字节相同，`.tmp/b41/session-ids-{before,after}.txt`） |
+| 同步克隆 | 前后对比 | `git ls-files` **13 → 13** 个文件，工作树 `git status --porcelain` 空，目录只剩 `.git` / `chat-requests` / `devices` / `timeline`（= 本轮开始前的树） |
+
+#### 15.27.5 未验证 / 未做的边界
+
+1. **`ctx.sessionController` 为 `undefined` 这一条只在代码层与错误码上成立**：没有在活进程内打印过 `typeof ctx.sessionController`（那需要重启 DSH 或改插件暴露诊断，本轮两者都被禁止）。`inject` 缺失与 `E_HOST_UNAVAILABLE` 的因果是**最强推断**，不是直接观测。
+2. **fetch/fast-forward 那一腿没有被本轮走过**：平板不可达，声明是直接写进桌面自己那份工作副本再推的（`git status` 全程干净），所以「平板 push → 桌面 pull/ff → 采纳」里的 fetch/ff 段仍未实测（b39 的 `alignWorktree` 只在离线夹具里验过）。
+3. **没有一帧 GUI 证据**：面板那行 `<冻结句子>（E_HOST_UNAVAILABLE）` 与 `state.json` 是否同时上屏，本轮没有打开面板核对（`state.json` 有记录）。
+4. **没有真机**：平板侧的声明写入（tmp → 回读 → rename → 终态回读）依旧只有源码与单测。
+5. 缺陷只登记、未修：`packages/dsh-dots/src/index.ts:78`（`inject` 缺 `sessionController`）与 `:274`（裸 `ctx.sessionController` 读取）——修复必须重启 DSH 才能验证，属下一批。
