@@ -8,10 +8,15 @@
  * 会话列表里（`model/chatDeclaration` + `model/chatList.mergeDeclaredRows`，由 `services/chatStore`
  * 的列表读取合并）。所以本文件也不再有逐行「取消」：一条声明是写者自己的追加，界面不给撤回的错觉。
  *
- * 种类选择的词逐字来自 `pages/Chats.ets` 顶部分段（`纯云端对话` / `dots 对话`），选中态也沿用同一套
- * 档位（选中 `secondary`、未选中 `ghost`）；默认种类 = **打开弹层时所处的分段**（`initialSegment`），
- * 组件不猜。`dots` 之所以在 b40 才可达：b35 的创建路径固定写 chat 预设，给 dots 一个按钮就是骗人；
- * 现在 `kind` 是声明的显式字段，电脑端按 `kind` 选预设，两段都成立。
+ * 种类选择的词逐字来自 `pages/Chats.ets` 顶部分段（`纯云端对话` / `dots 对话`），但选中态**不能**照抄它的
+ * 档位：顶部分段住在白底页（`page_background`），`secondary` 的灰底在那里看得见；弹层住在平台 sheet 的
+ * 灰底上（与 `control_fill` 同色），同一个 `secondary` 会与底色合并，选中那段反而"消失"——b44 真机
+ * 就是这样把白色胶囊画到了未选中那侧（`docs/VERIFICATION.md` §15.29.4 D-1）。所以这里按"相对所在底色"
+ * 取值：**选中 = `ghost`（`surface` 白胶囊 + 品牌字）、未选中 = `secondary`（`control_fill`，与 sheet
+ * 底色同色、只剩文字）**。两边都满足同一条关系：选中的那一块是唯一与底色不同的面。
+ * 默认种类 = **打开弹层时所处的分段**（`initialSegment`），组件不猜。`dots` 之所以在 b40 才可达：
+ * b35 的创建路径固定写 chat 预设，给 dots 一个按钮就是骗人；现在 `kind` 是声明的显式字段，电脑端按
+ * `kind` 选预设，两段都成立。
  *
  * 本组件**不写规则、不写状态句子**：
  * - 标题长度 / 上限 / 失败措辞来自纯模型 `model/chatDeclaration`（另一条 lane 维护），store 判定后
@@ -93,7 +98,7 @@ export struct ChatCreateSheet {
           this.title = value;
         })
 
-      // 种类：与 `pages/Chats.ets` 的顶部分段同一套词与同一套选中态（选中灰底，未选中白底品牌字）。
+      // 种类：词与顶部分段相同，但选中态按 sheet 的灰底取值——选中 = 白胶囊 + 品牌字，未选中 = 与底色同色。
       Row({ space: SPACING.sm }) {
         Column() {
           ActionButton({
@@ -101,7 +106,7 @@ export struct ChatCreateSheet {
             actionEnabled: true,
             disabledReason: '',
             busy: false,
-            variant: this.segment === SEGMENT_CLOUD ? 'secondary' : 'ghost',
+            variant: this.segment === SEGMENT_CLOUD ? 'ghost' : 'secondary',
             block: true,
             onTap: (): void => {
               this.segment = SEGMENT_CLOUD;
@@ -117,7 +122,7 @@ export struct ChatCreateSheet {
             actionEnabled: true,
             disabledReason: '',
             busy: false,
-            variant: this.segment === SEGMENT_DOTS ? 'secondary' : 'ghost',
+            variant: this.segment === SEGMENT_DOTS ? 'ghost' : 'secondary',
             block: true,
             onTap: (): void => {
               this.segment = SEGMENT_DOTS;
