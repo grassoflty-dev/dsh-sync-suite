@@ -3047,3 +3047,69 @@ before = `2026-11-28T05:44:26.074Z`（冻结了 5 天多）；after = `2026-12-0
 3. **没有一帧 GUI 证据**：面板那行 `<冻结句子>（E_HOST_UNAVAILABLE）` 与 `state.json` 是否同时上屏，本轮没有打开面板核对（`state.json` 有记录）。
 4. **没有真机**：平板侧的声明写入（tmp → 回读 → rename → 终态回读）依旧只有源码与单测。
 5. 缺陷只登记、未修：`packages/dsh-dots/src/index.ts:78`（`inject` 缺 `sessionController`）与 `:274`（裸 `ctx.sessionController` 读取）——修复必须重启 DSH 才能验证，属下一批。
+
+### 15.28 b42/b43 `sessionController` 免 inject 解析：根因、修法与离线复证（2026-12-05；append-only，不改写 §15.1–§15.27）
+
+**结论**：§15.27 的 `E_HOST_UNAVAILABLE` 根因是插件 `inject` 未声明 `sessionController`、而两处接缝用裸 `ctx.sessionController` 读它；修法是把**唯一**读法改成 `ctx.get('sessionController')`，`inject` 保持 `['webServer','connection']` 不变。§15.27.5 第 1 条的"最强推断"升级为**安装源码可证 + 进程内实测**；但**活宿主仍未加载本修复**（§15.28.5），"重启后声明真的被采纳"仍是用户的下一步。
+
+#### 15.28.1 机制（安装的 `@deepseek-ai/cordis` 4.1.0；源码锚点 + 进程内实测）
+
+1. **裸读路径**：`reflect.ts:152` 先构造 `cannot get property "<prop>" without inject`；代理只查 `fiber.committed`（`:167`），而它只含 `inject` 项（`fiber.ts:196`、`:682`；`_checkImpl` 只对 `Object.keys(this.inject)` 调用，`fiber.ts:603-615`、`:617-628`、`reflect.ts:340`）；查不到就逐级向父 fiber 走，走到根 fiber（`reflect.ts:176`）后抛（`:181-183`）。
+2. **拓扑细节（独立评审实测补正）**：这条走链会经过**祖先 fiber**，所以"某一级祖先恰好 inject 了它"时裸读也能成功。本插件自身 `inject` 只有两项，且本机宿主链两轮实测只报 `E_HOST_UNAVAILABLE`——即这条链上确实拿不到服务。§15.27.5 的推断因此成立，但"裸读在任何 Cordis 拓扑下都必抛"是过强说法；本批的代码注释按前一种写法修正（不再写"必然抛"）。
+3. **`ctx.get(name)` 是官方免 inject 取值口**：接口文档原文 "Read a service from the store **without the inject requirement**"（`reflect.ts:9-19`），实现 `:239-257`；由 `mixin('reflect', ['get', …])` 装到每个 ctx（`:233`）并 `bind` 到反射服务（`:398`），所以可用且 `this` 不丢；服务缺席或提供者 fiber 非 ACTIVE 时返回 `undefined`（`:251-256`），不抛。
+4. **链路闭合**：裸读抛 → `chats/adopt.ts:520-527` 吞成 null → `:532-533` 报 `E_HOST_UNAVAILABLE` → `SYSTEMIC_CODES` 整轮短路、不入闩、下一轮再试（与 §15.27.3 两轮同码一致）。
+
+#### 15.28.2 修法（模块 `mod-plugin-session-controller-get`，只动 `src/index.ts` 与其 `dist`）
+
+- 新增 `sessionControllerOf(ctx)`：**只有一条读法** `ctx.get('sessionController')`；没有 `ctx.get`、或它抛错，一律当缺席（null）——**不再有任何裸读兜底**。
+- `HostContext` 里删掉 `sessionController?:` 字段：它不是 `inject` 项，声明成属性只会诱导下一次裸读（注释里写明理由）。
+- 两处接缝（`promptSessionController`、`sessionAdopter`）都改走它；仍是每次调用惰性解析，服务晚挂载可用。
+- `inject` 不变：加进去等于让整个插件激活依赖这个可选服务，且会打红两条钉住的活断言（`activation-first-pull.test.mjs:334`、`confirm-gate.test.mjs:208`）。
+- **更正 §15.27.4 第 4 条的一句错话**：`dsh-codex-subscription` **不是空注入**（它的 `inject` 是 7 个必需服务），它只是用 `ctx.get?.("sessionController")` 读可选服务；两处共享的是**读法**，不是空注入。b42 评审首先指出，本批按其证据采信并写死。
+
+#### 15.28.3 红-绿证据（独立执行车道复跑，测试文件为最终版）
+
+- **红**：整个包复制到 `.tmp/b43/red/pkg`，只把 `src/index.ts`（blob `870874a3…`）与 `dist/index.js`（blob `e8a6ad06…`）换回 `c0397fb` 的字节（复算 git blob SHA-1 与 `c0397fb` 一致），测试文件保持最终版（SHA-256 `5933A99A…`，28,233 B）⇒ `node --test test/chat-adopt-host-resolution.test.mjs`：**4 tests / 0 pass / 4 fail / exit 1**，四个用例全红：
+  - `CAH-01` `声明必须被采纳；裸读次数=1`（0 !== 1）
+  - `CAH-02` `采纳相位必须真的经 ctx.get 解析 controller`
+  - `CAH-03` `发货产物必须出现 sessionControllerOf(...) 调用`
+  - `CAH-04` `missing：没有可用 ctx.get 时不许当成已采纳`（1 !== 0，canary 让"退回裸读"变成可观测的成功）
+- **绿**：同一测试文件在真树 ⇒ **4 / 4 pass / exit 0**。
+- **用例性质（不夸大）**：CAH-01/03/04 是缺陷复现；CAH-02 是负向护栏，但它的"确实经 `ctx.get` 解析过"断言在旧代码下也为空，所以同样在 `c0397fb` 上红——文件头已如实写明。
+- 捕获：`.tmp/b43/red/{red-run-final.out,green-run-final.out,RESULT.md}`、`.tmp/b43/gates/new-test-final.out`。
+
+#### 15.28.4 门闸（设计师自跑，最终树）
+
+| 门 | 结果 | 捕获 |
+| --- | --- | --- |
+| 插件套件 `node --test "test/*.test.mjs"`（cwd `packages/dsh-dots`） | **1,239 / 1,237 pass / 0 fail / 2 skip**，exit 0（b40 基线 1,235 / 1,233 / 0 / 2 ⇒ +4，全来自新文件） | `.tmp/b43/gates/plugin-suite-final3.out` |
+| `node scripts/build.mjs` | exit 0；`dist` 81 文件；`dist/index.js` mtime `07:21:17.1Z` 晚于 `src/index.ts` `07:21:08.3Z` | `.tmp/b43/gates/build.out` |
+| `tsc -p packages/dsh-dots/tsconfig.json --noEmit` | exit 0（无输出，捕获 0 B） | `.tmp/b43/gates/tsc-noemit-final.out` |
+| 新文件单跑 | 4 / 4 pass / exit 0 | `.tmp/b43/gates/new-test-final.out` |
+
+- **断言**：HEAD 101 个测试文件 / **7,181** 个 `assert.`（按出现次数 `-AllMatches`）→ 102 / **7,243**（**+62，全在新文件**）；既有测试文件 **0** 改动；**weakened 0 / deleted 0**（HEAD 上的活断言一条没动）。
+- **批内自查**：新文件里 b42 留下的 2 条永真空断言（替身不可达）被替换成真断言；CAH-03 的否定钉从"未保护裸读"收紧为"任何裸读"；新增 CAH-04 canary；这些都不在 HEAD 上，已逐条列在评审里。
+- App 侧零改动 ⇒ App 套件不是本批门闸（同 b33/b37 判例）。
+
+#### 15.28.5 未验证 —— 活宿主仍未加载本修复
+
+- `~/.dsh/dots/host-load.json`：`pid 4412`（进程启动 2026-12-04 20:41:55，**同一进程**），但 `loadedAt` 在 `2026-12-05T06:52:21.475Z`（本地 14:52:21）被重写过，`distBuiltAt 2026-12-04T15:08:59.019Z` = 那一刻磁盘上 b42 重建的 dist mtime。
+- 这**不能**证明新代码在跑：`distBuiltAt` 是落戳瞬间的 `statSync` 结果（`hostLoad.ts:40-42` 自己写明"同进程二次激活会读到新 mtime"），而 `cordis-plugin-loader` 的 `import()` 走 Node ESM loader、无 cache-busting；pid 未变说明那是**同进程二次激活**，不是进程替换。
+- 所以与 §15.27 相同：`E_HOST_UNAVAILABLE` 会不会消失、声明会不会被采纳，**只能由用户重启 DSH 后验证**。本轮未重启、未创建任何产品会话、未写 `~/.dsh`（见 §15.28.6）。
+- **重启后的唯一判据（用户的步骤，不是本轮结论）**：`~/.dsh/dots/state.json` 的 `chatAdopt` 不再出现 `E_HOST_UNAVAILABLE`，且 `~/.dsh/sessions/**/<tab-id>/` 与 `chats/<tab-id>/` 真的出现。本轮 `state.json` 里 `chatAdopt: null` 只表示仓库里没有声明文件（§15.27 已清理）。
+- 仍未做：平板/真机端到端（平板写声明 → 桌面 pull/ff → 采纳）；活进程内 `ctx.get` 的直接观测；`promptSessionController` 那条 RPC 接缝的端到端（本批只证接线与对称修改，未跑 RPC 调用）。
+
+#### 15.28.6 清理与不变式
+
+| 对象 | 前后 | 证据 |
+| --- | --- | --- |
+| 宿主会话目录 | **1,119 → 1,120**；`tab-*` **0** 个 | 新增的 1 个是普通 UUID 目录 `61bf8c4b-…`（mtime 15:12:59 本地、仍在写），是 DSH 为本轮进行中的对话自己建的，不是产品会话；本批命令没有创建任何会话 |
+| 同步克隆 `~/.dsh/dots/repos/83b24a6a05769119/git-repo` | 未变 | `git status --porcelain` 空；`HEAD == origin/main == dd40188`；`git ls-files` **13**；无 `chat-declarations/`、无 `chats/` |
+| 设置 / 凭据 / 安全启动器 | 未读写改 | 只读了 `settings.json` / `state.json` / `host-load.json` |
+| 工作树 | 未提交 | `M src/index.ts`、`M dist/index.js`、`M docs/VERIFICATION.md`、`M docs/MODULES.md`、新测试文件（`??`）、`docs/REVIEW-b42.md`（`??`，已标注关闭）、`docs/REVIEW-b43.md`（`??`）；**未 commit、未 tag、未 push** |
+
+#### 15.28.7 评审
+
+`docs/REVIEW-b43.md`（独立只读评审，`dsh-opencode-go/deepseek-v4.1-flash/high`，未写本批代码）：**`freeze — P0 0 / P1 0 / P2 0 / P3 3`**。三条 P3 都不是产品缺陷：① `promptSessionController` 的 RPC 接缝没有端到端断言（消费方 `sessionPrompt.ts` 已把抛错映射成 `E_SESSION_UNAVAILABLE`，helper 本身四路覆盖）；② 本节表格里的捕获指针与 mtime 过期；③ 工作树清单漏了 docs 改动。②③ 由设计师在 freeze 后按评审记录改正（同 b37/b39 做法，**未再送第四轮**），① 作为登记的残余保留（理由见评审）。评审另记一条调用纪律：插件套件必须在 `packages/dsh-dots` 下跑——从仓库根跑同一 glob 会因 4 个用例按 CWD 解析 `locale/zh.json` 而 `ENOENT`（本轮门闸用的就是正确 CWD）。
+
+前一轮 `docs/REVIEW-b42.md` 是死在 Phase 0/1 之间的未完成评审，已在文件头标注**由 b43 关闭**，不作为判定。

@@ -1593,3 +1593,28 @@ HAP 6,197,795 B / 16 entries，内嵌 `modules.abc` 含 `chat-declarations` / `�
 两个 P2（瞬时读失败被闩成「读不懂」、成功文案早于推送）与四条 P3（详情页只凭 id 形状断言声明、
 「删除后 push 被拒 ⇒ 永远不再剪枝」、注释声称一个没人调用的 `prepare()`、`isPublished` 认任何带 `id` 的行）
 在差量轮前已修好并被钉住；**第五条 P3「本机扫描漏看一个已开始的被采纳会话」按登记边界保留**（不修，见上「未验证」⑤）。
+
+## 7.27 b42/b43 批次：`sessionController` 改走 `ctx.get`（2026-12-05，未提交）
+
+**缺陷（§15.27 实测 + §15.28 源码复证）**：插件 `export const inject = ['webServer','connection']`（`src/index.ts`），
+但 `promptSessionController` 与 `sessionAdopter` 两处接缝都用**裸** `ctx.sessionController` 读可选宿主服务。Cordis 的裸读
+只承认本 fiber 或祖先 fiber 在 `inject` 里声明过的名字（`fiber.committed`，`fiber.ts:196`、`:682`），查不到就走到根 fiber
+后抛 `cannot get property "sessionController" without inject`（`reflect.ts:152`、`:176`）；适配器把抛错吞成 null
+（`chats/adopt.ts:520-527`）后报 `E_HOST_UNAVAILABLE`（`:532-533`），于是平板声明在真机上**永远**不被采纳。
+
+**一个模块**：`mod-plugin-session-controller-get`——`src/index.ts` 新增 `sessionControllerOf(ctx)`，**唯一**读法是
+`ctx.get('sessionController')`（接口文档 `reflect.ts:9-19`："without the inject requirement"）；没有 `ctx.get` 或它抛错
+一律当缺席，**不保留任何裸读兜底**；`HostContext` 删掉 `sessionController?:` 字段（声明成属性只会诱导下一次裸读）；
+两处接缝都改走 helper，仍是每次调用惰性解析；`inject` 不变（加进去等于让整插件激活依赖可选服务，且会打红两条活断言）。
+`dist` 重建（81 文件）。
+
+**门闸**：插件套件 **1,239 / 1,237 pass / 0 fail / 2 skip**（b40 基线 1,235 / 1,233 / 0 / 2）；`build.mjs` exit 0；
+`tsc --noEmit` exit 0；断言插件 **7,181 → 7,243**（+62，全在新文件 `test/chat-adopt-host-resolution.test.mjs`），
+既有测试文件 0 改动，**weakened 0 / deleted 0**。红证：把 `src/index.ts` 与 `dist/index.js` 换回 `c0397fb` 的字节、
+测试不变 ⇒ 4 个用例**全红**（exit 1）；同一测试在真树 4/4 绿。
+
+**未验证**：活宿主（pid 4412，同一进程）**没有**加载本修复——`host-load.json` 的 `distBuiltAt` 只是落戳瞬间的磁盘
+mtime（`hostLoad.ts:40-42`），14:52 那次是**同进程二次激活**，不是进程替换；「重启后 `E_HOST_UNAVAILABLE` 消失且声明被采纳」
+只能由用户重启验证。平板端到端、`promptSessionController` 的 RPC 端到端同样未跑。
+
+**评审**：`docs/REVIEW-b43.md`（独立只读）；`docs/REVIEW-b42.md` 是死在 Phase 0/1 之间的未完成评审，已标注由 b43 关闭。
