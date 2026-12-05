@@ -29,6 +29,8 @@ const CHATS_REL = 'main/ets/pages/Chats.ets';
 const PANE_REL = 'main/ets/pages/panes/CloudChatPane.ets';
 const DETAIL_REL = 'main/ets/pages/ChatDetail.ets';
 const MODEL_REL = 'main/ets/model/chatDeclaration.ts';
+/** 视觉档位的唯一来源：`ActionButton` 的两张颜色表（选中态只读它，不抄任何色值）。 */
+const ACTION_REL = 'main/ets/components/ActionButton.ets';
 
 const SHEET_RAW = readEts(SHEET_REL);
 const CHATS_RAW = readEts(CHATS_REL);
@@ -40,9 +42,10 @@ const SHEET = stripComments(SHEET_RAW);
 const CHATS = stripComments(CHATS_RAW);
 const PANE = stripComments(PANE_RAW);
 const DETAIL = stripComments(DETAIL_RAW);
+const ACTION = stripComments(readEts(ACTION_REL));
 
-/** b39 那一句（唯一来源是 `model/chatDeclaration.DECLARED_DETAIL`，任何页面都不许再写一遍）。 */
-const DECLARED_SENTENCE = '已写进共享仓库；电脑下次同步会建好这个会话';
+/** b46 那一句（唯一来源是 `model/chatDeclaration.DECLARED_DETAIL`，任何页面都不许再写一遍）：只说平板这一侧已经做成的事，以及内容随后台同步到达 —— 不得把电脑写成审批环节。 */
+const DECLARED_SENTENCE = '已创建；内容会随后台同步到达';
 
 /** 逐字取 `const NAME: string = '…';`（跨行写法不参与：本批常量都是单行）。 */
 function stringConst(source, name) {
@@ -60,6 +63,55 @@ function builderRegion(source, name) {
   const braceAt = header.index + header[0].length - 1;
   const [start, end] = matchBrace(source, braceAt);
   return source.slice(start, end);
+}
+
+/**
+ * `ActionButton` 的「档位 → 颜色 token」表（`bg` 传 `buttonBackground`、`fg` 传 `fontColor`）。
+ *
+ * 只读源码里的 `if (this.variant === VARIANT_X) { return $r('app.color.TOKEN'); }` 分支，外加
+ * `primary` 的兜底 `return this.actionEnabled ? $r('app.color.TOKEN') : …`（可用时那一支就是 primary 的面）。
+ * 返回 `{ 档位名: 颜色 token 名 }`，具体值只由 `ActionButton` 自己的表决定，测试不预设任何一个。
+ *
+ * 为什么解析而不是抄色值：色值属于 `ActionButton` 的视觉契约，抄进测试就是给同一件事造第二份真相，
+ * 而且抄了就断不出「档位被改名 / 被新造成一个不存在的档位」。
+ */
+function variantTokens(actionSource, method) {
+  const region = builderRegion(actionSource, method);
+  const tokens = {};
+  const branch = /if \(this\.variant === VARIANT_([A-Z_]+)\) \{\s*return \$r\('app\.color\.([a-z_]+)'\);\s*\}/g;
+  for (const matched of region.matchAll(branch)) {
+    tokens[matched[1].toLowerCase()] = matched[2];
+  }
+  const fallback = /return this\.actionEnabled \? \$r\('app\.color\.([a-z_]+)'\) : \$r\('app\.color\.[a-z_]+'\);/.exec(region);
+  assert.ok(fallback, `${method}() 必须有 primary 兜底（return this.actionEnabled ? $r(…) : $r(…)）`);
+  tokens.primary = fallback[1];
+  assert.ok(Object.keys(tokens).length >= 2,
+    `${method}() 至少要给出两种视觉档位，实测 ${JSON.stringify(tokens)}`);
+  return tokens;
+}
+
+/**
+ * 弹层里两个种类的「选中 / 未选中」档位对，只认这两条表达式：
+ *   `variant: this.segment === SEGMENT_CLOUD ? '<选中>' : '<未选中>',`
+ * 返回 `{ CLOUD: { selected, unselected }, DOTS: { selected, unselected } }`。
+ *
+ * 表达式必须**恰好两条**（一个种类一个渲染点）：多了 = 长出第三种选项，重复 = 同一选项画两遍。
+ */
+function kindVariantPairs(sheetSource) {
+  const pattern = /variant:\s*this\.segment === SEGMENT_(CLOUD|DOTS)\s*\?\s*'([^']+)'\s*:\s*'([^']+)',/g;
+  const matched = [...sheetSource.matchAll(pattern)];
+  assert.equal(matched.length, 2,
+    `种类选择必须恰好两条「选中 / 未选中」档位表达式，实测 ${matched.length} 条`);
+  const pairs = {};
+  for (const one of matched) {
+    const kind = one[1];
+    assert.equal(Object.prototype.hasOwnProperty.call(pairs, kind), false,
+      `种类 ${kind} 的档位表达式重复了（一个种类只能有一个渲染点）`);
+    pairs[kind] = { selected: one[2], unselected: one[3] };
+  }
+  assert.deepEqual(Object.keys(pairs).sort(), ['CLOUD', 'DOTS'],
+    '种类选择必须恰好 CLOUD / DOTS 两个（不得新造第三种）');
+  return pairs;
 }
 
 describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => {
@@ -85,14 +137,76 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
     // 两个选项真的被渲染（常量给值、界面没读 = 死文案）。
     assert.equal((SHEET.match(/label: SEGMENT_CLOUD_LABEL/g) ?? []).length, 1, '必须渲染纯云端对话选项');
     assert.equal((SHEET.match(/label: SEGMENT_DOTS_LABEL/g) ?? []).length, 1, '必须渲染 dots 选项');
-    // 选中态沿用分段同一套档位（选中 secondary / 未选中 ghost），不是新视觉语言。
-    assert.match(SHEET, /variant: this\.segment === SEGMENT_CLOUD \? 'secondary' : 'ghost'/, '选中态与分段同款');
-    assert.match(SHEET, /variant: this\.segment === SEGMENT_DOTS \? 'secondary' : 'ghost'/, '选中态与分段同款');
+    // 选中 / 未选中的**具体档位**不在这里钉死：档位是一对关系（见 CDU-02b），钉死 'secondary' / 'ghost'
+    // 等于把方向也一起钉死 —— b44 的 D-1 正是这样被固化成「正确」的。这里只确认两个种类共用同一对档位。
+    const kindPairs = kindVariantPairs(SHEET);
+    assert.deepEqual(kindPairs.CLOUD, kindPairs.DOTS,
+      '两个种类必须共用同一对「选中 / 未选中」档位（同一套视觉语言）');
     // 与 pages/Chats.ets 的分段标签逐字对齐（两处漂移 = 同一件事两种叫法）。
     const segmentRegion = builderRegion(CHATS, 'KindSegment');
     const segmentLabels = [...segmentRegion.matchAll(/label: '([^']+)'/g)].map((matched) => matched[1]);
     assert.deepEqual(segmentLabels, [cloudLabel, dotsLabel],
       `Chats.ets 顶部分段标签必须与弹层选项逐字相同，实测 ${JSON.stringify(segmentLabels)}`);
+  });
+
+  /**
+   * CDU-02b 的判定法则（读这条用例之前先读这段，它就是这个用例存在的理由）。
+   *
+   * 弹层是平台的 `bindSheet`：它的模态底**不是**白色页面，而是控件灰 —— 与弹层里「取消」这类中性动作
+   * 同一面。所以在**这张**弹层上，「被选中」只可能是一种样子：**唯一**从这片中性面里跳出来的那一块
+   * （底色与文字都不同）；未选中则必须与中性面完全一致，直接退进 sheet 的底色里，不抬成胶囊。
+   * b44 的 D-1 就是把这对关系画反了：白色胶囊（`surface`）落在未选中的那一边，眼睛看见的选中项
+   * 与实际写出的 `kind` 恰好相反 —— 值没错，只是**颜料在说谎**。
+   *
+   * 同一套法则在 `pages/Chats.ets` 顶部分段上会表现成相反的档位对：`KindSegment` 住在白色页面
+   * （`page_background`）上，白胶囊在那儿只会消失，所以那边「选中」必须用灰面、「未选中」用白面。
+   * 同一法则、不同底材 —— 颜色是相对的，关系才是绝对的。
+   *
+   * 这段话是留给后来者的：不要因为「Chats.ets 是选中灰 / 未选中白」就把这里「修回」反向；
+   * 判据不是档位名，而是「谁与中性面不同」。
+   */
+  test('CDU-02b 选中种类必须被画成选中面：唯一与 sheet 中性面不同的那一块（关系断言，不复制色值）', () => {
+    const pairs = kindVariantPairs(SHEET);
+    assert.deepEqual(Object.keys(pairs).sort(), ['CLOUD', 'DOTS'],
+      '种类选择必须恰好 CLOUD / DOTS 两个（没有第三种选项，也没有重复渲染）');
+    const cloud = pairs.CLOUD;
+    const dots = pairs.DOTS;
+    assert.equal(cloud.selected, dots.selected,
+      '两个种类必须共用同一个选中档位（只翻一侧的「修复」必须红）');
+    assert.equal(cloud.unselected, dots.unselected,
+      '两个种类必须共用同一个未选中档位（只翻一侧的「修复」必须红）');
+
+    const bg = variantTokens(ACTION, 'buttonBackground');
+    const fg = variantTokens(ACTION, 'fontColor');
+    for (const tier of [cloud.selected, cloud.unselected]) {
+      assert.equal(Object.prototype.hasOwnProperty.call(bg, tier), true,
+        `档位 ${tier} 必须由 ActionButton.buttonBackground() 定义（不得新造档位）`);
+      assert.equal(Object.prototype.hasOwnProperty.call(fg, tier), true,
+        `档位 ${tier} 必须由 ActionButton.fontColor() 定义（不得新造档位）`);
+    }
+    assert.equal(Object.prototype.hasOwnProperty.call(bg, 'danger'), true,
+      'ActionButton 的背景表必须仍有 danger 档（下面要证明选中面没有借它）');
+
+    assert.equal(bg[cloud.selected] === bg[cloud.unselected], false,
+      '选中与未选中必须画成不同的底色（两种状态看得出区别，是这条法则的第一条）');
+
+    // 中性参照：弹层里的「取消」只关弹层、不参与选择，它的面就是这张 sheet 的中性面。
+    const cancelAt = SHEET.indexOf("label: '取消',");
+    assert.ok(cancelAt >= 0, '弹层必须保留「取消」（中性参照取它的面）');
+    const neutralMatched = /variant:\s*'([^']+)',/.exec(SHEET.slice(cancelAt, cancelAt + 200));
+    assert.ok(neutralMatched, '「取消」必须在 200 字符内给出自己的视觉档位（否则没有中性面可比）');
+    const neutral = neutralMatched[1];
+
+    assert.equal(bg[cloud.unselected], bg[neutral],
+      '未选中的种类必须与「取消」底面同色 —— 它要退进 sheet 的底色里，不是抬起来的胶囊');
+    assert.equal(fg[cloud.unselected], fg[neutral],
+      '未选中的文字色也必须与「取消」一致（同一片退让面）');
+    assert.equal(bg[cloud.selected] === bg[neutral], false,
+      '选中的种类必须是**唯一**与「取消」底色不同的一面（这才叫「看起来被选中」）');
+    assert.equal(fg[cloud.selected] === fg[neutral], false,
+      '选中的文字色也必须与中性面不同（底色跳出来了、字还留在中性色上，不算选中）');
+    assert.equal(bg[cloud.selected] === bg.danger, false,
+      '选中面不得借用危险档的底色（选中不是破坏性操作）');
   });
 
   test('CDU-03 默认种类 = 打开弹层时的分段，且状态用 string（联合类型不进 @State / @Prop）', () => {
@@ -145,7 +259,7 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
 
   test('CDU-06 声明行的现状句只在模型里：页面渲染行内 detail，不重写那句', () => {
     assert.equal(stringConst(MODEL_RAW, 'DECLARED_DETAIL'), DECLARED_SENTENCE,
-      'model/chatDeclaration.DECLARED_DETAIL 必须逐字等于 b39 那一句');
+      'model/chatDeclaration.DECLARED_DETAIL 必须逐字等于 b46 那一句');
     for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE]]) {
       assert.match(code, /private summaryOf\(item: ChatIndexEntry\): string/, `${label} 必须有一个行摘要出口`);
       assert.match(code, /item\.declared === true/, `${label} 必须只在声明行上换现状句`);

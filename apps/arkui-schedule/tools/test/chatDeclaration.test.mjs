@@ -331,6 +331,6 @@ describe('isChatDeclarationUploadPath：恰好两段 + 字面量形状', () => {
     ]) {
       assert.equal(isChatDeclarationUploadPath(path), false, `不得接受：${path}`);
     }
-    assert.equal(DECLARED_DETAIL, '已写进共享仓库；电脑下次同步会建好这个会话', 'b39 措辞逐字保留');
+    assert.equal(DECLARED_DETAIL, '已创建；内容会随后台同步到达', 'b46 措辞逐字保留：只说平板这一侧已创建、内容随后台同步到达，不把电脑写成必须先同意的一步');
   });
 });

@@ -1,7 +1,12 @@
-// 跨页云端 / dots 文案 parity 守卫（b24 cloud-copy）。只用 node: 内建模块，无新依赖。
+// 跨页云端 / dots 文案 parity 守卫（b24 cloud-copy；b46 retarget 三句空态）。只用 node: 内建模块，无新依赖。
 // 为什么单列一份：旧守卫只钉「两面板只差名词」和「页面保留自己的时效承诺」，于是三处用户可见文案
 // 会各自漂移——配置仓库被说成会自动产生会话、dots 被说成能发指令、详情页被说成接管本条会话。
 // 这份守卫把 Designer 批准的四句逐字钉住，并把旧承诺在整片 pages/** 与四句里都列为绝迹形状。
+// b46 为什么重钉：平板自 b40 起走声明文件，电脑端只是消费声明，但上一版云句写成「由电脑在同步后执行
+// 创建」、dots 句写成「选「dots 对话」声明」，读起来像本页只负责发起、还要等电脑同意或等电脑下次同步。
+// 新四句只讲用户看得到的事实：本页就能新建（逐字点名弹层里的选项）、内容随后台同步到达、电脑端的会话
+// 是**额外来源**而不是放行闸门；「声明」是内部实现词，不进用户可见文案。末尾仍是诚实的现状句
+// （上次读取到的同步结果 / 只读暂不能发指令）。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,16 +26,20 @@ function stringConst(source, name) {
   return matched[1];
 }
 
-// b40（mod-chat-declaration）：平板的创建改走声明（`chat-declarations/<tab-id>.json`，`kind` 随声明
-// 写进仓库，电脑端按 `kind` 选预设），所以 **dots 也能在本页新建**——旧句「dots 会话要在电脑上以
-// Dots 模式新建」把一条已存在的路径说成不存在（与 b35 改云端句同一条理由）。
-// 新句仍只讲事实：本页新建（逐字点名弹层里的选项）+ 电脑端 Dots 预设的会话同样会同步过来。
-const CLOUD_DETAIL = '先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
-// b40（DotsPane，old→new）：平板也能声明 dots（新建弹层里选「dots 对话」），所以旧句「dots 会话要在
-// 电脑上以 Dots 模式新建，之后随同步出现在这里」不再成立。新句同时说出两条来源：本机声明（逐字点名弹层
-// 选项）+ 电脑端 Dots 预设的会话也会同步过来。本面板**没有**新建按钮，所以不写「本页新建」。
-const DOTS_PANE_DETAIL = '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」声明，电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
-const DOTS_CHATS_DETAIL = 'dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
+// b46（云端空态，retarget）：上一版（b40）写成「云端会话可以在本页新建，由电脑在同步后执行创建」，
+// 把电脑端说成真正执行创建的人——用户读到的是「我点了，但要等电脑同意 / 电脑下次同步」。平板现在只在
+// 本页新建并把声明写进仓库，电脑端消费声明（按 kind 选预设），它不是放行闸门。新句因此改成「内容会随后台
+// 同步到达」，并保留「电脑上以 Chat 模式新建的会话也会同步过来」——电脑是**额外来源**，不参与本页这次创建。
+// 这里也刻意不写「声明」：那是内部实现词（chat-declarations/<tab-id>.json），用户动作只有「新建」。
+const CLOUD_DETAIL = '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+// b46（DotsPane，retarget）：上一版把内部词「声明」当成用户动作（「选「dots 对话」声明」），又暗示要等电脑执行。
+// 新句只说用户看得到的动作「在新建弹层里选「dots 对话」创建」，内容随后台同步到达；电脑端 Dots 预设的会话
+// 同样会同步过来（额外来源，不是前置同意）。本面板**没有**新建按钮，所以不写「本页新建」。
+const DOTS_PANE_DETAIL = '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+// b46（Chats 页 dots 空态，retarget）：与 DotsPane 同一条理由（内容随后台同步到达、电脑只是额外来源）。
+// 差别在本页有新建入口，所以保留「在本页新建（在新建弹层里选「dots 对话」）」；尾巴按本页真实能力写
+// 「本页只读查看，暂不能发指令。」，不套用面板那句「上次读取到的同步结果」。
+const DOTS_CHATS_DETAIL = 'dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
 const DETAIL_SENTENCE = '在电脑上继续：打开远程控制页，用你自己的 DSH 继续这条会话；本页只读，写入仍是电脑端的事。';
 
 const OLD_PROMISES = [
@@ -102,5 +111,32 @@ describe('跨页云端 / dots 文案 parity（b24 cloud-copy）', () => {
       'DotsPane 的副标题必须保持只读口径');
     assert.match(DOTS_PANE, /Text\(`发指令（\$\{this\.refusalReason\}）`\)[\s\S]{0,400}\.enabled\(false\)/,
       '发指令必须保持禁用并把 typed 原因渲染在 Text 上（今天不能发指令）');
+  });
+
+  // b46 加强项（纯新增）：逐字钉住还不够——只要有一句把电脑写成「等你同意 / 排队 / 待处理」的闸门，
+  // parity 依旧会绿。这里把四句批准句一起过一遍审批 / 排队词汇，并把 b40 的两个旧形状（「由电脑在同步后
+  // 执行创建」、内部词「声明」）也列进同一张违规表，避免它们从别的措辞绕回来。
+  test('PC-06 四句批准句不含审批 / 排队词汇，也不含「等电脑执行」与内部词「声明」', () => {
+    const sentences = [
+      ['CloudChatPane/Chats.EMPTY_CLOUD_DETAIL', CLOUD_DETAIL],
+      ['DotsPane.EMPTY_DOTS_DETAIL', DOTS_PANE_DETAIL],
+      ['Chats.EMPTY_DOTS_DETAIL', DOTS_CHATS_DETAIL],
+      ['ChatDetail.DETAIL_SENTENCE', DETAIL_SENTENCE]
+    ];
+    const shapes = [
+      '等电脑', '等待电脑', '电脑同意', '审批', '同意', '已请求', '待建', '排队', '队列', '待处理',
+      '电脑下次同步', '由电脑在同步后执行创建', '「dots 对话」声明'
+    ];
+    const violations = [];
+    for (const [label, detail] of sentences) {
+      for (const shape of shapes) {
+        if (detail.includes(shape)) {
+          violations.push(`${label} [${shape}]`);
+        }
+      }
+    }
+    // 非 vacuous：批准句必须真是四句（表被清空或漏句不许静默通过）。
+    assert.equal(sentences.length, 4, `批准句必须是四句，实测 ${sentences.length} 句`);
+    assert.deepEqual(violations, [], `四句批准句不得出现审批 / 排队词汇或「等电脑执行」形状：\n${violations.join('\n')}`);
   });
 });

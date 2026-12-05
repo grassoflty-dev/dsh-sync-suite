@@ -174,7 +174,8 @@ design is built on.
 * The **copy/semantics** half of the consent removal shipped in b39: the pending line stopped
   describing a request and started describing a declaration, and the 24 h "no answer" state stopped
   meaning "denied". The protocol half is no longer a future module — it **shipped in b40** (§6); this
-  document no longer holds a "should move to" design.
+  document no longer holds a "should move to" design. (The b39 wording itself was superseded by b46,
+  which rewrote the row/toast copy with the protocol unchanged — §6.4 carries the sentence now rendered.)
 
 ## 6. What shipped in b40
 
@@ -215,9 +216,10 @@ file, no ack, no TTL, no cap.
   the same commit lock `hideChat` uses, single-flight (a double tap cannot mint two ids), and kicks the
   **existing** background sync cycle — no new button, no new trigger. The list then merges
   `chat-declarations/*.json` beside `chats/index.jsonl`: an exported entry always wins, a declared row
-  carries its derived preset so `filterChatPreset` keeps it, and its detail text is the b39 sentence
-  verbatim `已写进共享仓库；电脑下次同步会建好这个会话`. `ChatDetail` renders an honest "not synced
-  yet" state and offers no input for such a row.
+  carries its derived preset so `filterChatPreset` keeps it, and its detail text is the b46 sentence
+  verbatim `已创建；内容会随后台同步到达` — it states what the tablet did plus that the content arrives
+  with the background sync, and names no desktop approver (b46 rewrote the row/toast copy; protocol
+  unchanged). `ChatDetail` renders an honest "not synced yet" state and offers no input for such a row.
 * **Desktop (what the user can see when it fails):** the panel renders one line per failing code
   (`<frozen sentence>（<code>）`, `src/client.js` `chatAdoptLinesOf`), and the same code→count map is
   persisted in `state.json`, so a failure is diagnosable after the fact. **The tablet cannot see any of
@@ -226,9 +228,9 @@ file, no ack, no TTL, no cap.
 ## 7. Accepted consequences and open boundaries
 
 1. **A permanently failing declaration leaves a tablet row with no transcript.** The row keeps saying
-   `已写进共享仓库；电脑下次同步会建好这个会话`; the typed cause exists only on the desktop panel and in
-   `state.json` (frozen codes, one line per code). The tablet has no way to distinguish "the desktop has
-   not synced yet" from "the desktop refused this id".
+   `已创建；内容会随后台同步到达` (b46 rewrote the row/toast copy; protocol unchanged); the typed cause
+   exists only on the desktop panel and in `state.json` (frozen codes, one line per code). The tablet has
+   no way to distinguish "the desktop has not synced yet" from "the desktop refused this id".
 2. **A second desktop adopting the same id is out of scope.** Two desktops sharing the repo would both
    see the declaration; the plugin's local-session check is per machine. Nothing in b40 coordinates two
    desktops, and the design does not claim it does.

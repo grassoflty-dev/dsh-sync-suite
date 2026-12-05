@@ -13,15 +13,15 @@
  *    列表读取合并）——声明行随写随见，不必等一次 pull；
  * 2. **建**：页头下方一个全宽 `新建云端对话` 按钮 → 弹层输入标题 + 选种类 →
  *    `services/chatDeclarationStore.declare(title, kind)` 写 `chat-declarations/<tab-id>.json`。
- *    这是平板这一侧的**全部**动作；本面板**不写** `chats/**`，也不等任何回执文件（设计没有回执，
- *    `docs/CHAT-DECLARATION.md` §3 明确把「电脑是否建成」留给电脑端面板显示）；
+ *    这是平板这一侧的**全部**动作；本面板**不写** `chats/**`，也不等任何回执文件（设计没有回执；
+ *    `docs/CHAT-DECLARATION.md` §3 明确把「电脑端是否采纳了这条声明」留给电脑端面板显示——采纳失败只在那里可见，不影响本页任何操作）；
  * 3. **说真话**：声明行在列表里的现状句只有模型的一份 `DECLARED_DETAIL`；本面板不重写第二句。
  *
  * 仍然没有的：输入框（标题输入住在 `components/ChatCreateSheet`，本文件连 `TextInput` 都不出现）、
  * 「待建会话」区块（b35 的 `ChatPendingList` 已删：声明行就在上面的列表里，不再有第二份列表）、
  * 逐行撤回、下拉刷新、搜索框、设置控件、配置行或机制说明段落；也不能继续会话——本页仍只读会话内容。
  * 空态经 `components/state/EmptyState` 显式 `showAction: false`：只讲一句事实
- * （先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；
+ * （先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；
  * 本页显示上次读取到的同步结果），不渲染同步 / 导出形状的按钮（旧「刷新」按钮出路已作废）。
  * 第三句按触发那一刻的本地索引说真话，不承诺时效性；重读只有三处：aboutToAppear()（兼 chatStore.prepare）、@Watch('onGlobalRefreshTick') 收到 tick 变化（Home 把 cloudChatRefreshTick 传入，Home.ets:557）、错误态用户按「重试」；
  * tick 两处推进：周期 settle 后的 globalRefreshCoordinator.reloadCloudChat +1（Home.ets:172-177）、d90c75e 起 Home.onPageShow() 每次从其他页面返回首页（页级返回，Home.ets:256-263）无条件把 dots / cloudChat 两个 chat tick +1 → @Watch → 本地索引重读；页内切段（rail 分段来回切，Home.selectSection / Home.ets:499-502 只赋 section / drawerOpen）不推进 tick，保活面板不重读；
@@ -58,10 +58,15 @@ const PANE_SEGMENT: string = 'cloud';
 
 /** 输入框占位符 / 弹层标题 / 种类文案都由 `components/ChatCreateSheet` 与模型持有，本文件不复制。 */
 
-/** 空态文案（old→new）：前两条沿用批准措辞、与 `pages/Chats.ets` 云端句逐字相同；第二句仍是「云端会话可以在本页新建，由电脑在同步后执行创建」——b40 起平板写下的是声明文件，会话仍由电脑在下次同步时建好（与声明行的现状句同一件事）；第三句仍是「本页显示上次读取到的同步结果」。 */
+/**
+ * 空态文案（b46 措辞）：与 `pages/Chats.ets` 的云端空态句逐字同一份。
+ * 事实句不能把电脑说成建造者——那样本页看起来在等 PC 同意；「已创建」是用户在本页的动作，
+ * 内容随后台同步到达（与声明行的现状句 `DECLARED_DETAIL` 说的是同一件事）；「电脑上以 Chat 模式新建
+ * 的会话也会同步过来」保留，因为电脑是**额外的来源**，不是门槛；末句仍是「本页显示上次读取到的同步结果」。
+ */
 const EMPTY_CLOUD_TITLE: string = '还没有云端对话';
 const EMPTY_CLOUD_DETAIL: string =
-  '先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
 /** 兜底失败句（与 store 的 typed 写失败文案同一句；store 对页面永不抛，这里只是 belt）。 */
 const WRITE_FAILED: string = '声明没有写成功，没有创建任何东西';
@@ -125,8 +130,8 @@ export struct CloudChatPane {
       const outcome = await chatDeclarationStore.declare(title, kind);
       if (outcome.ok) {
         this.showCreateSheet = false;
-        // 成功提示与列表行的现状句逐字同一份（`DECLARED_DETAIL`，b39 措辞）：两者说的是同一件事，
-        // 不允许各自漂移；不承诺马上出现，也没有「等电脑处理」这层意思。
+        // 成功提示与列表行的现状句逐字同一份（`DECLARED_DETAIL`，b46 措辞）：两者说的是同一件事，
+        // 不允许各自漂移；这句话既不承诺列表行马上出现，也不承诺电脑端接手什么——内容只是随后台同步到达。
         promptAction.showToast({ message: DECLARED_DETAIL });
         this.creating = false;
         this.reload();

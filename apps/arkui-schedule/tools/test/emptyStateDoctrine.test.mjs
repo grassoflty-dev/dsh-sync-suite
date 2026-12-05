@@ -134,8 +134,10 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
   // syncController.pullNow() 绕过 globalRefreshCoordinator；若用户在该 pull 仍在飞行时回到首页，
   // 本次本地重读可能早于 pull 落地，面板停在上次读取到的结果；无后续订阅，下一次触发才反映。
   // Lead 判据是「逐字可证为真」，所以第三句改成「本页显示上次读取到的同步结果」，并把「最近一次」列为拒绝形状。
-  // b24：第二句同样不可证明——配置仓库本身不能创建会话，只有电脑上以 Chat / Dots 预设新建才会在
-  // 本地索引里出现，因此两句的创建路径前缀都要逐字钉住；页面那句「回到本页即可看到」也一并作废。
+  // b24：第二句同样不可证明——配置仓库本身不创建会话，因此两句的创建路径前缀都要逐字钉住；
+  // 页面那句「回到本页即可看到」也一并作废。b46 再改一次：电脑只是**额外的来源**（本机新建的内容
+  // 随后台同步到达，电脑上以 Chat / Dots 模式新建的会话也会同步过来），不再是创建的前置条件，
+  // 因此 clause 2 不得再把电脑写成执行创建的一方；内部词「声明」也不写进用户可见文案。
   // 新守卫换成更紧的钉子：(a) 云端跨页逐字节相同且以批准创建路径前缀开头；(a2) dots 专属创建路径前缀存在，
   // 让 (c) 的名词 / 预设归一不空转；(b) 面板第三句必须是诚实句且不含假承诺形状；
   // (c) 两个面板除名词与预设名外逐字相同；(d) Chats 两段的旧时效 / 发指令能力承诺一律绝迹。
@@ -161,26 +163,29 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       }
     }
 
-    // (a) 已批准的前缀：页面与面板逐字相同，锁住 clause 1（配置仓库）与云端专属 clause 2
-    // （b35 起「本页新建 → 电脑在同步后执行」这条真实路径；旧的「要在电脑上以 Chat 模式新建」已不成立）。
-    const approvedPrefix = '先在设置里配置仓库；云端会话可以在本页新建，由电脑在同步后执行创建；';
+    // (a) 已批准的前缀：页面与面板逐字相同，锁住 clause 1（配置仓库）与云端专属 clause 2。
+    // b46：clause 2 只写两件事——用户在本页做了什么（新建云端会话）+ 内容怎么到达（随后台同步到达）；
+    // 不得把电脑写成执行创建的一方（旧句「由电脑在同步后执行创建」让 PC 变成 builder）。
+    const approvedPrefix = '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；';
     for (const [label, detail] of [['CloudChatPane', cloudDetail], ['Chats.ets', chatsDetail]]) {
       assert.ok(detail.startsWith(approvedPrefix),
         `${label} 的 EMPTY_CLOUD_DETAIL 必须以批准前缀逐字开头「${approvedPrefix}」，实测「${detail}」`);
     }
 
-    // (a2) R2-02 存在性钉（b40 old→new）：dots 句必须以 dots 专属的批准前缀逐字开头——两条创建路径
-    // 都点名（本机在新建弹层里选「dots 对话」声明 / 电脑端 Dots 预设的会话也会同步过来）。旧前缀
+    // (a2) R2-02 存在性钉（b46 old→new）：dots 句必须以 dots 专属的批准前缀逐字开头——两条来源
+    // 都点名（本机在新建弹层里选「dots 对话」创建 / 电脑端 Dots 预设的会话也会同步过来）。旧前缀
     // 「dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里」把一条已存在的路径说成不存在。
-    const approvedDotsPrefix = '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」声明，电脑上以 Dots 模式新建的会话也会同步过来；';
+    // 「声明」是内部实现词（写声明文件 → 电脑采纳），用户动作一律说「创建」，且创建后的内容
+    // 随后台同步到达，电脑不是执行创建的前置条件。
+    const approvedDotsPrefix = '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；';
     assert.ok(dotsDetail.startsWith(approvedDotsPrefix),
       `DotsPane 的 EMPTY_DOTS_DETAIL 必须以 dots 专属批准前缀逐字开头「${approvedDotsPrefix}」，实测「${dotsDetail}」`);
-    // b40（old→new，收紧，不是放宽）：平板的创建改走声明，`kind` 随声明写进共享仓库、电脑端按
-    // `kind` 选预设，所以 dots 也能在本页新建——旧句「dots 会话要在电脑上以 Dots 模式新建」不再成立。
-    // 新钉子双向且更强：必须逐字点名弹层里的「dots 对话」选项（本页声明路径），必须仍保留电脑端
-    // Dots 预设这条来源，且旧「只能在电脑建」的说法必须绝迹。
+    // b40/b46（old→new，收紧，不是放宽）：平板的创建走声明文件（内部机制），`kind` 随之写进共享仓库、
+    // 电脑端按 `kind` 选预设，所以 dots 也能在本页新建——旧句「dots 会话要在电脑上以 Dots 模式新建」不再成立。
+    // 新钉子双向且更强：必须逐字点名弹层里的「dots 对话」选项（本页创建路径，用户动作说「创建」），
+    // 必须仍保留电脑端 Dots 预设这条来源（额外来源，不是闸门），且旧「只能在电脑建」的说法必须绝迹。
     assert.ok(chatsDotsDetail.includes('dots 会话也可以在本页新建（在新建弹层里选「dots 对话」）'),
-      `Chats.ets 的 dots 空态必须说出本页声明 dots 的路径，实测「${chatsDotsDetail}」`);
+      `Chats.ets 的 dots 空态必须说出本页创建 dots 的路径，实测「${chatsDotsDetail}」`);
     assert.ok(chatsDotsDetail.includes('电脑上以 Dots 模式新建的会话也会同步过来'),
       `Chats.ets 的 dots 空态必须仍说明电脑端 Dots 预设的会话会同步过来，实测「${chatsDotsDetail}」`);
     assert.equal(chatsDotsDetail.includes('dots 会话要在电脑上以 Dots 模式新建'), false,
@@ -198,10 +203,11 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       }
     }
 
-    // (c) b40 重写（旧注释已不成立，逐条说清）：两个面板共享同一副骨架，创建路径仍然**不对称**——
-    // 云端面板有「新建云端对话」按钮（写声明文件，电脑同步后建好）；dots 面板**没有**新建按钮，
-    // 它的 dots 会话靠新建弹层（云端分段 / `pages/Chats.ets`）里选「dots 对话」声明，或电脑端 Dots 预设建好后同步过来。
-    // 旧断言「只差名词与预设名」是假的；b35 的「dots 只能电脑建」在 b40 也不成立，所以这里钉的是：
+    // (c) b46 重写（旧注释已不成立，逐条说清）：两个面板共享同一副骨架，创建路径仍然**不对称**——
+    // 云端面板有「新建云端对话」按钮（本机新建，内容随后台同步到达）；dots 面板**没有**新建按钮，
+    // 它的 dots 会话靠新建弹层（云端分段 / `pages/Chats.ets`）里选「dots 对话」创建，或电脑端 Dots 预设
+    // 建好后同步过来。电脑只是**额外的来源**，不是创建的前置条件；「声明」是内部实现词，不进用户文案。
+    // 旧断言「只差名词与预设名」是假的；b35 的「dots 只能电脑建」在 b40/b46 也不成立，所以这里钉的是：
     // 首句与末句逐字共享、云端必须说本页新建、dots 必须说两条来源且**不得**声称本页新建。
     const cloudClauses = cloudDetail.split('；');
     const dotsClauses = dotsDetail.split('；');
@@ -213,12 +219,13 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
     assert.ok(cloudDetail.includes('可以在本页新建'), `云端句必须说出 b35 真实存在的本页新建路径，实测「${cloudDetail}」`);
     assert.equal(dotsDetail.includes('本页新建'), false,
       `dots 面板没有新建按钮，所以 dots 句不得声称本页新建，实测「${dotsDetail}」`);
-    // b40（old→new，收紧）：电脑端 Dots 预设这条路必须保留，同时必须说出本机声明这条路（逐字点名弹层选项）。
+    // b40/b46（old→new，同强度）：电脑端 Dots 预设这条路必须保留（它是额外来源，不是创建闸门），
+    // 同时必须说出本机在弹层里创建这条路（逐字点名弹层选项；用户动作是「创建」，不是内部词「声明」）。
     assert.ok(dotsDetail.includes('电脑上以 Dots 模式新建'), 'dots 句必须保留电脑端 Dots 预设创建路径');
-    assert.ok(dotsDetail.includes('dots 会话可以在新建弹层里选「dots 对话」声明'),
-      `dots 句必须说出 b40 真实存在的本机声明路径，实测「${dotsDetail}」`);
+    assert.ok(dotsDetail.includes('dots 会话可以在新建弹层里选「dots 对话」创建'),
+      `dots 句必须说出 b46 真实存在的本机创建路径，实测「${dotsDetail}」`);
     assert.equal(dotsDetail.includes('dots 会话要在电脑上以 Dots 模式新建'), false,
-      `dots 句不得再声称 dots 只能电脑建（b40 起平板可以声明），实测「${dotsDetail}」`);
+      `dots 句不得再声称 dots 只能电脑建（b40 起平板可以创建），实测「${dotsDetail}」`);
     // (d) b24：云端跨页逐字节相同；页面那句时效性承诺作废，旧能力 / 免责承诺在两段都绝迹。
     assert.equal(chatsDetail, cloudDetail,
       `pages/Chats.ets 与 CloudChatPane 的云端空态事实句必须逐字节相同：\nChats =「${chatsDetail}」\nPane =「${cloudDetail}」`);
