@@ -3113,3 +3113,82 @@ before = `2026-11-28T05:44:26.074Z`（冻结了 5 天多）；after = `2026-12-0
 `docs/REVIEW-b43.md`（独立只读评审，`dsh-opencode-go/deepseek-v4.1-flash/high`，未写本批代码）：**`freeze — P0 0 / P1 0 / P2 0 / P3 3`**。三条 P3 都不是产品缺陷：① `promptSessionController` 的 RPC 接缝没有端到端断言（消费方 `sessionPrompt.ts` 已把抛错映射成 `E_SESSION_UNAVAILABLE`，helper 本身四路覆盖）；② 本节表格里的捕获指针与 mtime 过期；③ 工作树清单漏了 docs 改动。②③ 由设计师在 freeze 后按评审记录改正（同 b37/b39 做法，**未再送第四轮**），① 作为登记的残余保留（理由见评审）。评审另记一条调用纪律：插件套件必须在 `packages/dsh-dots` 下跑——从仓库根跑同一 glob 会因 4 个用例按 CWD 解析 `locale/zh.json` 而 `ENOENT`（本轮门闸用的就是正确 CWD）。
 
 前一轮 `docs/REVIEW-b42.md` 是死在 Phase 0/1 之间的未完成评审，已在文件头标注**由 b43 关闭**，不作为判定。
+
+### 15.29 b44 真机：重装后声明 UI 上线，平板 a–d 通过；桌面**采纳成功**（与 §15.28 的预期相反）（2026-12-05 17:35–18:12；append-only，不改写 §15.1–§15.28）
+
+**结论**：机上是 `46d9470` 那一版（`updateTime` 2026-12-02 22:10:32.758），它的弹层**没有种类选择**，所以本批先构建 / 签名 / 装机再验。重装后 a / b / c / d 全通过；平板写的两份声明**被活宿主按 id 采纳**（两份 `~/.dsh/sessions/**/tab-*` 目录、preset 与 `kind` 一一对应、标题已 rename、其中两份都导出成 `chats/**`），`state.json` 全程 `chatAdopt: null`、**从未出现 `E_HOST_UNAVAILABLE`** —— 这与 §15.28.5 的"重启前不会采纳"相反。**不宣称修复已被加载**：`host-load.json` 仍是 `pid 4412` / `distBuiltAt 2026-12-04T15:08:59.019Z`，无法证明内存里是哪一版 dist，只能证明**这次它拿到了 `sessionController`**（§15.28.1 第 2 条的"祖先 fiber 恰好 inject"拓扑可能性无法排除）。
+
+#### 15.29.1 装的是什么 / 为什么必须重装
+
+| 事实 | 值 | 证据 |
+| --- | --- | --- |
+| 设备 / 应用 | `192.168.1.6:33023`，`com.itwill.schedule`，`versionCode` 仍 **1000014**（冻结，不能当证据） | `.tmp/b44/bm-before.txt` |
+| 装前 `updateTime` | **1796220632758** = 2026-12-02 22:10:32.758，即 `46d9470` 那版 | `bm-before.txt` |
+| 装前弹层实际长什么样 | 只有标题 + `TextInput`(hint `会话标题，最多 80 个字`) + 取消/创建，**没有** `纯云端对话` / `dots 对话` | `.tmp/b44/03-old-sheet.jpg`（`03-old-sheet.json` 的 bounds） |
+| 旧版残留行 | 云端面板仍渲染 b38 的 `b38-tablet-create` + `已过期：24 小时内没有收到电脑的处理结果…` | `.tmp/b44/02-old-cloud.json` |
+| 结论 | **必须重装**：`mod-app-chat-declaration-ui`（`49a828b`，12-03）不在机上 | 同上 |
+
+**构建**（`apps/arkui-schedule/.build-logs/build-20261205-173828.log`，104,548 B，mtime 17:42:23 > 最新源码 17:38:2x）：
+`Finished :entry:default@CompileArkTS... after 3 min 9 s 502 ms`，`UP-TO-DATE … CompileArkTS` 0，大写 `\bERROR\b` 0，`BUILD SUCCESSFUL in 3 min 43 s 818 ms`，`42 tasks / 40 executed`；包装脚本 `✓ 产物验收通过`（6,197,795 B，16 条目）。
+
+| 产物 | 字节 | SHA256 |
+| --- | --- | --- |
+| 未签名 `entry-default-unsigned.hap` | 6,197,795 | `1A6A213FC9BB996071EC8570C1359F912F709F84951B9466F37EDE0C07F30260` |
+| 已签名 `entry-default-unsigned-signed.hap` | **6,275,245** | `683E19327934BF64E828E5E9715D6D987B56D7E2FB1E6D64B63E88406A6A4DCE` |
+| `dist-harmony/arkui-schedule-harmony-debug-signed.hap` | 6,223,189 | `2F3CA80E…` = **b36 的旧副本**（本批没传 `-Deliver`，没拿它装机） |
+
+签名：`sign-hap.ps1 -AllowLegacyV1Key`，v2 材料仍缺 `.cer/.p7b`，用的是**已泄露的 v1 调试密钥**（`reproduce-only, never ship or publish`）；`signing/pass.txt`（24 B）打不开 v1 keystore，按 `signing/README.md` 记录的口令用 `-StorePass/-KeyPass` 传入（未打印、未写文件）。
+
+**装机证明**：`hdc install -r` → `install bundle successfully.`；`updateTime` **1796220632758 → 1796463808351**（2026-12-05 17:43:28.351），设备 `date` 17:43:30 晚 2 s；`versionCode` / `fingerprint` 不变（已知冻结 + 同一调试证书）。装进去的 `ets/modules.abc`（3,559,744 B）逐串：`新建云端对话` 1、`纯云端对话` 1、`dots 对话` 5、`已写进共享仓库；电脑下次同步会建好这个会话` 1、`会话标题，最多 80 个字` 1；`新建请求` 0、`已请求，等电脑处理` 0、`已过期：24 小时内` 0。
+
+#### 15.29.2 平板 a–d（每次点击的坐标都来自当帧 `uitest dumpLayout` 的 bounds）
+
+- **a verified**：`11-cloud.json` 有 `Button "新建云端对话"` `[608,1106][1562,1201]` `clickable=true enabled=true`；点中心 `1085,1153` → `12-sheet.json`：标题 `新建云端对话` `[268,653][1332,719]`、`TextInput` `[268,748][1333,843]`、种类 `纯云端对话` `[268,871][791,966]` / `dots 对话` `[810,871][1333,966]`、`取消` / `创建`。截图 `11-cloud.jpg`、`12-sheet.jpg`。
+- **b verified**：`19-typed2.json` 的 `TextInput text="b44-cloud-check"`，点 `创建`（中心 `1071,1042`）后 `20-submitted2.json` 立刻出现两行：`b44-cloud-check` + **`已写进共享仓库；电脑下次同步会建好这个会话`**（`20-submitted2.jpg`，17:52）。**没有**"等电脑同意 / 已请求"字样；桌面此时还没拉到任何东西（第一次 ff 在 17:52:23）。另一条（kind=dots）同样立刻出现在 **dots 分段**（`16-dots-pane.json`：`b44-decl-check` + `2026-12-05 17:48 · 0 条消息`，`16-dots-pane.jpg`）——即"立刻出现"成立，**列表归属由 kind 决定**。
+- **c verified**：设备 `chat-declarations/tab-5db5f6d11a71336f.json` **142 B**、末字节 `0x0A`、七个键、sha256 `D801C149E79B7354085FCFF92DF3F6C66F88F65C2799C34D788FA14FBD3B9ACE`；桌面同步克隆 `~/.dsh/dots/repos/83b24a6a05769119/git-repo` 里同一路径**逐字节相同**（142 B / 同一 sha256 / 同一 LF）。平板推送的提交 **`036d7d4`**（author `我`，17:48:41，`1 file changed, 1 insertion(+)`）被桌面 fetch 到 `refs/remotes/origin/main`（refs mtime 17:52:23）并 ff 进 HEAD，所以"推上远端"是**由远端 ref 变化证明的**，不是只看本地。
+- **d verified**：点声明行 → `17-detail.json`：`云端会话` / `只读` / `这是从 Git 同步来的只读会话，不能在这里继续对话` / **`这个会话的内容还没同步过来`** / `已写进共享仓库；电脑下次同步会建好这个会话`，只有 `返回列表` 与 `在电脑上继续`，**无输入框、无消息数**（`17-detail.jpg`）。导出侧同口径：`chats/<id>/meta.json` 的 `messageCount: 0`，`session.jsonl` 只有 header + 三条 policy + `session/title` 事件，没有一条消息。
+
+#### 15.29.3 桌面拿它做了什么：**采纳成功**（与派单预期相反，按 artefact 写）
+
+| 时刻（本地） | 事实 | 证据 |
+| --- | --- | --- |
+| 17:52:23.605 | 宿主建会话 `~/.dsh/sessions/--C-Users-GWL-.dsh-profiles-desktop--/tab-5db5f6d11a71336f/`，header `agentPreset:"dots"`（= 声明的 kind），cwd 为宿主默认 `…\.dsh\profiles\desktop` | 解码 `session.v4.jsonl.zstd`（466 B，zstd 帧流） |
+| 17:57:23.339 | 同上，`tab-2ebaed4487652e01`，`agentPreset:"chat"` | 解码 |
+| 17:57:25 / 18:02:24 | `rename` 生效：`session/title` 事件 `{"title":"b44-decl-check"…}`，导出 `chats/index.jsonl` 两行 title 正确、`messageCount:0` | `chats/tab-5db5…/session.jsonl`、`index.jsonl` |
+| 全程 | `state.json` `chatAdopt` **始终 `null`**、没有 `E_HOST_UNAVAILABLE`；`lastSyncAt`（UTC）依次 `09:47:42Z` / `09:52:43Z` / `09:57:45Z` / `10:02:44Z` | `~/.dsh/dots/state.json` |
+
+**为什么 `state.json` 什么都没有**：`recordChatAdopt()` 只在"有冻结码或码集变化"时落盘（`packages/dsh-dots/src/sync/bootstrap.ts:519-535`），**成功采纳（零码）不写任何东西**。所以 `chatAdopt: null` 既可能是"没有声明"，也可能是"全部采纳成功"——本轮是后者。这是观测面的缺口（见 D-2），不是失败；**不能**拿 `state.json` 当失败证据。
+
+`host-load.json` 仍是 `pid 4412` / `distBuiltAt 2026-12-04T15:08:59.019Z`（进程启动 2026-12-04 20:41:55，未重启）。本批**不重启 DSH**，因此"内存里到底是哪一版 dist / 修复是否已加载"**未证明**；只证明这一轮的活宿主**解析到了 `sessionController`**。§15.28.5 的"重启前一定会 `E_HOST_UNAVAILABLE`"因此**被本轮实测推翻**（至少在本机、本拓扑下）。
+
+#### 15.29.4 本轮发现的缺陷（只登记，不改）
+
+- **D-1（P2，平板 UI）种类选择的选中态是反的**：从"云端对话"打开弹层、不动任何按钮时，白色胶囊画在 **`dots 对话`** 一边，而写出的声明是 `kind:"chat"`；点一下 `dots 对话` 后白色胶囊移到 `纯云端对话` 一边，再提交则写出 `kind:"dots"`。即**高亮的是没被选中的那一段**。逐帧：`12-sheet.jpg`（未点，白在右）+ `tab-2ebaed…json` 的 `kind:"chat"` vs `13b/13f`（点过后，白在左）+ `tab-5db5…json` 的 `kind:"dots"`。源码锚点：`components/ChatCreateSheet.ets:104`、`:120` 用 `variant: secondary / ghost` 表达选中，而 `components/ActionButton.ets:81-89` 里 `secondary = control_fill`、`ghost = surface`（白）——**白色反而是 ghost**。默认值与写入值都是对的，错的只是视觉。
+- **D-2（P3，观测）成功采纳在 `state.json` / 面板上没有痕迹**：`bootstrap.ts:519-535` 的 early-return；运维无法从状态文件区分"没有声明"和"已采纳"。本批两次成功采纳都只能从会话目录与 `chats/**` 反推。
+- **D-3（P3，卫生）两轮 prune 之后设备上留下空目录**：`chat-declarations/` 与 `chats/tab-*/` 是空壳（git 不跟踪空目录），`chats/` 目录本身还在；不影响列表（列表读 `chats/index.jsonl`，已不存在）。
+- 旧版残留的 b38 请求行（`chat-requests/cr-50e930951c08b470*.json`）仍在设备应用数据里，新版的 `chat-requests` UI 已删除，**不再渲染**；本批没动它（不是本轮产物）。
+
+#### 15.29.5 清理与不变式
+
+| 对象 | 动作 | 结果 |
+| --- | --- | --- |
+| 两份声明 | 平板在拉到 `chats/<id>/meta.json` 后按两轮 reconcile 自行剪除（第一轮删文件、第二轮清记录） | 设备 `chat-declarations/` 空；`chat-declarations-pending.json` = `{"entries":[]}` |
+| `chats/**`（两份测试转写）与残留声明 | 桌面侧 `git rm -r chats chat-declarations` → commit **`9dc7f35`**（author `dsh-dots`，7 files / 42 deletions）→ **push `b300600..9dc7f35`**（GITEE 回显 `main -> main`） | 克隆 `HEAD == origin/main == 9dc7f35`，`git status` 空，`git ls-files` **13**，目录 `.git / chat-requests / devices / timeline`（= 本轮开始前） |
+| 平板是否复活声明 | 清理后两次下拉 + 一次自动周期 | 设备 `HEAD = 9dc7f35`、声明目录空、journal 空，**没有新声明提交**（不会复活：journal 已出队） |
+| 宿主会话 | 删除本轮创建的 `tab-5db5…` / `tab-2ebaed…` 两个目录 | `session.v4.jsonl.zstd` 计数 **1121 →（测试中 1122/1123）→ 1121**；`tab-*` 目录 **0** |
+| 用户其余数据 | 只读计数 | 克隆 13 个跟踪文件与 `timeline/`、`devices/` 内容未变；未改设置 / 凭据 / 安全启动器 |
+| 应用状态 | 最终帧 | 云端面板回到空态 `还没有云端对话`（`21-final.json` / `21-final.jpg`） |
+
+**历史里留下的**：平板测试提交 `036d7d4` 与桌面导出提交 `c388e5d` / `b300600` 仍在已推送历史里（不回滚、不改写）；删除提交 `9dc7f35` 是它们的反向提交。
+
+#### 15.29.6 未验证 / 边界
+
+1. **内存里是哪一版 dist、修复是否真的被加载**：pid 4412 未重启，`host-load.json` 的 `distBuiltAt` 早于 `8c080a3` 的提交时间，但采纳确实成功——两种解释（in-process 二次激活真加载了新 dist / 该拓扑下裸读可用）**都未被证伪**。
+2. **重启后的行为**：若下次重启加载的是 b43 构建，采纳应继续成立；本批没有重启，无法验证"修复是否必要"。
+3. **D-1 的根因**未定位到是主题色映射还是 `@Prop` 刷新顺序；只证明了"看得到的高亮 ≠ 实际 kind"。
+4. 计时：桌面每 5 分钟周期真实存在（`lastSyncAt` 四跳），但"声明进入工作树 → 被采纳"发生在本轮 **同一次** 周期内；§15.27.5 第 2 条"fetch/ff 段未实测"本轮**已实测**（`036d7d4` 被 fetch + ff + 采纳 + 导出，一条链）。
+5. `.tmp/b44/**` 为证据目录（gitignore），未提交。
+
+#### 15.29.7 评审
+
+`planner-b44/review-b44`（独立只读评审，`dsh-opencode-go/deepseek-v4.1-flash/high`，未写本批任何文件）：**`freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 2`**。两条 P3 都是本节数字笔误，**在评审返回前已各自改正**：① 构建日志 mtime 写成 17:42:12，实际 17:42:23；② `lastSyncAt` 四个值被写成带 `Z` 的本地时间，实际 `state.json` 存的是 UTC（`09:47:42Z / 09:52:43Z / 09:57:45Z / 10:02:44Z`）。评审确认 10 项可查项全 VERIFIED（含 `036d7d4` 的作者/字节、`9dc7f35` 的 7 文件 42 删除、克隆 13 个跟踪文件、两份导出的 title/preset/messageCount、6 张截图齐全），并把设备侧三项（journal 为空、设备 HEAD、第二轮 prune）标为 UNVERIFIABLE——那三项只有设备读数，桌面没有对应 artefact，本轮**不**把它们升级为桌面证据。评审自身会话让它计数时看到 1122 个会话文件：多出的一个是**评审会话自己**（18:10:39 创建），扣除后 1121 与本表一致。
