@@ -246,3 +246,75 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 5. **「四条失败横幅」**：代码里是四句 typed 文案（`model/chatHide.ts:99-106`），当前渲染是一条 `hideHint` Text + toast（`pages/Chats.ets:678-685,268-271`）；「四条失败横幅」是交接文档的叫法（`docs/HANDOFF-2026-11-28.md:146`）。
 6. **新建会话的界面形态**：b40 已落地「声明」通道（平板写 `chat-declarations/<id>.json`，电脑端无条件采纳，没有回执、没有「待电脑处理」状态）；b35–b39 的 `chat-requests/**` 请求/回执握手已删除，`grep chat-requests` 在源码里 0 命中是**现在的正确状态**，不是缺口（`docs/CHAT-DECLARATION.md` §6）。
 7. **授权表不是 preset 闸**：`services/instanceGrantStore.ets:35-36,67-167` 是 per-instance 工具授权，dots 面板只读（`pages/panes/DotsPane.ets:99-134`）；工具隔离安装器只为 chat 写好且**未接线**（`packages/dsh-dots/src/chatPreset/index.ts:2-8`、`isolate.ts:370-421`）。所以「缺 grant 的 dots 会话 fail closed」今天没有现成机制，需按 §3.5 组合实现。
+
+## 9 参考物实测（b47，2026-12-05）：demo 的元素清单与平板差距
+
+> 本节是 §1–§8 的**补充**，不改写那些计划结论（vendor 方案、删除项、许可义务仍然有效）。
+> §1–§8 写的是「打算 vendor 它的 dist」；本节写下的是**上游 demo 今天实际长什么样**（用于对齐
+> 呈现，而不是授权 vendor），以及平板逐项的现状。读法：先看 §9.1 的元素表，再看 §9.2 的差距表。
+> 上游：`deepseek-ai/chat-demo`（MIT），`main` 分支，2026-12-05 实读；`path:N` 是上游源码文件与行号，
+> 文案逐字取自 `src/i18n/zh.ts`。它**不在本仓**，本批没有 vendor 任何文件、没有改 rawfile。
+
+### 9.1 demo 的界面与行为元素（逐条带出处）
+
+| 元素 | demo 的事实 | 出处 |
+| --- | --- | --- |
+| 外壳 | 左侧会话栏 + 右侧会话区；移动端会话栏是抽屉 | `src/app/App.tsx`（`Sider` / `Welcome` / `SessionView`） |
+| 会话栏顶部 | 应用名 + 「收起边栏」；一个**整宽**「开启新对话」按钮（一次点击 → 新建并进入空会话） | `src/components/sider/Sider.tsx`（`newChat()`）、`zh.ts` `newChat: '开启新对话'` |
+| 会话列表形状 | 按时间**分组**（今天 / 昨天 / 7 天内 / 30 天内），组标题 + 行；行 = 标题（无标题显示「新对话」）+ 当前会话高亮 + 行尾「更多」菜单 | `src/components/sider/Sider.tsx`、`src/services/chat/sessionGroups.ts`、`src/components/sider/SessionItem.tsx` |
+| 行上的动作 | 重命名（行内输入框）/ 删除（二次确认弹窗「永久删除对话」）；**不在行上常驻删除按钮** | `SessionItem.tsx`、`zh.ts` `deleteSessionModalContentTitle` |
+| 新会话的标题 | 先叫「新对话」，发出第一条消息后由服务端自动生成标题；可重命名 | `zh.ts` `untitledChat: '新对话'`；`SessionItem.tsx` 的重命名分支 |
+| 欢迎页（没有选中会话） | 一句问候「今天有什么可以帮到你？」+ 输入框；移动端另有「内容由 AI 生成，请仔细甄别」 | `src/components/session/Welcome.tsx`、`zh.ts` `welcomeMessageChat250808` / `contentCaveat` |
+| 会话页页头 | 标题 + 消息流 + 底部输入区（没有额外副标题行） | `SessionView`（经 `App.tsx` 装配） |
+| 消息列表 | **user 右侧气泡**、**assistant 左侧整行正文**（Markdown/代码/KaTeX/Mermaid），消息之间靠间距不画分隔线 | `src/components/messages/UserMessage.tsx`（`styles.bubble`）、`AssistantMessage.tsx`（`Markdown`） |
+| 消息上的动作 | 复制、重新生成、编辑提问、分支切换、朗读；只有最后一条常显动作 | `AssistantMessage.tsx` / `UserMessage.tsx` / `BranchSwitcher.tsx` |
+| 输入区 | 自适应高度文本框（默认 2 行）+ 发送键；流式中变成停止键；「深度思考 / 智能搜索」两个开关；附件、语音 | `src/components/chatInput/ChatInput.tsx`、`zh.ts` `chatInputPlaceholderChat: '请输入消息'` |
+| 输入行为 | 回车发送、Shift+回车换行；桌面自动聚焦、移动端不自动聚焦（避免弹键盘） | `ChatInput.tsx`（`onKeyDown` / `autoFocus={!isMobile}`） |
+| 流式 / 等待 | 边收边显示；没内容时三个跳动点；可停止 | `AssistantMessage.tsx`（`waitingDot` / `stopReply`） |
+| 列表/会话的失败态 | 「对话列表加载失败，请重试」/「对话加载失败，请重试」+「重试」按钮；加载中「正在加载对话...」 | `App.tsx`、`zh.ts` `sessionListLoadFailed` / `sessionLoadFailed` / `sessionLoading` |
+| 空列表 | 没有单独的空态文案（新装应用就有一个空白新对话） | 同上 |
+
+### 9.2 差距表（demo 元素 → 平板今天 `file:line` → 缺什么）
+
+行号为本批工作树（b47 改过 `ChatDetail.ets`，其余是 b45/b46 之后的树）。
+
+| # | demo 元素 | 平板今天 | 缺什么 / 本批决定 |
+| --- | --- | --- | --- |
+| 1 | 会话行：标题 + 当前高亮 + 时间分组 | `pages/Chats.ets:497` `ChatRow`（标题 + `chat`/`dots` 徽章 + 「时间 · N 条消息」）；面板行 `pages/panes/CloudChatPane.ets:194` / `DotsPane.ets:213`（标题 + 摘要） | 高亮无意义（列表页点开就离开）；**时间分组缺**。分组要在 `ForEach(this.visibleChats)` 外层再套一层组，而 `chatHideWriteScope.test.mjs` 的 WS-07 逐字钉住「行只来自 visibleChats」——改分组就得改这条活断言，本批不做，登记 |
+| 2 | 「开启新对话」一次点击 → 空会话（可立刻写） | `pages/Chats.ets:826` `新建云端对话` + `components/ChatCreateSheet.ets`（标题 + 种类表单）→ 写声明 → 列表行（`DECLARED_DETAIL`）；`pages/panes/CloudChatPane.ets:339` 同 | 不能「一次点击进空会话」：声明要求 1..80 字标题、电脑采纳后才有会话；也不能立刻写（§9.3）。**不改**，因为改它要么伪造发送、要么改声明协议 |
+| 3 | 删除在行尾「更多」菜单里 | 每行一个常驻 `danger` 删除按钮（`pages/Chats.ets:544`）+ 确认弹层 | 形状不同，但入口与「一次只删一条」由 `chatHide*` 测试逐字钉住；不改（改了就是削弱活断言） |
+| 4 | 会话页页头只有标题 | `pages/ChatDetail.ets` `PageLayout(title, subtitle)`；b47 起副标题 = `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`（`model/chatConversation.ts:50` `subtitleOf`） | —（已对齐；多出来的「只读」是产品事实，保留） |
+| 5 | 消息：user 右侧气泡 / assistant 左侧整行 | b47 起同形：`pages/ChatDetail.ets:428` `MessageRow`（user = `FlexAlign.End` + `brand_soft` 气泡 + 宽度上限；assistant = 整行 + 「助手」小字）；工具行灰字等宽不变；消息间不再画分隔线 | Markdown / 代码块 / KaTeX / Mermaid **缺**（只渲染纯文本）。这不是排版问题，是要引入一个渲染器（§1 的 vendor 方案或自写），本批不做 |
+| 6 | 底部输入区（文本框 + 发送键） | **没有输入区**（全页无 `TextInput` / `TextArea` / 「发送」，由 `bBatch.test.mjs` E3 与 `chatDemoAlign.test.mjs` CDA-07 双钉）。b47 在 demo 放输入区的位置按种类二选一：dots → 「在电脑上继续」（`ChatDetail.ets:598`，远程控制入口）；云端 → 一句事实（`ChatDetail.ets:632`，句子在 `model/chatConversation.ts:36`） | **发送通道没有**，所以没有输入框。设计见 `docs/CHAT-SEND-PATH.md`；下一批先接 chat 工具隔离，再上输入区 |
+| 7 | 流式 + 停止 + 等待点 | 无流、无等待点，也不伪造（`chatDemoAlign.test.mjs` CDA-10 钉住代码里没有「正在输入 / 正在生成 / typing / setInterval」） | 没有推送通道：桥只能返回「当前已导出的文本」（§7）。**永远不**做打字机；将来最多显示「电脑上还在回答」这种由电脑写入的状态，而这需要一个回执/状态文件，属未建模块 |
+| 8 | 自动标题 + 重命名 | 标题来自声明（用户输入）或 `meta.title`（电脑端导出）；无重命名 | 自动标题要电脑端在首轮后改名（`rename`），重命名要一条写通道；都不在本批 |
+| 9 | 复制 / 重新生成 / 编辑提问 / 分支 / 朗读 | 只有长按复制（`copyOption`）；没有其余动作 | 重新生成/编辑要写通道；分支要事件里的 parent 关系，今天的导出投影没有稳定消息 id；朗读属语音能力。都不做 |
+| 10 | 附件 / 语音输入 | 无 | §7 已定 v1 不做上传；语音不在平板范围内 |
+| 11 | 列表/会话失败态：一句原因 + 重试 | `ErrorState` 三段式 + 诊断行 + 重试（列表 `pages/Chats.ets` `ErrorBlock`；详情 `ChatDetail.ets` `ErrorBlock`） | —（平板更细，是超集，保留） |
+| 12 | 空列表 = 一个空白新对话 | 事实空态（`pages/Chats.ets:614` / `CloudChatPane.ets:261` / `DotsPane.ets:268`，显式 `showAction:false`）+ 声明未同步态（`ChatDetail.ets:522` `DeclaredPending`） | 产品规则要求「空态只讲事实、不给同步/导出按钮」，与 demo 的「总有一个空对话」不同；保留平板口径 |
+| 13 | dots 只多一个远程控制 | dots 会话详情 b47 起显示「在电脑上继续」（`ChatDetail.ets:598`，只有 `remoteEntryVisible('dots')` 为真才渲染，`model/chatConversation.ts:62`）；云端会话不再显示这个入口。dots 面板另有只读授权行（`DotsPane.ets:60`）与禁用发指令（`DotsPane.ets:317`） | 满足「dots 是超集」；发指令仍是禁用的**文字**（不是假输入框），等 `CHAT-SEND-PATH.md` §6 的前置模块 |
+
+> 行号以 b47 最终树为准。合并评审（docs/REVIEW-b47-merged.md §5 P3-9）指出原表有 4 处漂移，已更正为：ChatDetail.ets **440**（MessageRow）/ **534**（DeclaredPending）/ **610**（ContinueOnPc）/ **644**（ReadOnlySlotNote）/ **689**（底部二选一的 gate）；Chats.ets **545**（行尾删除按钮）/ **614**（空态）；CloudChatPane.ets **237**（列表）/ **340**（新建按钮）。
+
+### 9.3 本批（b47）落地了什么 / 故意没落地什么
+
+**落地**（一个模块 `mod-app-chat-demo-align`，文件清单见 `docs/MODULES.md` 的登记行）：
+
+1. 会话页消息形状对齐 demo（user 右侧气泡 / assistant 左侧整行 / 无分隔线），并保留工具行与复制。
+2. 打开会话停在最新一条（demo 的行为）：`Scroller` + `scrollEdge(Edge.Bottom)`，布局未完成时延后再滚一次。
+3. 页头副标题带种类；底部按种类二选一：dots → 远程入口，云端 → 一句事实（`READ_ONLY_SLOT_NOTE`）。
+4. 种类只从 store 的公开事实读——载荷用 `chatStore.loadChat()` 顺带返回的 `preset`（同一份 `session.jsonl`）、声明用 `chatStore.declarationPresetOf(id)`；读不到就留在云端（fail-closed：dots 独有入口
+   不会因为一次读失败而出现）。
+
+**故意没落地**：输入区/发送（无通道，且 chat 工具隔离未接线——见 `docs/CHAT-SEND-PATH.md` §1）；
+时间分组（要改 WS-07 这条活断言）；Markdown 渲染（要引入渲染器）；自动标题/重命名/分支/重新生成
+（都要写通道或事件关系）；流式与等待点（无推送，且不许伪造）。
+
+### 9.4 未验证
+
+1. 气泡/整行在真机上的观感（竖屏 673vp、横屏、大字号 ×1.5）——本批只有编译与源码级断言，
+   没有设备截图；`docs/VERIFICATION.md` 的对应小节里标 `unverified`。
+2. demo 的 `dist/` 体积、KaTeX/Mermaid 在 HarmonyOS WebView 的支持度（沿用 §8 的未验证清单，
+   本批没有新增证据）。
+3. 「打开停在最新」在长会话（>200 条）与冷启动下的实际时序：`scrollEdge` 在布局前的忽略行为是
+   ArkUI 的既有语义，本仓没有设备级证据。

@@ -39,7 +39,7 @@
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
-import { filterChatPreset, mergeDeclaredRows, parseChatIndex, parseDeclarations, sessionPresetOf, toMessages } from '../model/chatList';
+import { declaredPresetOf, filterChatPreset, mergeDeclaredRows, parseChatIndex, parseDeclarations, sessionPresetOf, toMessages } from '../model/chatList';
 import type {
   ChatIndexEntry, ChatIndexParse, ChatMessage, ChatMessageParse, ChatMeta, ChatSessionPreset, DeclarationRow
 } from '../model/chatList';
@@ -96,6 +96,12 @@ export interface ChatDetailResult {
   meta?: ChatMeta;
   messages?: ChatMessage[];
   reason?: string;
+  /**
+   * 会话种类：`session.jsonl` 的 preset 投影（与列表准入同一个 `sessionPresetOf`）。
+   * 只在这个文件刚读过 `session.jsonl` 的成功分支里给，**不额外读盘**；
+   * 详情页据此决定页头标签与 dots 独有的入口（`model/chatConversation`）。
+   */
+  preset?: ChatSessionPreset;
 }
 
 /**
@@ -250,6 +256,29 @@ export class ChatStore {
   }
 
   /**
+   * 一条**可读声明**的 preset（`dots` / `chat`；没有声明 / 解析失败 ⇒ `other`）。
+   *
+   * 详情页在「声明已写、载荷还没到」时用它决定页头标签与 dots 独有的入口。只读声明目录
+   * （通常 0–2 个文件），不碰 `chats/**`；映射本身在纯模型 `declaredPresetOf` 里，
+   * 与 `mergeDeclaredRows` 用的是同一条规则，这里不再比较 `kind`。
+   *
+   * 位置在 `loadChat` **之前**是刻意的：WS-21 把 `loadChat` 的签名到写通道之间那段切出来
+   * 断言「详情分支不得为声明开后门」，这里的声明读取不属于详情分支，不该落进那段。
+   */
+  declarationPresetOf(id: string): ChatSessionPreset {
+    if (typeof id !== 'string' || !isChatSessionId(id)) {
+      return 'other';
+    }
+    let rows: DeclarationRow[] = [];
+    try {
+      rows = this.readDeclarations();
+    } catch (error) {
+      return 'other';
+    }
+    return declaredPresetOf(rows, id);
+  }
+
+  /**
    * 这一行是不是一条**本机可读的声明**（b40）：`chat-declarations/<id>.json` 存在且解析成功、
    * 正文 id 与目录名一致。
    *
@@ -329,7 +358,7 @@ export class ChatStore {
    * 任一文件缺失 / 任一 JSON 坏掉 → `{ok:false, reason:'会话文件不完整'}`（P1 不做「半个会话」
    * 的降级展示：用户看到的必须是一份完整的历史，缺一半比空着更容易误导）。
    *
-   * b40：声明行**没有**载荷（`chats/<id>/{meta,session}.json` 要等电脑端接管后才由导出产生），
+   * b40：声明行**没有**载荷（`chats/<id>/{meta,session}.json` 只在导出阶段才产生），
    * 所以打开一条声明必然走上面这条「文件不完整」早退 —— 绝不在这里为声明返回 `ok:true` 加一份
    * 空消息列表：那会把「还没到」说成「是空的」。详情页据此渲染诚实的未同步空态。
    */
@@ -373,7 +402,11 @@ export class ChatStore {
         return badMeta;
       }
       const parsed: ChatMessageParse = toMessages(sessionText);
-      const result: ChatDetailResult = { ok: true, meta: meta, messages: parsed.messages };
+      // 种类顺带从**同一份** sessionText 投影出来（一次读盘两用）：与列表准入同一个
+      // `sessionPresetOf`，不另造判据、不额外读任何文件。
+      const result: ChatDetailResult = {
+        ok: true, meta: meta, messages: parsed.messages, preset: sessionPresetOf(sessionText)
+      };
       return result;
     } catch (error) {
       const failed: ChatDetailResult = { ok: false, reason: REASON_INCOMPLETE };

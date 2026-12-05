@@ -6,13 +6,23 @@
  * 平板在这里续写会制造两条分叉的事件流（§1.1 的坏结局）。所以本页：
  * - 顶部固定一条说明「这是从 Git 同步来的只读会话，不能在这里继续对话」；
  * - **底部没有输入框**，也没有发送按钮（不给假入口）；
- * - 底部唯一的出口是「在电脑上继续」：**跳转**到远程控制页（写入仍发生在电脑端），不是接管、
- *   不是输入框、也不是发送按钮；`docs/CHAT-APP.md` §8.5「不做接管入口」的纪律不变；
+ * - 底部那一块（demo 放输入区的位置）按会话种类二选一，b47 起如此：
+ *   **dots 会话**保留唯一出口「在电脑上继续」——跳转到远程控制页（写入仍发生在电脑端），
+ *   这是 dots 相对其它会话多出来的那一项能力；**云端会话**不显示这个入口，只渲染一句事实
+ *   （`model/chatConversation` 的 `READ_ONLY_SLOT_NOTE`）：内容是电脑上的 DSH 写的，
+ *   本页显示同步过来的记录。两者都不是输入框、都不是发送按钮，`docs/CHAT-APP.md` §8.5
+ *   「不做接管入口」的纪律不变；
+ * - 种类来源只有两处 store 公开事实：**载荷已发布**时是 `chatStore.loadChat()` 顺带返回的 `preset`
+ *   （它刚读过同一份 `session.jsonl`），**声明行**时是 `chatStore.declarationPresetOf(id)`（只读声明目录）；
+ *   两者都拿不到就是云端（fail-closed：dots 独有的入口不会因为一次读失败而出现）。
+ *   页头副标题因此变成 `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`。
  * - 工具调用只显示一行灰字等宽摘要（`🔧 <name>`），不渲染参数/结果（参数含绝对路径与命令输出）。
  *
- * 排版选择：**统一左对齐 + 角色小字**，而不是「user 右 / assistant 左」的双侧气泡。
- * 理由（更省空间）：会话正文常有代码块与长段落，双侧气泡要为主/客各留一份左右边距与最大宽度，
- * 窄屏（竖屏平板 673vp、手机 360–430vp）下会把可用行宽压掉 20–30%；统一左对齐能整行铺满。
+ * 排版（b47 起对齐 `deepseek-ai/chat-demo` 的消息形状，理由见 `docs/CHAT-DEMO-INTEGRATION.md` §9）：
+ * **user 右侧气泡 + assistant 左侧整行**。demo 就是这样：用户的提问是一颗右侧气泡，回答是左侧
+ * 整行正文。只给 user 侧上气泡是刻意的折中——提问通常很短，气泡不会挤掉行宽；回答常有代码块与
+ * 长段落，仍整行铺满（窄屏竖屏平板 673vp、手机 360–430vp 下不丢 20–30% 行宽）。
+ * 角色小字保留在 assistant / system / other 一侧（`我` 的身份由气泡位置表达，不再重复一行字）。
  *
  * 旋转/切页：`messages` / 标题都在 `@State`，`aboutToAppear` 读一次即可（旋转不重新读盘）。
  *
@@ -23,8 +33,8 @@
  * b40（`docs/CHAT-DECLARATION.md` §3）：本机声明的行（`tab-<16 位小写十六进制>`）在电脑把它建成会话
  * 之前，`chats/<id>/` 两个文件都还不存在——那不是错误，也不是「这个会话不存在」。这时本页渲染
  * `DeclaredPending`：标题只陈述「内容还没同步过来」，正文逐字取模型的 `DECLARED_DETAIL`
- * （b39 措辞，与列表行同一句），出口仍是「返回列表」。会话一旦被导出回来，`loadChat` 成功，
- * 这一支自然不再出现。
+ * （b46 措辞：声明已在本机创建、内容随后台同步到达，与列表行同一句），出口仍是「返回列表」。
+ * 会话一旦被导出回来，`loadChat` 成功，这一支自然不再出现。
  * **id 形状不是证据**（评审 F-P3-2）：载荷读失败时还要向 store 复核声明是否真的可读
  * （`declaresThisId()`，走 `chatStore.listChats()` 的 `declared` 标记）；声明不在就落回原有的
  * 「会话文件不完整」错误态——陈旧路由、发布后已清理的声明、手输的 id 都不会被说成「内容待同步」。
@@ -34,7 +44,8 @@ import { common } from '@kit.AbilityKit';
 import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
 import { formatChatTime } from '../model/chatList';
-import type { ChatIndexEntry, ChatMessage } from '../model/chatList';
+import type { ChatIndexEntry, ChatKind, ChatMessage } from '../model/chatList';
+import { READ_ONLY_SLOT_NOTE, remoteEntryVisible, subtitleOf } from '../model/chatConversation';
 import { DECLARED_DETAIL, isChatSessionId } from '../model/chatDeclaration';
 import { normalizeRemoteUrl, routeToRemote } from '../model/remoteUrl';
 import type { RemoteUrlCheck } from '../model/remoteUrl';
@@ -54,6 +65,12 @@ import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING } from '../common/uiTokens'
 /** 宽屏下正文最大宽度（vp）：整行铺满宽屏会让 16fp 正文一行过长、难回行。 */
 const CONTENT_MAX_WIDTH: number = 720;
 
+/**
+ * 用户消息气泡的宽度上限（vp）：竖屏平板 673vp 上约 83%，手机 360–430vp 上仍受父宽约束。
+ * 目的只是不让一句短提问拉成整行；回答不走气泡，仍整行铺满。
+ */
+const USER_BUBBLE_MAX_WIDTH: number = 560;
+
 /** 标题兜底（meta.title 缺失 / 为空时，页头也不能空着）。 */
 const FALLBACK_TITLE: string = '云端会话';
 
@@ -65,7 +82,8 @@ const EMPTY_TITLE: string = '这个会话没有可读的消息内容';
 const EMPTY_DETAIL: string = '工具输出、用量统计等事件不在只读视图里展示；换个会话看看';
 /**
  * 声明行的空态标题（b40）：内容**还没到本机**，既不是「没有内容」也不是「会话不存在」。
- * 正文不在这里写：逐字用模型的 `DECLARED_DETAIL`（b39 措辞，与列表行同一句，只有一份）。
+ * 正文不在这里写：逐字用模型的 `DECLARED_DETAIL`（b46 措辞：声明已创建、内容随后台同步到达；
+ * 与列表行同一句，只有一份）。
  */
 const DECLARED_TITLE: string = '这个会话的内容还没同步过来';
 const BACK_LABEL: string = '返回列表';
@@ -81,7 +99,7 @@ struct ChatDetail {
   @State chatId: string = '';
   /** 页头标题（meta.title 优先）。 */
   @State chatTitle: string = FALLBACK_TITLE;
-  /** 页头副标题：`只读 · <updatedAt>`。 */
+  /** 页头副标题：`<种类> · 只读[ · <updatedAt>]`（种类来自 store 的公开事实，见 `setKind()`）。 */
   @State subtitle: string = '只读';
   /** 可读消息（工具调用压成一行摘要）。 */
   @State messages: ChatMessage[] = [];
@@ -93,6 +111,15 @@ struct ChatDetail {
   @State declaredPending: boolean = false;
   /** 远程控制可用的地址；空串 = 不可用，按钮禁用并给原因。 */
   @State remoteUrl: string = '';
+  /** 这条会话的种类（载荷用 `loadChat().preset`、声明用 `declarationPresetOf`）；默认云端 = 不显示 dots 独有入口。 */
+  @State sessionKind: ChatKind = 'cloud';
+  /** 种类是否已经读过（没读过之前底部不渲染任何入口，避免先给一次再收回）。 */
+  @State kindResolved: boolean = false;
+  /** `meta.updatedAt` 的展示文本（页头副标题与种类拼在一起，缺字段就是空串）。 */
+  @State updatedText: string = '';
+
+  /** 消息流滚动控制器：打开会话时停在最新一条（与 demo 的行为一致）。 */
+  private listScroller: Scroller = new Scroller();
 
   private disposed: boolean = false;
 
@@ -100,7 +127,7 @@ struct ChatDetail {
     this.chatId = this.readParamId();
     chatStore.prepare(getContext(this) as common.UIAbilityContext);
     this.load();
-    // 跳转出口的地址与正文读取互不依赖：并行取，失败也只是按钮禁用，不影响会话内容。
+    // 唯一出口的地址与正文读取互不依赖：并行取；失败也只是按钮禁用，不影响会话内容。
     this.loadRemoteTarget();
   }
 
@@ -177,6 +204,10 @@ struct ChatDetail {
     this.errorText = '';
     this.declaredPending = false;
     this.loading = true;
+    // 重试也要重新判定种类：上一轮可能已经解析成 dots，这一轮失败后不能再显示 dots 独有的入口。
+    this.kindResolved = false;
+    this.sessionKind = 'cloud';
+    this.refreshSubtitle();
     if (this.chatId.length === 0) {
       this.errorText = '会话 ID 缺失：请从云端对话列表重新进入';
       this.loading = false;
@@ -195,6 +226,8 @@ struct ChatDetail {
         }
         if (pendingDeclaration) {
           this.declaredPending = true;
+          // 声明行的种类只由 store 的声明读取给出；拿不到就留在云端（不显示 dots 独有入口）。
+          this.applyDeclaredKind(this.chatId);
           this.loading = false;
           return;
         }
@@ -202,8 +235,10 @@ struct ChatDetail {
         this.loading = false;
         return;
       }
+      this.setKind(result.preset === 'dots' ? 'dots' : 'cloud');
       this.applyMeta(result);
       this.messages = result.messages === undefined ? [] : result.messages;
+      this.scrollToLatest();
     } catch (error) {
       if (this.disposed) {
         return;
@@ -215,12 +250,75 @@ struct ChatDetail {
       }
       if (pendingDeclaration) {
         this.declaredPending = true;
+        this.applyDeclaredKind(this.chatId);
         this.loading = false;
         return;
       }
       this.errorText = `读取会话失败：${describeError(error)}`;
     }
     this.loading = false;
+  }
+
+  /**
+   * 记下这条会话的**种类**：页头标签与底部那一块都靠它。
+   *
+   * 种类的来源只有两处，都是 store 的公开事实、都不额外读整份会话：
+   * - 载荷存在：`chatStore.loadChat()` 顺带返回的 `preset`（它刚刚读过 `session.jsonl`，
+   *   与列表准入同一个 `sessionPresetOf`，不另造判据）；
+   * - 载荷还没到（声明行）：`chatStore.declarationPresetOf(id)`（只读声明目录）。
+   * 两者都拿不到 ⇒ 默认 `cloud`。fail-closed 的方向是「不显示 dots 独有的远程入口」，
+   * 绝不会因为一次读失败就把入口给出去。**不读** `chats/index.jsonl` 的 `kind`（投影胜出）。
+   */
+  private setKind(kind: ChatKind): void {
+    this.sessionKind = kind;
+    this.kindResolved = true;
+    this.refreshSubtitle();
+  }
+
+  /** 声明行的种类：只问 store（声明只由它解析），读不到就留在云端。 */
+  private applyDeclaredKind(id: string): void {
+    let kind: string = '';
+    try {
+      kind = chatStore.declarationPresetOf(id);
+    } catch (error) {
+      kind = '';
+    }
+    if (this.disposed) {
+      return;
+    }
+    this.setKind(kind === 'dots' ? 'dots' : 'cloud');
+  }
+
+  /** 页头副标题 = 种类 + 只读 + 更新时间（句子只在 `model/chatConversation` 里）。 */
+  private refreshSubtitle(): void {
+    this.subtitle = subtitleOf(this.sessionKind, this.updatedText);
+  }
+
+  /**
+   * 打开会话时停在**最新一条**消息（demo 的行为：进来先看到最近的内容）。
+   *
+   * 布局没完成时 `scrollEdge` 会被忽略，所以排两次：立刻一次 + 一帧后一次；每次都在回调里
+   * 重新判断页面是否已销毁。滚动不是数据事实，任何异常都不改变状态、不弹提示。
+   */
+  private scrollToLatest(): void {
+    setTimeout((): void => {
+      this.scrollToLatestOnce();
+    }, 0);
+    setTimeout((): void => {
+      this.scrollToLatestOnce();
+    }, 80);
+  }
+
+  /** 一次滚到底；页面已销毁或滚动抛错都只是「这次没滚」，不改任何状态。 */
+  private scrollToLatestOnce(): void {
+    if (this.disposed) {
+      return;
+    }
+    try {
+      this.listScroller.scrollEdge(Edge.Bottom);
+    } catch (error) {
+      return;
+    }
   }
 
   /** 读「电脑上的 DSH 地址」：只用于跳转出口；不可用就留空串（按钮禁用并给原因）。 */
@@ -275,18 +373,19 @@ struct ChatDetail {
     return formatDiagnostics(input);
   }
 
-  /** `meta.json` → 页头标题与 `只读 · <updatedAt>` 副标题（字段缺失都安全降级）。 */
+  /** `meta.json` → 页头标题与 `<种类> · 只读 · <updatedAt>` 副标题（字段缺失都安全降级）。 */
   private applyMeta(result: ChatDetailResult): void {
     const meta = result.meta;
     if (meta === undefined) {
       this.chatTitle = FALLBACK_TITLE;
-      this.subtitle = '只读';
+      this.updatedText = '';
+      this.refreshSubtitle();
       return;
     }
     const title: string = meta.title === undefined ? '' : meta.title.trim();
     this.chatTitle = title.length > 0 ? title : FALLBACK_TITLE;
-    const updated: string = meta.updatedAt === undefined ? '' : formatChatTime(meta.updatedAt);
-    this.subtitle = updated.length > 0 ? `只读 · ${updated}` : '只读';
+    this.updatedText = meta.updatedAt === undefined ? '' : formatChatTime(meta.updatedAt);
+    this.refreshSubtitle();
   }
 
   /** 角色中文标签（`tool` 行不显示标签：摘要本身已带「🔧」）。 */
@@ -327,25 +426,51 @@ struct ChatDetail {
   }
 
   /**
-   * 一条消息：统一左对齐 + 角色小字；工具行灰字等宽。
+   * 一条消息，形状对齐 demo：**user 右侧气泡 + assistant 左侧整行**；工具行仍是灰字等宽。
+   *
+   * - user：`Row` 靠右 + 一颗 `brand_soft` 气泡（宽度上限 `USER_BUBBLE_MAX_WIDTH`），不写角色小字
+   *   （位置本身就是「我」）；提问通常很短，气泡不会挤掉行宽。
+   * - assistant：整行铺满（长回答常有代码块与长段落，气泡会白丢行宽），保留「助手」小字，
+   *   这样即使没有头像也不靠猜。
+   * - system / other：与 assistant 同形，角色小字写清是谁。
    *
    * 参数只收**基础类型**（role / 正文）：`@Builder` 传对象是按值快照，消息列表刷新时会粘住旧值。
    */
   @Builder
   MessageRow(role: string, text: string) {
-    Column({ space: SPACING.xs }) {
-      if (role === 'tool') {
-        // 工具调用：一行灰字等宽摘要（不渲染参数/结果）。
-        // 工程里没有自带等宽字体文件，所以用通用族名 'monospace'：系统认得就用等宽，
-        // 不认得就回落默认字体（不崩、仍然靠灰字 + 辅助字号与正文区分）。
-        Text(text)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .fontFamily('monospace')
-          .width('100%')
-          .textAlign(TextAlign.Start)
-      } else {
+    if (role === 'user') {
+      Row() {
+        Column() {
+          Text(text)
+            .fontSize(FONT.body)
+            .lineHeight(LINE_HEIGHT.body)
+            .fontColor($r('app.color.text_primary'))
+            .textAlign(TextAlign.Start)
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .constraintSize({ maxWidth: USER_BUBBLE_MAX_WIDTH })
+        .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
+        .backgroundColor($r('app.color.brand_soft'))
+        .borderRadius(RADIUS.md)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.End)
+      .padding({ top: SPACING.md, bottom: SPACING.md })
+    } else if (role === 'tool') {
+      // 工具调用：一行灰字等宽摘要（不渲染参数/结果）。
+      // 工程里没有自带等宽字体文件，所以用通用族名 'monospace'：系统认得就用等宽，
+      // 不认得就回落默认字体（不崩、仍然靠灰字 + 辅助字号与正文区分）。
+      Text(text)
+        .fontSize(FONT.caption)
+        .lineHeight(LINE_HEIGHT.caption)
+        .fontColor($r('app.color.text_secondary'))
+        .fontFamily('monospace')
+        .width('100%')
+        .textAlign(TextAlign.Start)
+        .padding({ top: SPACING.sm, bottom: SPACING.sm })
+    } else {
+      Column({ space: SPACING.xs }) {
         Text(this.roleLabel(role))
           .fontSize(FONT.caption)
           .lineHeight(LINE_HEIGHT.caption)
@@ -360,28 +485,21 @@ struct ChatDetail {
           .textAlign(TextAlign.Start)
           .copyOption(CopyOptions.LocalDevice)
       }
+      .width('100%')
+      .padding({ top: SPACING.md, bottom: SPACING.md })
+      .alignItems(HorizontalAlign.Start)
     }
-    .width('100%')
-    .padding({ top: SPACING.md, bottom: SPACING.md })
-    .alignItems(HorizontalAlign.Start)
   }
 
-  /** 消息流（长会话靠 List 懒加载；行间 1vp 细线）。 */
+  /** 消息流（长会话靠 List 懒加载；消息之间靠间距分隔，不再画线——与 demo 的消息流一致）。 */
   @Builder
   MessageList() {
-    List() {
+    List({ scroller: this.listScroller }) {
       ForEach(
         this.messages,
         (item: ChatMessage, index: number) => {
           ListItem() {
-            Column() {
-              this.MessageRow(item.role, item.text)
-              Divider()
-                .strokeWidth(DIVIDER)
-                .color($r('app.color.divider'))
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
+            this.MessageRow(item.role, item.text)
           }
         },
         (item: ChatMessage, index: number) => `msg-${index}-${item.role}`
@@ -408,7 +526,8 @@ struct ChatDetail {
   /**
    * 声明行、内容还没到本机（b40）：**不是错误**，也不声称会话不存在。
    *
-   * 正文逐字取模型的 `DECLARED_DETAIL`（与列表行同一句，b39 措辞），标题只陈述内容还没同步过来；
+   * 正文逐字取模型的 `DECLARED_DETAIL`（与列表行同一句，b46 措辞：声明已创建、内容随后台同步到达），
+   * 标题只陈述内容还没同步过来；
    * 出口与「没有可读消息」那支一样是「返回列表」（本页没有任何可点的会话内容）。
    */
   @Builder
@@ -514,6 +633,31 @@ struct ChatDetail {
     .alignItems(HorizontalAlign.Start)
   }
 
+  /**
+   * 云端会话的底部（demo 放输入区的位置）：**一句事实，不是输入区**。
+   *
+   * 今天平板这一侧没有把消息送进会话的通道（写者只有电脑上的 DSH，设计见
+   * `docs/CHAT-SEND-PATH.md`），所以这里不画输入框、不画发送键、也不画灰掉的假控件：
+   * 只说明内容是电脑写的、这里是同步过来的记录。真正的输入区等发送通道落地后再换上来。
+   */
+  @Builder
+  ReadOnlySlotNote() {
+    Column({ space: SPACING.sm }) {
+      Divider()
+        .strokeWidth(DIVIDER)
+        .color($r('app.color.divider'))
+      Text(READ_ONLY_SLOT_NOTE)
+        .fontSize(FONT.caption)
+        .lineHeight(LINE_HEIGHT.caption)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .textAlign(TextAlign.Start)
+    }
+    .width('100%')
+    .padding({ top: SPACING.sm })
+    .alignItems(HorizontalAlign.Start)
+  }
+
   build() {
     // 根节点必须是**容器组件**（同 Chats.ets：10905210 实测），与 Detail/Edit/Index/Settings 同形：
     // Stack 兜底 + PageLayout 作为其唯一子节点。
@@ -539,8 +683,16 @@ struct ChatDetail {
           } else {
             this.MessageList()
           }
-          // 跳转出口在四选一内容区之外、列表之下：列表 layoutWeight(1) 吃剩余空间，出口固定可见。
-          this.ContinueOnPc()
+          // 底部那一块在四选一内容区之外、列表之下：列表 layoutWeight(1) 吃剩余空间，它固定可见。
+          // 只在**真的有记录可谈**时渲染（内容已到、种类已知）：声明未同步态与「没有可读消息」态里
+          // 既没有可继续的东西，也不该说「这里显示已经同步过来的记录」——那两句事实由上面的空态说。
+          if (this.kindResolved && !this.declaredPending && this.messages.length > 0) {
+            if (remoteEntryVisible(this.sessionKind)) {
+              this.ContinueOnPc()
+            } else {
+              this.ReadOnlySlotNote()
+            }
+          }
         }
         .width('100%')
         .height('100%')

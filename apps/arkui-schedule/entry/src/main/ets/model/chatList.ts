@@ -577,6 +577,25 @@ export function mergeDeclaredRows(
 }
 
 /**
+ * 一条**声明**的 preset（`dots` → `dots`，其余 → `chat`；没有这条声明 → `other`）。
+ *
+ * 与 `mergeDeclaredRows` 里 `declared.kind === 'dots' ? 'dots' : 'chat'` 是**同一个映射**：
+ * 声明的 `kind` 是平板自己写下的权威事实（不是 `chats/index.jsonl` 的第二来源），
+ * 所以这里可以读它；详情页要判断「一条还没发布的会话是什么种类」时只走这个入口，
+ * 页面与 store 都不自己比较 `kind`（`chatHideWriteScope` 的 WS-09 会拦）。
+ */
+export function declaredPresetOf(rows: DeclarationRow[], id: string): ChatSessionPreset {
+  const declaredRows: DeclarationRow[] = Array.isArray(rows) ? rows : [];
+  for (let index = 0; index < declaredRows.length; index++) {
+    const declared: DeclarationRow = declaredRows[index];
+    if (declared.id === id) {
+      return declared.kind === 'dots' ? 'dots' : 'chat';
+    }
+  }
+  return 'other';
+}
+
+/**
  * 排序（返回新数组，**不改入参**）。
  *
  * - `updated`（默认）：`updatedAt` 新的在前；时间相同 → 保持输入顺序（稳定）；
