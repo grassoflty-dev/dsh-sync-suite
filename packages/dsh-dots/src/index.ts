@@ -67,10 +67,14 @@ export interface HostContext {
   /** 宿主 `tools` 服务（可选）。 */
   tools?: ToolsServiceLike
   /**
-   * 宿主 `sessionController`（可选、可能晚挂载）。sessionPrompt 投递端口在每次调用时
-   * 惰性读取它；拿不到就是 E_SESSION_UNAVAILABLE，不在插件启动期崩溃。
+   * Cordis 的免 inject 取值口 `ctx.get(name)`：宿主服务**只能**经它读。
+   *
+   * 这里刻意**不**声明 `sessionController?: …` 属性：它不是本插件的 `inject` 项，而
+   * Cordis 里这个名字既不在本 fiber、也不在祖先 fiber 的 `inject` 中，裸读它会抛
+   * `cannot get property "sessionController" without inject`（`reflect.ts:152`）。
+   * 把它声明成属性只会诱导下一个人再写一次裸读。
    */
-  sessionController?: SessionControllerLike
+  get?(name: string): unknown
   /** Cordis 的服务注入：`ctx.inject(['tools'], (scope) => …)`（可选）。 */
   inject?(deps: string[], callback: (scope: HostContext) => void): unknown
 }
@@ -114,6 +118,39 @@ function mountScheduleTools(ctx: HostContext, options: ScheduleToolOptions): voi
     }
   }
   if (ctx.tools !== undefined) run(ctx)
+}
+
+/**
+ * 免 inject 读取宿主 `sessionController`（可选服务）。
+ *
+ * 机制：Cordis 的 `ctx.<service>` 裸读只承认本 fiber 或**祖先 fiber**在 `inject` 里声明过的
+ * 名字（逐级查 `fiber.committed`，它只含 inject 项；见已安装 Cordis `src/fiber.ts:196`、
+ * `:603-627`）。都声明不到时一路走到根 fiber（`reflect.ts:176`）并抛
+ * `cannot get property "<name>" without inject`（`reflect.ts:152`、`:163-179`）。
+ * 官方免 inject 的取法就是 `ctx.get(name)`（接口文档 `reflect.ts:9-19`，实现
+ * `:239-257`；它由 `mixin('reflect', ['get', …])` 装到每个 ctx 上并已 `bind`
+ * 到反射服务，见 `reflect.ts:233`、`:398`，所以这里 `.call(ctx, …)` 不会丢 `this`）。
+ * 本插件 `inject` 只有 `['webServer','connection']`，而活宿主两轮实测都只报
+ * `E_HOST_UNAVAILABLE`——即这条裸读在本机宿主链上拿不到服务（适配器
+ * `chats/adopt.ts:520-527` 把它吞成 null，`:532-533` 报码）。
+ *
+ * 为什么不把 `'sessionController'` 加进 `inject`：它是**可选**能力，加进去等于把整个插件
+ * 的激活挂到它上面（与文件头 :12-14 的约定相反），并且会改掉两条钉住的活断言
+ * （`test/activation-first-pull.test.mjs:334`、`test/confirm-gate.test.mjs:208`）。
+ *
+ * 只有 `ctx.get` 一条读法：没有 `get`、或它抛错，一律当缺席；**绝不**回退到裸读——
+ * 本机宿主链上那条裸读拿不到服务（§15.27 两轮实测），那正是本批要修掉的形态。
+ * 任何情况下都不向上抛，缺席就是 null。
+ */
+function sessionControllerOf(ctx: HostContext): SessionControllerLike | null {
+  try {
+    const get = ctx.get
+    if (typeof get !== 'function') return null
+    return (get.call(ctx, 'sessionController') as SessionControllerLike | null | undefined) ?? null
+  } catch {
+    // 没有这个取值口、或读/调它的过程抛错：一律当缺席（绝不回退裸读）。
+    return null
+  }
 }
 
 export function apply(ctx: HostContext, config: PluginConfig = {}): void {
@@ -178,8 +215,9 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
     allowLocalRepo: config.allowLocalRepo === true,
     pairing,
     ...(remote === null ? {} : { remote: remote.service }),
-    // 每次调用都从 ctx 现取：服务晚到 / 未挂载都不影响插件启动，缺席 ⇒ E_SESSION_UNAVAILABLE。
-    promptSessionController: () => ctx.sessionController ?? null,
+    // 每次调用都经 `sessionControllerOf(ctx)` 免 inject 现取（`ctx.get`）：服务晚到 / 未挂载
+    // 都不影响插件启动，缺席 ⇒ E_SESSION_UNAVAILABLE。
+    promptSessionController: () => sessionControllerOf(ctx),
     chatExportStatusLine: () => v2Runtime?.status?.chatExportLine ?? '',
     // mod-chat-declaration：同一个惰性接缝投影"声明采纳"那一行与逐码计数（空值 = 不渲染）。
     chatAdoptStatus: () => {
@@ -268,9 +306,9 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
   v2Runtime = mountV2Sync(ctx, {
     homeDir: config.homeDir,
     allowLocalRepo: config.allowLocalRepo === true,
-    // 会话声明的宿主端口（mod-chat-declaration）：闭包每次调用时才读 `ctx.sessionController`，
-    // 服务比插件晚挂载也能用上；没有服务 ⇒ 整轮短路成 E_HOST_UNAVAILABLE（不崩、不假装成功）。
+    // 会话声明的宿主端口（mod-chat-declaration）：闭包每次调用时才经 `ctx.get` 免 inject
+    // 取 `sessionController`，服务比插件晚挂载也能用上；没有服务 ⇒ 整轮短路成 E_HOST_UNAVAILABLE（不崩、不假装成功）。
     // `hasLocalSession` 不注入：运行时用导出相位同一套 `listLocalSessions()` 现扫（不另造一种找法）。
-    sessionAdopter: hostSessionAdopterOf(() => ctx.sessionController),
+    sessionAdopter: hostSessionAdopterOf(() => sessionControllerOf(ctx)),
   }, false)
 }
