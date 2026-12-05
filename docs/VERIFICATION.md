@@ -3192,3 +3192,92 @@ before = `2026-11-28T05:44:26.074Z`（冻结了 5 天多）；after = `2026-12-0
 #### 15.29.7 评审
 
 `planner-b44/review-b44`（独立只读评审，`dsh-opencode-go/deepseek-v4.1-flash/high`，未写本批任何文件）：**`freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 2`**。两条 P3 都是本节数字笔误，**在评审返回前已各自改正**：① 构建日志 mtime 写成 17:42:12，实际 17:42:23；② `lastSyncAt` 四个值被写成带 `Z` 的本地时间，实际 `state.json` 存的是 UTC（`09:47:42Z / 09:52:43Z / 09:57:45Z / 10:02:44Z`）。评审确认 10 项可查项全 VERIFIED（含 `036d7d4` 的作者/字节、`9dc7f35` 的 7 文件 42 删除、克隆 13 个跟踪文件、两份导出的 title/preset/messageCount、6 张截图齐全），并把设备侧三项（journal 为空、设备 HEAD、第二轮 prune）标为 UNVERIFIABLE——那三项只有设备读数，桌面没有对应 artefact，本轮**不**把它们升级为桌面证据。评审自身会话让它计数时看到 1122 个会话文件：多出的一个是**评审会话自己**（18:10:39 创建），扣除后 1121 与本表一致。
+
+### 15.30 b45 批次：新建弹层的种类高亮曾是反的（b44 D-1）——按「相对所在底色」取值修好（2026-12-05 19:xx；append-only，不改写 §15.1–§15.29）
+
+**结论**：b44 的 D-1 不是「映射写反了」而是**同一档位在两种底色上**：`ChatCreateSheet.ets:104,120`（HEAD）用 `secondary` 画选中、
+`ghost` 画未选中，而 `ActionButton.ets:81-89` 里 `secondary = control_fill`（#F1F3F5）、`ghost = surface`（#FFFFFF）；弹层自己的
+底色就是 `#F1F3F5`（`uitest dumpLayout` `.tmp/b44/12-sheet.json` 的 `SheetPage`），于是选中的一段与底色合并、白色胶囊落在未选中一侧。
+修法 = 按「相对所在底色」取值：**选中 `ghost`（白胶囊 + 品牌字）、未选中 `secondary`（与弹层底色同色）**，白底页上的分段
+（`pages/Chats.ets:408/425`）保持原样。默认值与写出的 `kind` 一个字节没动。
+
+**门闸（merged tree，Designer 复跑）**：App 套件 **3,694 / 3,694 pass / 0 fail / 0 skip**（exit 0）；目标文件
+`chatDeclarationUi.test.mjs` 12/12；`validate-app` 8/8；`tsc` exit 0；**Rule 9** `build-20261205-191013.log`（104,647 B，mtime
+19:25:03.779；`Finished :entry:default@CompileArkTS... after 7 min 31 s 277 ms`、`UP-TO-DATE … CompileArkTS` **0**、`\bERROR\b` **0**、
+`BUILD SUCCESSFUL in 12 min 20 s 780 ms`；HAP 6,217,975 B @19:24:51）。**更正（合并评审 P3-4）**：作者原先写「`modules.abc` 的 ArkTS
+缓存含两条 `'ghost' : 'secondary'`」——**该句不成立**：抽出的 abc（3,574,076 B）对该子串 0 命中，里面的 `ghost` / `secondary`
+属于无关样式对象，不能归到 `ChatCreateSheet`。b45 的方向由「修好的源码（blob `9709eb61…`）+ 12/12 测试 + 旧字节红证」证明，
+不由 HAP 字节证明；Rule 9 不受影响（修好的源码早于构建）。
+b45 自己那一跑在隔离 worktree 里是 **3,675 / 513 suite / 0 fail / 0 skip**（HEAD 基线 3,674 ⇒ +1 = CDU-02b），并保留一条红证：
+旧组件字节（`97db8f3e…`）下 CDU-02b 红（actual `surface` / expected `control_fill`），改后 12/12 绿。
+
+**评审**：`docs/REVIEW-b45.md`（独立只读，`planner-b45/review-b45`）：`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 4`；P2-1 是
+「按 blob 冻结」（`9709eb61…` / `b4f8a310…`），P3-1/2 是测试强度的假通过，P3-3 是深色模式/教义缺位，P3-4 是无效套件运行。
+
+**未验证**：真机观感（本批**没有**重新装机，b44 的照片是修前状态）；深色模式下的弹层底色；包装脚本的 exit code
+（devecocli 在 BUILD SUCCESSFUL 后挂住，日志完整但进程没返回）；`entry/build` 里被删掉的 `CompileArkTS` 缓存目录让下一次构建
+必须真编译（无源码影响）；清理欠账：`git worktree remove .tmp/b45/iso`。
+
+### 15.31 b46 批次：新建路径文案不再把电脑写成建造方（2026-12-05 19:xx；append-only）
+
+**结论**：旧现状句 `已写进共享仓库；电脑下次同步会建好这个会话`（`model/chatDeclaration.ts:62`，驱动两段列表行、两个成功 toast 与
+`ChatDetail` 的声明行正文）把电脑写成**内容出现的执行者**，读起来像在等一道从不存在的手续。新句 `已创建；内容会随后台同步到达`
+只陈述两件事：平板这一侧已经把会话建出来（写声明 + 仓库外的本机记录），内容随后台同步到达。同批改掉
+`由电脑在同步后执行创建`（`pages/Chats.ets:88` / `panes/CloudChatPane.ets:64`）与 `…选「dots 对话」声明`（`panes/DotsPane.ets:66`）；
+保留本来就是电脑方向的事实句。协议、状态机、`chat-declarations/**` 字节一律未动。
+
+**断言**：+31（新守卫 `chatCreateCopy.test.mjs` 29 条 + `cloudCopyParity` PC-06 2 条）；retarget 12 处（`chatDeclaration` DCL-32、
+`chatList` CL-10、`chatDeclarationUi` CDU-06/07、`emptyStateDoctrine` 3 处、`homeEntries`、`cloudCopyParity` PC-01/03）。
+**逐条复核见 `docs/REVIEW-b47-merged.md` §4**：11 处 equivalent、1 处 strengthened（`emptyStateDoctrine:180` 多钉一句）、
+**weakened 0 / deleted 0**；作者原写的「strengthened 3 / equivalent 9」按评审复算不成立，已更正。红证三段：守卫在 HEAD 4/7 红、在 `182e200` 的干净 worktree 里 4/7 红
+（`.tmp/b46/red-guard-head-worktree.out`）、改后 7/7 绿；评审另跑 7 guards 144/144。
+
+**门闸（merged tree，Designer 复跑）**：App 套件 **3,694 / 3,694 / 0 / 0**（exit 0）；`validate-app` 8/8（70/679/936/12/2）；
+`tsc` exit 0；**Rule 9** 同 `build-20261205-191013.log`（覆盖 b46 最新源码 18:50:17 < 19:25:03；`modules.abc` 含新句 ×1）。
+
+**评审**：`docs/REVIEW-b46.md`（独立只读）：`freeze-with-fixes — P0 0 / P1 4 / P2 1 / P3 5`。P1-1（无构建日志）由 §15.31 上方的
+共用 Rule 9 日志关闭（b46 自己的增量跑是 `CompileArkTS` UP-TO-DATE，**不算**）；P1-2（缺 §7.28 / 本节）由本次补写关闭；
+P1-3a/3b 已由 b46 在冻结前修好；P2（`已创建` 的完成时态）保留为**产品文案决定**，备选 `已在本机创建` 登记为未决。
+
+**未验证**：真机文案 / toast（本批无装机）；`CHAT-APP.md` §5 的 b47 增量同波改写。
+
+### 15.32 b47 批次：会话页对齐 chat demo——消息形状 / 打开位置 / 底部按种类二选一（2026-12-05 19:xx；append-only）
+
+**参考物**：`deepseek-ai/chat-demo`（MIT）的 `main` 分支实读（`src/components/sider/*`、`session/Welcome.tsx`、
+`messages/{UserMessage,AssistantMessage}.tsx`、`chatInput/ChatInput.tsx`、`src/i18n/zh.ts`）。元素清单与逐项差距表写在
+`docs/CHAT-DEMO-INTEGRATION.md` §9（不是本文）。
+
+**结论（做了什么）**：会话页的消息形状改成 demo 的样子——user 右侧 `brand_soft` 气泡（宽度上限 560vp）+ assistant 左侧整行 +
+消息之间不画分隔线；打开会话停在最新一条（`Scroller` + `scrollEdge(Edge.Bottom)`，布局未完成时延后再滚一次）；页头副标题变成
+`<种类> · 只读 · <时间>`；底部（demo 放输入区的位置）按种类二选一——**dots 会话**保留「在电脑上继续」（远程控制页，dots 独有的
+能力），**云端会话**只渲染一句事实 `本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。`
+（`model/chatConversation.READ_ONLY_SLOT_NOTE`）。种类来源只有两处 store 公开事实：`loadChat` 顺带返回的 `preset`（同一份
+`session.jsonl`，零额外读盘）与 `declarationPresetOf(id)`（声明目录）；读不到就留在云端（fail-closed：dots 独有入口不会因一次
+读失败而出现），**不读** `chats/index.jsonl` 的 `kind`。
+
+**没做什么（故意）**：输入框 / 发送键 / 流式 / 打字机（平板没有把消息送进会话的通道，且 chat 工具隔离今天未接线——设计见
+`docs/CHAT-SEND-PATH.md` §1；代码里由 `chatDemoAlign.test.mjs` CDA-10 钉住「没有正在输入 / 正在生成 / typing / setInterval」）；
+时间分组（要改 `chatHideWriteScope` WS-07 这条活断言）；Markdown 渲染、自动标题、重命名、分支、重新生成（都要渲染器或写通道）。
+
+**门闸（merged tree；合并评审 P2-2/P3-10 修完后的终态，Designer 复跑 20:1x）**：App 套件 **3,694 / 3,694 / 0 / 0**（本批新增 **74** 条断言全在新文件——作者首版写 61 是漏算，合并评审复算为 70，P2-2/P3-10 修复又加 4 条；既有测试文件 0 改动：strengthened 0 / equivalent 0 /
+weakened 0 / deleted 0）；目标测试 `chatDemoAlign.test.mjs` **11/11**；`validate-app` 8/8（70/679/936/12/2）；`tsc` exit 0；
+**Rule 9** `build-20261205-201351.log`（104,400 B，mtime **20:17:58.820** > 最新源码 **20:11:13.098**：
+`Finished :entry:default@CompileArkTS... after 3 min 18 s 447 ms` ×1、`UP-TO-DATE … CompileArkTS` **0**、`\bERROR\b` **0**、
+`BUILD SUCCESSFUL in 3 min 58 s 821 ms`；HAP **6,218,497 B** @20:17:47；包装脚本 `✓ 产物验收通过`）。红证重生成：**12 条**形状断言
+对 `git show 182e200:` 的 `ChatDetail.ets` / `chatStore.ets` **12/12 红**、反向断言（无假流式）两侧都绿
+（`.tmp/b47/red-proof.out`；首版把 UTF-16LE 的临时文件按 UTF-8 读，红证因此是空的——合并评审 P2-3 指出后已改为直接读 `git show`）。
+
+**取舍（登记，不改）**：① 云端会话**失去**原来那条「在电脑上继续」出口（按用户「dots 才多一项远程控制」的口径）；想恢复是一行
+`remoteEntryVisible` 的翻转，但会把远程控制重新给云端。② `loadChat` 真正失败（IO 错误、声明不在）时种类保持未读出 ⇒ 底部**什么都不
+渲染**（fail-closed），dots 会话在错误页也因此没有远程出口。③ `scrollToLatest` 在 80 ms 处再滚一次：用户若在这 80 ms 内开始上滑会被
+拉回底部。④ 底部说明句里的「同步」是陈述，不是按钮；本页仍然没有任何同步 / 导出入口。
+
+**评审**：**独立只读评审** `docs/REVIEW-b47-merged.md`（`planner-b47/review-b47-merged`，路由 `dsh-opencode-go` /
+`deepseek-v4.1-flash` / high，只写了该文件）：**`freeze-with-fixes — P0 0 / P1 0 / P2 4 / P3 11`**，并独立复跑门闸
+（3,694/3,694/0/0、8/8、tsc 0），确认 weakened 0 / deleted 0、dots-only、fail-closed、`tab-` 限定与「`loadChat` 的 preset
+不额外读盘」。按它修掉的：**P2-2**（底部只在真有可读消息时渲染——声明未同步态/空态不再说「这里显示已经同步过来的记录」）、
+**P3-10**（每次 `load()` 重置种类，失败重试不再保留 dots 独有入口）、**P3-5/P3-6**（注释指向 `declarationPresetOf`、拆开粘在签名上的 `try`）。
+仍开放：**P2-1**（`已创建` 的时态，属 b46 的文案决定，备选 `已在本机创建` 未决）、P3-7/8/9/11（注释与文档级；数字类已更正）。
+`docs/REVIEW-b47.md` 仍是**作者自审**，不冒充 freeze；`chatDemoAlign.test.mjs` 是作者写的守卫。
+
+**未验证**：真机观感（气泡 / 大字号 ×1.5 / 横屏 / 长会话首帧滚动）；`uitest` 未跑；平板未装机。

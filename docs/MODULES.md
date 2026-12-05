@@ -1618,3 +1618,79 @@ mtime（`hostLoad.ts:40-42`），14:52 那次是**同进程二次激活**，不�
 只能由用户重启验证。平板端到端、`promptSessionController` 的 RPC 端到端同样未跑。
 
 **评审**：`docs/REVIEW-b43.md`（独立只读）；`docs/REVIEW-b42.md` 是死在 Phase 0/1 之间的未完成评审，已标注由 b43 关闭。
+
+## 7.28 b46 批次：新建路径的文案不再把电脑写成建造方（2026-12-05，未提交）
+
+**动机（用户反馈的原话）：** 平板新建会话 / dots 之后，那几句现状句读起来像「在走电脑那道手续」，而那道手续从来不存在
+（会话声明在 b40 就是无条件的）。**只改文案与守卫，不改协议、不改状态机**：`create({sessionId, agentPreset})` + `rename`
+的采纳路径、`chat-declarations/<id>.json` 的字节、无回执/无 TTL/无配额都不动（`docs/CHAT-DECLARATION.md` §3/§6）。
+
+**一句旧话 → 一句新话**：旧 `已写进共享仓库；电脑下次同步会建好这个会话`（`model/chatDeclaration.ts:62`，同时驱动两段列表行、
+两个成功 toast 与 `ChatDetail` 的声明行正文）换成 `已创建；内容会随后台同步到达`。同批改掉 `由电脑在同步后执行创建`
+（`pages/Chats.ets:88` / `panes/CloudChatPane.ets:64`）与 `…选「dots 对话」声明`（`panes/DotsPane.ets:66`）这两句里的「电脑作为执行者 /
+声明作为手续」口吻；保留本来就是电脑方向的事实句（`电脑上以 Chat 模式新建的会话也会同步过来`、`在电脑上继续`、
+`由电脑上的 DSH 写入`）。`DECLARED_TITLE`（`这个会话的内容还没同步过来`）逐字不动。
+
+**守卫**：新增 `tools/test/chatCreateCopy.test.mjs`（7 tests，`CCP-01…07`，其中 CCP-06/07 静态读 `ChatDetail.ets` 与四份 UI 文件，
+禁止旧句复活 / 禁止 `已写进共享仓库` 留在注释里）；`cloudCopyParity` 增 `PC-06`。断言 29（守卫）+2（PC-06）；retarget 12 处
+（`chatDeclaration` DCL-32、`chatList` CL-10、`chatDeclarationUi` CDU-06/07、`emptyStateDoctrine` 3 处、`homeEntries`、
+`cloudCopyParity` PC-01/03）。**逐条复核以 `docs/REVIEW-b47-merged.md` §4 为准**：那 12 处是「字面量随新句走」，
+逐条 11 处 equivalent / 1 处 strengthened（`emptyStateDoctrine:180` 多钉了一句）、**weakened 0 / deleted 0**；
+（作者原先写的「strengthened 3 / equivalent 9」是簿记口径，评审复算不成立，已按评审更正。）红证：守卫在 HEAD 的 4/7 红，
+在 `182e200` 的干净 worktree 里同样 4/7 红，改后 7/7 绿。
+
+**门闸**：App 套件 **3,694 / 3,694 pass / 0 fail / 0 skip**（exit 0；基线 3,674/513）；`validate-app` 8/8；`tsc` exit 0；
+**Rule 9** 共用同一份日志 `build-20261205-191013.log`（104,647 B，19:25:03；`CompileArkTS after 7 min 31 s 277 ms`、
+`UP-TO-DATE … CompileArkTS` 0、`\bERROR\b` 0、`BUILD SUCCESSFUL in 12 min 20 s`；HAP 6,217,975 B @19:24:51，`modules.abc`
+含 `已创建；内容会随后台同步到达` ×1）。该日志由 b45 的 lane 跑出、覆盖 b46 全部源码（b46 最新源码 18:50:17 < 19:25:03），
+b46 自己那一跑是增量（CompileArkTS UP-TO-DATE，**不算** Rule 9）。
+
+**评审**：`docs/REVIEW-b46.md`（独立只读，P0 0 / P1 4 / P2 1 / P3 5）；其中 P1-1/P1-2（无构建日志、缺本文 §7.28 与
+`VERIFICATION.md` §15.31）、P1-3a/3b 已由日志与本节/§15.31 关闭；P2（`已创建` 的时态）保留为**文案决定**，备选
+`已在本机创建` 登记为未决。文件范围：`model/chatDeclaration.ts`、`pages/Chats.ets`、`pages/panes/{CloudChatPane,DotsPane}.ets`、
+`model/declarationJournal.ts`（一行注释）、6 个测试文件 + 1 个新守卫、3 份文档。
+
+**未验证**：真机文案与 toast（本批无装机）；`docs/CHAT-APP.md` §5 的 b47 增量由本模块同一波文档改写。
+
+## 7.29 b47 批次：会话页对齐 chat demo（消息形状 / 打开位置 / 底部按种类二选一）（2026-12-05，未提交）
+
+**动机（用户原话的翻译）：** 新会话页与 dots 页要像 DeepSeek 的开源 demo——能新建、能读、能写；dots 多一项远程控制。
+本批只做**能诚实做到的那一半**：消息形状、打开位置、页头/底部按种类呈现。**发送通道没有实现**（设计见
+`docs/CHAT-SEND-PATH.md`），所以页面里没有输入框、没有发送键、没有假流式。
+
+**改动（4 个源文件 + 1 个纯模型 + 1 个测试 + 2 份文档）**：
+`model/chatConversation.ts`（新，纯逻辑：种类标签 / `subtitleOf` / `remoteEntryVisible` / `READ_ONLY_SLOT_NOTE`）；
+`pages/ChatDetail.ets`（user 右侧 `brand_soft` 气泡 + assistant 左侧整行、消息间不画线；`Scroller` 打开停在最新一条；
+页头副标题 `<种类> · 只读 · <时间>`；底部 dots → 「在电脑上继续」，云端 → 一句事实；种类未读出时两块都不渲染）；
+`services/chatStore.ets`（`loadChat` 顺带返回 `preset`——同一份 `session.jsonl`、零额外读盘；新增 `declarationPresetOf(id)` 只读声明目录）；
+`model/chatList.ts`（新增 `declaredPresetOf`，与 `mergeDeclaredRows` 同一条 `kind → preset` 映射）。
+`tools/test/chatDemoAlign.test.mjs`（新，11 tests / **74 assert.**，CDA-01…11；合并评审计数，作者原写 61 是漏算）；`docs/CHAT-DEMO-INTEGRATION.md` §9（上游 demo 元素清单 +
+差距表 + 本批交付/未交付）；`docs/CHAT-SEND-PATH.md`（新，发送通道设计记录）。
+
+**门闸**：App 套件 **3,694 / 3,694 / 0 / 0**（含本批 74 条新断言；既有测试文件本批 **0 改动**：strengthened 0 / equivalent 0 /
+weakened 0 / deleted 0）；`validate-app` 8/8（70/679/936/12/2）；`tsc` exit 0；**Rule 9** 同 `build-20261205-191013.log`
+（覆盖本批最新源码 19:14:10 < 19:25:03；HAP 6,217,975 B，`modules.abc` 含 `本页只读：这条会话的消息由电脑上的 DSH 写入` ×1）。
+红证：10 条形状断言对 HEAD 的 `ChatDetail.ets` / `chatStore.ets` **10/10 红**（`.tmp/b47/red-proof.out`）。
+
+**评审**：**独立评审 `docs/REVIEW-b47-merged.md`**（`planner-b47/review-b47-merged`，只读，写了该文件）：
+`freeze-with-fixes — P0 0 / P1 0 / P2 4 / P3 11`。按该评审修掉的三处：P2-2（底部只在「有记录可谈」时渲染，声明/空态不再说
+「这里显示已经同步过来的记录」）、P3-10（重试重新判定种类，失败后不再保留 dots 独有入口）、P3-5/6（注释与代码对齐）。
+未按评审改的：P2-1（`已创建` 的时态，属 b46 的**文案决定**，备选 `已在本机创建` 仍登记为未决）；P3-7/8/9/11 为注释与文档级，
+除本文件已更正的数字外不再动。`docs/REVIEW-b47.md` 仍是**作者自审**，不冒充 freeze。
+
+**未验证**：真机观感（气泡 / 大字号 / 横屏 / 长会话首帧滚动）；云端会话失去原有「在电脑上继续」出口（见 §15.32 的取舍说明）。
+
+## 7.30 b45 批次：新建弹层的种类高亮（补登记；批次早于 §7.28/§7.29，编号因此靠后）
+
+**一个模块**：`mod-app-chat-kind-highlight`——只改 `components/ChatCreateSheet.ets` 的选中态取值：选中 `ghost`（`surface` 白胶囊 +
+品牌字）、未选中 `secondary`（`control_fill`，与弹层灰底同色），默认值 / 写出的 `kind` / 标签 / 布局逐字不动。理由：b44 的 D-1 是
+**同一档位在两种底色上**（`secondary = control_fill` 撞上 sheet 的 `#F1F3F5` 底色），不是映射写反。测试侧 b45 在
+`tools/test/chatDeclarationUi.test.mjs` 里把两条字面量钉（`'secondary' : 'ghost'`）换成 `kindVariantPairs()` 深比较 +
+新增 CDU-02b（9 条断言：两档必须在 `ActionButton` 自己的表里、选中≠未选中、未选中与「取消」同面同色、选中不是中性/危险色）。
+这是**替换并加强**（旧钉把 D-1 的错误方向冻结了），weakened 0 / deleted 0。
+
+**门闸**：App 套件 3,694 / 3,694 / 0 / 0（合并树）；目标文件 12/12；`validate-app` 8/8；`tsc` exit 0；Rule 9 与 §7.29 同一份
+`build-20261205-191013.log`（b45 的 lane 跑出、覆盖全部源码；b45 自己的隔离 worktree 跑为 3,675 / 513 suite / 0 fail）。
+**评审**：`docs/REVIEW-b45.md` 独立只读：`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 4`（P2-1 = 按 blob 冻结）。
+**未验证**：真机观感（未重新装机）；深色模式下的弹层底色；合并评审另指出「`modules.abc` 里找到两条 `'ghost' : 'secondary'`」
+这句**不成立**（见 `VERIFICATION.md` §15.30 的更正）——b45 的方向只有「源码 + 12/12 测试 + blob」三项证据，没有 HAP 字节证据。
