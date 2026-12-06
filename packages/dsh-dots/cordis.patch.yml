@@ -43,6 +43,29 @@
                 or searched a local file, and never claim to have run a command or visited a
                 web page.
               includeRuntimeContext: false
+          # ── 工具隔离的装配行（mod-plugin-chat-tool-isolation）──────────────────────
+          # 这一行的 apply 只做一件事：在本 preset 的 scope 里注册 `agent/created` 监听器。
+          # 事件按 `<ASAR>/dsh-agent/src/index.ts:479` 的 `scopeTarget(agent, agent)` 派发，
+          # 监听器又登记在本 preset scope 的 ctx 上，所以**只有 chat 会话**会触发它
+          # （`<ASAR>/dsh-scope/src/index.ts:170-185`）；`standard` 会话的 scope 链里没有
+          # chat preset scope，监听器不会被调用——"标准会话不受影响"是结构性的。
+          #
+          # 每个 chat 会话装配时，监听器在该 agent **自己的 scope** 上反算 deny
+          # （`src/chatPreset/isolate.ts` 的 `computeDeny`）并断言可见集；失败则监听器 reject →
+          # `agent/created` 是 serial 派发（`dsh-agent/src/index.ts:551-573`）→ **会话创建失败**。
+          # 宁可建不起来，也不建一个没隔离的会话。
+          #
+          # `name` 是包内子路径导出（package.json `exports` 的 `./chat-preset-guard` ↔
+          # `dist/chatPreset/guard.js`）：profile 里 `dsh-dots` 是符号链接，解析到本仓库 dist。
+          # 解析不到 / 这一行起不来 → preset `broken` → chat 会话建不起来（仍是 fail-closed）。
+          #
+          # 位置说明：放在 compaction 组**之前**是**排版/一致性选择**，不是逐字节比对的要求——
+          # `preset-dots-row.test.mjs` 的 (d) 切片（`compactionGroupOf()`，`:64-72`）自 `- id: compaction`
+          # 截到 `name: '@deepseek-ai/dsh-command-compact'` 那一行的**末字符**为止，所以在组**之后**追加
+          # 行同样安全（只有插进组**内部**才会改变切片）。本位置另由 `chat-preset-wiring.test.mjs:354-359`
+          # 独立钉住：`assert.deepEqual(rows, ['persona', CHAT_TOOL_GUARD_ROW_ID, 'compaction'], …)`。
+          - id: chat-tool-guard
+            name: 'dsh-dots/chat-preset-guard'
           # 上下文压缩不碰文件系统，长对话需要它；组合方式与随 DSH 发布的 minimal preset
           # 一致（<ASAR>/dsh-web-app/presets/minimal.patch.yml:24-33）。
           - id: compaction

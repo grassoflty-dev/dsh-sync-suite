@@ -1,11 +1,10 @@
 /**
- * chat preset 的装配入口（P3 一期：**只提供可调用函数，不自动接线**）。
+ * chat preset 的装配入口（**接线已落地**：见 `./guard.ts` 与 `cordis.patch.yml` 的 `chat-tool-guard` 行）。
  *
- * 本轮刻意**不**在 `src/index.ts` 里调用 `installChatToolDeny`：那会把 deny 施加到
- * 标准会话（`standard` preset）上，等于把用户的文件/命令工具全关掉。真正接线的位置是
- * "chat 会话的装配路径"（preset 行里的一个自研插件，或 `composeAgent` 的 setup），
- * 属于 P3 二期（见 `docs/CHAT-SYNC.md`「安全边界」与 `docs/RESEARCH-chat-preset.md`
- * 的「结论补充」）。
+ * 仍然**不**在 `src/index.ts` 里调用 `installChatToolDeny`：那会把 deny 施加到
+ * 标准会话（`standard` preset）上，等于把用户的文件/命令工具全关掉。真正的接线点是
+ * "chat 会话的装配路径"——chat preset `plugins` 里的 `chat-tool-guard` 行（`./guard.ts`），
+ * 它注册的 `agent/created` 监听器只收本 preset 的会话事件，在 agent 自己的 scope 上安装掩码并断言。
  *
  * 本模块的契约（2026-11-18 二次裁决后）：
  * 1. **deny 不是常量，是反算结果**：`deny = 当前已注册的全部工具 − 纯对话白名单`
@@ -17,6 +16,9 @@
  *    + 打日志，同样拒绝。**绝不静默吞**（静默 = 以为隔离了其实没有，是最坏的一种"看起来安全"）。
  * 3. `chatPresetInfo()` 给 RPC 用：只交出 `presetId` / `allow` / `rationale`（以及可选的
  *    计数），**不再交出静态名单**——名单在运行期才有意义。
+ * 4. `installChatToolGuard(ctx)` 是**唯一**的生产接线（`./guard.ts`）：装配行注册 `agent/created`
+ *    监听器（serial 派发，监听器 reject ⇒ 会话创建失败），在**该会话自己的 agent scope** 上安装
+ *    掩码并断言可见集。`standard` 会话的 scope 链里没有 chat preset scope，监听器不会被调用。
  */
 import { ALLOW_RATIONALE, CHAT_ALLOW_TOOLS } from './allow.js'
 import { computeDeny } from './isolate.js'
@@ -53,6 +55,21 @@ export {
   validateDenyList,
 } from './deny.js'
 export { CHAT_PRESET_ID, CHAT_PRESET_LOADER_ID, CHAT_PRESET_NAME } from './ids.js'
+// 装配行（`cordis.patch.yml` 的 `chat-tool-guard`）与它在会话装配时做的事：
+// 真正调用 `installChatToolDeny` 的唯一生产路径就是这里（见 `./guard.ts` 文件头）。
+export {
+  CHAT_TOOL_GUARD_MODULE,
+  CHAT_TOOL_GUARD_ROW_ID,
+  apply as applyChatToolGuard,
+  guardChatAgent,
+  installChatToolGuard,
+} from './guard.js'
+export type {
+  AgentCreatedPayload,
+  ChatToolGuardContext,
+  ChatToolGuardOptions,
+  GuardedAgent,
+} from './guard.js'
 
 /** `chatPresetInfo` 的返回结构（RPC `chatPresetInfo` 的 `data`）。 */
 export interface ChatPresetInfo {
