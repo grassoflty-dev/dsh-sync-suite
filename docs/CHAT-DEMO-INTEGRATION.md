@@ -285,7 +285,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 | 3 | 删除在行尾「更多」菜单里 | 每行一个常驻 `danger` 删除按钮（`pages/Chats.ets:544`）+ 确认弹层 | 形状不同，但入口与「一次只删一条」由 `chatHide*` 测试逐字钉住；不改（改了就是削弱活断言） |
 | 4 | 会话页页头只有标题 | `pages/ChatDetail.ets` `PageLayout(title, subtitle)`；b47 起副标题 = `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`（`model/chatConversation.ts:50` `subtitleOf`） | —（已对齐；多出来的「只读」是产品事实，保留） |
 | 5 | 消息：user 右侧气泡 / assistant 左侧整行 | b47 起同形：`pages/ChatDetail.ets:428` `MessageRow`（user = `FlexAlign.End` + `brand_soft` 气泡 + 宽度上限；assistant = 整行 + 「助手」小字）；工具行灰字等宽不变；消息间不再画分隔线 | Markdown / 代码块 / KaTeX / Mermaid **缺**（只渲染纯文本）。这不是排版问题，是要引入一个渲染器（§1 的 vendor 方案或自写），本批不做 |
-| 6 | 底部输入区（文本框 + 发送键） | **没有输入区**（全页无 `TextInput` / `TextArea` / 「发送」，由 `bBatch.test.mjs` E3 与 `chatDemoAlign.test.mjs` CDA-07 双钉）。demo 放输入区的位置按**有没有远程目标**二选一（b48C 起）：有目标 → 「在电脑上继续」（`ChatDetail.ets:634`，远程控制页，两种会话一样）；没有目标 → 一句事实（`ChatDetail.ets:668`，句子在 `model/chatConversation.ts:36`） | **发送通道没有**，所以没有输入框。设计见 `docs/CHAT-SEND-PATH.md`；chat 工具隔离已在 b48B 接线（`guard.ts` + `chat-tool-guard` 行，下次 DSH 启动后生效、失败即 fail-closed），剩下的前置是投递通道与单写者判据，之后才是输入区 |
+| 6 | 底部输入区（文本框 + 发送键） | **已交付（b52）**：`tab-` 会话的底部是真输入区——`components/ChatComposer.ets`（`TextArea`（写入期间锁住）+ `N/4000` 计数 + 常驻原因行 + 失败危险行 + 警告行 + 发送键）+ `pages/ChatDetail.ets` 的 `LocalSentRows()`（本机已写气泡下方一行 `本机写下，等同步带过去`）；能不能写由纯模型 `model/chatComposer.composerViewOf()` 判（`tab-` 命名空间 **且** 转录就绪才出现）。电脑上人建的会话仍然没有输入区：底部按**有没有远程目标**二选一（b48C 起）：有目标 → 「在电脑上继续」（`ChatDetail.ets:1006`，远程控制页，两种会话一样）；没有目标 → 一句事实（`ChatDetail.ets:1008`，句子在 `model/chatConversation.ts`） | **缺什么**：这一行的旧结论（「没有输入区，全页无 `TextInput` / `TextArea` / 「发送」，由 `bBatch.test.mjs` E3 与 `chatDemoAlign.test.mjs` CDA-07 双钉」）已被 b52 **按设计**关闭——旧主题的前提是「当时没有写通道」，现在有；CDA-07 **按名替换**（不是删除）为更强的一组：`TextInput` 在页面与组件缺席、`ChatComposer.ets` 恰好一个 `TextArea` 而 `pages/**` 零个、模型级 `tab-` 闸门（负控 `ses-…` / 正控 `tab-…`）、不得出现 `已送达` / `发送成功` / `送达` / `正在生成` / `正在输入` / `打字` / `typing` / `streaming`、`sendNow()` 不得弹 toast、不得 `setInterval`、页面字面量不得复制模型文案。**诚实的边界**：只对 `tab-` 会话；**没有回执**（界面只有「本机写下」与「还在等同步带过去的消息：N 条」，没有「已送达」）；**没有流式**；**回车不发送**（按钮发送，API 约束与一行改法见 `docs/CHAT-SEND-PATH.md` §6 第 4 项）；真机观感、键盘行为、点击区 `unverified`。**修复轮（评审 r1）又钉住四个页面侧事实**（**CDA-12**，`chatDemoAlign` 11 → 12 tests / 100 → 206 `assert.`）：气泡显示的是 `await` 之前捕获的那串字节、写入期间 `TextArea` 被锁住、记录没写成时有警告行（`COMPOSER_JOURNAL_WARN`，`app.color.warning`）、待恢复条数随 `onPageShow` 刷新 |
 | 7 | 流式 + 停止 + 等待点 | 无流、无等待点，也不伪造（`chatDemoAlign.test.mjs` CDA-10 钉住代码里没有「正在输入 / 正在生成 / typing / setInterval」） | 没有推送通道：桥只能返回「当前已导出的文本」（§7）。**永远不**做打字机；将来最多显示「电脑上还在回答」这种由电脑写入的状态，而这需要一个回执/状态文件，属未建模块 |
 | 8 | 自动标题 + 重命名 | 标题来自声明（用户输入）或 `meta.title`（电脑端导出）；无重命名 | 自动标题要电脑端在首轮后改名（`rename`），重命名要一条写通道；都不在本批 |
 | 9 | 复制 / 重新生成 / 编辑提问 / 分支 / 朗读 | 只有长按复制（`copyOption`）；没有其余动作 | 重新生成/编辑要写通道；分支要事件里的 parent 关系，今天的导出投影没有稳定消息 id；朗读属语音能力。都不做 |
@@ -295,6 +295,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 | 13 | dots 只多一个远程控制 | **b48C 更正**：「在电脑上继续」**不再是 dots 独有**——`model/remoteCapability.ts` 的 `remoteGateStateOf().converse` 只看有没有归一化后的远程目标，云端与 dots 一视同仁（`ChatDetail.ets:714`）；dots 多出来的是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要该实例显式授予 `session.prompt`），由 dots 面那个模块消费。dots 面板另有只读授权行（`DotsPane.ets:60`）与禁用发指令（`DotsPane.ets:317`） | 满足「dots 是超集」；发指令仍是禁用的**文字**（不是假输入框），等 `CHAT-SEND-PATH.md` §6 的前置模块 |
 
 > 行号以 b47 最终树为准。合并评审（docs/REVIEW-b47-merged.md §5 P3-9）指出原表有 4 处漂移，已更正为：ChatDetail.ets **440**（MessageRow）/ **534**（DeclaredPending）/ **610**（ContinueOnPc）/ **644**（ReadOnlySlotNote）/ **689**（底部二选一的 gate）；Chats.ets **545**（行尾删除按钮）/ **614**（空态）；CloudChatPane.ets **237**（列表）/ **340**（新建按钮）。
+> **b52 之后 `pages/ChatDetail.ets`（+259 / −37，1021 行）的 b47 行号整体后移**，表内该文件的旧行号（`:428` / `:522` / `:634` / `:668` / `:689`）不再对应工作树：当前是 `:635`（`MessageRow`）/ `:737`（`DeclaredPending`）/ `:849`（`ContinueOnPc`）/ `:884`（`ReadOnlySlotNote`）/ `:987-1010`（底部三选一）；**第 6 行已按当前值改写**（`:1006` / `:1008`）。`model/chatConversation.ts` 的 `subtitleOf` 现在在 `:95`（第 4 行的 `:50` 是 b47 旧号）。
 
 ### 9.3 本批（b47）落地了什么 / 故意没落地什么
 
@@ -306,7 +307,9 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 4. 种类只从 store 的公开事实读——载荷用 `chatStore.loadChat()` 顺带返回的 `preset`（同一份 `session.jsonl`）、声明用 `chatStore.declarationPresetOf(id)`；读不到就留在云端（fail-closed：dots 的能力入口
    不会因为一次读失败而出现，b48C 起「能力入口」指 `dotsTool`，对话出口与种类无关）。
 
-**故意没落地**：输入区/发送（无通道；chat 工具隔离已在 b48B 接线、只在下一次 DSH 启动后生效，因此它是**必要但不充分**的前提——见 `docs/CHAT-SEND-PATH.md` §1）；
+**故意没落地（b47 当时的清单）**：~~输入区/发送~~（**已由 b52 `mod-app-chat-composer` 交付**：`tab-` 会话有真输入区、
+写共享仓库、由电脑在周期里投递；chat 工具隔离仍在 b48B 接线、只在下一次 DSH 启动后生效，因此它是**必要但不充分**的前提——
+见 `docs/CHAT-SEND-PATH.md` §1 / §6 第 4 项与 `docs/MODULES.md` §7.37）；
 时间分组（要改 WS-07 这条活断言）；Markdown 渲染（要引入渲染器）；自动标题/重命名/分支/重新生成
 （都要写通道或事件关系）；流式与等待点（无推送，且不许伪造）。
 
@@ -318,3 +321,6 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
    本批没有新增证据）。
 3. 「打开停在最新」在长会话（>200 条）与冷启动下的实际时序：`scrollEdge` 在布局前的忽略行为是
    ArkUI 的既有语义，本仓没有设备级证据。
+4. b52 输入区的真机行为（写盘期间锁住输入区的体感、警告行是否看得见、键盘弹起/收起与滚动位置的配合）
+   一律 `unverified`——评审 r1 的 P2-1（呈现竞态）与 P3-2（记录失败警告）都只有源码级钉子，
+   见 `docs/REVIEW-b52.md` §3 与 `docs/VERIFICATION.md` §15.39。

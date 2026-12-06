@@ -1,7 +1,15 @@
-# 平板的「写」通道：把消息送进会话（b47 设计记录；**模型与投递已交付**（b49/b50），平板侧输入区仍待建（b52））
+# 平板的「写」通道：把消息送进会话（b47 设计记录；**已交付**：纯模型 b49、投递 b50、输入区 b52）
 
-> 状态：本文是 b47 的设计记录。**本批（b47）**没有一行发送代码：平板仍然不能写会话。
-> **2026-12-06 更新（只改状态，不改以下 §1–§5 的设计正文）**：第 2、3 项（纯模型 + 白名单、阶段 1.45 投递）已由 b49 / b50 交付并**待 Lead 提交**，第 4 项（输入区）是队列里的下一件；平板今天仍然不能写会话——**写者不存在**。证据见 `docs/MODULES.md` §7.34 / §7.35 与 `docs/VERIFICATION.md` §15.36 / §15.37。
+> 状态：本文是 b47 的设计记录，§1–§5 的设计正文保留原样（只在 §3 的平板动作行与 §4 的残余窗口段各补了一句落地更正：
+> 发送只由按钮触发、P3-1s 已在 b52 收口；**2026-12-06 文档修复轮**再补三处：P3-1 的「不阻断」真实成本、§5 的「失败只有一处」已过期、
+> §6 第 4 项的回车决定记「Lead 批准」而不是「用户批准」）。**交付状态以本块为准（2026-12-06 更新）**：
+> - **已提交**：第 2 项纯模型 + 两条上传白名单（b49 `e247e5f`）、第 3 项阶段 1.45 投递（b50 `45c7b20`）；
+> - **已提交（b52 `4a4423d`）**：第 4 项**输入区本身**——平板第一次能写会话，但**只对 `tab-` 会话**，
+>   而且写下去的只是「共享仓库里的一个文件」：**没有回执、没有送达状态、没有流式**。见 §5 与 §6 第 4 项。
+> - **仍未做**：可选的回执模块（§5 末段，`mod-chat-prompt-ack`）与**两项宿主测量**（§6 第 6 项，`unverified`）。
+> 证据：`docs/MODULES.md` §7.34 / §7.35 / §7.37 / §7.38 与 `docs/VERIFICATION.md` §15.36 / §15.37 / §15.39。
+> 评审：`docs/REVIEW-b52.md`（独立只读，r1 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**，六项已在修复轮关闭；
+> 第二名独立评审 r2 最终判定 **`freeze — P0 0 / P1 0 / P2 0 / P3 0`**）。
 > 本文说明为什么不能在这一批里做成、通道的精确形状、谁写什么、幂等与顺序、失败怎么浮出，
 > 以及下一批必须先建什么。参考物：`deepseek-ai/chat-demo` 的输入区（见
 > `docs/CHAT-DEMO-INTEGRATION.md` §9）；既有同构机制：会话声明（`docs/CHAT-DECLARATION.md` §3）
@@ -77,8 +85,8 @@
 
 | 端 | 动作 | 强制点 |
 | --- | --- | --- |
-| 平板 | 用户在会话页输入 → 点发送/回车 → `promptStore.send(sessionId, text)`：单飞 → 校验 → 铸 `tp-<16hex>`（不撞名，最多 3 次）→ 取**与 `hideChat` / `declare` 同一把**提交锁 → 写 `.tmp-<ts>` → 回读 → rename → **终态回读** → 记本机日志 → 触发既有周期 | 成功的判据是「磁盘上的字节与这条 prompt 逐字一致」；任何一步失败都删自己的 tmp、正式文件一个字节不动，返回一条 typed 失败句 |
-| 平板 | 本机日志 `<filesDir>/chat-prompts-pending.json`（**仓库之外**） | 与 `chat-declarations-pending.json` 同构：push 被拒 + `resetHardOrigin` 之后由 `reconcile()` 在下一轮周期开头补写回工作副本。没有它，声明那套 b40 的修法在这里同样需要一遍 |
+| 平板 | 用户在会话页输入 → 点「发送」按钮 → `chatPromptStore.send(sessionId, text)`（设计稿里叫 `promptStore`，b52 落地名见 `services/chatPromptStore.ets`）：单飞 → 校验 → 铸 `tp-<16hex>`（不撞名，最多 3 次）→ 取**与 `hideChat` / `declare` 同一把**提交锁 → 写 `<path>.tmp-<id>` → 回读 → rename → **终态回读** → 记本机日志 → 触发既有周期 | 成功的判据是「磁盘上的字节与这条 prompt 逐字一致」；任何一步失败都删自己的 tmp、正式文件一个字节不动，返回一条 typed 失败句。**气泡显示的就是真正写下去的那串字节**（评审 P2-1：`sendNow()` 在 `await` 之前捕获 `const sent = this.draft`，发送与气泡用同一串，只有 `this.draft === sent` 才清空；`TextArea` 在 `busy` 期间 `.enabled(false)`，写入期间打不进字）。**回车不发送**（b52 决定，理由与一行改法见 §6 第 4 项） |
+| 平板 | 本机日志 `<filesDir>/chat-prompts-pending.json`（**仓库之外**） | 与 `chat-declarations-pending.json` 同构：push 被拒 + `resetHardOrigin` 之后由 `reconcile()` 在下一轮周期开头补写回工作副本。**代价照实说**（评审 P3-1）：恢复是本地、免费的；**每条记录出队要一次远端读**（`showMain` → `readBlob`，桥没就绪时它自己要等 `READY_TIMEOUT_MS` = 10 s），所以桥不可用时 `reconcile()` **连 reader 都不建**：这一轮一次远端读都不发、每条记录都算「证明不了」⇒ 一条都不剪，恢复仍在本机照常 |
 | 电脑（插件） | 周期阶段 **1.45**（采纳 1.4 之后、导出 1.5 之前、唯一一次 commit/push 之前）读 `chat-prompts/**`：按 `sessionId` 分组 → 组内按 `(createdAt, id)` 升序 → 逐条投递；**每组遇到第一条失败就停**（后面的不越过它） | 位置与 `docs/CHAT-DECLARATION.md` §3.2 的采纳相位同一条纪律：投递成功的那条能在**同一轮**被导出 |
 | 电脑（插件） | `sessionController.prompt({requestId: promptId, sessionId, mode:'queue', content:[{type:'text', text}]}, ac.signal)`；成功返回 `{accepted:true}` | 与 `src/remote/sessionPrompt.ts:156-188` 的进程内端口**同一个调用形状**；固定 `mode:'queue'`，绝不 steer、绝不打断正在跑的回合；每次新 `AbortController`，不设定时器 |
 | 电脑（插件） | 投递成功后才写账本：`prompt-ledger.json` 的 `(sessionId, requestId=promptId, atMs, payloadSha256)`（**record-on-success**，`src/remote/promptLedger.ts`） | 账本写失败单独报 `E_PROMPT_LEDGER_FAILED`，**不**把已投递说成未投递，也不自动重发（与 `sessionPrompt.ts:436-446` 同一条口子） |
@@ -87,7 +95,9 @@
 **边界情形（写死在设计里，实现时逐条落测试）：**
 
 1. 目标会话还不存在（声明刚写、电脑还没采纳）⇒ `E_PROMPT_SESSION_NOT_READY`，**不投递、不失败
-   终结**，下轮再看（队列语义）；采纳成功后同一轮的 1.45 就能投递。
+   终结**，下轮再看（队列语义）；采纳成功后同一轮的 1.45 就能投递。**平板这一侧今天仍会显示输入区**
+   （声明在本机、消息真的写进共享仓库），早发的那条在电脑侧记一次该码、下一轮重试——这是**登记过的行为**
+   （`docs/MODULES.md` §7.37「本批登记、不修」第 4 条），没有测试钉住「未采纳 ⇒ 仍显示输入区」这一事实。
 2. 目标会话不存在且**不可能存在**（`tab-` id 没有对应声明、也没有已发布会话）⇒
    `E_PROMPT_SESSION_UNKNOWN`，记一次面板行 + 按 id 的内存闩（重启即清），不每轮刷屏。
 3. 会话正忙（宿主 `session/agent-busy`）⇒ `E_PROMPT_AGENT_BUSY`，本轮停在这条，下轮重试。
@@ -120,6 +130,16 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
 事实文件可写就把那条持久化了，重启能证明、0 次重投（PDL-41 / PDL-53）；真正不安全的是两条：**(a) 事实文件不可写
 （或没有注入 store）**，以及 **(b) 进程在宿主 `accept` 之后、事实文件写入之前崩溃**——这两条只剩进程内闩，跨重启的
 那一段无法证明，本设计承认而不做工程化消除。另：宿主重复 `requestId` 的真实语义仍未实测（见第 3 层）。
+**2026-12-06 b52 收口**：这段真实集合原先只写在这里、代码注释写宽了（写成「账本**或** guard 任一不可写」），
+现由 `mod-plugin-prompt-boundary-truth` 把 `promptDelivery.ts` / `promptPendingGuard.ts` 的四处注释改成与本节
+**逐字同一组**窗口，行为零变化（剥注释后与 HEAD 逐字节相等）；同批把 `prompts.ts` 的五句**键序**注释改成真话
+（框架闸门**不判键序**：重排过的行对它自己仍是规范行、两端都收；键**集合**仍由「恰好五个键」钉死，重排加不进也删不掉字段），
+`dist/chats/{prompts,promptDelivery,promptPendingGuard}.js` 三份孪生重建；见 `docs/MODULES.md` §7.38。
+
+**2026-12-06 b52 订正（P3-1 的同类措辞）**：本设计早期与 `services/syncProtocolStore.ets` 的注释都写过「两者都不需要网络、
+不阻断周期」。真实成本是：**恢复不需要网络**（只重写本机工作副本），**出队的证明需要**一次远端读（`showMain` → `readBlob`）；
+桥不可用时 `reconcile()` 不建 reader、一次远端读都不发、记录一条都不剪。所以「不阻断」今天有机制支撑，而不是一句免责声明——
+但代价要按 §3 平板那一行读：每条记录在最坏情况下本来各有一份 `READY_TIMEOUT_MS`（10 s）的预算。
 
 **不做的事**：不做 outbox 重试队列的第二套状态机（本机日志只用于「推失败后把文件补回来」）；
 不做跨设备并发（第二台平板/电脑同时写同一会话超出范围，与 `docs/CHAT-DECLARATION.md` §7.2 同）；
@@ -133,10 +153,21 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
   `E_PROMPT_INVALID` / `E_PROMPT_SESSION_NOT_READY` / `E_PROMPT_SESSION_UNKNOWN` /
   `E_PROMPT_SESSION_NOT_ALLOWED` / `E_PROMPT_AGENT_BUSY` / `E_PROMPT_DELIVERY_FAILED` /
   `E_PROMPT_LEDGER_FAILED`。**host 的错误文本、路径、token 一律不进这一行**（与采纳同一套门禁）。
-- **平板侧**（看不见投递失败，只能看见自己的事实）：会话页在转录下方显示一条**本机事实**：
-  「本机写在共享仓库里、还在等同步带过去的消息：N 条」（N 来自本机日志，不是电脑的判决）。
-  这句话不承诺送达、不写「等待电脑处理」，也不出现审批词；文案归 copy lane 定稿。
-  **不做**「已送达」勾——没有回执就不许有这个状态。
+- **平板侧**（看不见投递失败，只能看见自己的事实）：b52 起会话页上的**本机事实恰好两种**，都不含送达状态——
+  1. **每条消息一句**：本机气泡下面那行 `本机写下，等同步带过去`（`model/chatComposer.LOCAL_BUBBLE_CAPTION`），
+     说的是「这条消息已经作为文件写进本机的共享工作副本」，不承诺电脑收到没有；
+  2. **一行计数**：「本机写在共享仓库里、还在等同步带过去的消息：N 条」（`pendingFactLine(N)`），
+     **N = 这条会话在 `<filesDir>/chat-prompts-pending.json` 里的条目数**（`pendingCountFor()`，取本机记录，
+     不是电脑的判决）；`N <= 0` 时这一行**根本不画**，也不画「0 条」或负数。
+  这两句之外**没有第三种状态**：没有「已送达」勾、没有「电脑已收到」、没有排队位置、没有审批词——没有回执就不许有这些状态。
+  **失败与警告各一处（2026-12-06 b52 订正：旧句「失败只有一处」已过期）**：
+  1. **写盘失败**：输入区用危险色（`app.color.danger`）常驻一行原因（不是 toast），用户看得见「这条没写进去」；
+  2. **记录没写成**（消息已经写下去、只有仓库之外的待恢复记录写失败，评审 P3-2）：**警告色**（`app.color.warning`）**另起一行**，
+     句子是 `model/chatComposer.COMPOSER_JOURNAL_WARN`——「消息已经写进本机仓库，但本机待恢复记录没写成：推送被拒或重启后可能丢这一条。」
+     这是**唯一会丢消息的窗口**（推送被拒 ⇒ `resetHardOrigin` 抹掉工作副本 ⇒ 没有记录可用来恢复），所以必须显示；`outcome.journal`
+     的 typed 原因只驱动一个布尔事实、**不上屏**。两种颜色说的是两件不同的事，绝不并进同一行。
+  **prompt 文件永不删除**（平板只在本机记录里出队：`origin/main` 上那份文件逐字节等于本机字节时才出队），
+  代价是 git 里每条消息多一个小文件——见本节末段。
 
 **回执是不是必须？** 想让平板知道「到了/没到」，就得让电脑在仓库里写一个回执文件
 （`chat-prompts/<sessionId>/<promptId>.ack.json`，电脑是唯一写者），代价是：插件第一次获得仓库
@@ -156,13 +187,37 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
    发送功能不能只靠「接线了」这一个词放行。
 2. ~~`mod-app-chat-prompt-model`~~ **已交付**（b49，已提交 `e247e5f`）：纯模型 `model/chatPrompt.ts`（`tp-` 命名空间、五键定序、4000 字上限、字节构造、**比写入更严**的 fail-closed 解析、`parsePromptAt` 的文件名一致）与 `tools/test/chatPrompt.test.mjs`（29 tests / 170 `assert.`）；`syncUploadScope.ts` 的第三条例外与 `git-bridge.js` 的两处白名单（`protectPathsFromJson:797` / `addCommit:2880`）都复用同一条路径正则。**没有写者、没有 UI、没有生产调用者**（写者归第 4 项）。门闸：`tsc` 0、新测试 29/29、红证 `ERR_MODULE_NOT_FOUND`、合并 App 套件 3,742 / 526 / 0 / 0——见 `docs/MODULES.md` §7.34 与 `docs/VERIFICATION.md` §15.36。
 3. ~~`mod-plugin-chat-prompt-delivery`~~ **已交付**（b50，已提交 `45c7b20`）：阶段 **1.45** + 账本（record-on-success）+ 仓库外事实文件 `prompt-ledger-pending.json`（补写与删除都以回读为准）+ 每 id 进程内闩 + **八**个冻结码（含 `E_PROMPT_QUEUE_UNREADABLE`）+ 面板行 + `state.json` 的 `chatPrompt`；单测 `test/chat-prompt-delivery.test.mjs`（**54 tests / 360 `assert.`**）覆盖顺序、停在前一条失败、重复文件只投一次、账本读写失败、非 `tab-` 拒收、`CycleResult.chatPrompt` 恒在场与**互斥**不变式。插件全量套件 **1,306 / 1,304 / 0 / 2**。**真实宿主里的一次投递、重复 `requestId`、真实 `session/agent-busy` 都还没有跑过 → `unverified`**；见 `docs/MODULES.md` §7.35 与 `docs/VERIFICATION.md` §15.37。
-4. **`mod-app-chat-composer`（下一个）**：真正的输入区（`TextArea`，回车发送、Shift+回车换行）、发送后乐观显示
-   本机那一句事实、本机日志与 reconcile。**前三条都在树上才能把输入框换上**——第 1–3 项已交付（第 2、3 项待 Lead 提交），所以它是队列里的下一件。
-5. 可选 `mod-chat-prompt-ack`（§5 的回执）；以及与 `mod-plugin-chat-declaration` 的排序冲突检查
-   （1.4 与 1.45 的先后已在设计里定死）。
+4. ~~`mod-app-chat-composer`~~ **已提交（b52 `4a4423d`）**：真正的输入区 + 唯一写者 + 仓库外的待恢复记录。
+   文件清单：**新增** `model/promptJournal.ts`（412 行）、`model/chatComposer.ts`（158 行；修复轮后 **11 句**冻结文案）、
+   `services/promptJournalStore.ets`（460 行）、`services/chatPromptStore.ets`（511 行）、`components/ChatComposer.ets`（203 行）；
+   **共享面** `model/chatConversation.ts`（100 行）、`pages/ChatDetail.ets`（1021 行）、`services/syncProtocolStore.ets`（+27 / −0）；
+   **测试** `promptJournal`（25 例 / 143 `assert.`）、`chatComposer`（**22 / 103**）、`chatPromptStore`（20 / 113）+
+   `chatDemoAlign` retarget（100 → **206** `assert.`，**11 → 12 tests**；CDA-07 **按名替换**、CDA-12 新增）。
+   **修复轮**（评审 r1：1 个 P2 + 5 个 P3，全部关闭）：P2-1 `sent` 捕获 + 写入期间锁住 `TextArea`、P3-1 桥不可用不读远端、
+   P3-2 警告行、P3-3 键序注释、P3-4 无回滚、P3-5 `onPageShow` 重读。
+   门闸（最终树 HEAD `48fc1b5`）：`tsc` **exit 0**、App 全量 **3,810 / 543 / 3,810 / 0 / 0**（`APP_SUITE_EXIT=0`）、
+   `validate-app` **8/8**（JSON5/JSON 70 / 相对 import 712 / main 静态 import 982 / 页面 12 / rawfile-git 2）、
+   插件套件 **1,306 / 1,304 / 0 / 2**、Rule 9 `apps/arkui-schedule/.build-logs/build-20261206-144350.log`
+   （**104,901 B**、mtime **14:47:28.690** > 最新产品源 `ChatComposer.ets` **14:40:34.098**；`CompileArkTS` **EXECUTED** 1 min 37 s 988 ms、
+   `UP-TO-DATE` **0**、`ERROR` **0**、`BUILD SUCCESSFUL in 2 min 19 s 332 ms`）。旧日志 `build-20261206-140645.log` **已被取代**。
+   **边界照旧**：只对 `tab-` 会话、没有回执、没有流式；登记与证据见 `docs/MODULES.md` §7.37 与 `docs/VERIFICATION.md` §15.39。
+
+   **回车决定（Lead 2026-12-06 批准；本条与原文唯一不同的一处）**：原文写的是「`TextArea`，回车发送、Shift+回车换行」——**这个承诺不交付**，
+   因为它做不到「两者都要」。API 约束是硬的：`TextArea` 唯一能让 Enter 触发 `onSubmit` 的办法是把 `enterKeyType` 从
+   `NEW_LINE` 挪开（`text_area.d.ts:259-260` 原文：`EnterKeyType.NEW_LINE` 时 **`onSubmit` 不触发**；`enterKeyType` 在 `:324`、
+   `onSubmit` 在 `:523`），于是 `enterKeyType(EnterKeyType.Send)` 会把软键盘的 Enter 变成「发送」，**换行输入能力随之消失**；
+   而 `KeyEvent.getModifierKeyState` 是**可选**（`?`）且只在**硬件键盘**上，用它做「Shift+回车换行」在真机软键盘上不可依赖。
+   **本批的选择：多行优先——`发送` 只由按钮触发，回车与 Shift+回车都保持原生换行。**
+   若用户以后更想要回车发送，改动是**一行**：`enterKeyType(EnterKeyType.Send)` + `onSubmit`，
+   代价是软键盘的 Enter 键变成「发送」、**再也不能输入换行**。
+   **记录口径（不得拔高）**：这条决定是 **Lead 在 2026-12-06 批准的**，Lead 已把「按钮发送、回车保持换行」的取舍转达给用户；
+   但**用户本人的明确同意没有落在 `项目理解.md`**（§4.0j 仍把「回车发送 / Shift+回车换行」写成 b52 的范围），
+   所以一律记「**Lead 批准**」，不记「用户批准」——要改写成用户批准，先让用户在 `项目理解.md` 里留下这一句。
+5. 可选 `mod-chat-prompt-ack`（§5 的回执；**b52 没有做**，是下一批 `mod-chat-parity-extras` 的可选项）；
+   以及与 `mod-plugin-chat-declaration` 的排序冲突检查（1.4 与 1.45 的先后已在设计里定死）。
 6. **先做两件前置测量**：宿主 `prompt` 在「会话已存在且空闲」时的真实返回（`accepted:true` 之外还
-   有没有别的事件）、以及重复 `requestId` 的实际行为。两者今天都 `unverified`；它们决定 §4 第 3 层
-   能不能写进文档而不只是「额外一层」。
+   有没有别的事件）、以及重复 `requestId` 的实际行为。两者今天都 `unverified`（b49 / b50 / b52 都**没有跑过**，
+   b52 也没有设备证据）；它们决定 §4 第 3 层能不能写进文档而不只是「额外一层」。
 
 ## 7. 被否决的方案（留档，避免下一批重推）
 

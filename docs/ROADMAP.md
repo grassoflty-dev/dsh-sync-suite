@@ -828,10 +828,36 @@ B 批 **2179 / 2178 / 0 / 1** 保留在上表，便于对比。）
 
 **队列（按序）**：
 
-1. ~~b49 `mod-app-chat-prompt-model`~~（**`e247e5f`**）/ ~~b51 `mod-dots-remote-control-tool`~~（**`281cf3d`**）/ ~~b50 `mod-plugin-chat-prompt-delivery`~~（**`45c7b20`**）——**三件都已提交**（HEAD `45c7b20`；工作树只剩本批文档 6 个 `M` + 未跟踪的 `docs/REVIEW-b49-b51.md`，零源码 / 零 `dist` 改动）。门闸：`tsc` 0、`validate-app` 8/8、App 全量 **3,742 / 526 / 3,742 / 0 / 0**（b49 的合并构建 `build-20261206-120010.log`：`CompileArkTS` EXECUTED 33 s 902 ms、`UP-TO-DATE` 0、`ERROR` 0）、插件 `build.mjs` exit 0 且 `dist` 与全新 `tsc` **84 files / 0 diff**、插件全量套件 **1,306 / 1,304 / 0 / 2**（`.tmp/b50-fix/suite-designer-r2.out`，175,208 B）。登记见 `docs/MODULES.md` §1 / §2 / §7.34–§7.36，证据见 `docs/VERIFICATION.md` §15.36–§15.38，评审 `docs/REVIEW-b49-b51.md`（r1 `P0 0 / P1 1 / P2 2 / P3 4` → r2 `P1 0 / P2 1 / P3 1` → r3 **`P0 0 / P1 0 / P2 0 / P3 1`**，P1/P2 全 CLOSED，只剩仅注释的 P3-1s，随 b52 的 `dist` 重建收口）。
-2. **b52 `mod-app-chat-composer`（下一件）**：真正的输入区（`TextArea`，回车发送、Shift+回车换行）+ 发送后乐观显示本机那句事实 + 本机日志与 reconcile。第 1–3 项已在树上，所以它现在可以动手；它之前平板**仍然不能写会话**（没有写者）。
-3. **b53 `mod-chat-parity-extras`（其后）**：回执（`mod-chat-prompt-ack`，可选）与剩余对齐项。
+1. ~~b49 `mod-app-chat-prompt-model`~~（**`e247e5f`**）/ ~~b51 `mod-dots-remote-control-tool`~~（**`281cf3d`**）/ ~~b50 `mod-plugin-chat-prompt-delivery`~~（**`45c7b20`**）——**三件都已提交**（HEAD `45c7b20`；工作树只剩本批文档 6 个 `M` + 未跟踪的 `docs/REVIEW-b49-b51.md`，零源码 / 零 `dist` 改动）。门闸：`tsc` 0、`validate-app` 8/8、App 全量 **3,742 / 526 / 3,742 / 0 / 0**（b49 的合并构建 `build-20261206-120010.log`：`CompileArkTS` EXECUTED 33 s 902 ms、`UP-TO-DATE` 0、`ERROR` 0）、插件 `build.mjs` exit 0 且 `dist` 与全新 `tsc` **84 files / 0 diff**、插件全量套件 **1,306 / 1,304 / 0 / 2**（`.tmp/b50-fix/suite-designer-r2.out`，175,208 B）。登记见 `docs/MODULES.md` §1 / §2 / §7.34–§7.36，证据见 `docs/VERIFICATION.md` §15.36–§15.38，评审 `docs/REVIEW-b49-b51.md`（r1 `P0 0 / P1 1 / P2 2 / P3 4` → r2 `P1 0 / P2 1 / P3 1` → r3 **`P0 0 / P1 0 / P2 0 / P3 1`**，P1/P2 全 CLOSED，只剩仅注释的 P3-1s，随 b52 的 `dist` 重建收口——**已完成**，见下面 14:1x 节）。
+2. ~~b52 `mod-app-chat-composer`~~（**已提交 `4a4423d`**，见下面 14:1x 那一节）——不再是「下一件」。**注意**：原条目写的「`TextArea`，回车发送、Shift+回车换行」**没有交付**，改成**按钮发送、回车保持换行**，API 约束与一行改法见 `docs/CHAT-SEND-PATH.md` §6 第 4 项。
+3. **b53 `mod-chat-parity-extras`（下一件）**：回执（`mod-chat-prompt-ack`，可选）与剩余对齐项；**必须带上** `docs/MODULES.md` §7.36 登记的 `pages/panes/DotsPane.ets:167-175` 口径差（见 14:1x 节）。
 4. **未结项**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径（b51 登记、**未修**）；b48B 的 guard 仍只在**下一次 DSH 启动**后生效；两条前置测量（宿主 `prompt` 的真实返回、重复 `requestId`）仍是 `unverified`。
 
 **状态诚实**：设备上装的是 **b48 产物**（`ets/modules.abc` 3,576,232 B / `f3529c8f…`），**当前树（b49/b50/b51）没有装机**（其产物是 3,588,556 B / `afab97c6…`）；平板仍可达 `192.168.1.6:33023`，但这一点不构成任何模块的已验证结论。
+
+## 交接：2026-12-06 14:1x（b52 已交付：平板第一次能写会话；下一件 b53 `mod-chat-parity-extras`）
+
+**队列（按序）**：
+
+1. ~~b52 `mod-app-chat-composer`~~（**`4a4423d`**）+ ~~b52 `mod-plugin-prompt-boundary-truth`~~（**`eac3609`**）——见本节下面的两条交付记录。
+2. **b53 `mod-chat-parity-extras`（下一件）**：见本节「下一件必须带上」。
+3. **未结项**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径（b51 登记、**未修**）；b48B 的 guard 仍只在**下一次 DSH 启动**后生效；两项前置测量（宿主 `prompt` 的真实返回、重复 `requestId`）仍是 `unverified`。
+
+**b52 已分模块提交，独立复审最终判定 `freeze — P0 0 / P1 0 / P2 0 / P3 0`**：
+
+1. **`mod-app-chat-composer`**——平板第一次能写会话。五个新文件（`model/promptJournal.ts` **412 行**、`model/chatComposer.ts` **158 行**、`services/promptJournalStore.ets` **460 行**、`services/chatPromptStore.ets` **511 行**、`components/ChatComposer.ets` **203 行**）+ 三个共享面（`model/chatConversation.ts` **100 行**、`pages/ChatDetail.ets` **1021 行**、`services/syncProtocolStore.ets` **+27 / −0**）+ 三份新测试（**25 / 22 / 20** 例）+ `chatDemoAlign` retarget（**100 → 206 `assert.`**，**11 → 12 tests**；CDA-07 **按名替换**、CDA-12 新增）。门闸（最终树 HEAD `48fc1b5`）：`tsc` **0**、App 全量 **3,810 / 543 / 3,810 / 0 / 0**（`APP_SUITE_EXIT=0`）、`validate-app` **8/8**（70 / 712 / 982 / 12 / 2）、插件套件 **1,306 / 1,304 / 0 / 2**、Rule 9 **最终日志** `build-20261206-144350.log`（104,901 B、mtime 14:47:28.690 > 最新产品源 `ChatComposer.ets` 14:40:34.098、`CompileArkTS` **EXECUTED** 1 min 37 s 988 ms、`UP-TO-DATE` **0**、`ERROR` **0**、`BUILD SUCCESSFUL in 2 min 19 s 332 ms`；`build-20261206-140645.log` 已取代）。**边界**：只对 `tab-` 会话；**没有回执、没有送达状态、没有流式**；**回车不发送**（按钮发送，**Lead 2026-12-06 批准**——用户的明确同意没有落档，见 `docs/MODULES.md` §7.37）。断言台账：app **16,290 → 16,755 `assert.`**（+465）、**3,604 → 3,672** 用例（+68 = 25 + 22 + 20 + CDA-12），**weakened 0 / deleted 0**。**评审 r1 的 1 个 P2 + 5 个 P3 已在修复轮全部关闭**（P2-1 输入竞态、P3-1 桥不可用不读远端、P3-2 记录失败警告行、P3-3 键序注释、P3-4 无回滚注释、P3-5 `onPageShow`）。
+2. **`mod-plugin-prompt-boundary-truth`**——关闭评审 r3 的 **P3-1s**（b50 的边界注释把「账本**或** guard 任一不可写」都算成不安全窗口；真实集合只有两处），并在修复轮关闭评审 r1 的 **P3-3**（`prompts.ts` 五句键序注释改成真话：框架闸门不判键序、重排行两端都收、键集合仍被钉死）。**三份 `src` + 三份 `dist` 孪生**；剥注释后与 HEAD 逐字节相等（`prompts.ts` **7,149 B / `e1973a75…`**、`promptDelivery.ts` 16,954 B / `5e1f988a…`、`promptPendingGuard.ts` 4,386 B / `c2fa9ac3…`，三对 `STRIPPED_IDENTICAL=True`），`dist/chats/prompts.js` **19,013 B**（重建前 18,003 B），插件断言台账 **7,652 / 1,187 不变**（104 个文件）。评审 `docs/REVIEW-b52.md` r1 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**（**r2 由第二名独立评审追加在文末**）。
+
+**下一件（b53 `mod-chat-parity-extras`）必须带上的两件 + b52 登记的四条**：
+1. **`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径**（b51 登记、**未修**，全文见 `docs/MODULES.md` §7.36）：它来自「至少有一条活跃授权行」，而模型侧是「设置里的地址归一后恰好命中一个实例」，两个面可以**双向**不一致（实例配了没授权 ⇒ 模型说 `not-granted`、面板说目标缺失；授权给 A 而地址写 B ⇒ 面板说「已授权」、模型说 `no-instance`）。修法是把面板的 `hasTarget` / `commandGranted` 改为由 `resolveTargetInstance(settings.remoteUrl, instanceStore.list())` + `grantedTools(...)` 推出，并补可执行守卫。
+2. **可选：b48 的 P3-3 kind 闸**（`docs/MODULES.md` §7.31 登记为「既定行为、不是缺陷」）：用户想改才改，不改就继续按已文档化行为记。
+   另一候选：§5 的可选回执 `mod-chat-prompt-ack`（**b52 没有做**，见 `docs/CHAT-SEND-PATH.md` §5 末段 / §6 第 5 项）。
+
+**b52 登记、不修（明文交给 b53；全文见 `docs/MODULES.md` §7.37「本批登记、不修」）**：
+1. `packages/dsh-dots/src/chats/declarations.ts:12-13` 声称字节框架，但 `parseDeclaration` **没有**框架闸门——缺/多结尾 LF、CRLF、前导/内部空白、重复键、重排行**全部接受**（探针 `.tmp/b52fixp/declarations-probe.out`，8 种输入一律 `ACCEPT`；b40 时代，比 P3-3 更宽）。修法：补一条与 `prompts.ts` 同形的规范重建判据 + retarget 声明测试。
+2. `services/promptJournalStore.ets:4` 仍写「永不抛、绝不阻断同步周期」，后半句是 P3-1 已订正过的同一种过度承诺；**改 `.ets` 注释 ⇒ 欠一次 Rule 9 构建**，所以随 b53 的构建一起做。
+3. `syncProtocolStore ⇄ chatPromptStore` 的刻意 import 环只由合并构建接受，**没有测试**钉住「字段初始化器不得跨引用」（那会在启动时读到未定义值）。
+4. 声明了但还没被采纳的 `tab-` 会话**也会显示输入区**；电脑采纳前发出的那条会记一次 `E_PROMPT_SESSION_NOT_READY` 并在下一轮重试（队列语义，不丢不重），今天没有测试钉住「未采纳 ⇒ 仍显示输入区」。
+
+**状态诚实**：设备上装的仍是 **b48 产物**（`ets/modules.abc` 3,576,232 B / `f3529c8f…`）；**b49 / b50 / b51 / b52 都没有装机**——b52 的**最终**产物是 HAP **6,380,217 B**（sha256 `3FEC1E5B…`）、`ets/modules.abc` **3,672,428 B**（sha256 `C0DD8B97…`），由 `build-20261206-144350.log` 覆盖最终树。平板仍可达 `192.168.1.6:33023`，但可达性不构成任何模块的已验证结论。**仍未关闭**：b48B 的 guard 只在**下一次 DSH 启动**后生效（用户没有重启）；两项宿主测量（`prompt` 的真实返回、重复 `requestId`）仍 `unverified`；b52 的输入区观感 / 键盘行为 / 点击区、写盘期间锁住输入区的体感、记录失败警告行、以及本机记录在**真实** push 拒绝下的出队，全部 `unverified`（只在模拟周期里演练过；评审 r1 的 P2-1 / P3-2 都只有源码级钉子）。
 

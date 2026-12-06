@@ -1,8 +1,11 @@
 # CHAT-APP：App 侧「云端对话」只读页面（P1）
 
-> 范围：`apps/arkui-schedule` 的**列表 + 只读详情**。上位设计见 `docs/CHAT-SYNC.md`（§2 数据布局、
+> 范围：`apps/arkui-schedule` 的**列表 + 详情**。上位设计见 `docs/CHAT-SYNC.md`（§2 数据布局、
 > §5 只读浏览、§8 P1 验收）。本文只记录 App 侧落地细节：页面结构、三态文案、消息提取口径、
 > 以及「什么算空态、什么算错误」——这三件事最容易被后人改回去。
+> **b52 起**：详情页对**平板自己声明出来的 `tab-` 会话**多了一个真输入区（写共享仓库，再由电脑投递），
+> 电脑上人建的会话仍然只读；通道设计与边界见 `docs/CHAT-SEND-PATH.md`，登记见 `docs/MODULES.md` §7.37，
+> 评审见 `docs/REVIEW-b52.md`（r1 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**，六项已在修复轮关闭；**r2 由第二名独立评审追加在文末**）。
 
 ## 1. 入口与路由
 
@@ -30,7 +33,9 @@
 | `services/chatDeclarationStore.ets` | b40 平板的**唯一**声明写口：`declare(title, kind)`（单飞 + 提交锁 + tmp/回读/rename/终态回读）、待恢复记录、触发既有周期 |
 | `components/ChatCreateSheet.ets` | 「新建云端对话」弹层正文：标题输入 + 种类选择（`纯云端对话` / `dots 对话`） |
 | `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；云端分段含新建入口 |
-| `pages/ChatDetail.ets` | 只读详情：顶部固定只读提示、消息流、**无输入框**；声明行渲染诚实的「内容还没同步」空态 |
+| `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
+| `components/ChatComposer.ets` | b52 输入区（薄渲染层）：`TextArea`（写入期间 `.enabled(!this.busy)` 锁住）+ 计数 + 原因行 + 失败危险行 + **记录没写成的警告行**（`app.color.warning`，排在失败行与发送键之间）+ 发送键；**自己一句文案都不写**（全部来自 `model/chatComposer.ts`），无 toast / 定时器 / 动画 |
+| `model/chatComposer.ts` | b52 输入区的闸门与全部文案（**11 句**冻结，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**没有送达词汇** |
 | `tools/test/chatList.test.mjs` | 纯逻辑单测（52 个用例 / 109 条断言，b40 另有声明合并用例） |
 
 数据来源（与 `docs/CHAT-SYNC.md` §2 一致）：
@@ -122,9 +127,20 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
 
 - `PageLayout(title: 会话标题, subtitle: '只读 · <updatedAt>')`（`meta.title` 缺失回落「云端会话」，
   `updatedAt` 走 `formatChatTime`）。
-- **顶部固定一条只读提示**（在滚动区之外，滚到哪都看得见）：
-  「这是从 Git 同步来的只读会话，不能在这里继续对话」。
-- 底部没有输入框、没有发送入口。底部那一块（demo 放输入区的位置）按**有没有归一化后的远程目标**二选一（b48C 起；b47 曾按会话种类二选一，已被用户纠正）：有目标 → 「在电脑上继续」（远程控制页，`ChatDetail.ets:714` 的 `converse.visible`），**云端会话与 dots 会话一样都有**——判据是纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，只与目标有关、与种类无关；没有目标 → 一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。dots 相对云端多出来的**不是对话入口**，而是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要 `kind === 'dots'`、有目标实例、且该实例的授权表里显式列出 `session.prompt`）。本页只消费 `converse`：平板解析不到「这个地址属于实例表里的哪个实例」（`instanceGrantStore.grantedTools()` 要一个 `targetInstanceId`），所以 `ChatDetail.ets:617` 的 `remoteGate()` 显式传空授权表，`dotsTool` 由 **dots 面那个模块**消费。种类（页头副标题用）只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：不渲染禁用样式的假入口。）
+- **顶部固定一条说明**（在滚动区之外，滚到哪都看得见），b52 起按会话分两句、样式逐字节相同：
+  只读会话 = 「这是从 Git 同步来的只读会话，不能在这里继续对话」（`model/chatConversation.NOTICE_READ_ONLY`，
+  原先是页面里的字面量，b52 逐字搬进模型）；`tab-` 会话 = 「本页显示从共享仓库同步过来的记录；这里写下的消息会先进共享仓库，
+  再由电脑上的 DSH 投递进这条会话。」（`NOTICE_SENDABLE`）。
+- **底部**：`tab-` 会话是**真输入区**（b52）——本机已写气泡（右侧 `brand_soft`，下面一行 `本机写下，等同步带过去`）+ `ChatComposer`
+  （`TextArea`、`N/4000` 计数、常驻原因行、发送键）。判据只有一条 `composerViewOf()`：会话 id 是 `tab-` 命名空间**且**转录就绪才出现，
+  忙 / 空 / 超长 / NUL 时发送键变灰并给原因；写失败时危险色常驻一行，不弹 toast。**写盘期间 `TextArea` 被锁住**（`.enabled(!this.busy)`），
+  而且气泡显示的是**在 `await` 之前就捕获的那串字节**（`const sent = this.draft`，只有 `draft === sent` 才清空）——写入期间打进来的字不会被静默吞掉，
+  也不会出现「气泡有、文件没有」的一串（评审 P2-1，由 CDA-12(a)(b)(c) 钉住）。**两类失败分开画**：写盘失败 = `danger` 一行；
+  记录没写成（消息已进本机仓库、只有仓库外的待恢复记录失败）= `warning` 另一行（`COMPOSER_JOURNAL_WARN`），两者绝不并成一句。
+  **回车不发送**（按钮发送；理由与一行改法见
+  `docs/CHAT-SEND-PATH.md` §6 第 4 项）。**没有回执就没有送达状态**：界面上只有「本机写下」与「还在等同步带过去的消息：N 条」
+  （N 取本机记录，`N <= 0` 时那一行不画；`aboutToAppear` 与 **`onPageShow`** 各读一次，页面开着也会跟上出队）。**其余会话（电脑上人建的）仍然没有输入框、没有发送入口**，底部那一块
+  按**有没有归一化后的远程目标**二选一（b48C 起；b47 曾按会话种类二选一，已被用户纠正）：有目标 → 「在电脑上继续」（远程控制页，`ChatDetail.ets:1005` 的 `converse.visible`），**云端会话与 dots 会话一样都有**——判据是纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，只与目标有关、与种类无关；没有目标 → 一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。dots 相对云端多出来的**不是对话入口**，而是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要 `kind === 'dots'`、有目标实例、且该实例的授权表里显式列出 `session.prompt`）。本页只消费 `converse`：平板解析不到「这个地址属于实例表里的哪个实例」（`instanceGrantStore.grantedTools()` 要一个 `targetInstanceId`），所以 `ChatDetail.ets:822` 的 `remoteGate()` 显式传空授权表，`dotsTool` 由 **dots 面那个模块**消费。种类（页头副标题用）只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：不渲染禁用样式的假入口。）
 - 排版：**对齐 demo 的形状——user 右侧气泡 + assistant 左侧整行**。只有 user 侧上气泡
   （宽度上限 `USER_BUBBLE_MAX_WIDTH`，提问通常很短，不会挤掉行宽），`我` 的身份由位置表达、
   不再重复一行角色小字；assistant / system / other 整行铺满，角色小字照旧（`助手` / `系统` / `其他`），
@@ -163,11 +179,13 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
 cd apps/arkui-schedule
 node ../../node_modules/typescript/bin/tsc -p tools/tsconfig.json   # 纯逻辑层编译（exit 0）
 node --test tools/test/chatList.test.mjs                            # 52 用例 / 109 断言
-node tools/validate-app.mjs                                         # 8/8（含 7 个页面）
+node tools/validate-app.mjs                                         # 8/8（JSON5/JSON 70、相对 import 712、main 静态 import 982、页面 12、rawfile/git 2）
 ```
 
 真机验收（P1，见 `docs/CHAT-SYNC.md` §8）：平板设置页出现「云端对话」→ 列表出现该会话 →
-详情能读全量（无需 zstd 解帧）→ 底部无输入框、顶部有只读提示。
+详情能读全量（无需 zstd 解帧）→ 顶部有说明（b52 起按会话分只读 / 可发两句）、电脑上人建的会话底部无输入框。
+**b52 订正**：这条 P1 口径是 b47 的；`tab-` 会话的底部今天是**真输入区**，所以「底部无输入框」只对非 `tab-` 会话成立。
+b52 的真机验收一项都没有跑（平板仍跑 b48 的构建、没有装机）→ 一律 `unverified`；其中**输入区在真机上的观感 / 键盘行为 / 点击区、写盘期间锁住输入区的体感、警告行是否看得见**都没有观察过（评审 r1 的 P2-1 与 P3-2 只有源码级钉子，见 `docs/REVIEW-b52.md` §3）。
 
 ## 8. 已知边界（P1 刻意不做）
 
