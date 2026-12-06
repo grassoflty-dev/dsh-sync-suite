@@ -1,16 +1,19 @@
-// b47「会话页对齐 chat demo」的契约守卫（b48C 已按用户的纠正改口径）。
+// b47「会话页对齐 chat demo」的契约守卫（b48C 改口径；b52 换上真实输入区）。
 //
 // 参考物：`deepseek-ai/chat-demo`（MIT）的会话页 —— 页头标题、消息流（user 右侧气泡 /
-// assistant 左侧整行）、底部输入区。平板今天**没有**把消息送进会话的通道，所以底部那一块
-// **按「有没有归一化后的远程目标」二选一**（b48C 口径：云端与 dots 都能和远程 DSH 对话；
-// 两者的差别只是 dots 作为 agent 多一份按目标实例的远程控制工具授权——那是授权表里的权限，
-// 不是页面按种类分的支）：有目标 → 「在电脑上继续」；没有目标 → 一句事实。
-// 参考清单与差距表：`docs/CHAT-DEMO-INTEGRATION.md` §9；发送通道设计：`docs/CHAT-SEND-PATH.md`。
+// assistant 左侧整行）、底部输入区。b52 起平板**有**了写通道：`tab-` 命名空间（平板自己声明、
+// 电脑采纳出来的会话）的底部是真实输入区（`components/ChatComposer`），写下的消息先落共享仓库
+// `chat-prompts/<tab-id>/<tp-id>.json`，再由电脑上的 DSH 在同步周期里投递；电脑上人建的会话仍然
+// 只读，底部按「有没有归一化后的远程目标」二选一（b48C 口径）：有目标 → 「在电脑上继续」；
+// 没有目标 → 一句事实。参考清单与差距表：`docs/CHAT-DEMO-INTEGRATION.md` §9；发送通道设计：
+// `docs/CHAT-SEND-PATH.md`。
 //
 // 两类断言：
-// 1. 纯模型（`model/chatConversation.ts` + `model/remoteCapability.ts`）——走 tsc 产出的 `.build`，直接跑；
-// 2. 页面源码（`pages/ChatDetail.ets`）——ArkTS 在 Node 里跑不起来，但「能力判据从哪里来」
-//    「哪一块归谁」「有没有长出输入框 / 假流式」都是纯文本可判定的事实。
+// 1. 纯模型（`model/chatConversation.ts` + `model/chatComposer.ts` + `model/remoteCapability.ts`）
+//    ——走 tsc 产出的 `.build`，直接跑；
+// 2. 页面 / 组件源码（`pages/ChatDetail.ets` + `components/ChatComposer.ets`）——ArkTS 在 Node 里
+//    跑不起来，但「能力判据从哪里来」「哪一块归谁」「有没有假入口 / 假送达 / 假流式」都是纯文本
+//    可判定的事实。
 //
 // 前置：
 //   node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json
@@ -18,7 +21,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { ETS_ROOT, listFiles, relToEts, stripComments } from './helpers/etsSource.mjs';
 
 // tsc 的 `.build` 是「无扩展名相对 import」的 ESM（`chatList.js` 会 import './chatDeclaration'）：
 // 与 `chatList.test.mjs` 同一套解析钩子。
@@ -40,13 +45,21 @@ registerHooks({
 const conversation = await import('../.build/model/chatConversation.js');
 
 const {
+  EMPTY_DETAIL_SENDABLE,
+  EMPTY_TITLE_SENDABLE,
   kindLabelOf,
   KIND_LABEL_CLOUD,
   KIND_LABEL_DOTS,
+  NOTICE_READ_ONLY,
+  NOTICE_SENDABLE,
   READ_ONLY_SLOT_NOTE,
   READ_ONLY_TAG,
+  SENDABLE_TAG,
   subtitleOf
 } = conversation;
+
+/** 输入区的闸门与全部文案（b52）：`composerViewOf` 是「有没有输入区 / 能不能按」的唯一判据。 */
+const { COMPOSER_SEND_LABEL, composerViewOf, pendingFactLine } = await import('../.build/model/chatComposer.js');
 
 /** 远程能力闸（b48C）：`converse` 只看目标，`dotsTool` 只看按实例授权。 */
 const { CONTROL_TOOL, remoteGateStateOf } = await import('../.build/model/remoteCapability.js');
@@ -56,6 +69,22 @@ const { declaredPresetOf } = await import('../.build/model/chatList.js');
 
 const DETAIL = readFileSync(
   new URL('../../entry/src/main/ets/pages/ChatDetail.ets', import.meta.url),
+  'utf8'
+);
+
+/** 输入区组件（b52）：这是全站唯一画聊天输入文本框的地方。 */
+const COMPOSER = readFileSync(
+  new URL('../../entry/src/main/ets/components/ChatComposer.ets', import.meta.url),
+  'utf8'
+);
+
+/** 写通道的两个服务（b52 修复）：出队证明的真实成本与「桥不可用」的那条 fail-safe 分支。 */
+const PROMPT_STORE = readFileSync(
+  new URL('../../entry/src/main/ets/services/chatPromptStore.ets', import.meta.url),
+  'utf8'
+);
+const SYNC_PROTOCOL_STORE = readFileSync(
+  new URL('../../entry/src/main/ets/services/syncProtocolStore.ets', import.meta.url),
   'utf8'
 );
 
@@ -70,6 +99,12 @@ const DETAIL_CODE = DETAIL.split('\n')
   .filter((line) => !/^\s*(\/\/|\*|\/\*\*)/.test(line))
   .join('\n');
 
+/**
+ * 输入区的可执行代码（注释已剥）：这一层**不许有自己的文案**，所以「中文字符为零」是可判定的
+ * 强条件——每句话都必须来自 `model/chatComposer` / `model/chatPrompt` 的常量。
+ */
+const COMPOSER_CODE = stripComments(COMPOSER);
+
 /** 截取两个锚点之间的源码（左闭右开）；锚点必须存在，否则断言失败而不是静默返回空串。 */
 function between(source, startAnchor, endAnchor) {
   const start = source.indexOf(startAnchor);
@@ -77,6 +112,28 @@ function between(source, startAnchor, endAnchor) {
   const end = source.indexOf(endAnchor, start + startAnchor.length);
   assert.ok(end > start, `找不到终点锚：${endAnchor}`);
   return source.slice(start, end);
+}
+
+/** 取一个方法 / `@Builder` 的整段（按花括号配平；只用于源码形状断言）。 */
+function blockOf(source, header) {
+  const at = source.indexOf(header);
+  assert.ok(at >= 0, `找不到 ${header}`);
+  const braceAt = source.indexOf('{', at + header.length - 1);
+  assert.ok(braceAt >= 0, `${header} 后面没有花括号`);
+  let depth = 0;
+  for (let index = braceAt; index < source.length; index += 1) {
+    const ch = source[index];
+    if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(braceAt, index + 1);
+      }
+    }
+  }
+  assert.fail(`${header} 的花括号没有配平`);
+  return '';
 }
 
 describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能力闸的对等判据', () => {
@@ -89,7 +146,7 @@ describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能�
     assert.equal(kindLabelOf('other'), KIND_LABEL_CLOUD, '未知种类必须回落云端，不能升级成 dots');
   });
 
-  test('CDA-02 页头副标题：`<种类> · 只读[ · <时间>]`，缺时间不留悬空分隔符', () => {
+  test('CDA-02 页头副标题：`<种类> · 只读[ · <时间>]` / `<种类> · 可发消息[ · <时间>]`，缺时间不留悬空分隔符', () => {
     assert.equal(READ_ONLY_TAG, '只读');
     assert.equal(subtitleOf('cloud', '2026-12-05 17:52'), '云端对话 · 只读 · 2026-12-05 17:52');
     assert.equal(subtitleOf('dots', '2026-12-05 17:52'), 'dots 对话 · 只读 · 2026-12-05 17:52');
@@ -98,6 +155,19 @@ describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能�
     assert.equal(subtitleOf('cloud', '   '), '云端对话 · 只读', '纯空白时间按缺失处理');
     // 不许把缺时间写成「时间未知」之类的新名词（页头不是诊断面）。
     assert.equal(subtitleOf('cloud', '').includes('未知'), false);
+
+    // b52（新增，不是替换）：第三参 `sendable` 只换中间那个标签，时间段的格式与两条分支逐字一致。
+    const at = '2026-12-05 17:52';
+    assert.equal(SENDABLE_TAG, '可发消息', '可发消息的标签是「可发消息」，不是「可发送 / 已连接」');
+    assert.equal(subtitleOf('cloud', at, true), '云端对话 · 可发消息 · ' + at);
+    assert.equal(subtitleOf('dots', at, true), 'dots 对话 · 可发消息 · ' + at);
+    assert.equal(subtitleOf('cloud', '', true), '云端对话 · 可发消息', '可发消息也遵守「缺时间不留悬空分隔符」');
+    assert.equal(subtitleOf('dots', '   ', true), 'dots 对话 · 可发消息', '纯空白时间同样按缺失处理');
+    // 默认值必须是 false：调用方没表态时按只读渲染（宁可少说一个能力，也不多说一个）。
+    assert.equal(subtitleOf('cloud', at), '云端对话 · 只读 · ' + at, 'sendable 默认 false');
+    assert.equal(subtitleOf('cloud', at, false), '云端对话 · 只读 · ' + at, '显式 false 与省略同义');
+    assert.equal(subtitleOf('cloud', at, true).includes(READ_ONLY_TAG), false,
+      '可发消息的副标题不得同时写着「只读」（两个状态是互斥的）');
   });
 
   test('CDA-03 远程对话对等（b48C）：有目标时两种会话都能继续；dots 多出的只是按实例的工具授权', () => {
@@ -132,11 +202,44 @@ describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能�
     );
     // 旧的 dots-only 判据必须**真的删除**：`model/chatConversation` 的导出表被完整钉住
     // （白名单，比按名字查更严——任何新长出来的第二个「谁能远程」判据都会在这里红）。
+    // b52 白名单新增的五条仍然是展示口径（顶部两句说明 / 可发消息标签 / 空态一对），不是能力判据：
+    // 能不能发由 `model/chatComposer.composerViewOf()` 决定，这个文件里没有第二个判据。
     assert.deepEqual(
       Object.keys(conversation).sort(),
-      ['KIND_LABEL_CLOUD', 'KIND_LABEL_DOTS', 'READ_ONLY_SLOT_NOTE', 'READ_ONLY_TAG', 'kindLabelOf', 'subtitleOf'],
-      'chatConversation 只能有展示口径（标签 / 副标题 / 那一句事实），不得再长能力判据'
+      ['EMPTY_DETAIL_SENDABLE', 'EMPTY_TITLE_SENDABLE', 'KIND_LABEL_CLOUD', 'KIND_LABEL_DOTS',
+        'NOTICE_READ_ONLY', 'NOTICE_SENDABLE', 'READ_ONLY_SLOT_NOTE', 'READ_ONLY_TAG',
+        'SENDABLE_TAG', 'kindLabelOf', 'subtitleOf'],
+      'chatConversation 只能有展示口径（标签 / 副标题 / 说明句 / 空态句），不得再长能力判据'
     );
+
+    // b52 文案纪律（硬约束）：新句子一个都不许承诺送达、不许把电脑写成审批者、不许假装生成中。
+    // 「送达」单列而不是只写「已送达」：任何含这三个字的说法都会读成回执。
+    const bannedClaims = ['已送达', '发送成功', '送达', '审批', '同意', '等待电脑', '正在生成'];
+    const b52Sentences = [
+      ['NOTICE_READ_ONLY', NOTICE_READ_ONLY],
+      ['NOTICE_SENDABLE', NOTICE_SENDABLE],
+      ['SENDABLE_TAG', SENDABLE_TAG],
+      ['EMPTY_TITLE_SENDABLE', EMPTY_TITLE_SENDABLE],
+      ['EMPTY_DETAIL_SENDABLE', EMPTY_DETAIL_SENDABLE]
+    ];
+    assert.equal(b52Sentences.length, 5, '五句新文案必须全在表里（漏一句不许静默通过）');
+    for (const [label, sentence] of b52Sentences) {
+      assert.ok(sentence.length > 0, `${label} 不得为空`);
+      for (const banned of bannedClaims) {
+        assert.equal(sentence.includes(banned), false,
+          `${label} 不得出现「${banned}」（没有回执就不许有送达状态，也不许把电脑写成审批者）`);
+      }
+    }
+    // 可发消息的说明必须说出两条真实链路（共享仓库 → 电脑上的 DSH 投递），而不是「已经发过去了」。
+    assert.ok(NOTICE_SENDABLE.includes('共享仓库'),
+      `可发消息的说明必须点名共享仓库，实测「${NOTICE_SENDABLE}」`);
+    assert.ok(NOTICE_SENDABLE.includes('电脑上的 DSH'),
+      `可发消息的说明必须点名电脑上的 DSH，实测「${NOTICE_SENDABLE}」`);
+    assert.equal(NOTICE_SENDABLE.includes('投递'), true, '可发消息的说明必须说「投递」这个动作');
+    assert.match(EMPTY_DETAIL_SENDABLE, /共享仓库/, '空态正文也要说清消息先进共享仓库');
+    // 只读说明是从页面逐字搬过来的（b52 只是换了存放位置，一个字节都没改）。
+    assert.equal(NOTICE_READ_ONLY, '这是从 Git 同步来的只读会话，不能在这里继续对话',
+      '只读说明必须与页面原来那一句逐字节相同');
   });
 
   test('CDA-04 底部那句话：说清「只读 + 电脑写入」，且没有把电脑写成审批者 / 没有假入口词', () => {
@@ -170,10 +273,19 @@ describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能�
 
 describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标给、远端 dots 工具按授权给', () => {
   test('CDA-05 种类只从 store 的公开事实读：载荷用 loadChat 的 preset，声明用声明读取；读不到留在云端', () => {
+    // b52 retarget：句子从页面的字面量搬进模型（五句 + 副标题都在 `model/chatConversation`），
+    // 页面必须以常量形式引用——这里钉的是「引用哪几句」，不是「引用了几个名字」。
     assert.match(
       DETAIL,
-      /import \{ READ_ONLY_SLOT_NOTE, subtitleOf \} from '\.\.\/model\/chatConversation';/,
-      '页面必须引用纯模型的句子，不得在页面里另写一份'
+      /import \{\s*EMPTY_DETAIL_SENDABLE,\s*EMPTY_TITLE_SENDABLE,\s*NOTICE_READ_ONLY,\s*NOTICE_SENDABLE,\s*READ_ONLY_SLOT_NOTE,\s*subtitleOf\s*\} from '\.\.\/model\/chatConversation';/,
+      '页面必须引用纯模型的句子（顶部两句 / 空态一对 / 底部那句 / 副标题），不得在页面里另写一份'
+    );
+    // retarget（b52 修复，**加强**，不是放宽）：导入表里必须同时有这三条名字——b52 评审 P3-2 起
+    // 页面还要拿到那句非致命警告，少写一条都会让「上屏的句子只来自模型」这条纪律出现缺口。
+    assert.match(
+      DETAIL,
+      /import \{\s*COMPOSER_JOURNAL_WARN,\s*COMPOSER_WRITE_FAILED_REASON,\s*LOCAL_BUBBLE_CAPTION\s*\} from '\.\.\/model\/chatComposer';/,
+      '本机气泡下面那句事实、意外写失败句与「记录没写成」的警告都必须来自输入区模型'
     );
     assert.match(
       DETAIL,
@@ -231,15 +343,44 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.match(load, /this\.sessionKind = 'cloud';/, '重置后的默认种类必须是云端');
   });
 
-  test('CDA-06 底部只在「有记录可谈」时渲染：有目标 → 两种会话都给远程出口；没有目标 → 两种会话只给一句事实', () => {
+  test('CDA-06 底部两种口径：可发消息的会话 → 本机气泡 + 输入区（只对 tab-）；其余会话原样保留远程出口 / 一句事实', () => {
     const bottom = between(
       DETAIL,
-      'if (this.kindResolved && !this.declaredPending && this.messages.length > 0) {',
+      'if (this.kindResolved && this.isSendableSession()) {',
       '.constraintSize({ maxWidth: CONTENT_MAX_WIDTH })'
     );
+
+    // b52 第一支：闸是 `isSendableSession()`（与页头副标题同一个判据），与种类无关——
+    // 云端与 dots 都可能有输入区（用户 2026-12-06 的纠正：对话不是 dots 独有）。
+    assert.match(bottom, /if \(this\.kindResolved && this\.isSendableSession\(\)\) \{/,
+      '输入区那一支必须先过「种类已读出 + 可发消息」这道闸');
+    assert.equal(
+      (bottom.match(/ChatComposer\(\{/g) ?? []).length,
+      1,
+      '页面必须恰好装配一个 ChatComposer（输入区只能在可发消息那一支出现一次）'
+    );
+    const localAt = bottom.indexOf('this.LocalSentRows()');
+    const composerAt = bottom.indexOf('ChatComposer({');
+    assert.ok(localAt >= 0, '可发消息的会话必须先渲染本机已写的消息（LocalSentRows）');
+    assert.ok(composerAt > localAt, '本机气泡必须排在输入区之前（写入顺序 = 阅读顺序）');
+    // 页面只传事实：单飞态 / 本机条数 / 失败原因 / 正文都来自 @State，组件自己不持有一份。
+    assert.match(bottom, /sessionId: this\.chatId,/, '输入区必须绑这条会话');
+    assert.match(bottom, /sessionReady: this\.kindResolved,/, '转录是否读出来自页面的 kindResolved');
+    assert.match(bottom, /busy: this\.sendBusy,/, '单飞态来自页面 @State');
+    assert.match(bottom, /pendingCount: this\.pendingCount,/, '本机条数来自页面 @State（不是组件自己读盘）');
+    assert.match(bottom, /failureText: this\.sendFailure,/, '失败原因来自页面 @State');
+    assert.match(bottom, /draft: this\.draft,/, '正文由页面持有，组件只是渲染');
+    assert.match(bottom, /onDraftChange: \(value: string\): void => \{\s*\n\s*this\.draft = value;\s*\n\s*\},/,
+      '编辑只回写页面的 @State（组件不自己留正文）');
+    assert.match(bottom, /onSend: \(\): void => \{\s*\n\s*this\.sendNow\(\);\s*\n\s*\},?/,
+      '发送动作只有一个出口 sendNow()');
+
+    // b52 第二支（**old→new，原样保留**）：电脑上人建的会话仍按 b48C 的口径二选一。
+    assert.match(bottom, /} else if \(this\.kindResolved && !this\.declaredPending && this\.messages\.length > 0\) \{/,
+      '其余会话的兜底分支必须原样存在（输入区不吞掉它）');
     // 合并评审 P2-2：声明未同步态与「没有可读消息」态里不渲染这一块（否则「这里显示已经同步过来的记录」是假的）。
-    assert.match(bottom, /this\.messages\.length > 0/, '只有真的有消息时才渲染底部');
-    assert.match(bottom, /!this\.declaredPending/, '声明的未同步态不得渲染底部');
+    assert.match(bottom, /this\.messages\.length > 0/, '只有真的有消息时才渲染兜底那一块');
+    assert.match(bottom, /!this\.declaredPending/, '声明的未同步态不得渲染兜底那一块');
     // b48C：判据是远程能力闸的 `converse`（与种类无关），底部不得再对种类分支。
     assert.match(
       bottom,
@@ -249,10 +390,25 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.equal(
       /this\.sessionKind/.test(bottom),
       false,
-      '底部不得再按会话种类分支（b47 的 dots-only 口径已被推翻）'
+      '底部不得按会话种类分支（b47 的 dots-only 口径已被推翻；输入区对云端与 dots 一视同仁）'
     );
     assert.match(bottom, /this\.ContinueOnPc\(\)/, '有远程目标时渲染远程出口（云端与 dots 相同）');
     assert.match(bottom, /this\.ReadOnlySlotNote\(\)/, '没有远程目标时渲染一句事实');
+
+    // b52：`isSendableSession()` 必须**逐字**是命名空间判据（不是地址、不是 kind、不是猜测）。
+    const sendable = between(DETAIL, 'private isSendableSession(): boolean {', 'private refreshPendingCount');
+    assert.match(sendable, /return isChatSessionId\(this\.chatId\);/, '可发消息 ⇔ id 是 tab- 命名空间');
+    assert.equal((sendable.match(/return /g) ?? []).length, 1, 'isSendableSession 只能有一个返回（不留旁路）');
+    assert.equal(/tab-\[0-9a-f\]/.test(sendable), false, '页面不得自己复制 tab- 命名空间正则');
+
+    // 三条纯模型事实（输入区自己算的依据，页面不重算）：空 id / 非 tab- 一律不可见。
+    assert.equal(composerViewOf('', true, false, 'x').visible, false, '没有会话 id 就没有输入区');
+    assert.equal(composerViewOf('ses-0123456789abcdef', true, false, 'x').visible, false,
+      '非 tab- 命名空间的会话不得有输入区（假入口：电脑一定拒收）');
+    assert.equal(composerViewOf('tab-0123456789abcdef', false, false, 'x').visible, false,
+      '转录没就绪时不得有输入区（用户不知道自己在回哪一句）');
+    assert.ok(COMPOSER_SEND_LABEL.length > 0, '发送键的字面量只能来自模型');
+    assert.equal(pendingFactLine(0), '', '本机条数为 0 时不画那一行（也不画「0 条」）');
 
     // 闸的输入（retarget，b51 / 评审 P2-1：**加强**）：目标实例与授权都必须是读出来的事实。
     // 旧断言把「地址非空 ⇒ 目标实例存在」这条近似钉住（消息还写着「只能由地址近似」）；
@@ -321,18 +477,90 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     // 本页不得**消费**第二个视图（名字可以出现在注释里说明它归谁，代码里不行）。
     assert.equal(/\.dotsTool/.test(DETAIL_CODE), false, '`dotsTool` 由 dots 面那个模块消费，本页不得消费（见 docs/CHAT-APP.md §5）');
 
-    const note = between(DETAIL, 'ReadOnlySlotNote() {', 'build() {');
+    const note = between(DETAIL, 'ReadOnlySlotNote() {', 'LocalSentRows() {');
     assert.match(note, /Text\(READ_ONLY_SLOT_NOTE\)/, '说明句必须逐字取模型常量');
     for (const forbidden of ['TextInput', 'TextArea', 'ActionButton', '发送', '提示输入']) {
-      assert.equal(note.includes(forbidden), false, `云端的底部说明不得出现「${forbidden}」`);
+      assert.equal(note.includes(forbidden), false, `只读会话的底部说明不得出现「${forbidden}」`);
     }
   });
 
-  test('CDA-07 既有只读纪律仍然成立：整页代码里没有输入框，也没有发送入口', () => {
-    assert.equal(/\bTextInput\b/.test(DETAIL_CODE), false, 'ChatDetail 不得出现输入框');
-    assert.equal(/\bTextArea\b/.test(DETAIL_CODE), false, 'ChatDetail 不得出现文本域');
-    assert.equal(/发送/.test(DETAIL_CODE), false, 'ChatDetail 不得出现发送入口');
-    // 既有出口的文案逐字保留（这一批没有改它的措辞，只改了它对谁出现）。
+  // CDA-07 —— **REPLACED BY NAME（b52，契约变更，已在交付报告里点名）**。
+  //
+  // 旧主题：`ChatDetail` 里没有 `TextInput` / 没有 `TextArea` / 没有「发送」——因为当时平板上
+  // **根本没有写通道**。b52 把这个主题按设计取消了：写通道存在，`tab-` 会话的底部就是真输入区。
+  // 换上来的是**更强**的同一套纪律（不是放宽）：没有假入口、没有假送达、没有假流式，且每一句
+  // 用户可见文案只有模型一份。
+  test('CDA-07 没有假入口 / 没有假送达：文本域只在 ChatComposer 里，输入区只对 tab- 会话可达', () => {
+    // (1) 文本域只有一个落点：`components/ChatComposer.ets`。页面上一个字都不能有。
+    assert.equal(/\bTextInput\b/.test(DETAIL_CODE), false, 'ChatDetail 不得出现输入框（TextInput）');
+    assert.equal(/\bTextArea\b/.test(DETAIL_CODE), false, 'ChatDetail 不得出现文本域（输入区只在 ChatComposer 里）');
+    assert.equal(/\bTextInput\b/.test(COMPOSER_CODE), false, 'ChatComposer 也不得用 TextInput（会话正文要多行）');
+    assert.equal((COMPOSER_CODE.match(/\bTextArea\b/g) ?? []).length, 1, 'ChatComposer 必须恰好一个 TextArea');
+    const pageFiles = listFiles(join(ETS_ROOT, 'main', 'ets', 'pages'), ['.ets']);
+    assert.ok(pageFiles.length > 10, `pages/** 扫描集合必须非空，实测 ${pageFiles.length} 个 .ets`);
+    const pageTextAreas = pageFiles
+      .filter((file) => /\bTextArea\b/.test(stripComments(readFileSync(file, 'utf8'))))
+      .map((file) => relToEts(file));
+    assert.deepEqual(pageTextAreas, [], 'pages/** 不得出现文本域：聊天输入区只能来自 components/ChatComposer.ets');
+    // 输入区只有一处装配（CDA-06 钉了它在 `isSendableSession()` 那一支里）。
+    assert.equal((DETAIL.match(/ChatComposer\(\{/g) ?? []).length, 1, 'ChatComposer 只能装配一次');
+
+    // (2) 输入区不可绕过：模型级闸门对 `tab-` 之外的 ids 一律不可见（含空 id / ses- 前缀）。
+    assert.equal(composerViewOf('ses-0123456789abcdef', true, false, 'x').visible, false,
+      '模型级闸门：非 tab- 命名空间不得渲染输入区');
+    assert.equal(composerViewOf('tab-0123456789abcdef', true, false, 'x').visible, true,
+      '正控：tab- 会话 + 转录就绪必须渲染输入区（否则上面的否定是空洞的）');
+    assert.equal(composerViewOf('', true, false, 'x').visible, false, '空 id 不得渲染输入区');
+
+    // (3) 没有送达承诺：页面与组件的可执行代码里一个字都不许出现。
+    for (const claim of ['已送达', '发送成功', '送达']) {
+      assert.equal(DETAIL_CODE.includes(claim), false, `ChatDetail 代码不得出现「${claim}」`);
+      assert.equal(COMPOSER_CODE.includes(claim), false, `ChatComposer 代码不得出现「${claim}」`);
+    }
+    // 写成功不弹 toast：toast 会消失，回头看就以为发出去了；反馈只有气泡 + 本机事实那一行。
+    const sendNow = blockOf(DETAIL_CODE, 'private async sendNow(): Promise<void> {');
+    assert.equal(/promptAction\.showToast/.test(sendNow), false, 'sendNow() 不得弹 toast（没有回执就没有「成功」提示）');
+    assert.match(sendNow, /this\.localTexts = next;/, '写成功后只追加本机气泡');
+    assert.match(sendNow, /this\.draft = '';/, '写成功后清空输入区');
+    assert.equal(/this\.sessionKind/.test(sendNow), false, '发送不看种类：云端与 dots 一视同仁');
+
+    // (4) 没有假流式 / 假生成：输入区里既没有定时器，也没有「正在输入 / 生成 / 打字」。
+    for (const fake of ['正在输入', '正在生成', '打字', 'typing', 'streaming', 'Streaming']) {
+      assert.equal(COMPOSER_CODE.includes(fake), false, `ChatComposer 不得出现「${fake}」这类假流式`);
+    }
+    assert.equal(/setInterval\(/.test(COMPOSER_CODE), false, 'ChatComposer 不得用 setInterval 伪造节奏');
+    assert.equal(/setTimeout\(/.test(COMPOSER_CODE), false, 'ChatComposer 不得用 setTimeout（没有任何在途动画）');
+    assert.equal(/promptAction/.test(COMPOSER_CODE), false, 'ChatComposer 不得自己弹 toast（文案与提示都归页面/模型）');
+
+    // (5) 页面自己的字面量不得复制模型文案：四句新文案只能以常量形式出现。
+    assert.equal(DETAIL_CODE.includes('这是从 Git 同步来的只读会话'), false,
+      '顶部只读说明不得在页面里再写一遍（必须引用 NOTICE_READ_ONLY）');
+    assert.equal(DETAIL_CODE.includes('本页显示从共享仓库同步过来的记录'), false,
+      '顶部可发消息说明不得在页面里再写一遍（必须引用 NOTICE_SENDABLE）');
+    assert.equal(DETAIL_CODE.includes('这条会话还没有消息'), false,
+      '空态标题不得在页面里再写一遍（必须引用 EMPTY_TITLE_SENDABLE）');
+    assert.equal(DETAIL_CODE.includes('还没有可读的消息内容；在下面写一条'), false,
+      '空态正文不得在页面里再写一遍（必须引用 EMPTY_DETAIL_SENDABLE）');
+    assert.match(DETAIL_CODE, /Text\(this\.isSendableSession\(\) \? NOTICE_SENDABLE : NOTICE_READ_ONLY\)/,
+      '顶部说明两句都必须是模型常量');
+    assert.match(DETAIL_CODE, /title: this\.isSendableSession\(\) \? EMPTY_TITLE_SENDABLE : EMPTY_TITLE,/,
+      '空态标题必须按同一道闸选模型常量');
+    assert.match(DETAIL_CODE, /detail: this\.isSendableSession\(\) \? EMPTY_DETAIL_SENDABLE : EMPTY_DETAIL,/,
+      '空态正文必须按同一道闸选模型常量');
+    assert.match(DETAIL_CODE, /Text\(LOCAL_BUBBLE_CAPTION\)/, '本机气泡下面那句事实必须来自模型');
+    assert.match(COMPOSER_CODE, /placeholder: COMPOSER_PLACEHOLDER/, '占位提示只能来自模型');
+    assert.match(COMPOSER_CODE, /label: COMPOSER_SEND_LABEL,/, '发送键的字面量只能来自模型');
+    // 输入区组件**没有自己的文案**：剥掉注释后一个中文字符都不该剩下（每句话都来自模型常量）。
+    assert.equal(/[\u4e00-\u9fff]/.test(COMPOSER_CODE), false,
+      'ChatComposer 不得写自己的文案（剥注释后不应有任何中文字面量）');
+    assert.match(COMPOSER, /from '\.\.\/model\/chatComposer';/, '闸门与文案必须来自输入区模型');
+    assert.match(COMPOSER, /from '\.\.\/model\/chatPrompt';/, '长度上限必须来自消息模型（PROMPT_MAX_TEXT）');
+    assert.match(COMPOSER, /maxLength\(PROMPT_MAX_TEXT\)/, 'TextArea 的长度上限必须与模型同一个常量');
+    assert.match(COMPOSER, /Text\(`\$\{this\.draft\.length\}\/\$\{PROMPT_MAX_TEXT\}`\)/,
+      '计数行必须由同一个上限拼出来（不写第二份 4000）');
+    assert.equal(/4000/.test(COMPOSER_CODE), false, '输入区不得写死 4000（上限只有 PROMPT_MAX_TEXT 一份）');
+
+    // (6) 既有出口的两句文案逐字保留（这一批改了它「对谁出现」，没改措辞）。
     assert.match(DETAIL, /label: '在电脑上继续'/, '出口按钮文案不变');
     assert.match(DETAIL, /disabledReason: '先在设置里填写电脑上的 DSH 地址'/, '禁用原因不变');
     assert.match(
@@ -340,6 +568,83 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
       /Text\('在电脑上继续：打开远程控制页，用你自己的 DSH 继续这条会话；本页只读，写入仍是电脑端的事。'\)/,
       '出口说明逐字不变'
     );
+  });
+
+  // CDA-12（b52 修复轮，五项评审的页面侧收口）：气泡只显示真正写下去的那串字节、写入期间输入区锁住、
+  // 仓库之外的待恢复记录没写成必须说出来、页内「还在等同步」的条数在页面重新可见时重读、
+  // 出队证明的真实成本与桥不可用时的 fail-safe 写进代码与注释。
+  // 对应：P2-1 / P3-2 / P3-5 / P3-1。每一条都是纯文本可判定的事实，不声称 ArkTS 运行行为。
+  test('CDA-12 写的是哪串就显示哪串；写入期间锁住输入区；记录没写成有警告；条数随页面可见刷新', () => {
+    const sendNow = blockOf(DETAIL_CODE, 'private async sendNow(): Promise<void> {');
+
+    // (a) P2-1：先按值捕获，再 await；气泡与真正写下去的都是这一串。
+    assert.match(sendNow, /const sent: string = this\.draft;/,
+      '写之前必须按值捕获正文（await 之后再读 this.draft 会把等待期间新打的字当成气泡正文）');
+    assert.match(sendNow, /chatPromptStore\.send\(this\.chatId, sent\)/,
+      '真正写下去的那串字节必须是捕获到的那一串');
+    assert.match(sendNow, /next\.push\(sent\);/, '气泡正文必须是捕获到的那一串');
+    assert.equal(sendNow.includes('.push(this.draft)'), false,
+      '绝不许把 await 之后重新读到的 this.draft 推进气泡（评审 P2-1 的缺陷形态）');
+
+    // (b) 清空只在正文仍是那一串时做：写入期间新打进来的字一个都不丢。
+    assert.match(sendNow, /if \(this\.draft === sent\) \{\s*\n\s*this\.draft = '';\s*\n\s*\}/,
+      '只在正文仍等于写下去的那一串时才清空（用户新打的字必须留下）');
+
+    // (c) 输入区在写入期间锁住（锁住的框是看得见的，比静默丢键击诚实）。
+    const area = COMPOSER_CODE.slice(COMPOSER_CODE.indexOf('TextArea({'), COMPOSER_CODE.indexOf('onChange('));
+    assert.ok(area.length > 0, '必须能截到 TextArea 的属性链（锚点存在）');
+    assert.match(area, /\.enabled\(!this\.busy\)/,
+      'TextArea 必须在 busy 期间不可编辑（写入期间不许再收键击）');
+
+    // (d) P3-2：非致命警告单独一行、警告色，位置在失败行之后、按钮之前；页面把冻结句传下去。
+    assert.match(COMPOSER, /@Prop warningText: string = '';/, '组件要有一个只放冻结警告的入参');
+    const failAt = COMPOSER.indexOf('if (this.failureText.length > 0) {');
+    const warnAt = COMPOSER.indexOf('if (this.warningText.length > 0) {');
+    const buttonAt = COMPOSER.indexOf('ActionButton({');
+    assert.ok(failAt >= 0 && warnAt > failAt, '警告行必须排在失败行之后（两件事，不并成一句）');
+    assert.ok(buttonAt > warnAt, '警告行必须排在按钮之前（在输入区里，不在按钮下面）');
+    const warnBlock = COMPOSER.slice(warnAt, buttonAt);
+    assert.match(warnBlock, /Text\(this\.warningText\)/, '警告正文必须来自页面的入参');
+    assert.match(warnBlock, /fontColor\(\$r\('app\.color\.warning'\)\)/, '警告用警告色，不用危险色');
+    assert.match(warnBlock, /\.width\('100%'\)/, '警告占满一行');
+    assert.match(warnBlock, /\.maxLines\(3\)/, '警告最多三行');
+    assert.match(warnBlock, /textOverflow\(\{ overflow: TextOverflow\.Ellipsis \}\)/, '超出省略，不撑破输入区');
+    assert.match(DETAIL, /@State journalWarn: string = '';/, '页面要有一个警告状态');
+    assert.match(sendNow, /this\.journalWarn = '';/, '每次写之前先清掉上一次的警告');
+    assert.match(sendNow, /outcome\.journal/, '页面必须读 outcome.journal 才知道记录写没写成');
+    assert.match(sendNow, /COMPOSER_JOURNAL_WARN/, '上屏的只能是模型里那句冻结句');
+    assert.equal(/this\.journalWarn = outcome\.journal/.test(sendNow), false,
+      'typed 原因是诊断词汇，绝不直接上屏');
+    assert.match(DETAIL, /warningText: this\.journalWarn,/, '页面必须把那个状态传给输入区（组件自己不读盘）');
+
+    // (e) P3-5：页面重新可见时重读「还在等同步」的条数（与 pages/Index.ets 同一个模式，不引定时器）。
+    const pageShow = blockOf(DETAIL_CODE, 'onPageShow(): void {');
+    assert.match(pageShow, /this\.refreshPendingCount\(\);/, 'onPageShow 必须重读条数');
+    assert.equal((DETAIL.match(/onPageShow\(\): void/g) ?? []).length, 1, '只能有一个 onPageShow');
+
+    // (f) P3-1：出队证明的真实成本 + 桥不可用时的 fail-safe（连 reader 都不建）。
+    const reconcile = between(
+      PROMPT_STORE,
+      'async reconcile(): Promise<PromptReconcileOutcome> {',
+      'pendingCountFor(sessionId: string): number {'
+    );
+    assert.ok(reconcile.indexOf('bridgeGitRunner.available()') >= 0,
+      '必须先判桥可用，再决定要不要建远端 reader');
+    assert.ok(reconcile.indexOf('bridgeGitRunner.available()') < reconcile.indexOf('bridgeGitRunner.showMain('),
+      '可用性判断必须在 showMain 之前（否则每条记录都要等一次 runner 预算）');
+    assert.match(
+      reconcile,
+      /async \(relPath: string\): Promise<string> => \{\s*\n\s*void relPath;\s*\n\s*return '';\s*\n\s*\}/,
+      '桥不可用时的 reader 必须立刻回答「证明不了」（空串），一次远端读都不发'
+    );
+    assert.match(reconcile, /bridgeGitRunner\.showMain\(relPath\)/, '桥可用时仍然只读 origin/main 那一份字节');
+    assert.equal(/两者都不需要网络/.test(PROMPT_STORE), false,
+      '旧说法「恢复与出队都不需要网络」不成立：出队的证明要一次远端读');
+    assert.match(PROMPT_STORE, /桥不可用时连 reader 都不建/, '真话必须写在注释里（不只看代码）');
+    assert.match(PROMPT_STORE, /每条记录的出队证明要一次远端读/, '每条记录一次远端读的成本也要写清');
+    assert.equal(/两者都不需要网络/.test(SYNC_PROTOCOL_STORE), false,
+      '周期入口的注释同样不许再写「不需要网络」');
+    assert.match(SYNC_PROTOCOL_STORE, /一次远端读都不发/, '桥不可用时周期的行为要写清（一条都不剪）');
   });
 });
 
@@ -353,7 +658,13 @@ describe('C. 消息流与打开位置：对齐 demo 的形状，不伪造流式'
     assert.match(userBranch, /copyOption\(CopyOptions\.LocalDevice\)/, '气泡里的文字仍可复制');
     assert.equal(userBranch.includes('roleLabel'), false, 'user 侧不再重复角色小字（位置就是「我」）');
 
-    const assistantBranch = DETAIL.slice(DETAIL.indexOf("} else {\n      Column({ space: SPACING.xs }) {"));
+    // b52 retarget（收紧，不是放宽）：切片终点从「文件结尾」改成「下一个 @Builder」，否则后面新增的
+    // `LocalSentRows`（右侧气泡，本来就有 brand_soft）会被算进 assistant 分支，这条断言就失去对象。
+    const assistantBranch = between(
+      DETAIL,
+      "} else {\n      Column({ space: SPACING.xs }) {",
+      'MessageList() {'
+    );
     assert.match(assistantBranch, /this\.roleLabel\(role\)/, 'assistant / system / other 保留角色小字');
     assert.equal(assistantBranch.includes('brand_soft'), false, 'assistant 不上气泡：长回答整行铺满');
     assert.match(assistantBranch, /copyOption\(CopyOptions\.LocalDevice\)/);

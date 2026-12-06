@@ -1,26 +1,32 @@
 /**
- * 云端对话 · 只读详情（P1）。
+ * 云端对话 · 会话详情。
  *
  * 数据源：`chats/<id>/meta.json` + `chats/<id>/session.jsonl`（见 `services/chatStore.ets`）。
- * **只读**是产品约束，不是暂时没做：`docs/CHAT-SYNC.md` §1/§5 规定同一会话同一时刻只有一个写者，
- * 平板在这里续写会制造两条分叉的事件流（§1.1 的坏结局）。所以本页：
- * - 顶部固定一条说明「这是从 Git 同步来的只读会话，不能在这里继续对话」；
- * - **底部没有输入框**，也没有发送按钮（不给假入口）；
- * - 底部那一块（demo 放输入区的位置）按**有没有归一化后的远程目标**二选一（b48C 口径）：
- *   有目标 → 唯一出口「在电脑上继续」（跳远程控制页，写入仍发生在电脑端），**云端会话与 dots 会话
- *   一样都有**；没有目标 → 只渲染一句事实（`model/chatConversation` 的 `READ_ONLY_SLOT_NOTE`）：
- *   内容是电脑上的 DSH 写的，本页显示同步过来的记录。判据来自纯模型
- *   `model/remoteCapability.remoteGateStateOf()` 的 `converse`，**与种类无关**——b47 曾把这条出口
- *   做成 dots 独有，用户纠正后推翻：dots 相对云端多出来的不是对话入口，而是「按目标实例的远程控制
- *   工具授权」（`dotsTool`），那是授权表里的真实权限，由 dots 面那个模块消费，本页不消费。
- *   b51 起本页喂给能力闸的 `hasTargetInstance` / `grantsForTarget` 都是**读出来的事实**：
- *   前者由 `model/instanceTarget.resolveTargetInstance()` 从实例表按归一地址解析（解析不到就是
- *   false = 显式未知，不用地址长度近似），后者只取该实例自己的授权；`dotsTool` 仍不由本页消费。
- *   两者都不是输入框、都不是发送按钮，`docs/CHAT-APP.md` §8.5「不做接管入口」的纪律不变；
+ * b52 起底部按**会话 id 的命名空间**分两种口径（`isChatSessionId` 是唯一判据）：
+ * - **可发消息**（`tab-`：平板自己声明、电脑采纳出来的会话）：底部是真实输入区
+ *   `components/ChatComposer`。写下的消息先落共享仓库的 `chat-prompts/<tab-id>/<tp-id>.json`
+ *   （`services/chatPromptStore`），再由电脑上的 DSH 在它自己的同步周期里投递进会话
+ *   （`docs/CHAT-SEND-PATH.md` §2/§3）。写成功的本机反馈只有两样：列表下方一颗本机气泡 +
+ *   输入区上方那句「本机写了 N 条还在等同步」的事实行；**没有**「已送达 / 发送成功」这类状态
+ *   （平板收不到回执，不许伪造）。
+ * - **只读**（电脑上人建的会话）：同一会话同一时刻只有一个写者（`docs/CHAT-SYNC.md` §1/§5），
+ *   平板在这里续写会制造两条分叉的事件流（§1.1 的坏结局）。这一支的底部（demo 放输入区的位置）
+ *   按**有没有归一化后的远程目标**二选一（b48C 口径）：有目标 → 唯一出口「在电脑上继续」（跳远程
+ *   控制页，写入仍发生在电脑端），**云端会话与 dots 会话一样都有**；没有目标 → 只渲染一句事实
+ *   （`model/chatConversation` 的 `READ_ONLY_SLOT_NOTE`）：内容是电脑上的 DSH 写的，本页显示
+ *   同步过来的记录。判据来自纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，
+ *   **与种类无关**——b47 曾把这条出口做成 dots 独有，用户纠正后推翻：dots 相对云端多出来的不是
+ *   对话入口，而是「按目标实例的远程控制工具授权」（`dotsTool`），那是授权表里的真实权限，由
+ *   dots 面那个模块消费，本页不消费。b51 起本页喂给能力闸的 `hasTargetInstance` /
+ *   `grantsForTarget` 都是**读出来的事实**：前者由 `model/instanceTarget.resolveTargetInstance()`
+ *   从实例表按归一地址解析（解析不到就是 false = 显式未知，不用地址长度近似），后者只取该实例
+ *   自己的授权；`dotsTool` 仍不由本页消费。两条都不是输入框、都不是发送按钮，
+ *   `docs/CHAT-APP.md` §8.5「不做接管入口」的纪律不变；
  * - 种类来源只有两处 store 公开事实：**载荷已发布**时是 `chatStore.loadChat()` 顺带返回的 `preset`
  *   （它刚读过同一份 `session.jsonl`），**声明行**时是 `chatStore.declarationPresetOf(id)`（只读声明目录）；
  *   两者都拿不到就是云端（fail-closed：不把 dots 的能力给出去）。
- *   页头副标题因此变成 `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`。
+ *   页头副标题因此是 `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`（可发消息的会话换中间
+ *   那个标签：`云端对话 · 可发消息 · <时间>`，句子只在 `model/chatConversation.subtitleOf` 里）。
  * - 工具调用只显示一行灰字等宽摘要（`🔧 <name>`），不渲染参数/结果（参数含绝对路径与命令输出）。
  *
  * 排版（b47 起对齐 `deepseek-ai/chat-demo` 的消息形状，理由见 `docs/CHAT-DEMO-INTEGRATION.md` §9）：
@@ -33,7 +39,9 @@
  *
  * 三态（`docs/STATE-UI.md` §4）：`LoadingState`（可取消，只停止等待）/
  * `EmptyState`（没有可读消息 → 「返回列表」）/ `ErrorState`（三段式 + 诊断 + 重试 + 「返回列表」）。
- * 顶部只读提示 `ReadOnlyNotice` 是产品约束，**永远保留**（在滚动区之外）。
+ * 顶部那条说明 `SessionNotice` 是产品约束，**永远保留**（在滚动区之外）：可发消息的会话说两件
+ * 真事实（记录来自共享仓库、写下的消息先落共享仓库再由电脑上的 DSH 投递），只读会话说不能在这里
+ * 继续对话；两句都只在 `model/chatConversation` 里定义一次。
  *
  * b40（`docs/CHAT-DECLARATION.md` §3）：本机声明的行（`tab-<16 位小写十六进制>`）在电脑把它建成会话
  * 之前，`chats/<id>/` 两个文件都还不存在——那不是错误，也不是「这个会话不存在」。这时本页渲染
@@ -50,7 +58,19 @@ import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
 import { formatChatTime } from '../model/chatList';
 import type { ChatIndexEntry, ChatKind, ChatMessage } from '../model/chatList';
-import { READ_ONLY_SLOT_NOTE, subtitleOf } from '../model/chatConversation';
+import {
+  EMPTY_DETAIL_SENDABLE,
+  EMPTY_TITLE_SENDABLE,
+  NOTICE_READ_ONLY,
+  NOTICE_SENDABLE,
+  READ_ONLY_SLOT_NOTE,
+  subtitleOf
+} from '../model/chatConversation';
+import {
+  COMPOSER_JOURNAL_WARN,
+  COMPOSER_WRITE_FAILED_REASON,
+  LOCAL_BUBBLE_CAPTION
+} from '../model/chatComposer';
 import { remoteGateStateOf } from '../model/remoteCapability';
 import type { RemoteGateInput, RemoteGateState } from '../model/remoteCapability';
 import { resolveTargetInstance, targetRowsOf } from '../model/instanceTarget';
@@ -64,11 +84,13 @@ import { formatDiagnostics } from '../model/stateView';
 import type { DiagnosticsInput } from '../model/stateView';
 import { chatStore } from '../services/chatStore';
 import type { ChatDetailResult, ChatListResult } from '../services/chatStore';
+import { chatPromptStore } from '../services/chatPromptStore';
 import { instanceGrantStore } from '../services/instanceGrantStore';
 import { instanceStore } from '../services/instanceStore';
 import { describeError } from '../services/scheduleStore';
 import { settingsStore } from '../services/settingsStore';
 import { ActionButton } from '../components/ActionButton';
+import { ChatComposer } from '../components/ChatComposer';
 import { PageLayout } from '../components/PageLayout';
 import { EmptyState } from '../components/state/EmptyState';
 import { ErrorState } from '../components/state/ErrorState';
@@ -112,7 +134,7 @@ struct ChatDetail {
   @State chatId: string = '';
   /** 页头标题（meta.title 优先）。 */
   @State chatTitle: string = FALLBACK_TITLE;
-  /** 页头副标题：`<种类> · 只读[ · <updatedAt>]`（种类来自 store 的公开事实，见 `setKind()`）。 */
+  /** 页头副标题：`<种类> · 只读|可发消息[ · <updatedAt>]`（种类来自 store 的公开事实，见 `setKind()`）。 */
   @State subtitle: string = '只读';
   /** 可读消息（工具调用压成一行摘要）。 */
   @State messages: ChatMessage[] = [];
@@ -141,6 +163,27 @@ struct ChatDetail {
    * 只按解析出来的目标实例过滤（`grantedTools()`）后再传，跨实例不借授权（I8）。
    */
   @State grants: InstanceGrant[] = [];
+  /**
+   * 输入区正文（b52）：**页面是唯一持有者**，组件只渲染并把每一次编辑回传。
+   * 写成功后清空（同一个 `@State` 变化让输入区自己重算闸门，不需要额外通知）。
+   */
+  @State draft: string = '';
+  /** 上一次写入还在进行（单飞：同一个页面同时只允许一次写盘）。 */
+  @State sendBusy: boolean = false;
+  /** 一次写失败的原因（`chatPromptStore.send()` 的 typed reason）；空串 = 没有失败。 */
+  @State sendFailure: string = '';
+  /**
+   * 非致命警告（评审 P3-2）：消息**已经**写进本机仓库，但仓库之外那份待恢复记录没写成。
+   * 只放模型里那句冻结文案 `COMPOSER_JOURNAL_WARN`；`outcome.journal` 的 typed 原因只作诊断，不上屏。
+   */
+  @State journalWarn: string = '';
+  /** 本机日志里「已经写进共享仓库、还没被同步带过去」的条数（只来自 store，不是电脑的判决）。 */
+  @State pendingCount: number = 0;
+  /**
+   * 本机已经写成功的正文（乐观显示用）：与转录无关的一串本机事实，按写入顺序追加。
+   * 每次**换一个新数组**（`@State` 数组不原地 push：原地修改不会触发刷新）。
+   */
+  @State localTexts: string[] = [];
 
   /** 消息流滚动控制器：打开会话时停在最新一条（与 demo 的行为一致）。 */
   private listScroller: Scroller = new Scroller();
@@ -156,10 +199,25 @@ struct ChatDetail {
     // 目标实例解析要用的两张表：只读既有 store 的 list()，与上面同一条装配路径
     // （不新增周期、不新增 store API、不改任何写入路径）。
     this.loadTargetTables();
+    // 写通道（b52）：store 装配一次（幂等；没有仓库时它自己内部失败关闭，不在本页抛），
+    // 再把「本机有几条还没同步过去」读成一条可见事实。两者都不写仓库。
+    chatPromptStore.prepare(getContext(this) as common.UIAbilityContext);
+    this.refreshPendingCount();
   }
 
   aboutToDisappear(): void {
     this.disposed = true;
+  }
+
+  /**
+   * 页面重新可见时重读「还在等同步」的条数（评审 P3-5）。
+   *
+   * 后台周期会把已经进了共享仓库的记录剪掉；如果只在本页第一次打开时读一次，屏幕上那个 N 就会一直
+   * 停在旧值，等于在用户面前说一个已经不成立的数字。回到本页（含从别的页面返回）就重读一次，
+   * 与 `pages/Index.ets` 的 `onPageShow` 同一个模式：不新增定时器、不订阅周期事件。
+   */
+  onPageShow(): void {
+    this.refreshPendingCount();
   }
 
   // ------------------------------------------------------------------ 数据
@@ -316,9 +374,14 @@ struct ChatDetail {
     this.setKind(kind === 'dots' ? 'dots' : 'cloud');
   }
 
-  /** 页头副标题 = 种类 + 只读 + 更新时间（句子只在 `model/chatConversation` 里）。 */
+  /**
+   * 页头副标题 = 种类 + 这一页能不能写（只读 / 可发消息）+ 更新时间。
+   *
+   * 句子只在 `model/chatConversation.subtitleOf` 里；`sendable` 与底部那块走**同一个**
+   * `isSendableSession()`，所以「页头说能写」与「底部真有输入区」不会各说一套。
+   */
   private refreshSubtitle(): void {
-    this.subtitle = subtitleOf(this.sessionKind, this.updatedText);
+    this.subtitle = subtitleOf(this.sessionKind, this.updatedText, this.isSendableSession());
   }
 
   /**
@@ -395,6 +458,78 @@ struct ChatDetail {
     }
   }
 
+  /**
+   * 这条会话能不能从平板写消息：**只看 id 命名空间**（b52）。
+   *
+   * `tab-` = 平板自己声明、电脑采纳出来的会话，电脑侧的投递器只认这一类
+   * （`docs/CHAT-SEND-PATH.md` §2；插件侧拒收其余 id）。电脑上人建的会话需要「此刻没人在用」的
+   * 判据，今天不存在（§1 第 2 条），所以本页对它们保持只读。
+   * 判据只有 `model/chatDeclaration.isChatSessionId` 一份，页面不自己写正则。
+   */
+  private isSendableSession(): boolean {
+    return isChatSessionId(this.chatId);
+  }
+
+  /** 读本机日志里还没同步过去的条数（只读 store 的投影；读不到由 store 兜底成 0）。 */
+  private refreshPendingCount(): void {
+    this.pendingCount = chatPromptStore.pendingCountFor(this.chatId);
+  }
+
+  /**
+   * 写入一条消息（单飞 + 失败原因原地常驻）。
+   *
+   * 成功：把**真正写下去的那串正文**追加进本机气泡列表（**换一个新数组**，不原地 push）、清空输入区、
+   * 重读本机条数。**不弹 toast**——气泡与「本机写了 N 条还在等同步」那一行才是反馈；写成功也不等于
+   * 电脑已经投递（平板没有回执，任何「已送达」状态都是伪造的）。
+   * 失败：`sendFailure` 由输入区用危险色常驻显示，用户看得见「这条没写进去」。
+   * 记录没写成（非致命）：`journalWarn` 用警告色另起一行，说清「消息写下了、但可能丢」。
+   * 无论成败都在 `finally` 里放开单飞：失败可以原样再试，不会把按钮永久卡在忙碌态。
+   */
+  private async sendNow(): Promise<void> {
+    if (this.sendBusy) {
+      return;
+    }
+    this.sendBusy = true;
+    this.sendFailure = '';
+    this.journalWarn = '';
+    // 先**按值**捕获这串正文，再 await（评审 P2-1）：写锁可能要等一个同步周期，等回来时输入区里的
+    // 字已经不一定是调用时那一串了。气泡必须显示真正交给 store 的那串字节，所以后面一律用 `sent`，
+    // 绝不再读一次 `this.draft`；清空也只在正文还是这一串时才做，等待期间新打进来的字一个都不丢。
+    const sent: string = this.draft;
+    try {
+      const outcome = await chatPromptStore.send(this.chatId, sent);
+      if (this.disposed) {
+        return;
+      }
+      if (outcome.ok) {
+        const next: string[] = [];
+        for (let index = 0; index < this.localTexts.length; index++) {
+          next.push(this.localTexts[index]);
+        }
+        next.push(sent);
+        this.localTexts = next;
+        if (this.draft === sent) {
+          this.draft = '';
+        }
+        // 非致命：消息已经写进仓库，但仓库之外那份待恢复记录没写成。只渲染模型里那句冻结文案，
+        // `outcome.journal` 的 typed 原因只作诊断，绝不上屏。
+        const journalReason: string = outcome.journal === undefined ? '' : outcome.journal;
+        this.journalWarn = journalReason.length > 0 ? COMPOSER_JOURNAL_WARN : '';
+        this.refreshPendingCount();
+      } else {
+        this.sendFailure = outcome.reason;
+      }
+    } catch (error) {
+      // store 正常路径返回 typed 失败、不抛；这里兜住意外（例如拿不到 context），
+      // 用模型里那句冻结文案，绝不把异常说成「写成功了」。
+      if (!this.disposed) {
+        this.sendFailure = COMPOSER_WRITE_FAILED_REASON;
+      }
+    } finally {
+      this.sendBusy = false;
+    }
+  }
+
   /** 「在电脑上继续」：跳到远程控制页，把地址作为路由参数带过去（写入仍发生在电脑端）。 */
   private continueOnPc(): void {
     if (this.remoteUrl.length === 0) {
@@ -465,13 +600,16 @@ struct ChatDetail {
   // ------------------------------------------------------------------ UI
 
   /**
-   * 顶部固定只读提示（**在滚动区之外**，滚到哪都能看见）。
+   * 顶部固定说明（**在滚动区之外**，滚到哪都能看见）。
    *
+   * 两句都由同一个闸门选择，正文只在 `model/chatConversation` 里定义一次：
+   * - 可发消息：记录来自共享仓库、写下的消息先落共享仓库，再由电脑上的 DSH 投递进这条会话；
+   * - 只读：这是同步来的只读会话，不能在这里继续对话。
    * 用 `brand_soft` 底 + 辅助字号：它是说明而不是错误，不该用 danger 色。
    */
   @Builder
-  ReadOnlyNotice() {
-    Text('这是从 Git 同步来的只读会话，不能在这里继续对话')
+  SessionNotice() {
+    Text(this.isSendableSession() ? NOTICE_SENDABLE : NOTICE_READ_ONLY)
       .fontSize(FONT.caption)
       .lineHeight(LINE_HEIGHT.caption)
       .fontColor($r('app.color.text_primary'))
@@ -567,12 +705,20 @@ struct ChatDetail {
     .scrollBar(BarState.Off)
   }
 
-  /** 空态：文件完整但没有任何可读消息（全是工具/用量事件也会这样）→ 「返回列表」有出路。 */
+  /**
+   * 空态：文件完整但没有任何可读消息（全是工具/用量事件也会这样）→ 「返回列表」有出路。
+   *
+   * 两套句子，按同一道闸门选择，页面不写第二份：
+   * - 可发消息（`EMPTY_TITLE_SENDABLE` / `EMPTY_DETAIL_SENDABLE`）：这条会话确实一条消息都没有，
+   *   而用户可以在下面写第一条（说明它先落共享仓库、再由电脑上的 DSH 投递）；
+   * - 只读（`EMPTY_TITLE` / `EMPTY_DETAIL`）：本页没有可读内容，换个会话看看。
+   * 两个分支的出口**都是** `BACK_LABEL`：空态必须有一个真动作。
+   */
   @Builder
   EmptyMessages() {
     EmptyState({
-      title: EMPTY_TITLE,
-      detail: EMPTY_DETAIL,
+      title: this.isSendableSession() ? EMPTY_TITLE_SENDABLE : EMPTY_TITLE,
+      detail: this.isSendableSession() ? EMPTY_DETAIL_SENDABLE : EMPTY_DETAIL,
       actionLabel: BACK_LABEL,
       onAction: (): void => {
         router.back();
@@ -727,11 +873,12 @@ struct ChatDetail {
   }
 
   /**
-   * 云端会话的底部（demo 放输入区的位置）：**一句事实，不是输入区**。
+   * 只读会话的底部（demo 放输入区的位置）：**一句事实，不是输入区**。
    *
-   * 今天平板这一侧没有把消息送进会话的通道（写者只有电脑上的 DSH，设计见
-   * `docs/CHAT-SEND-PATH.md`），所以这里不画输入框、不画发送键、也不画灰掉的假控件：
-   * 只说明内容是电脑写的、这里是同步过来的记录。真正的输入区等发送通道落地后再换上来。
+   * 这一支只在电脑上人建的会话上出现（`tab-` 会话的底部是真实输入区，见 `ChatComposer`）：
+   * 那些会话没有「此刻没人在用」的判据，平板写进去会与电脑上的写者分叉
+   * （`docs/CHAT-SEND-PATH.md` §1），所以这里不画输入框、不画发送键、也不画灰掉的假控件：
+   * 只说明内容是电脑写的、这里是同步过来的记录。
    */
   @Builder
   ReadOnlySlotNote() {
@@ -751,6 +898,58 @@ struct ChatDetail {
     .alignItems(HorizontalAlign.Start)
   }
 
+  /**
+   * 本机已经写成功的消息（b52 的乐观显示）：每条一颗右侧气泡 + 一行本机事实小字。
+   *
+   * 为什么和转录分开渲染：这些正文**还没被同步带过去**，电脑侧还没投递，转录里自然没有它们。
+   * 形状照抄 user 消息（靠右 + `brand_soft` + `RADIUS.md` + 宽度上限），让「我写的那几句」看起来
+   * 与转录里的提问同形；下面那行 `LOCAL_BUBBLE_CAPTION` 说明它只是本机事实——不写「已送达」，
+   * 也不把电脑写成审批者：平板收不到回执，不知道电脑收了没有。
+   *
+   * 列表按写入顺序（`localTexts` 只追加）；`@State` 数组每次换新，不原地修改。
+   */
+  @Builder
+  LocalSentRows() {
+    Column({ space: SPACING.xs }) {
+      ForEach(
+        this.localTexts,
+        (item: string, index: number) => {
+          Column({ space: SPACING.xs }) {
+            Row() {
+              Column() {
+                Text(item)
+                  .fontSize(FONT.body)
+                  .lineHeight(LINE_HEIGHT.body)
+                  .fontColor($r('app.color.text_primary'))
+                  .textAlign(TextAlign.Start)
+                  .copyOption(CopyOptions.LocalDevice)
+              }
+              .constraintSize({ maxWidth: USER_BUBBLE_MAX_WIDTH })
+              .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
+              .backgroundColor($r('app.color.brand_soft'))
+              .borderRadius(RADIUS.md)
+              .alignItems(HorizontalAlign.Start)
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.End)
+
+            Text(LOCAL_BUBBLE_CAPTION)
+              .fontSize(FONT.caption)
+              .lineHeight(LINE_HEIGHT.caption)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .textAlign(TextAlign.End)
+          }
+          .width('100%')
+          .padding({ top: SPACING.xs, bottom: SPACING.xs })
+        },
+        (item: string, index: number) => `local-${index}-${item.length}`
+      )
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
   build() {
     // 根节点必须是**容器组件**（同 Chats.ets：10905210 实测），与 Detail/Edit/Index/Settings 同形：
     // Stack 兜底 + PageLayout 作为其唯一子节点。
@@ -763,8 +962,8 @@ struct ChatDetail {
         }
       }) {
         Column({ space: SPACING.md }) {
-          // 只读提示固定在顶部：无论列表滚到哪里都在
-          this.ReadOnlyNotice()
+          // 顶部说明固定在顶部：无论列表滚到哪里都在
+          this.SessionNotice()
           if (this.errorText.length > 0) {
             this.ErrorBlock()
           } else if (this.loading) {
@@ -777,9 +976,32 @@ struct ChatDetail {
             this.MessageList()
           }
           // 底部那一块在四选一内容区之外、列表之下：列表 layoutWeight(1) 吃剩余空间，它固定可见。
-          // 只在**真的有记录可谈**时渲染（内容已到、种类已知）：声明未同步态与「没有可读消息」态里
-          // 既没有可继续的东西，也不该说「这里显示已经同步过来的记录」——那两句事实由上面的空态说。
-          if (this.kindResolved && !this.declaredPending && this.messages.length > 0) {
+          //
+          // b52：先是**可发消息的会话**（`tab-` 命名空间且种类已读出）——本机已写的消息 + 真实输入区。
+          // 输入区自己按 `composerViewOf()` 决定渲不渲染（id 形状或转录就绪任一不满足就不出现），
+          // 页面只把「会话 id / 种类已读出 / 单飞中 / 本机条数 / 失败原因 / 正文」这些事实传下去。
+          //
+          // 其余会话保持 b47/b48C 的口径：只在**真的有记录可谈**时渲染（内容已到、种类已知）——
+          // 声明未同步态与「没有可读消息」态里既没有可继续的东西，也不该说「这里显示已经同步过来的
+          // 记录」；那两句事实由上面的空态说。
+          if (this.kindResolved && this.isSendableSession()) {
+            this.LocalSentRows()
+            ChatComposer({
+              sessionId: this.chatId,
+              sessionReady: this.kindResolved,
+              busy: this.sendBusy,
+              pendingCount: this.pendingCount,
+              failureText: this.sendFailure,
+              warningText: this.journalWarn,
+              draft: this.draft,
+              onDraftChange: (value: string): void => {
+                this.draft = value;
+              },
+              onSend: (): void => {
+                this.sendNow();
+              }
+            })
+          } else if (this.kindResolved && !this.declaredPending && this.messages.length > 0) {
             if (this.remoteGate().converse.visible) {
               this.ContinueOnPc()
             } else {
