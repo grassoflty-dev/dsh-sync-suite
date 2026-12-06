@@ -30,6 +30,7 @@ import { mountV2Sync } from './sync/bootstrap.js'
 import type { V2SyncRuntime } from './sync/bootstrap.js'
 // 平板创建请求的宿主适配：惰性解析 sessionController，preset 固定 'chat' 只在这个适配器里出现。
 import { hostSessionAdopterOf } from './chats/adopt.js'
+import { hostPromptControllerOf } from './chats/promptDelivery.js'
 
 export interface PluginConfig {
   /** 覆盖 `~`（测试/多用户场景）；默认取 `os.homedir()` 或 `DSH_HOME`。 */
@@ -225,6 +226,13 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
       if (status === null || status === undefined) return null
       return { line: status.chatAdoptLine, codes: status.chatAdoptCodes }
     },
+    // mod-plugin-chat-prompt-delivery：同一个惰性接缝投影"待发消息投递"那一行与逐码计数
+    // （空值 = 不渲染）。与上面两条完全同级：没有宿主原文、没有会话 id、没有正文、没有路径。
+    chatPromptStatus: () => {
+      const status = v2Runtime?.status
+      if (status === null || status === undefined) return null
+      return { line: status.chatPromptLine, codes: status.chatPromptCodes }
+    },
     // b24/R3+R7：同一惰性接缝投影最近一次 v2 结论；v2Runtime 在 apply 末尾才赋值，
     // 这里按调用时现取，晚到 / 未挂载都只是空串。不新增 ctx.effect（数量被既有测试钉住）。
     v2Status: () => v2Runtime?.status ?? null,
@@ -310,5 +318,9 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
     // 取 `sessionController`，服务比插件晚挂载也能用上；没有服务 ⇒ 整轮短路成 E_HOST_UNAVAILABLE（不崩、不假装成功）。
     // `hasLocalSession` 不注入：运行时用导出相位同一套 `listLocalSessions()` 现扫（不另造一种找法）。
     sessionAdopter: hostSessionAdopterOf(() => sessionControllerOf(ctx)),
+    // 待发消息的宿主投递端口（mod-plugin-chat-prompt-delivery）：同一条 `ctx.get`免 inject 接缝，
+    // 每次 prompt 调用时现取；服务晚挂载也能用上，缺席 ⇒ 每条尝试收敛成 E_PROMPT_DELIVERY_FAILED
+    // （绝不假装送进去了）。**不新增** inject 项、不新增 ctx.effect。
+    promptHost: hostPromptControllerOf(() => sessionControllerOf(ctx)),
   }, false)
 }

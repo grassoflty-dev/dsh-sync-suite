@@ -133,7 +133,13 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
     'lean.chatAdopt.presetUnknown', 'lean.chatAdopt.presetInvalid', 'lean.chatAdopt.presetMismatch',
     'lean.chatAdopt.hostInternal', 'lean.chatAdopt.idUnusable', 'lean.chatAdopt.idConflict',
     'lean.chatAdopt.idTaken', 'lean.chatAdopt.createFailed', 'lean.chatAdopt.hostUnavailable',
-    'lean.chatAdopt.declarationInvalid', 'lean.chatAdopt.titleNotApplied'
+    'lean.chatAdopt.declarationInvalid', 'lean.chatAdopt.titleNotApplied',
+    // b50 / mod-plugin-chat-prompt-delivery：待发消息投递的逐码文案（一行一个冻结原因）。
+    // 与上面同样逐条点名：改名会当场失败，等于钉住客户端码表与 locale 的对应。
+    // b50 修复 P2-2：新增第八个码 `E_PROMPT_QUEUE_UNREADABLE` 的文案 → 逐条点名。
+    'lean.chatPrompt.invalid', 'lean.chatPrompt.sessionNotReady', 'lean.chatPrompt.sessionUnknown',
+    'lean.chatPrompt.sessionNotAllowed', 'lean.chatPrompt.agentBusy',
+    'lean.chatPrompt.deliveryFailed', 'lean.chatPrompt.ledgerFailed', 'lean.chatPrompt.queueUnreadable'
   ]
   for (const [lang, dict] of [['en', en], ['zh', zh]]) {
     for (const key of shippedKeys) {
@@ -161,8 +167,22 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   // R2-1：新增 `lean.status.lastSynced`（上次同步 {stamp} / Last synced {stamp}）→ **96**。
   // b40 / mod-chat-declaration：新增 `lean.chatAdopt.*` 11 条逐码文案（10 条失败/说明 +
   // 评审补的 `presetMismatch`）→ **107**。
+  // b50 / mod-plugin-chat-prompt-delivery：新增 `lean.chatPrompt.*` 7 条逐码文案
+  // （与 §5 的七个冻结码一一对应）→ **114**。
+  // b50 修复 P2-2：新增第八条 `lean.chatPrompt.queueUnreadable`（`E_PROMPT_QUEUE_UNREADABLE`）→ **115**。
   // 精确计数同时阻止整批复活与误删；新 key 还必须在上面逐条点名，改名会当场失败。
-  assert.equal(Object.keys(en).length, 107, `locale 应恰好 107 个 shipped key，实际 ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 115, `locale 应恰好 115 个 shipped key，实际 ${Object.keys(en).length}`)
+  // b50：投递那 8 条与采纳那 11 条同一条纪律——都要带 `{code}` 占位符、都要中英各自翻译。
+  for (const key of [
+    'lean.chatPrompt.invalid', 'lean.chatPrompt.sessionNotReady', 'lean.chatPrompt.sessionUnknown',
+    'lean.chatPrompt.sessionNotAllowed', 'lean.chatPrompt.agentBusy',
+    'lean.chatPrompt.deliveryFailed', 'lean.chatPrompt.ledgerFailed', 'lean.chatPrompt.queueUnreadable'
+  ]) {
+    for (const [lang, dict] of [['en', en], ['zh', zh]]) {
+      assert.ok(dict[key].includes('{code}'), `${lang}.${key} 必须含 {code} 占位符`)
+    }
+    assert.notEqual(en[key], zh[key], `${key} 中英文案必须各自翻译，不许照抄`)
+  }
   // b40：逐码文案必须带 `{code}` 占位符（否则面板那一行只说"失败了"，看不出是哪个原因），
   // 并且中英各自翻译（照抄英文算没做）。
   for (const key of [

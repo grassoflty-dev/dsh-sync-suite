@@ -261,7 +261,12 @@ export class SettingsStore {
         writeFilePrivate(this.paths.credentialsFile, JSON.stringify({ token }, null, 2) + '\n');
     }
 }
-/** 采纳记录的防御归一：码必须是非空字符串，`at` 必须是非负整数，`codes` 必须是正整数计数；其余一律 null。 */
+/**
+ * typed 记录的防御归一：码必须是非空字符串，`at` 必须是非负整数，`codes` 必须是正整数计数；其余一律 null。
+ *
+ * **一张实现两个字段**（`chatAdopt` 与 `chatPrompt` 同形）：两处都用同一套归一，才不会出现
+ * "声明那条记录能落盘、消息那条记录落一半"的偏差。
+ */
 function normalizeChatAdopt(value) {
     if (value === null || typeof value !== 'object' || Array.isArray(value))
         return null;
@@ -308,12 +313,13 @@ export class LocalStateStore {
     read() {
         const stored = asRecord(readJsonFile(this.paths.stateFile));
         if (stored === null)
-            return { lastSyncAt: null, reachable: null, repoError: null, chatAdopt: null };
+            return { lastSyncAt: null, reachable: null, repoError: null, chatAdopt: null, chatPrompt: null };
         return {
             lastSyncAt: normalizeIsoTime(stored.lastSyncAt),
             reachable: normalizeReachable(stored.reachable),
             repoError: typeof stored.repoError === 'string' && stored.repoError !== '' ? stored.repoError : null,
             chatAdopt: normalizeChatAdopt(stored.chatAdopt),
+            chatPrompt: normalizeChatAdopt(stored.chatPrompt),
         };
     }
     readLastSyncAt() {
@@ -352,6 +358,18 @@ export class LocalStateStore {
     writeChatAdopt(value) {
         const normalized = normalizeChatAdopt(value);
         const state = { ...this.read(), chatAdopt: normalized };
+        writeFilePrivate(this.paths.stateFile, JSON.stringify(state, null, 2) + '\n');
+    }
+    /**
+     * mod-plugin-chat-prompt-delivery：最近一次投递结论（`{code, at, codes}`）；null = 全干净 / 没跑过。
+     * 与 `readChatAdopt()` 完全同形、同一条归一化路径；写入同样先归一再合并。
+     */
+    readChatPrompt() {
+        return this.read().chatPrompt ?? null;
+    }
+    writeChatPrompt(value) {
+        const normalized = normalizeChatAdopt(value);
+        const state = { ...this.read(), chatPrompt: normalized };
         writeFilePrivate(this.paths.stateFile, JSON.stringify(state, null, 2) + '\n');
     }
 }

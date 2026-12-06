@@ -64,6 +64,9 @@ import type { TimelineRecord } from '../timeline/records.js'
 // `isOursCommit()` 不可能把它认成"我们的领先提交"（它经 fetch 到达，HEAD 只会落后、不会领先），
 // 多放行一个前缀是死的放宽（评审 §0）。
 import type { ChatAdoptOutcome } from '../chats/adopt.js'
+// 平板的待发消息：投递相位在 `chats/promptDelivery.ts`，本模块只**引用**它的结果类型（type-only）。
+// 路径侧同样**不**收容 `chat-prompts/**`：相位零仓库写入，一个字节都不进提交。
+import type { ChatPromptOutcome } from '../chats/promptDelivery.js'
 
 // ---------------------------------------------------------------- typed 错误与常量
 
@@ -552,6 +555,15 @@ export interface CycleOptions {
    * 不注入时 `result.chatAdopt` 是空视图（面板据此不渲染那一行）。
    */
   chatAdopt?: ChatAdoptPhasePort
+  /**
+   * 待发消息投递阶段（可选，mod-plugin-chat-prompt-delivery）：**排在 chatAdopt 之后、chatExport
+   * 之前**跑一次（阶段 1.45）。
+   *
+   * 顺序同样是刻意的：本周期刚被采纳出来的会话能在同一轮收到消息，用户不必再等一个 5 分钟节拍；
+   * 而提交仍然只有最后那一次 `commitAll + pushMain`——本相位**零仓库写入**，没有路径要入列。
+   * 不注入时 `result.chatPrompt` 是空视图（面板据此不渲染那一行）。
+   */
+  chatPrompt?: ChatPromptPhasePort
 }
 
 export interface CycleResult {
@@ -575,6 +587,12 @@ export interface CycleResult {
    * 面板与 `state.json` 只从这里取，没有第二个来源。
    */
   chatAdopt: ChatAdoptCycleView
+  /**
+   * 待发消息投递视图（mod-plugin-chat-prompt-delivery）：**每个周期都有**
+   * （没注入端口 / 没跑相位时是零值空视图）。只有计数与一个冻结码——
+   * 绝不含会话 id / 正文 / 路径原文 / 宿主文本。面板与 `state.json` 只从这里取。
+   */
+  chatPrompt: ChatPromptCycleView
 }
 
 /**
@@ -634,6 +652,71 @@ export interface ChatAdoptPhasePort {
 
 /** 端口返回类型复用 chats 域的那一份定义（不在周期里抄第二份形状）。 */
 export type { ChatAdoptOutcome } from '../chats/adopt.js'
+
+/**
+ * 待发消息投递的一轮视图（mod-plugin-chat-prompt-delivery / 阶段 1.45）。
+ *
+ * `CycleResult.chatPrompt` 的唯一形状：只有计数与一个冻结码。每个**文件名合法**的待发消息
+ * 恰好落进**一个**桶，因此这条不变量永远成立（测试钉住）：
+ *   `seen = delivered + ledgerFailed + alreadyDelivered + failed + deferred + stopped + latched`
+ * `delivered` 只数"投递成功**且**账本落账成功"的（P2-1：两个桶互斥）；账本失败的只进
+ * `ledgerFailed`。`unreadable` 在式子**之外**：队列读不出来时不知道里面有多少条。
+ * `retry = stopped + deferred + latched`（本轮没被尝试、下一轮自然重试）。
+ * 相位**零仓库写入**：不删 prompt 文件、不写回执、不碰 `chats/**`——prompt 文件的生死只由平板决定。
+ */
+export interface ChatPromptCycleView {
+  /** 本轮看到的**文件名合法**的待发消息数（坏文件名 / 临时残片按设计忽略，不计入）。 */
+  seen: number
+  /** 投递成功**且**账本落账成功的条数（P2-1：只有这一种才算 delivered）。 */
+  delivered: number
+  /** 投递成功但账本写失败的条数（不声称未投递、不自动重发；不计入 `delivered`）。 */
+  ledgerFailed: number
+  /** 账本里已有、因此本轮不投递的条数（同一个文件永不投两遍）。 */
+  alreadyDelivered: number
+  /** 尝试过但失败的条数（解析失败 / 非 `tab-` 拒收 / 就绪判定为不存在 / 宿主失败）。 */
+  failed: number
+  /** 目标会话尚未就绪、本轮不投递也不失败终结的条数。 */
+  deferred: number
+  /** 因为同组前一条失败而**没有被尝试**的条数（组内顺序纪律的代价）。 */
+  stopped: number
+  /** 因为按 id 闩（`E_PROMPT_SESSION_UNKNOWN`）本轮没有尝试、也没有再报码的条数。 */
+  latched: number
+  /** 下一轮会自然重试的条数 = `stopped + deferred + latched`（派生值）。 */
+  retry: number
+  /**
+   * `chat-prompts/**` 读不出来：`0 | 1`，**在 `seen` 不变量之外**（P2-2：不知道有多少条，
+   * 编进 `failed` 就是假数字）。为 1 的轮次绝不算"干净"（不清上一条码）。
+   */
+  unreadable: number
+  /**
+   * 这一轮**真的跑过**投递相位：`true` = 端口注入了且 `run()` 正常返回；
+   * `false` = 端口没注入 / 周期在相位之前就失败返回（分支不符、schema 未知、导出前损坏）。
+   * `recordChatPrompt` 只允许在 `ran === true` 的轮次清除上一条已知码（P3-4）。
+   */
+  ran: boolean
+  /** 码 → 条数（只含 `chats/promptDelivery.ts` 的冻结码）。 */
+  codes: Record<string, number>
+  /** 本轮最后一条冻结码；全干净时为空串。 */
+  lastCode: string
+}
+
+/** 空视图：没注入端口 / 没跑相位时 `CycleResult.chatPrompt` 取它（恒定的零值）。 */
+export const CHAT_PROMPT_EMPTY_VIEW: ChatPromptCycleView = {
+  seen: 0, delivered: 0, ledgerFailed: 0, alreadyDelivered: 0, failed: 0,
+  deferred: 0, stopped: 0, latched: 0, retry: 0, unreadable: 0, ran: false,
+  codes: {}, lastCode: '',
+}
+
+/**
+ * 注入的投递阶段端口（mod-plugin-chat-prompt-delivery）：入参为空——待发消息目录、
+ * 账本、宿主端口、本地会话检查与按 id 闩都在相位里，周期只负责"在什么位置跑一次"。
+ */
+export interface ChatPromptPhasePort {
+  run(): Promise<ChatPromptOutcome>
+}
+
+/** 端口返回类型复用 chats 域的那一份定义（不在周期里抄第二份形状）。 */
+export type { ChatPromptOutcome } from '../chats/promptDelivery.js'
 
 // ---------------------------------------------------------------- outbox 纯操作
 
@@ -1401,8 +1484,9 @@ async function recoverPendingLocalCommit(ctx: PendingContext): Promise<CycleResu
         ok: true, code: V2_ERROR.OK, message: '已同步（本地未推提交已恢复）',
         days: [], applied: verifiedIds.length, dropped: 0, failed: countFailed(done),
         pending: replayable(done).length, attempts, conflicts: 0, writtenPaths: [], outbox: done.slice(),
-        // 恢复通道没有跑采纳相位（它在更早的返回点上）：按空视图上报，字段永远在场。
+        // 恢复通道没有跑采纳 / 投递相位（它在更早的返回点上）：按空视图上报，字段永远在场。
         chatAdopt: { ...CHAT_ADOPT_EMPTY_VIEW, codes: {} },
+        chatPrompt: { ...CHAT_PROMPT_EMPTY_VIEW, codes: {} },
       }
     }
     await ctx.git.fetchMain()
@@ -1424,6 +1508,7 @@ function failure(
   attempts: number,
   chatExport?: ChatExportCycleView,
   chatAdopt?: ChatAdoptCycleView,
+  chatPrompt?: ChatPromptCycleView,
 ): CycleResult {
   return {
     ok: false, code, message, days: [], applied: 0, dropped: 0,
@@ -1432,6 +1517,7 @@ function failure(
     ...(chatExport !== undefined ? { chatExport } : {}),
     // 相位没跑（或端口没注入）= 零值空视图，绝不省略这个字段（面板靠它判断"这一轮有没有跑过"）。
     chatAdopt: chatAdopt ?? { ...CHAT_ADOPT_EMPTY_VIEW, codes: {} },
+    chatPrompt: chatPrompt ?? { ...CHAT_PROMPT_EMPTY_VIEW, codes: {} },
   }
 }
 
@@ -1447,6 +1533,34 @@ function chatAdoptViewOf(outcome: ChatAdoptOutcome | undefined): ChatAdoptCycleV
     skipped: outcome.skipped,
     failed: outcome.failed,
     deferred: outcome.deferred,
+    // 复制一份，别把相位的可变对象交给调用方。
+    codes: { ...outcome.codes },
+    lastCode: outcome.lastCode,
+  }
+}
+
+/**
+ * 投递阶段结果 → `CycleResult.chatPrompt` 的唯一投影。
+ * 只留计数与一个冻结码：会话 id、正文、文件名都不上抬（没有哪个调用方需要，泄露面越小越好）。
+ *
+ * `ran` 由调用方给出：只有"端口注入了且 `run()` 正常返回"才是 `true`——周期在相位之前的
+ * 失败返回（分支不符 / schema 未知 / 导出前损坏）根本没看过 `chat-prompts/**`，
+ * 那些轮次不许清除上一条已知码（P3-4）。
+ */
+function chatPromptViewOf(outcome: ChatPromptOutcome | undefined, ran: boolean): ChatPromptCycleView {
+  if (outcome === undefined) return { ...CHAT_PROMPT_EMPTY_VIEW, codes: {} }
+  return {
+    seen: outcome.seen,
+    delivered: outcome.delivered,
+    ledgerFailed: outcome.ledgerFailed,
+    alreadyDelivered: outcome.alreadyDelivered,
+    failed: outcome.failed,
+    deferred: outcome.deferred,
+    stopped: outcome.stopped,
+    latched: outcome.latched,
+    retry: outcome.retry,
+    unreadable: outcome.unreadable,
+    ran,
     // 复制一份，别把相位的可变对象交给调用方。
     codes: { ...outcome.codes },
     lastCode: outcome.lastCode,
@@ -1857,6 +1971,37 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
   const chatAdoptView = chatAdoptViewOf(adoptOutcome)
 
   /*
+   * ── 阶段 1.45（零写入）：把共享仓库里的待发消息送进会话（mod-plugin-chat-prompt-delivery）。
+   *
+   * 位置同样是硬约束：采纳阶段（1.4）之后——本周期刚建出来的会话能在同一轮收到消息；
+   * 导出阶段（1.5）之前、周期唯一 commitAll + pushMain 之前。
+   *
+   * 相位**零仓库写入**：不删 prompt 文件、不写回执、不碰 `chats/**`（一个事实一个写者：
+   * prompt 文件的生死只由平板决定），因此这里同样没有需要交给提交的路径。
+   *
+   * 失败语义：本端口的契约是"永不抛、逐条收敛成计数 + 一个冻结码"，所以下面的 catch 只是
+   * **带兜底**（端口实现被换掉时也不许把时间线同步带崩）。
+   */
+  let promptOutcome: ChatPromptOutcome | undefined
+  let promptRan = false
+  if (options.chatPrompt !== undefined) {
+    try {
+      promptOutcome = await options.chatPrompt.run()
+      // 只有正常返回才算"相位跑过"（P3-4：这个标志决定能不能清上一条已知码）。
+      promptRan = true
+    } catch {
+      // 端口契约是永不抛；兜底：一次投递失败绝不能替代时间线同步。
+      promptOutcome = {
+        seen: 0, delivered: 0, ledgerFailed: 0, alreadyDelivered: 0, failed: 1,
+        deferred: 0, stopped: 0, latched: 0, retry: 0, unreadable: 0,
+        codes: {}, lastCode: '', lastAt: 0,
+      }
+    }
+  }
+  // 与采纳视图同一条纪律：永远是空视图而不是 undefined（"跑了、零条"与"没跑"必须分得开）。
+  const chatPromptView = chatPromptViewOf(promptOutcome, promptRan)
+
+  /*
    * ── 阶段 1.5（写句柄）：会话自动导出（mod-plugin-chat-export-auto）。
    *
    * 位置是硬约束：pull / 至多一次快进之后，周期唯一的 commitAll + pushMain 之前（§10）。
@@ -1877,6 +2022,8 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
         { ...CHAT_EXPORT_EMPTY_VIEW },
         // 采纳阶段已经跑过：它不写文件，所以没有待提交的残留；计数照实上报，不假装没发生。
         chatAdoptView,
+        // 投递阶段也跑过（1.45 排在导出之前）：同样零写入，计数照实上报。
+        chatPromptView,
       )
     }
     if (exportOutcome.reason !== '') {
@@ -1884,6 +2031,7 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
         'E_CHAT_EXPORT', chatExportFailureLineOf(exportOutcome.reason), all, 0,
         { ...CHAT_EXPORT_EMPTY_VIEW },
         chatAdoptView,
+        chatPromptView,
       )
     }
   }
@@ -2014,6 +2162,7 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
           },
           // 已提交未推送：采纳计数照实上报（声明文件本身是平板提交的，本端只读）。
           chatAdoptView,
+          chatPromptView,
         )
       }
     }
@@ -2039,7 +2188,8 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
           exported: exportOutcome.exported, remaining: exportOutcome.remaining,
           truncated: exportOutcome.truncated, timedOut: exportOutcome.timedOut, wrote: true,
         },
-        chatAdoptView)
+        chatAdoptView,
+        chatPromptView)
     }
   }
 
@@ -2047,7 +2197,7 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
   if (ffBlocked && writtenPaths.length === 0) {
     const after = await readSyncFacts(git, instanceId, await git.headSha(), await git.originMainSha())
     if (after.behind > 0) {
-      return failure(V2_ERROR.NOT_SYNCED, FF_BLOCKED_PENDING_MESSAGE, all, 0, undefined, chatAdoptView)
+      return failure(V2_ERROR.NOT_SYNCED, FF_BLOCKED_PENDING_MESSAGE, all, 0, undefined, chatAdoptView, chatPromptView)
     }
   }
 
@@ -2072,6 +2222,7 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
     pending: replayable(all).length, attempts, conflicts, writtenPaths: writtenPaths.slice(), outbox: all.slice(),
     ...(chatExportView !== undefined ? { chatExport: chatExportView } : {}),
     chatAdopt: chatAdoptView,
+    chatPrompt: chatPromptView,
   }
 }
 

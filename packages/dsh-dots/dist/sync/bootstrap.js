@@ -27,6 +27,13 @@ import { runV2Cycle, chatExportSuccessLineOf } from './cycle.js';
 import { CHAT_EXPORT_REPO_MISSING_LINE } from './cycle.js';
 import { listLocalSessions, readChatIndex, readHiddenChatIds, selectAutoExportCandidates, writeChatExportPayloads, } from '../chats/index.js';
 import { createChatAdoptPhase as createChatAdoptPhaseFn, chatAdoptLineOf, isChatAdoptCode } from '../chats/adopt.js';
+// b50 / mod-plugin-chat-prompt-delivery：待发消息投递相位（只装配；规则全在 chats/promptDelivery.ts）。
+import { createChatPromptDeliveryPhase } from '../chats/promptDelivery.js';
+import { chatPromptLineOf, isChatPromptCode } from '../chats/prompts.js';
+// 账本是**同一份**（record-on-success）：文件与格式全部复用 remote/promptLedger.ts，不另造第二套。
+import { createPromptLedger } from '../remote/promptLedger.js';
+// P1-1：「已投递、但账本没写成」的仓库外事实文件（账本的兄弟，活过进程重启）。
+import { PROMPT_PENDING_FILE, createPromptPendingGuard } from '../chats/promptPendingGuard.js';
 // b37：激活身份落盘（「本进程加载了哪个构建」），纯诊断，从不 throw。
 import { writeHostLoadStamp } from './hostLoad.js';
 /**
@@ -219,9 +226,55 @@ export function chatAdoptCodesFromCycle(cycle) {
         return {};
     return adoptCodesOf(view.codes);
 }
+/**
+ * mod-plugin-chat-prompt-delivery：把一次周期的投递视图投影成面板「最后一条」那一行。
+ * 只认冻结码（`chatPromptLineOf` 对未知码返回空串），空码 = 空串——面板据此不渲染。
+ */
+export function chatPromptLineFromCycle(cycle) {
+    if (cycle === null || typeof cycle !== 'object' || Array.isArray(cycle))
+        return '';
+    const view = cycle.chatPrompt;
+    if (view === undefined || typeof view.lastCode !== 'string')
+        return '';
+    return chatPromptLineOf(view.lastCode);
+}
+/**
+ * 逐码计数的**唯一**消毒器（投递侧）：只留 `chats/prompts.ts` 冻结表里的码与非负整数。
+ *
+ * 与 `adoptCodesOf` 同一条纪律、不同一张表：面板与 `state.json` 只认冻结码，任何来路不明的 key
+ * （宿主文本、带路径的字符串、会话 id）在进入状态之前就被丢掉——这是"宿主文本永不上屏 / 永不落盘"
+ * 在投递侧的实现位置。
+ */
+export function promptCodesOf(value) {
+    const out = {};
+    if (value === null || typeof value !== 'object' || Array.isArray(value))
+        return out;
+    for (const [code, count] of Object.entries(value)) {
+        if (!isChatPromptCode(code))
+            continue;
+        if (typeof count !== 'number' || !Number.isInteger(count) || count <= 0)
+            continue;
+        out[code] = count;
+    }
+    return out;
+}
+/** 同上，从周期视图取（空对象 = 没有结论）。 */
+export function chatPromptCodesFromCycle(cycle) {
+    if (cycle === null || typeof cycle !== 'object' || Array.isArray(cycle))
+        return {};
+    const view = cycle.chatPrompt;
+    if (view === undefined)
+        return {};
+    return promptCodesOf(view.codes);
+}
 /** 稳定的逐码比较用表单（code 升序的 `[code, count]` 对）：只用于"要不要重写 state.json"。 */
 function sortedCodes(value) {
     const table = adoptCodesOf(value);
+    return Object.keys(table).sort().map((code) => [code, table[code]]);
+}
+/** 同上（投递侧）：两张冻结表各自过滤，绝不共用一份（否则一方的码会在另一方被当成未知丢掉）。 */
+function sortedPromptCodes(value) {
+    const table = promptCodesOf(value);
     return Object.keys(table).sort().map((code) => [code, table[code]]);
 }
 /** 唯一生产装配处：真实端口与路径都在这里 new 出来，不存在「库函数无人调用」。 */
@@ -254,6 +307,34 @@ export class V2SyncRuntime {
      * 同时**不限制**成功采纳的数量（成功从不入闩）。
      */
     adoptLatch = new Map();
+    /** 宿主会话投递端口（可为 null）：投递阶段每次 run 时读取，构造期只保存引用。 */
+    promptHost;
+    /**
+     * 按会话 id 的投递失败闩（**每进程一份**）：只记 `E_PROMPT_SESSION_UNKNOWN`。
+     * 只存内存、绝不落盘；重启即清。它保证一条指向不存在会话的消息不会每 5 分钟撞一次面板 /
+     * state.json，同时**不限制**成功投递的数量（成功从不入闩）。
+     */
+    promptLatch = new Map();
+    /**
+     * 「已投递、账本没写成」的**内存**闩（key = `${sessionId}\u0000${promptId}`）。
+     *
+     * 为什么必须有：账本写失败时文件里没有这条记录，下一轮若只看账本就会**再投一遍**——那正是
+     * 设计 §4 说「不盲目重发」的那条路。只存内存、重启即清（重启后确实无法证明，只能由人先
+     * 刷新会话再决定；这条边界写在 `chats/promptDelivery.ts` 的端口注释里）。
+     */
+    promptDeliveredUnledgered = new Set();
+    /**
+     * 投递账本（record-on-success）：**同一个文件、同一种格式**（`remote/promptLedger.ts`），
+     * 与远程 RPC 的 `prompt-ledger.json` 是同一份（见构造函数的路径注释）。构造期只建 store，
+     * 不读不写：只有真的跑投递相位时才碰磁盘。
+     */
+    promptLedger;
+    /**
+     * P1-1：`<dots 根>/prompt-ledger-pending.json`——「已投递、但账本没写成」的**仓库外**事实文件。
+     * 与 `promptLedger` 同一个目录（账本的兄弟），因此它的读写都在工作副本之外，相位仍然零仓库写入。
+     * 内存里的 `promptDeliveredUnledgered` 只是同一句事实的进程内副本；这个 store 让它活过重启。
+     */
+    promptPendingGuard;
     /** state.json 的唯一读写口：采纳失败记录（`{code, at, codes}`）落在这里，与 lastSyncAt 同一份文件。 */
     stateStore;
     /** 后台拉取节拍（毫秒）：options 未注入时 undefined，起点由 SYNC_INTERVAL_MS 兜底。 */
@@ -282,8 +363,28 @@ export class V2SyncRuntime {
         this.cycleRunner = options.cycleRunner;
         // 只保存适配器本身：宿主服务可能比插件晚挂载，解析必须发生在每次 create 调用里。
         this.sessionAdopter = options.sessionAdopter ?? null;
+        this.promptHost = options.promptHost ?? null;
         this.injectedHasLocalSession = options.hasLocalSession ?? null;
         this.stateStore = new LocalStateStore(paths);
+        /*
+         * 投递账本 = 仓库外 `<dots 根>/prompt-ledger.json`，**与远程 RPC 的 `remote/sessionPrompt.ts`
+         * 同一个文件名**（那里 `LEDGER_FILE = 'prompt-ledger.json'`，路径同为 `statePaths().root`）：
+         * 同一份格式、同一个事实（这条 requestId 已经投过），绝不另造第二本账。
+         * 时钟走 `this.clock`，与周期 / 落戳用同一个时钟（测试可注入固定时刻）。
+         */
+        this.promptLedger = createPromptLedger({
+            filePath: path.join(paths.root, 'prompt-ledger.json'),
+            now: () => this.clock().getTime(),
+        });
+        /*
+         * P1-1：账本写失败时"已投递、未落账"这条事实必须活过进程重启，否则下一轮只看账本
+         * 就会把同一条消息第二次送进会话。它放在账本的**兄弟**位置（同一个 dots 根、工作副本之外），
+         * 与账本共用注入时钟（临时文件名里的唯一后缀）。
+         */
+        this.promptPendingGuard = createPromptPendingGuard({
+            filePath: path.join(paths.root, PROMPT_PENDING_FILE),
+            now: () => this.clock().getTime(),
+        });
         // 缺省落戳器与 rpc.ts 的 markSynced() 共用同一 ISO 形状：Date.toISOString()。
         // state.json 写失败只影响展示，绝不让已成功的同步变成失败（与 v1 markSynced 同口径）。
         // 只传 `this.clock` 本身，不传构造时抓到的 Date：每个周期落的是"现在"，不是激活时刻。
@@ -379,9 +480,29 @@ export class V2SyncRuntime {
         });
     }
     /**
+     * mod-plugin-chat-prompt-delivery：把待发消息投递相位适配成周期端口（阶段 1.45）。
+     * 只做装配（工作副本根 + 宿主端口 + 账本 + 本地会话检查 + 每进程闩 + 唯一时钟）；
+     * 读消息、判命名空间、判就绪、调宿主、落账全在 `chats/promptDelivery.ts`，本文件不复制任何一条规则。
+     * 相位**零仓库写入**，commit / push 仍由 v2 周期独占。
+     */
+    createChatPromptPhase() {
+        return createChatPromptDeliveryPhase({
+            workDir: this.repoDir,
+            host: this.promptHost,
+            ledger: this.promptLedger,
+            // **同一套**本地会话扫描（与采纳相位共用一个探针实现），不另造一种"找本地会话"的办法。
+            hasLocalSession: (id) => this.localSessionProbe()(id),
+            now: () => this.clock().getTime(),
+            latch: this.promptLatch,
+            deliveredUnledgered: this.promptDeliveredUnledgered,
+            // P1-1：与内存闩记同一句事实，但这一份能活过进程重启（账本恢复后回读证明才删除）。
+            pendingGuard: this.promptPendingGuard,
+        });
+    }
+    /**
      * 状态基线：未配置时点名「未配置同步仓库，自动发布暂停」，绝不伪装成已同步。
-     * 采纳那一行与逐码计数从 `state.json` 的持久记录恢复：进程重启后，上一轮的失败仍然可见，
-     * 不必等下一次周期（码只可能来自冻结表，重新映射回去即可；`adoptCodesOf` 再过一遍白名单）。
+     * 采纳 / 投递那两行与逐码计数从 `state.json` 的持久记录恢复：进程重启后，上一轮的失败仍然可见，
+     * 不必等下一次周期（码只可能来自冻结表，重新映射回去即可；两个 `*CodesOf` 再过一遍白名单）。
      */
     statusBase() {
         let chatAdoptLine = '';
@@ -395,6 +516,17 @@ export class V2SyncRuntime {
             chatAdoptLine = '';
             chatAdoptCodes = {};
         }
+        let chatPromptLine = '';
+        let chatPromptCodes = {};
+        try {
+            const record = this.stateStore.readChatPrompt();
+            chatPromptCodes = promptCodesOf(record?.codes);
+            chatPromptLine = chatPromptLineOf(isChatPromptCode(record?.code) ? record.code : '');
+        }
+        catch {
+            chatPromptLine = '';
+            chatPromptCodes = {};
+        }
         return {
             ok: false, code: 'E_UNCONFIGURED', message: '尚未配置仓库地址，v2 同步未启动',
             repoDir: this.repoDir, repoRootSource: this.repoRootSource, repoRootLogLine: this.repoRootLogLine,
@@ -402,6 +534,8 @@ export class V2SyncRuntime {
             chatExportLine: CHAT_EXPORT_REPO_MISSING_LINE,
             chatAdoptLine,
             chatAdoptCodes,
+            chatPromptLine,
+            chatPromptCodes,
         };
     }
     /**
@@ -439,6 +573,56 @@ export class V2SyncRuntime {
         }
     }
     /**
+     * state.json 的投递记录：只在**内容变化**时写一次（不制造每 5 分钟一次的无意义写盘）。
+     * `{code, at, codes}` 里的 `at` 是这次观察到码的时刻（注入时钟），不是任何宿主时间；
+     * `codes` 已过白名单。写失败只影响事后诊断，绝不改变周期结果（与 lastSyncAt 同口径）。
+     *
+     * **先看 `ran`**（P3-4）：只有这一轮真的跑过投递相位（端口注入且 `run()` 正常返回）才有资格
+     * 清除上一条已知码。分支不符 / schema 未知 / 导出前损坏等早期失败返回同样带一个空视图，
+     * 但它们根本没看过 `chat-prompts/**`——拿它们去清码，面板与 state.json 就会比事实更乐观。
+     *
+     * 清除的判据是"这一轮**真的干净**"：`code === ''`、`codes` 为空、`unreadable !== 1`、**且这一轮
+     * 没有任何未投递的消息**（`seen === 0` 或每条都进了 `delivered` / `alreadyDelivered`）。
+     * `delivered` 的含义是"投递成功**且**账本落账成功"（P2-1），所以账本失败的那条会通过
+     * `leftovers > 0` 留住上一条已知码，而不是被当成干净投递。无码却有残留（deferred / latched /
+     * stopped / failed）时同样**保留**上一条已知码——抹掉它会让面板与 state.json 比周期结果更乐观。
+     */
+    recordChatPrompt(view) {
+        try {
+            // P3-4：相位没跑（早期失败返回 / 端口没注入）⇒ 这一轮对 chatPrompt 没有任何结论，不写不抹。
+            if (view.ran !== true)
+                return;
+            const codes = promptCodesOf(view.codes);
+            const code = isChatPromptCode(view.lastCode) ? view.lastCode : '';
+            const previous = this.stateStore.readChatPrompt();
+            const sameCodes = JSON.stringify(sortedPromptCodes(previous?.codes)) === JSON.stringify(sortedPromptCodes(codes));
+            if (code === '' && Object.keys(codes).length === 0) {
+                // P2-2：队列读不出来绝不算干净——那正是"卡住却把上一条诊断抹掉"的那条路。
+                if (view.unreadable === 1)
+                    return;
+                const seen = typeof view.seen === 'number' ? view.seen : 0;
+                const clean = typeof view.delivered === 'number' && typeof view.alreadyDelivered === 'number'
+                    ? view.delivered + view.alreadyDelivered
+                    : 0;
+                const failed = typeof view.failed === 'number' ? view.failed : 0;
+                const leftovers = seen - clean - failed;
+                // 无码却还有残留（deferred / latched / stopped / 账本失败）：保留上一条已知原因。
+                if (failed > 0 || leftovers > 0)
+                    return;
+                // 真干净：清掉陈旧记录（没有旧记录时连写都不写）。
+                if ((previous?.code ?? '') !== '' || !sameCodes)
+                    this.stateStore.writeChatPrompt(null);
+                return;
+            }
+            if ((previous?.code ?? '') === code && sameCodes)
+                return;
+            this.stateStore.writeChatPrompt({ code, at: this.clock().getTime(), codes });
+        }
+        catch {
+            /* state.json 只是诊断事实：写失败不影响同步结果 */
+        }
+    }
+    /**
      * 唯一周期 + 唯一落戳点：start() / pull() / syncNow() 三个调用点都经这里。
      * 写入判据 `stampIfSynced`：每个成功周期恰好盖一次；失败路径零写入、结果原样上报。
      * 周期的 `now` 取 `this.clock()`，所以落的是同步发生的瞬间（不是插件激活那一刻）。
@@ -448,6 +632,8 @@ export class V2SyncRuntime {
             days, git, fs: new NodeTimelineFs(this.repoDir), outbox: this.outbox, now: this.clock(),
             // 采纳排在导出之前：本周期新建的会话能被同一周期的导出接住；提交仍是最后唯一一次。
             chatAdopt: this.createChatAdoptPhase(),
+            // 投递排在采纳之后、导出之前（阶段 1.45）：刚采纳出来的会话能在同一轮收到消息。
+            chatPrompt: this.createChatPromptPhase(),
             chatExport: this.createChatExportPhase(),
         };
         const cycle = await withCycleLock(async () => this.cycleRunner !== undefined
@@ -463,6 +649,10 @@ export class V2SyncRuntime {
         // 采纳结论落 state.json（`{code, at, codes}`）：失败在重启后仍然可诊断，面板那一行也从它恢复。
         if (cycle !== null && typeof cycle === 'object' && cycle.chatAdopt !== undefined) {
             this.recordChatAdopt(cycle.chatAdopt);
+        }
+        // 投递结论同理（同一份 state.json、同一套冻结码纪律）。
+        if (cycle !== null && typeof cycle === 'object' && cycle.chatPrompt !== undefined) {
+            this.recordChatPrompt(cycle.chatPrompt);
         }
         return cycle;
     }
@@ -549,6 +739,8 @@ export class V2SyncRuntime {
                     chatExportLine: chatExportLineFromCycle(cycle),
                     chatAdoptLine: chatAdoptLineFromCycle(cycle),
                     chatAdoptCodes: chatAdoptCodesFromCycle(cycle),
+                    chatPromptLine: chatPromptLineFromCycle(cycle),
+                    chatPromptCodes: chatPromptCodesFromCycle(cycle),
                 };
                 this.lastStatus = status;
                 return status;
@@ -606,6 +798,8 @@ export class V2SyncRuntime {
                 migrated: true, synced: cycle.ok, cycle, chatExportLine: chatExportLineFromCycle(cycle),
                 chatAdoptLine: chatAdoptLineFromCycle(cycle),
                 chatAdoptCodes: chatAdoptCodesFromCycle(cycle),
+                chatPromptLine: chatPromptLineFromCycle(cycle),
+                chatPromptCodes: chatPromptCodesFromCycle(cycle),
             };
             this.lastStatus = status;
             return status;
@@ -679,6 +873,8 @@ export class V2SyncRuntime {
                     synced: cycle.ok, cycle, chatExportLine: chatExportLineFromCycle(cycle),
                     chatAdoptLine: chatAdoptLineFromCycle(cycle),
                     chatAdoptCodes: chatAdoptCodesFromCycle(cycle),
+                    chatPromptLine: chatPromptLineFromCycle(cycle),
+                    chatPromptCodes: chatPromptCodesFromCycle(cycle),
                 };
                 return cycle;
             }

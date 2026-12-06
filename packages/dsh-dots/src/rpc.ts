@@ -78,7 +78,7 @@ import type {
 } from './remote/pairingProvision.js'
 // mod-plugin-v2-marksynced：v1 / v2 共用同一成功判据与落戳动作。
 // 依赖方向只允许 rpc → sync：bootstrap 只收回调，绝不反向 import rpc（保持 sync 层可独立测试）。
-import { adoptCodesOf, stampIfSynced } from './sync/bootstrap.js'
+import { adoptCodesOf, promptCodesOf, stampIfSynced } from './sync/bootstrap.js'
 import type { MarkSyncedFn, V2RuntimeStatus } from './sync/bootstrap.js'
 import type { CycleResult } from './sync/cycle.js'
 // b24 / R3+R7：把 in-process v2 运行时结论投影成安全失败文案（唯一判定点在 sync/panelStatus.ts）。
@@ -219,6 +219,13 @@ export interface RpcServiceOptions {
    * 冻结码 → 条数：没有宿主原文、没有路径、没有 token。
    */
   chatAdoptStatus?: () => { line?: unknown; codes?: unknown } | null
+  /**
+   * mod-plugin-chat-prompt-delivery：`status.chatPrompt{Line,Codes}` 的**唯一**生产者——与
+   * `chatAdoptStatus` 完全同一条接缝（由 index.ts 从 V2SyncRuntime 惰性取值）。不注入时两个字段
+   * 都是空值（面板就不渲染那一行）。`line` 只可能是 `<冻结句子>（<冻结码>）`，`codes` 只可能是
+   * 冻结码 → 条数：没有宿主原文、没有会话 id、没有正文、没有路径、没有 token。
+   */
+  chatPromptStatus?: () => { line?: unknown; codes?: unknown } | null
   /**
    * b24 / R3+R7：`status.v2Failure` 的**唯一**生产者——由 index.ts 从 V2SyncRuntime
    * 惰性取 `status`。可选：旧宿主 / 既有测试不注入时 `v2Failure` 恒为空串，面板行为不变。
@@ -469,6 +476,17 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
       chatAdoptLine = ''
       chatAdoptCodes = {}
     }
+    // mod-plugin-chat-prompt-delivery：与上面完全同一条接缝（同样的降级：端口抛错 = 没有结论）。
+    let chatPromptLine = ''
+    let chatPromptCodes: Record<string, number> = {}
+    try {
+      const prompt = options.chatPromptStatus?.() ?? null
+      chatPromptLine = asString(prompt !== null && typeof prompt === 'object' ? prompt.line : '')
+      chatPromptCodes = promptCodesOf(prompt !== null && typeof prompt === 'object' ? prompt.codes : null)
+    } catch {
+      chatPromptLine = ''
+      chatPromptCodes = {}
+    }
     const status: SyncStatus = {
       reachable: stateStore.readReachable(),
       branch: settings.branch,
@@ -486,6 +504,9 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
       // 与导出行同一条接缝：只在 getState 里读取，本函数绝不联网、绝不触发周期。
       chatAdoptLine,
       chatAdoptCodes,
+      // mod-plugin-chat-prompt-delivery：投递结论行 + 冻结码（空串 = 没有可展示的结论）。
+      chatPromptLine,
+      chatPromptCodes,
       // b24/R3+R7：失败优先于 lastSyncAt；投影只在 sync/panelStatus.ts 发生，这里不读 message 原文。
       v2Failure,
     }

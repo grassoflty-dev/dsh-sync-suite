@@ -135,6 +135,17 @@ window.__ModuleLoader__.load({
       "lean.chatAdopt.hostUnavailable": "电脑端没有可用的会话创建接口，未创建会话（{code}）",
       "lean.chatAdopt.declarationInvalid": "仓库里有一条读不懂的会话声明，已忽略（{code}）",
       "lean.chatAdopt.titleNotApplied": "会话已创建，标题未设置（{code}）",
+      // mod-plugin-chat-prompt-delivery（b50）：待发消息投递的**逐码**文案表（冻结，与
+      // `chats/prompts.ts::CHAT_PROMPT_CODE_TEXT` 逐字同义；`{code}` 是冻结码，不是宿主原文）。
+      // 面板只在有码时渲染一行：`<句子>（E_PROMPT_…）`，没有码就是空串。
+      "lean.chatPrompt.invalid": "仓库里有一条读不懂的待发消息，已忽略（{code}）",
+      "lean.chatPrompt.sessionNotReady": "目标会话还没就绪，这条消息还在队列里（{code}）",
+      "lean.chatPrompt.sessionUnknown": "目标会话不存在，这条消息投不进去（{code}）",
+      "lean.chatPrompt.sessionNotAllowed": "这条消息指向的不是平板发起的会话，已拒收（{code}）",
+      "lean.chatPrompt.agentBusy": "目标会话正忙，这条消息下一轮再试（{code}）",
+      "lean.chatPrompt.deliveryFailed": "电脑端把消息送进会话失败（{code}）",
+      "lean.chatPrompt.ledgerFailed": "电脑端的投递账本读写失败，请先刷新会话再决定是否重发（{code}）",
+      "lean.chatPrompt.queueUnreadable": "仓库里的待发消息读不出来，这一轮有消息没有被检查（{code}）",
       "lean.remote.mode": "访问方式",
       "lean.remote.port": "端口",
       "lean.remote.token": "访问令牌",
@@ -276,6 +287,15 @@ window.__ModuleLoader__.load({
       "lean.chatAdopt.hostUnavailable": "The desktop has no usable session-creation interface, so no session was created ({code})",
       "lean.chatAdopt.declarationInvalid": "A session declaration in the repository could not be read and was ignored ({code})",
       "lean.chatAdopt.titleNotApplied": "The session was created but its title was not applied ({code})",
+      // Same semantics as `chats/prompts.ts::CHAT_PROMPT_CODE_TEXT`; `{code}` is a frozen code, never host text.
+      "lean.chatPrompt.invalid": "A pending message in the repository could not be read and was ignored ({code})",
+      "lean.chatPrompt.sessionNotReady": "The target session is not ready yet; this message is still queued ({code})",
+      "lean.chatPrompt.sessionUnknown": "The target session does not exist, so this message cannot be delivered ({code})",
+      "lean.chatPrompt.sessionNotAllowed": "This message targets a session the tablet did not create, so it was refused ({code})",
+      "lean.chatPrompt.agentBusy": "The target session is busy; this message will be retried next round ({code})",
+      "lean.chatPrompt.deliveryFailed": "The desktop failed to deliver the message into the session ({code})",
+      "lean.chatPrompt.ledgerFailed": "The desktop's delivery ledger could not be read or written; refresh the session before deciding to resend ({code})",
+      "lean.chatPrompt.queueUnreadable": "A pending message in the repository could not be read, so some messages were not checked this round ({code})",
       "lean.remote.mode": "Access mode",
       "lean.remote.port": "Port",
       "lean.remote.token": "Access token",
@@ -351,6 +371,23 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * mod-plugin-chat-prompt-delivery（b50）：冻结码 → locale key 的**唯一**映射。
+     *
+     * 码来自 `chats/prompts.ts::CHAT_PROMPT_CODE`（服务端只能发这张表里的码），文案来自上面的
+     * 逐码表；两边都只有一份，改名会当场让 locale 测试变红。
+     */
+    const CHAT_PROMPT_CODE_KEYS = {
+      E_PROMPT_INVALID: 'lean.chatPrompt.invalid',
+      E_PROMPT_SESSION_NOT_READY: 'lean.chatPrompt.sessionNotReady',
+      E_PROMPT_SESSION_UNKNOWN: 'lean.chatPrompt.sessionUnknown',
+      E_PROMPT_SESSION_NOT_ALLOWED: 'lean.chatPrompt.sessionNotAllowed',
+      E_PROMPT_AGENT_BUSY: 'lean.chatPrompt.agentBusy',
+      E_PROMPT_DELIVERY_FAILED: 'lean.chatPrompt.deliveryFailed',
+      E_PROMPT_LEDGER_FAILED: 'lean.chatPrompt.ledgerFailed',
+      E_PROMPT_QUEUE_UNREADABLE: 'lean.chatPrompt.queueUnreadable'
+    }
+
+    /**
      * 面板采纳行（可能多行）：`<逐码文案>（<冻结码>）`，按码升序一行一个原因——两条声明因为
      * 两个原因失败时必须都看得见（不是把原因压成一个）。
      *
@@ -375,6 +412,35 @@ window.__ModuleLoader__.load({
       if (lines.length === 0 && typeof status.chatAdoptLine === 'string' && status.chatAdoptLine !== '') {
         // 旧载荷 / 未知码兜底：服务端给的是冻结句（不是宿主原文），照原样展示。
         lines.push(status.chatAdoptLine)
+      }
+      return lines
+    }
+
+    /**
+     * 面板投递行（可能多行）：`<逐码文案>（<冻结码>）`，按码升序一行一个原因——两组因为两个原因
+     * 失败时必须都看得见（不是把原因压成一个）。
+     *
+     * 数据只来自服务端的冻结表：`status.chatPromptCodes`（码 → 条数）优先；
+     * 老载荷没有这张表时退回 `status.chatPromptLine`（服务端拼好的冻结句）。
+     * 两个字段都只可能含冻结码；客户端认不出的码宁可显示服务端的冻结句，也绝不显示码本身。
+     * 没有码 → 空数组（面板不渲染）。
+     */
+    function chatPromptLinesOf(status, translate) {
+      if (!status || typeof status !== 'object') return []
+      const lines = []
+      const codes = status.chatPromptCodes
+      if (codes && typeof codes === 'object' && !Array.isArray(codes)) {
+        Object.keys(codes).sort().forEach(function (code) {
+          const count = codes[code]
+          if (typeof count !== 'number' || !(count > 0)) return
+          const key = CHAT_PROMPT_CODE_KEYS[code]
+          const line = typeof key === 'string' ? translate(key, { code: code }) : ''
+          if (line !== '' && line !== key) lines.push(line)
+        })
+      }
+      if (lines.length === 0 && typeof status.chatPromptLine === 'string' && status.chatPromptLine !== '') {
+        // 旧载荷 / 未知码兜底：服务端给的是冻结句（不是宿主原文），照原样展示。
+        lines.push(status.chatPromptLine)
       }
       return lines
     }
@@ -1219,6 +1285,8 @@ window.__ModuleLoader__.load({
       const line = leanStatusText(tr, view.settings, view.status, view.tokenPresent, busy, failure)
       // mod-chat-declaration：采纳结论行（空数组 = 不渲染）。只从冻结码 + 逐码文案生成。
       const chatAdoptLines = chatAdoptLinesOf(view.status, tr)
+      // mod-plugin-chat-prompt-delivery：投递结论行（空数组 = 不渲染）。同样只从冻结码 + 逐码文案生成。
+      const chatPromptLines = chatPromptLinesOf(view.status, tr)
       const inferred = leanInferLogin(repoUrl)
 
       return h(
@@ -1278,6 +1346,10 @@ window.__ModuleLoader__.load({
       // 只在有码时渲染；文本由冻结码表生成，宿主原文 / 路径 / token 永远不会出现在这里。
       chatAdoptLines.map(function (text, index) {
         return h('div', { 'data-lean': 'chat-adopt-status', key: 'adopt-' + index, style: S.hint }, text)
+      }),
+      // mod-plugin-chat-prompt-delivery：投递结论行（同样一行一个冻结原因，没有码就不渲染）。
+      chatPromptLines.map(function (text, index) {
+        return h('div', { 'data-lean': 'chat-prompt-status', key: 'prompt-' + index, style: S.hint }, text)
       }),
         h(
           'div',
@@ -1862,6 +1934,10 @@ window.__ModuleLoader__.load({
     // 用真实 zh/en 文案钉住「一行一个冻结原因」与「没有码就不渲染」。
     DotsPanel.chatAdoptLinesOf = chatAdoptLinesOf
     DotsPanel.CHAT_ADOPT_CODE_KEYS = CHAT_ADOPT_CODE_KEYS
+    // b50 / mod-plugin-chat-prompt-delivery：投递行的纯渲染接缝（与 chatAdoptLinesOf 同级）——
+    // 用真实 zh/en 文案钉住「一行一个冻结原因」与「没有码就不渲染」。
+    DotsPanel.chatPromptLinesOf = chatPromptLinesOf
+    DotsPanel.CHAT_PROMPT_CODE_KEYS = CHAT_PROMPT_CODE_KEYS
 
     // ------------------------------------------------------------------
     // Plugin body
