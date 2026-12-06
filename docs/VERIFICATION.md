@@ -1159,7 +1159,7 @@ HAP 内 `resources/base/profile/main_pages.json` = 9 页（含 `pages/Instances`
 签名首次尝试**失败**（原文）：`powershell : File ... tools\sign-hap.ps1 cannot be loaded. ... is not digitally signed. You cannot run this script on the current system. ... about_Execution_Policies`（命令未带 `-ExecutionPolicy Bypass`）。加 Bypass 后：
 
 ```
-$env:JAVA_HOME='D:\jdk17\jdk-17'; $env:SIGN_PASS='itwill123'
+$env:JAVA_HOME='D:\jdk17\jdk-17'; $env:SIGN_PASS='<REDACTED-V1-KEY-2026-12-06>'
 powershell -ExecutionPolicy Bypass -File tools\sign-hap.ps1 -StorePass $env:SIGN_PASS -KeyPass $env:SIGN_PASS -Deliver
 → Sign Hap success! / verify-app success；SIGN_EXIT=0
 → …\apps\arkui-schedule\dist-harmony\arkui-schedule-harmony-debug-signed.hap
@@ -1271,7 +1271,7 @@ $env:DEVECO_CLI_STUDIO_PATH='D:\A-DevEco\DevEco Studio'; $env:DEVECO_SDK_HOME='D
 powershell -ExecutionPolicy Bypass -File tools\build-harmony.ps1 -Cores 4 -Product default
 → BUILD SUCCESSFUL in 22 s 148 ms（首次：删描述行）/ in 11 s 357 ms（最终：内联 Text）
 → CompileArkTS 两次均实际执行（非 UP-TO-DATE）；✓ 产物验收通过；overlay(finally) applied=false
-$env:JAVA_HOME='D:\jdk17\jdk-17'; $env:SIGN_PASS='itwill123'
+$env:JAVA_HOME='D:\jdk17\jdk-17'; $env:SIGN_PASS='<REDACTED-V1-KEY-2026-12-06>'
 powershell -ExecutionPolicy Bypass -File tools\sign-hap.ps1 -StorePass $env:SIGN_PASS -KeyPass $env:SIGN_PASS -Deliver
 → Sign Hap success! / verify-app success；最终 HAP 4,798,631 B SHA256=DD327D875B9D8935AA78DAE157F0ECA6E37D2A909D934576006FA67F394911FF
 $hdc='D:\A-DevEco\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe'
@@ -1559,7 +1559,7 @@ GATE3_EXIT=0                       # validate-app
 - 最终源码（auto_rotation）构建：`BUILD SUCCESSFUL in 9 min 15 s 542 ms`，42 tasks = 23 executed / 19 up-to-date，
   `CompileArkTS` 4 min 46 s 546 ms；`✓ 产物验收通过`；unsigned HAP **4,650,349 B /
   SHA256=20AFA9F6D0EC3EE899FADEBE590D694179B6A455C125CEB527DAAAF83A7B659B**。
-- 签名需显式 `-StorePass itwill123`（`signing/pass.txt` 是轮换后的 v2 口令，v1 p12 不认；
+- 签名需显式 `-StorePass <REDACTED-V1-KEY-2026-12-06>`（`signing/pass.txt` 是轮换后的 v2 口令，v1 p12 不认；
   首次不传口令失败一次，非源码问题）；`Sign Hap success!` / `verify-app success`（v2 材料不全 → v1 回退告警仍在）。
   交付 HAP `dist-harmony/arkui-schedule-harmony-debug-signed.hap` **4,713,925 B /
   SHA256=CD1945B3864F6607CEA1CF1A138AC17A4778794718B7B845229D47BFAA45CE52**。
@@ -1607,7 +1607,7 @@ GATE3_EXIT=0                       # validate-app
 - 尝试 1：`BUILD SUCCESSFUL in 9 min 25 s 21 ms`，但随后 `verify-hap` **6 项失败**——HAP 内 `main_pages.json` 仅 9 页（无 `pages/Handwriting`），`modules.abc` 无 `Handwriting` / `OcrBatch` / `hw-page-` / `PageBook` 符号；产物 4,175,724 B / SHA256=F25A082F2B946721F06FACC12103CCC6C77C1AF68B46724E94716EF3CBFC8C16。覆盖层在编译期不在树上（构建中途被还原），该产物作废、未装机；根因为外部并发还原覆盖层，非源码错误。
 - 尝试 2（交付）：`BUILD SUCCESSFUL in 9 min 3 s 971 ms`，42 tasks = 26 executed / 16 up-to-date，`CompileArkTS` **4 min 27 s 651 ms**；`✓ 产物验收通过`（main_pages 含 `pages/Handwriting`；`modules.abc` 含 Handwriting×16 / OcrBatch×7 / `hw-page-`×1 / PageBook×2）。
   - unsigned HAP `entry-default-unsigned.hap` **4,730,023 B / SHA256=F31C4BDB4A77BB7D91E724D548A55BB6F241762E6085AB52B0745419CF29102D**。
-  - 签名（`-ExecutionPolicy Bypass`，`$env:JAVA_HOME='D:\jdk17\jdk-17'`，`$env:SIGN_PASS='itwill123'`）：`Sign Hap success!` / `verify-app success`（v2 材料不全 → v1 回退告警仍在）；交付 HAP `dist-harmony/arkui-schedule-harmony-debug-signed.hap` **4,789,445 B / SHA256=493364E26AFD645AA46BEA74CEEEFF7D9C1CC71D3363C135802153AC10B8F084**。
+  - 签名（`-ExecutionPolicy Bypass`，`$env:JAVA_HOME='D:\jdk17\jdk-17'`，`$env:SIGN_PASS='<REDACTED-V1-KEY-2026-12-06>'`）：`Sign Hap success!` / `verify-app success`（v2 材料不全 → v1 回退告警仍在）；交付 HAP `dist-harmony/arkui-schedule-harmony-debug-signed.hap` **4,789,445 B / SHA256=493364E26AFD645AA46BEA74CEEEFF7D9C1CC71D3363C135802153AC10B8F084**。
   - `overlay(finally): applied=false（已断言）`；`node tools/overlay.mjs status` → `[overlay] applied=false`。
 - **ShellRail + Home: compile-verified**。最终 `modules.abc`（2,698,640 B）含 `ShellRail`（偏移 159244）与 `Home`（354401）；编译日志唯一相关告警是 `Home.ets:95 getParams` / `:171 pushUrl` / `:173 showToast` 已废弃，**无 ArkTS 错误，无需修源码**。
 - `services/instanceGrantStore.ets`：仍未被任何模块引用，最终 `modules.abc` 中**无** `instanceGrantStore` 符号 → **SKIPPED（未编入产物）**，与预期一致。
@@ -1642,7 +1642,7 @@ GATE3_EXIT=0                       # validate-app
 - 尝试 2（交付）**SUCCESSFUL**：`BUILD SUCCESSFUL in 10 s`，42 tasks = 23 executed / 19 up-to-date，`CompileArkTS 6 s 968 ms`，`✓ 产物验收通过`；`overlay(finally): applied=false（已断言）`。日志 `.build-logs/build-20261121-132324.log`。
 - **显式编译判定**：最终 `modules.abc`（2,785,560 B，compiler `loader_out` 与 HAP 内 `ets/modules.abc` 字节一致）含 `SchedulePane`×7 @348841、`DotsPane`×6 @348783、`InstancesPane`×6 @348903、`CloudChatPane`×6 @348966、`Home`×9 @344265、`ShellRail`×6 @148708、`pages/Home`×5、`deepLinkId`×4。三份门槛文件（`pages/panes/*.ets`、`Home.ets`、`EntryAbility.ets` 的 `loadContent('pages/Home')`）**全部编译通过并进入交付 HAP**；无残留 ArkTS 错误。
 - 产物：unsigned HAP **4,846,331 B / SHA256=80BF22122DD90819F6813A64C616AF05FD0FD31701E2AF53F568C91EC6E3C63A**。
-- 签名（`-ExecutionPolicy Bypass`，`$env:JAVA_HOME='D:\jdk17\jdk-17'`，`$env:SIGN_PASS='itwill123'`）：v2 材料不全 → v1 回退告警仍在；`Sign Hap success!` / `verify-app success`；交付 HAP `dist-harmony/arkui-schedule-harmony-debug-signed.hap` **4,919,606 B / SHA256=3F2923798844F5B00F8ABF203D2D3269CD9A7FB61FB9065712775FCE5E472F87**。
+- 签名（`-ExecutionPolicy Bypass`，`$env:JAVA_HOME='D:\jdk17\jdk-17'`，`$env:SIGN_PASS='<REDACTED-V1-KEY-2026-12-06>'`）：v2 材料不全 → v1 回退告警仍在；`Sign Hap success!` / `verify-app success`；交付 HAP `dist-harmony/arkui-schedule-harmony-debug-signed.hap` **4,919,606 B / SHA256=3F2923798844F5B00F8ABF203D2D3269CD9A7FB61FB9065712775FCE5E472F87**。
 - 装机：`hdc -t 192.168.1.7:33023 install -r` → `install bundle successfully`；每次注入前 `aa force-stop com.oray.sunloginclient` + `power-shell wakeup` + 解锁上滑；`aa start -a EntryAbility -b com.itwill.schedule` → `start ability successfully`。启动页确为 `pages/Home`（见 2a）。
 
 **shell smoke（`uitest dumpLayout` + `screenCap`，证据均在 `.tmp/device-shots/smoke-*`）**
@@ -1685,7 +1685,7 @@ GATE_VALIDATE_EXIT=0                 # ✅ 全部通过：8/8（relative 459 / m
 
 **交付树与构建判定**：`git rev-parse HEAD` = `fc6dfd77cf6771f7b1f4d222c0777084a444021a`，改动前 `git status --porcelain` 干净。unsigned HAP `apps/arkui-schedule/entry/build/default/outputs/default/entry-default-unsigned.hap` mtime `2026-11-21T14:00:47+08:00`，新于 tracked 源码最新 mtime `2026-11-21T13:45:43+08:00`（`tools/test/paneLayout.test.mjs`）→ **跳过重建**；沿用 `.build-logs/build-20261121-134723.log`（逐字 `BUILD SUCCESSFUL in 12 min 15 s 54 ms`），未出现 `overlay.mjs status applied=true` 的 stall，故未执行 restore。
 
-**签名链（显式声明）**：同一次构建日志逐字打印 `hvigor WARN: No signingConfig found for product default` —— hvigor 的 `default` product **没有签名配置**，`entry-default-unsigned.hap` 未签名、不能装机。真机装的**不是**这份 unsigned 构建产物，而是 `sign-hap.ps1` 对它离线签名、`-Deliver` 到 `apps/arkui-schedule/dist-harmony/arkui-schedule-harmony-debug-signed.hap` 的那份。链路 = 构建产物 unsigned HAP → `hap-sign-tool.jar sign-app` → 交付 HAP → `hdc install -r`。签名用 `-ExecutionPolicy Bypass` + `$env:JAVA_HOME='D:\jdk17\jdk-17'` + `$env:SIGN_PASS='itwill123'`；v2 材料缺 `.cer`/`.p7b`，脚本告警 `falling back to v1 (LEAKED KEY)`，证书链 Huawei CBG Root CA G2 → Huawei CBG Developer Relations CA G2 → 调试叶证书（有效期至 2027-11-15）。工具输出逐字 `Sign Hap success!` / `sign-app success` / `verify-app success` / `verify: Verify success`。交付 HAP **4,900,124 B，SHA256=318FDDA591F3E1C94E9AE5D2EEE5EFC63B65BF1A13135AA8A2AFB1A0FD81616F**。
+**签名链（显式声明）**：同一次构建日志逐字打印 `hvigor WARN: No signingConfig found for product default` —— hvigor 的 `default` product **没有签名配置**，`entry-default-unsigned.hap` 未签名、不能装机。真机装的**不是**这份 unsigned 构建产物，而是 `sign-hap.ps1` 对它离线签名、`-Deliver` 到 `apps/arkui-schedule/dist-harmony/arkui-schedule-harmony-debug-signed.hap` 的那份。链路 = 构建产物 unsigned HAP → `hap-sign-tool.jar sign-app` → 交付 HAP → `hdc install -r`。签名用 `-ExecutionPolicy Bypass` + `$env:JAVA_HOME='D:\jdk17\jdk-17'` + `$env:SIGN_PASS='<REDACTED-V1-KEY-2026-12-06>'`；v2 材料缺 `.cer`/`.p7b`，脚本告警 `falling back to v1 (LEAKED KEY)`，证书链 Huawei CBG Root CA G2 → Huawei CBG Developer Relations CA G2 → 调试叶证书（有效期至 2027-11-15）。工具输出逐字 `Sign Hap success!` / `sign-app success` / `verify-app success` / `verify: Verify success`。交付 HAP **4,900,124 B，SHA256=318FDDA591F3E1C94E9AE5D2EEE5EFC63B65BF1A13135AA8A2AFB1A0FD81616F**。
 
 **装机 / 启动**：`hdc tconn 192.168.1.7:33023`（全程 `-t 192.168.1.7:33023`），每次注入前 `aa force-stop com.oray.sunloginclient` + `power-shell wakeup` + 解锁上滑；`install -r` → `install bundle successfully`；`aa start -a EntryAbility -b com.itwill.schedule` → `start ability successfully`。启动仍是 `pages/Home` 外壳 dots 节（`dots` / `新建对话（dots 尚未接线）` / `dots 尚未接线`）。
 
@@ -1727,7 +1727,7 @@ GATE_VALIDATE_EXIT=0                         # ✅ 全部通过：8/8（JSON5/JS
 ```
 powershell -ExecutionPolicy Bypass -File apps/arkui-schedule/tools/sign-hap.ps1 `
   -Hap entry/build/default/outputs/default/entry-default-unsigned.hap `
-  -StorePass $env:SIGN_PASS -Deliver      # JAVA_HOME=D:\jdk17\jdk-17, SIGN_PASS=itwill123
+  -StorePass $env:SIGN_PASS -Deliver      # JAVA_HOME=D:\jdk17\jdk-17, SIGN_PASS=<REDACTED-V1-KEY-2026-12-06>
 ```
 - 第 1 次尝试未传 `-StorePass`、脚本回退读 `signing/pass.txt` → `11014003 Init keystore failed / keystore password was incorrect`，未产出文件；第 2 次显式用 `SIGN_PASS` 成功。
 - `v2 signing material incomplete ... falling back to v1 (LEAKED KEY)` 告警仍在（密钥治理未决）；`Sign Hap success!` / `verify codesign success` / `verify-app success`。
@@ -1769,7 +1769,7 @@ Did you mean 'height'? At File: .../entry/src/main/ets/pages/Settings.ets:142:6
 
 **Signing chain (explicit statement)**: the normal chain is **source → hvigor unsigned HAP → `sign-hap.ps1` offline sign → `dist-harmony/arkui-schedule-harmony-debug-signed.hap` → `hdc -t 192.168.1.7:33023 install -r`**. In this round hvigor never reached `SignHap` (compile failed), so there is **no `c20cc42` unsigned HAP, no `c20cc42` signed/delivered HAP, and no `c20cc42` signing timestamp — nothing was installed**. The build log therefore has no `No signingConfig found for product default` line this time; prior successful build logs (§15.16/§15.16a) carry that line, which is why the sign script is required at all. No HAP path/size/SHA256/timestamp can be reported for `c20cc42`.
 
-**Sign tool behaviour (checked independently, not a device install)**: `sign-hap.ps1 -StorePass $env:SIGN_PASS -Deliver` (`JAVA_HOME=D:\jdk17\jdk-17`, `SIGN_PASS=itwill123`, `-ExecutionPolicy Bypass`) now **refuses** before producing any file. Exact refusal (`.tmp/settings-root-sign-refusal.log`):
+**Sign tool behaviour (checked independently, not a device install)**: `sign-hap.ps1 -StorePass $env:SIGN_PASS -Deliver` (`JAVA_HOME=D:\jdk17\jdk-17`, `SIGN_PASS=<REDACTED-V1-KEY-2026-12-06>`, `-ExecutionPolicy Bypass`) now **refuses** before producing any file. Exact refusal (`.tmp/settings-root-sign-refusal.log`):
 ```
 [sign-hap] REFUSING LEAKED V1 KEY: v2 signing material incomplete
 (need itwill-debug-v2.p12 / .cer / .p7b). Pass -AllowLegacyV1Key to deliberately use the LEAKED v1 key.
