@@ -1516,7 +1516,7 @@ tmp+rename；⑥ **F-6/P3** §1 行「既有测试全部从 `V2SyncRuntime` 直�
 
 **未验证**：真机未跑本批（`checkout` 只用出厂 bridge 夹具证过）；19:17 那次建会话失败的真实原因仍 `unverified`（两个候选：`agentPresets.resolve('chat')` 或 `mkdir(process.cwd())`）；`hideChat` 与 ff-checkout 的重叠窗口（评审 P3-4）另开模块。
 
-## 7.26 b40 批次：会话声明（新建不再需要电脑同意）（2026-12-03，未提交）
+## 7.26 b40 批次：会话声明（新建不再需要电脑同意）（2026-12-03，已提交 `3fa10cd` + `49a828b` + `a10176d`）
 
 **需求（用户原话转述）**：「直接开 `mod-chat-declaration`」。b39 只删掉了「同意」的**语义**（24 h 过期、每轮上限、
 取消窗口与相关文案），平板新建仍然是一个「请求 + 回执」握手；本批把协议换成 `docs/CHAT-DECLARATION.md` §3 的**声明**：
@@ -1701,7 +1701,7 @@ weakened 0 / deleted 0）；`validate-app` 8/8（70/679/936/12/2）；`tsc` exit
 **未验证**：真机观感（未重新装机）；深色模式下的弹层底色；合并评审另指出「`modules.abc` 里找到两条 `'ghost' : 'secondary'`」
 这句**不成立**（见 `VERIFICATION.md` §15.30 的更正）——b45 的方向只有「源码 + 12/12 测试 + blob」三项证据，没有 HAP 字节证据。
 
-## 7.31 b48C 批次：远程对话对等——云端与 dots 都能和远程 DSH 对话（2026-12-06，未提交）
+## 7.31 b48C 批次：远程对话对等——云端与 dots 都能和远程 DSH 对话（2026-12-06，已提交 `d00e164`）
 
 **动机（用户对 b47 的纠正）：** b47 把「在电脑上继续」做成了 **dots 独有**，云端会话只剩一句事实。用户纠正：**云端对话与 dots
 都能和远程 DSH 对话**；两者唯一的差别是 dots 作为 agent 持有**按目标实例的远程控制工具授权**——那是授权表里的真实权限，不是
@@ -1790,7 +1790,7 @@ Rule 9（合并树，10:36–10:38 那一次）：`apps/arkui-schedule/.build-lo
 retarget 被判**等价**、`weakened 0 / deleted 0`；P 级发现均落在 b48B/b48C，登记见 §7.31 与 §7.33。
 **未验证**：真机文案与 toast（本批无装机）；`已在本机创建；` 在长句 / 大字号下的折行观感。
 
-## 7.33 b48B 批次：把 chat 的工具隔离真正接上（2026-12-06，未提交）
+## 7.33 b48B 批次：把 chat 的工具隔离真正接上（2026-12-06，已提交 `b05d323`）
 
 **动机**：`installChatToolDeny()` 从 P3 起就是一个**没有生产调用者**的函数（`docs/CHAT-SYNC.md` §7 的「二期」一栏、`docs/CHAT-SEND-PATH.md` §6 的第 1 项）：它必须在**有 scope 的 agent ctx** 上调用 `ctx.tools.restrict()`，而挂在插件根 ctx 上会把 `standard` 会话的文件 / 命令工具一起摘掉。本批的答案是宿主里唯一存在的 per-preset 装配缝——**preset 自己的 `plugins` 行**。
 
