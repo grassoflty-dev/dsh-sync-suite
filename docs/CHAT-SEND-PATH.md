@@ -24,12 +24,14 @@
 
 **本批不实现的三个理由是硬性的，不是工作量问题：**
 
-- **安全前提没有就位**：`chat` preset 的工具隔离（`deny = 已注册工具 − 白名单`，
-  白名单只有 `ask_user_question` / `todo_write`，`src/chatPreset/allow.ts:30`）**今天没有接线**
-  （`src/chatPreset/index.ts:1-8` 明说「只提供可调用函数，不自动接线」）。一旦平板能发 prompt，
-  电脑上的 agent 就会带着**未隔离的工具**跑一段由平板写下的自然语言——这正是
-  `docs/CHAT-APP.md` §9.4 与 `docs/CHAT-SYNC.md` 的隔离边界要挡的事。先接线、先有反算断言、
-  先有测试，才谈发送。
+- **安全前提**：`chat` preset 的工具隔离（`deny = 已注册工具 − 白名单`，白名单只有
+  `ask_user_question` / `todo_write`，`src/chatPreset/allow.ts:30`）曾经**没有接线**；b48B 起接了——
+  装配行 `src/chatPreset/guard.ts` 与 `cordis.patch.yml` 的 `chat-tool-guard` 行在 chat preset scope 里
+  注册 `agent/created` 监听器，在该会话**自己的 agent scope** 上反算 deny 并断言可见集，失败不吞。
+  **但它只在下一次 DSH 启动后生效**，而且装配 / 隔离失败时按 fail-closed 让 chat 会话**根本建不起来**——
+  「已接线」不等于「这台机器今天已经隔离」。一旦平板能发 prompt，电脑上的 agent 就会带着这段由平板写下的
+  自然语言跑，所以 `docs/CHAT-APP.md` §9.4 与 `docs/CHAT-SYNC.md` 的隔离边界仍是发送的前置条件；差别只是
+  它现在有了生产调用路径（`mod-plugin-chat-tool-isolation`，`docs/MODULES.md` §7.33、`docs/VERIFICATION.md` §15.34）。
 - **单写者规则会被绕过**：`docs/CHAT-SYNC.md` §1/§5 规定同一会话同一时刻只有一个写者。
   仓库投递发生在**电脑进程内**，于是「电脑上正开着这条会话的人」与「平板排队进来的 prompt」
   会同时写同一条会话。今天没有任何租约关系能表达「这条会话正被人用着」（`promptGate` 的
@@ -133,9 +135,13 @@
 
 ## 6. 下一批必须按顺序建的东西（每一件都是独立可评审的模块）
 
-1. `mod-plugin-chatpreset-wire`：把 `installChatToolDeny` 接到 chat 会话的装配路径上，
-   保留 `restrict` 后的可见集断言（`src/chatPreset/isolate.ts:370-421`），并补一条**红证**：
-   未接线时白名单外的工具可见。**没有这一条，发送功能不能上。**
+1. ~~`mod-plugin-chatpreset-wire`~~ **已交付**（b48B `mod-plugin-chat-tool-isolation`）：`installChatToolDeny`
+   现在有一条生产调用路径——`src/chatPreset/guard.ts` 的 `agent/created` 监听器 + `cordis.patch.yml` 的
+   `chat-tool-guard` 行，`restrict` 之后的可见集断言（`src/chatPreset/isolate.ts:370-421`）原样保留，
+   接线层单测 `test/chat-preset-wiring.test.mjs`（13 tests / 47 `assert.`）。**两个边界必须一起读**：这一行
+   只在下一次 DSH 启动后加载；装配或隔离失败 ⇒ 会话创建失败（fail-closed），不是降级。**红证缺口**：
+   「未接线时白名单外的工具可见」这条对照没有在本仓库文档里登记，本节不声称已捕获（`unverified`）——
+   发送功能不能只靠「接线了」这一个词放行。
 2. `mod-app-chat-prompt-model`：纯模型（`tp-` 命名空间、五键、文本上限、字节构造、fail-closed
    解析），平板与插件各一份字节级测试；`syncUploadScope.ts` 与 `git-bridge.js` 的两处白名单。
 3. `mod-plugin-chat-prompt-delivery`：阶段 1.45 + 账本 + 每 id 闩 + 冻结码 + 面板行 + `state.json`；

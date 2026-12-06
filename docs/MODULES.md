@@ -292,6 +292,9 @@ mod-v2-contract
 | `mod-plugin-chat-declaration` | **电脑端无条件采纳会话声明**（b40，已提交 `3fa10cd`）：新增纯模型 `src/chats/declarations.ts`（声明字节 / fail-closed 解析 / `tab-` 命名空间 / `presetOfKind`）与相位 `src/chats/adopt.ts`（读 `chat-declarations/*.json` → 跳过已发布 / 已本机 → `create({sessionId,agentPreset})` → 复核返回 id 与 preset → `rename`；零写入、永不抛、按 id 内存闩、无每轮配额）；`sync/cycle.ts` 阶段 1.4 换成 `chatAdopt` 端口 + `CycleResult.chatAdopt`（五项计数 + 码→条数）；`sync/bootstrap.ts` / `src/index.ts` 接线（`hasLocalSession` 复用导出相位那套 sessions 扫描）；面板 `client.js` 逐码一行 + `engine/settings.ts` 把 `{code,at,codes}` 落 `state.json`；**删除** `src/chats/requests.ts` / `createChat.ts`（+ `dist/` 孪生）、`chatCreate` 端口/字段、`isConfinedChatAckPath`、`chat-requests/**`、`MAX_REQUESTS_PER_CYCLE`、`expired` 状态与分支、`REQUEST_TTL_MS` | 待 Lead 提交（哈希由 Lead 填） | （Lead 填） | 提交前回滚 = 恢复 `src/chats/{requests,createChat}.ts` 与 `dist/` 孪生、`sync/cycle.ts` 的阶段 1.4 / `chatCreate` 字段 / `isConfinedSyncPath` 的 ack 项、`sync/bootstrap.ts` / `src/index.ts` / `src/remote/sessionPrompt.ts` 的相应增量，删除 `src/chats/{declarations,adopt}.ts`、`dist/chats/{declarations,adopt}.js`、`test/{chat-adopt,chat-declaration}.test.mjs`，还原面板采纳行与 `state.json` 的 `chatAdopt` 键并重跑 `node scripts/build.mjs`；提交后 `git revert <hash>`（独立叶子，但**与 app 侧同一批**：两端白名单必须同时回滚，否则声明文件会变成越界路径） | 承接 `mod-plugin-chat-sync`（导出）与 `mod-plugin-sync-periodic-trigger`（5 分钟周期，否则声明永远没人采纳）；`sync/cycle.ts` / `sync/bootstrap.ts` / `src/index.ts` / `dist/` 是插件共用文件与单一构建窗口，撞文件须串行；被 app 侧 `mod-app-chat-declaration` 依赖（两端同批提交）；无下游 | `docs/CHAT-DECLARATION.md` §3/§6/§7；`docs/CHAT-APP.md` §9.4；`docs/FAILURE-MODES.md` §11；测试 `packages/dsh-dots/test/{chat-adopt,chat-declaration}.test.mjs`；门闸数字见本文 §7.26（由设计师回填，本行不自造） |
 | `mod-app-chat-declaration` | **平板写声明，不写请求**（b40，已提交 `49a828b`）：新增纯模型 `model/chatDeclaration.ts`（id / 路径 / `isChatDeclarationUploadPath` / 字节构造 / fail-closed 解析 / `DECLARED_DETAIL`）与唯一写口 `services/chatDeclarationStore.ets`（单飞 + 与 `hideChat` 同一把提交锁 + tmp/回读/rename + 撞名重铸 3 次 + 触发既有周期）；`model/syncUploadScope.ts` 放行 `chat-declarations/**`；`ChatCreateSheet.ets` 去掉「待建会话」区块与取消、加 `纯云端对话` / `dots 对话` 二选一（默认 = 打开时的分段）；`Chats.ets` / `CloudChatPane.ets` 调 `declare(title, kind)`、删 pending 区块与 tick 管道；声明在列表就地显示、详情是诚实空态；**仓库外还有一份事实**：`model/declarationJournal.ts` + `services/declarationJournalStore.ets`（`append` / `reconcile`：`chats/<id>/meta.json` 已存在 ⇒ 删声明文件并出队） |
 | `mod-doc-chat-declaration` | **一个仓库只留一份设计**（b40 文档）：`docs/CHAT-DECLARATION.md` §3 改写成 as-built（**更正**首版机制：平板自己那行被快进静默回退、索引有整轮 schema 门禁，而不是「删掉电脑那行」），§5 去掉「协议变更还没做」，新增 §6 本批交付与 §7 接受后果；`CHAT-APP.md` §9 重写；`DATA-CONTRACT{,-v2}.md` 登记 `chat-declarations/`；`CHAT-SYNC.md` 短节 + 指针；`FAILURE-MODES.md` §11 采纳码表；`VERIFICATION.md` §15.26 探针证据；`MODULES.md` §1/§5/§7.26；`CLOUD-CHAT-AND-DOTS.md` §8 / `CHAT-DEMO-INTEGRATION.md` / `HANDOFF-2026-11-28.md` 顶部 b40 横幅 | 待 Lead 提交（哈希由 Lead 填） | （Lead 填） | 提交前回滚 = 删除 `docs/VERIFICATION.md` §15.26 与 `docs/FAILURE-MODES.md` §11，还原 `docs/{CHAT-DECLARATION,CHAT-APP,DATA-CONTRACT,DATA-CONTRACT-v2,CHAT-SYNC,CLOUD-CHAT-AND-DOTS,CHAT-DEMO-INTEGRATION,HANDOFF-2026-11-28,MODULES}.md` 本批增量；提交后 `git revert <hash>`（纯文档） | 被 `mod-plugin-chat-declaration` / `mod-app-chat-declaration` / `mod-app-chat-declaration` / `mod-app-chat-declaration` 的文档位置引用；纯文档，无代码依赖、无下游 | 本文 §7.26；`docs/CHAT-DECLARATION.md` §6/§7；文档门闸 = `node apps/arkui-schedule/tools/validate-app.mjs` 8/8（不得因纯文档改动而移动） |
+| `mod-app-chat-created-copy` | **b48A**：新建声明的成功句只承诺平板能证明的那一半——`已创建；内容会随后台同步到达` → `已在本机创建；内容会随后台同步到达`（唯一事实源 `model/chatDeclaration.ts` 的 `DECLARED_DETAIL`，驱动两段列表行、两个成功 toast 与 `ChatDetail` 的声明行正文）；`declarationJournal.ts` 一处注释同步，协议 / 声明字节 / 状态机 / `DECLARED_TITLE` 一字未动 | 已提交 `9861e1c`；真机文案与 toast **未装机、未观察**（`unverified`） | `9861e1c` | 提交前回滚 = 把 `model/chatDeclaration.ts:67` 的句子改回旧句、`:55–66` 的取舍注释还原，并把 `chatCreateCopy` CCP-03 / `chatDeclaration` DCL-32 / `chatDeclarationUi` CDU-06/07 / `chatList` CL-10 四处字面量钉子改回旧串；提交后 `git revert 9861e1c`（独立叶子：零服务 / 零协议 / 零页面结构改动） | 承接 `mod-app-chat-declaration`（`49a828b`，声明通道是它建的）并关闭 `docs/REVIEW-b47-merged.md` 的 P2-1（`已创建` 的时态）；与 b48B / b48C 文件集不相交；无下游 | 本文 §7.32；`docs/VERIFICATION.md` §15.33 |
+| `mod-plugin-chat-tool-isolation` | **b48B**：把 chat 的工具隔离**真正接上**（此前 `installChatToolDeny()` 无生产调用者）——新增装配行 `src/chatPreset/guard.ts`（`installChatToolGuard()` 在本 preset scope 注册 `agent/created` 监听器；`guardChatAgent()` 在该会话**自己的 agent scope** 上跑既有 `installChatToolDeny()` 的反算 + 可见集断言，任何失败都不吞）；`cordis.patch.yml` 的 chat preset `plugins` 新增 `chat-tool-guard` 行（`name: 'dsh-dots/chat-preset-guard'`），`package.json` 新增同名子路径导出 → `dist/chatPreset/guard.js`。**生效时机**：只在**下一次 DSH 启动**加载这个 preset 之后；装配不起来 ⇒ preset `broken` ⇒ chat 会话**建不起来**（fail-closed），`standard` 会话的 scope 链里没有 chat preset scope，监听器不会被调用 | 未提交（b48 工作树）；插件**未装机**，guard 尚未在真实宿主里跑过 → `unverified` | （待 Lead 填） | 提交前回滚 = 删除 `src/chatPreset/guard.ts` / `dist/chatPreset/guard.js` / `test/chat-preset-wiring.test.mjs`，撤销 `src/chatPreset/index.ts` 的再导出与头注释、`package.json` 的 `./chat-preset-guard` 导出、`cordis.patch.yml` 的 `chat-tool-guard` 行，并在 `packages/dsh-dots` 重跑 `node scripts/build.mjs` 重建 `dist`；提交后 `git revert <hash>`（`dist/` 是提交物，只回 `src` 会留悬空导出） | 消费 `mod-plugin-chat-preset` 的 `installChatToolDeny` 与 `src/chatPreset/allow.ts` 的纯对话白名单；`cordis.patch.yml` / `package.json` / 单一 `dist/` 构建窗口是插件共用面（见 §2）；被 `mod-app-chat-prompt-model` / `mod-plugin-chat-prompt-delivery` / `mod-app-chat-composer`（发送链）依赖；无下游 | 本文 §7.33；`docs/VERIFICATION.md` §15.34；`docs/CHAT-SYNC.md` §7；**fail-closed 失败语义已于 2026-12-06 经用户批准（保持 fail-closed），不是待决问题** |
+| `mod-app-remote-converse-parity` | **b48C**：推翻 b47 的 dots-only 出口——新增纯模型 `model/remoteCapability.ts`（`remoteGateStateOf()` → `converse`（只看有没有归一化后的远程目标，**与种类无关**）/ `dotsTool`（`kind === 'dots'` 且该目标实例显式授予 `session.prompt`））；`model/chatConversation.remoteEntryVisible()` **删除**；`pages/ChatDetail.ets` 底部改按 `remoteGate().converse.visible` 出「在电脑上继续」；新 `tools/test/remoteCapability.test.mjs`（9 tests / 33 `assert.`），`chatDemoAlign.test.mjs` 74 → 91 `assert.`；另加一处**仅注释**的 `services/chatStore.ets`（`:102` / `:261`，把「dots 独有的入口」改成「`kind` 作为远程能力判据的种类入参」，剥注释后与 HEAD 逐字节相等） | 未提交（b48 工作树）；真机**未装机、未观察** → `unverified` | （待 Lead 填） | 提交前回滚 = 删除 `model/remoteCapability.ts` / `tools/test/remoteCapability.test.mjs`，把 `remoteEntryVisible()` 及其注释恢复进 `model/chatConversation.ts`、`pages/ChatDetail.ets` 底部改回按种类分支，并还原 `chatDemoAlign.test.mjs` 的 CDA-03/05/06；提交后 `git revert <hash>`（独立叶子；`.ets` 回滚后须重新编译，见 §7.31 的回滚段） | 承接 `mod-app-chat-demo-align`（`bb1f0c3`，它引入 dots-only 判据）与 `mod-instance-grant`（`session.prompt` 工具 id 的唯一来源）；与 b48A / b48B 文件集不相交；被 `mod-dots-remote-control-tool`（b51）依赖；无下游 | 本文 §7.31；`docs/VERIFICATION.md` §15.35 |
 
 > **两次构建纪律（2026-11-23 batch 11）**：两笔提交、**两次构建**、**文件集不相交**（commit 1 = 11 路径；commit 2 = 5 路径，零重叠），所以构建 #1 的证据在构建 #2 之后仍有效。证明：commit-1 文件 mtime ≤ 19:22:48；构建 #2 的 abc 仍含 `hardDisabled`×4 + 三条 D2 文案各 1 + 「指令确认闸尚未接线」0（`.tmp/modules-pairing-badge-pin-guard.abc`，1,834,212 B）。
 
@@ -472,6 +475,9 @@ mod-v2-contract
 | `mod-app-instance-delete-in-row`（b34） | 两份 `entry/src/*/resources/base/profile/main_pages.json`（各删一条） | 已删的 `pages/SettingsInstances` 不能留在页面清单里（打包会缺文件或留死路由）；两份从 13 / 14 降到 12 / 13 | 与所有新增页面的模块共写这两份清单，撞文件必须串行；只删 `pages/SettingsInstances` 一条，`pages/Instances` 与其余页逐条保留 |
 | `mod-app-instance-delete-in-row`（b34） | `apps/arkui-schedule/entry/src/main/ets/pages/Instances.ets`（**仅注释**） | 路由壳仍传 `configurable: true`，但头注释「删除入口已迁到 pages/SettingsInstances」已反了，改成「删除在每一行，由 InstancesPane 承担」 | 该文件是 `mod-shell-instances-pane` 的瘦身产物（21 行壳），只改注释、不改装配；与再动实例路由的模块须串行 |
 | `mod-app-instance-delete-in-row`（b34） | 已删除的 `apps/arkui-schedule/entry/src/main/ets/pages/SettingsInstances.ets` + `tools/test/settingsSources.mjs`（移除 `readDeletePage()`） | 旧删除子页整体删除：入口与三处写入都搬进 `InstancesPane`，页面本身没有剩余职责；设置页界面树的共享读者不再有它的读取口 | 该文件仍被 `settingsIaGuards` / `uiTokens` / `structureGuards` 读取，三份读者**已随本批一并 retarget 改净**（不再 import 已删的 `readDeletePage()`、不扫已删页、不读已删文件；`assert.` 15,076→15,137，见 §7.21）；再删或复活该页必须同时改这三份读者，否则 ENOENT / 缺导出 |
+| `mod-app-remote-converse-parity`（b48C，未提交） | `apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets`（底部出口分支 `:714` + `remoteGate()` `:617` + 文件头注释）、`model/chatConversation.ts`（**删除** `remoteEntryVisible()` 导出与其「dots 独有能力」注释）、`services/chatStore.ets`（**仅注释** `:102` / `:261`：原写详情页按 `kind` 决定「页头标签与 dots 独有的入口」，改成「把 `kind` 当作远程能力判据的种类入参」；剥注释去空白后与 HEAD 逐字节相等） | 「在电脑上继续」的可见性判据只能有一个：b47 把它写成 `chatConversation.ts` 的 `remoteEntryVisible(kind)`，而用户口径要求按**远程目标**判、与种类无关，所以判据必须搬进新纯模型 `remoteCapability.ts` 并把 dots-only 导出删掉——留着它，下一个人就会照旧把它当唯一事实源接回去 | `ChatDetail.ets` 被 b47（消息形状 / 打开位置 / 底部二选一）、`mod-app-chat-created-copy`（`DECLARED_DETAIL` 的引用）与更早的错误态模块共写，撞文件须串行；`model/chatConversation.ts` 的导出集合被 `chatDemoAlign.test.mjs` CDA-05 按白名单逐字钉住，删导出必须同批 retarget（本批已做，74 → 91 `assert.`）；`ChatDetail.ets` 是 `.ets`，Rule 9 由 Designer 在合并树上统一跑，本批不自带编译证据 |
+| `mod-plugin-chat-tool-isolation`（b48B，未提交） | `packages/dsh-dots/package.json`（新增 `exports["./chat-preset-guard"]` → `./dist/chatPreset/guard.js`）、`packages/dsh-dots/cordis.patch.yml`（chat preset 的 `plugins` 新增 `chat-tool-guard` 行） | preset 的 `plugins` 行是宿主里**唯一**的 per-preset 装配缝：`ctx.tools.restrict()` 只接受带 scope 的 ctx，挂在插件根 ctx 上会把 `standard` 会话的文件 / 命令工具一起摘掉（`src/chatPreset/index.ts:1-8` 记的就是这个拒绝理由），所以隔离只能从 preset scope 里装配；子路径导出是宿主解析这一行的方式（`cordis.patch.yml` 的 `name:` 走包内子路径，profile 里 `dsh-dots` 是指向本仓库 `dist` 的符号链接） | 两条都是插件打包 / 分发面：`cordis.patch.yml` 同时是 chat 与 dots 两个 preset 的唯一声明，插入位置被 `preset-dots-row.test.mjs` 的切片比对钉住（必须在 compaction 组**之前**，否则切片尾部换行一变该守卫就红）；`package.json` 的 `exports` 是发布契约，改它必须让 `dist/chatPreset/guard.js` 真存在（`dist` 是提交物，只回 `src` 会留悬空导出）；与其它插件模块共用单一 `dist/` 构建窗口，撞文件须串行；真实宿主里这一行是否被加载 `unverified` |
+| 本批文档（b48 A/B/C，`b48-docs`） | `docs/{MODULES,VERIFICATION,CHAT-SEND-PATH,CHAT-DEMO-INTEGRATION,CHAT-SYNC,ROADMAP,CHAT-APP}.md`、`docs/FLAKES.md`（两条新登记）、`docs/COMMIT-PLAN-2026-12-06.md`（新） | b48B 把「chat 工具隔离未接线」变成假话，b48C 把「在电脑上继续是 dots 独有」变成假话：这两句分别写在发送通道设计、demo 差距表、chat 同步的安全边界与路线图里，不逐条 retarget 就会留下「文档说没接、代码已经接了」——与「文档说接了、代码没接」同样是反向的静默失败 | 六份都是跨模块共享面（§7.31 由 b48C 的作者车道先写，本批只补回滚路径与评审指针，不改它的技术内容）；`VERIFICATION.md` 是 append-only 证据载体、`MODULES.md` 是「登记即事实」的唯一索引，改写只许针对**已被代码推翻**的句子，不许把仍然成立的句子改弱；`docs/REVIEW-*.md` 一律不动（历史记录归独立评审） |
 
 ## 3 提交与标签约定
 
@@ -1659,9 +1665,9 @@ b46 自己那一跑是增量（CompileArkTS UP-TO-DATE，**不算** Rule 9）。
 `docs/CHAT-SEND-PATH.md`），所以页面里没有输入框、没有发送键、没有假流式。
 
 **改动（4 个源文件 + 1 个纯模型 + 1 个测试 + 2 份文档）**：
-`model/chatConversation.ts`（新，纯逻辑：种类标签 / `subtitleOf` / `remoteEntryVisible` / `READ_ONLY_SLOT_NOTE`）；
+`model/chatConversation.ts`（新，纯逻辑：种类标签 / `subtitleOf` / `READ_ONLY_SLOT_NOTE`；当时那个 `remoteEntryVisible` 已被 b48C 删除，见 §7.30）；
 `pages/ChatDetail.ets`（user 右侧 `brand_soft` 气泡 + assistant 左侧整行、消息间不画线；`Scroller` 打开停在最新一条；
-页头副标题 `<种类> · 只读 · <时间>`；底部 dots → 「在电脑上继续」，云端 → 一句事实；种类未读出时两块都不渲染）；
+页头副标题 `<种类> · 只读 · <时间>`；底部 dots → 「在电脑上继续」，云端 → 一句事实（**b48C 推翻**：两种会话都有出口，见 §7.30）；种类未读出时两块都不渲染）；
 `services/chatStore.ets`（`loadChat` 顺带返回 `preset`——同一份 `session.jsonl`、零额外读盘；新增 `declarationPresetOf(id)` 只读声明目录）；
 `model/chatList.ts`（新增 `declaredPresetOf`，与 `mergeDeclaredRows` 同一条 `kind → preset` 映射）。
 `tools/test/chatDemoAlign.test.mjs`（新，11 tests / **74 assert.**，CDA-01…11；合并评审计数，作者原写 61 是漏算）；`docs/CHAT-DEMO-INTEGRATION.md` §9（上游 demo 元素清单 +
@@ -1674,11 +1680,11 @@ weakened 0 / deleted 0）；`validate-app` 8/8（70/679/936/12/2）；`tsc` exit
 
 **评审**：**独立评审 `docs/REVIEW-b47-merged.md`**（`planner-b47/review-b47-merged`，只读，写了该文件）：
 `freeze-with-fixes — P0 0 / P1 0 / P2 4 / P3 11`。按该评审修掉的三处：P2-2（底部只在「有记录可谈」时渲染，声明/空态不再说
-「这里显示已经同步过来的记录」）、P3-10（重试重新判定种类，失败后不再保留 dots 独有入口）、P3-5/6（注释与代码对齐）。
+「这里显示已经同步过来的记录」）、P3-10（重试重新判定种类，失败后不再保留 dots 的能力入口）、P3-5/6（注释与代码对齐）。
 未按评审改的：P2-1（`已创建` 的时态，属 b46 的**文案决定**，备选 `已在本机创建` 仍登记为未决）；P3-7/8/9/11 为注释与文档级，
 除本文件已更正的数字外不再动。`docs/REVIEW-b47.md` 仍是**作者自审**，不冒充 freeze。
 
-**未验证**：真机观感（气泡 / 大字号 / 横屏 / 长会话首帧滚动）；云端会话失去原有「在电脑上继续」出口（见 §15.32 的取舍说明）。
+**未验证**：真机观感（气泡 / 大字号 / 横屏 / 长会话首帧滚动）；「云端会话没有出口」这一条**已被用户纠正、b48C 推翻**（见 §7.31：两种会话都有出口）。
 
 ## 7.30 b45 批次：新建弹层的种类高亮（补登记；批次早于 §7.28/§7.29，编号因此靠后；已提交 `4e471b0`）
 
@@ -1694,3 +1700,131 @@ weakened 0 / deleted 0）；`validate-app` 8/8（70/679/936/12/2）；`tsc` exit
 **评审**：`docs/REVIEW-b45.md` 独立只读：`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 4`（P2-1 = 按 blob 冻结）。
 **未验证**：真机观感（未重新装机）；深色模式下的弹层底色；合并评审另指出「`modules.abc` 里找到两条 `'ghost' : 'secondary'`」
 这句**不成立**（见 `VERIFICATION.md` §15.30 的更正）——b45 的方向只有「源码 + 12/12 测试 + blob」三项证据，没有 HAP 字节证据。
+
+## 7.31 b48C 批次：远程对话对等——云端与 dots 都能和远程 DSH 对话（2026-12-06，未提交）
+
+**动机（用户对 b47 的纠正）：** b47 把「在电脑上继续」做成了 **dots 独有**，云端会话只剩一句事实。用户纠正：**云端对话与 dots
+都能和远程 DSH 对话**；两者唯一的差别是 dots 作为 agent 持有**按目标实例的远程控制工具授权**——那是授权表里的真实权限，不是
+界面上的分配开关。所以能力判据按「远程目标」和「按实例授权」分开，不按会话种类分入口。
+
+**一个模块 `mod-app-remote-converse-parity`（3 个源文件 = 1 个新纯模型 + `chatConversation.ts` + `ChatDetail.ets` + `chatStore.ets`（仅注释）；外加 1 个新测试 + 1 个测试改写 + 文档）**：
+- `model/remoteCapability.ts`（新，纯逻辑）：`remoteGateStateOf(input: RemoteGateInput): RemoteGateState` 给出 `converse` 与
+  `dotsTool` 两个能力视图。输入恰好四个字段（`kind` / `hasRemoteTarget` / `hasTargetInstance` / `grantsForTarget`），**没有**任何
+  分配 / 启用状态；`CONTROL_TOOL = 'session.prompt'` 与 `model/instanceGrant.TOOL_SESSION_PROMPT` 逐字同源（测试对钉）。不变式 I1–I8：
+  `converse.visible === hasRemoteTarget` 且与种类无关、`converse.enabled === converse.visible`、
+  `dotsTool.visible === (kind === 'dots' && hasTargetInstance)`、云端恒不可见、`dotsTool.enabled ⇒ visible && 显式授予`、
+  未授权 ⇒ `reason === 'not-granted'`、输入无第五个字段、跨实例由调用方边界保证（模型没有 instanceId，调用方只传目标实例的授权）。
+  无用户可见文案（reason 是键：`ok` / `no-target` / `not-granted`）。
+- `model/chatConversation.ts`：**删除** `remoteEntryVisible()`（dots-only 判据）及其「dots 独有能力」注释；该文件只剩展示口径
+  （标签 / 副标题 / 一句事实）。源码全仓 `remoteEntryVisible` 命中数：改前 **10 行 / 3 个文件** → 改后 **0 行**。
+- `pages/ChatDetail.ets`：底部改为 `if (this.remoteGate().converse.visible)` → `ContinueOnPc()`，否则 `ReadOnlySlotNote()`；
+  `remoteGate()` 把 `kind` / `hasRemoteTarget: this.remoteUrl.length > 0` / `hasTargetInstance: this.remoteUrl.length > 0` /
+  `grantsForTarget: []` 交给纯模型。传空表是刻意的：平板今天解析不到「地址属于哪个实例」（`instanceGrantStore.grantedTools()`
+  要 `targetInstanceId`），本页只消费 `converse`，`dotsTool` 由 dots 面那个模块消费。底部既有闸门
+  （`kindResolved && !declaredPending && messages.length > 0`）逐字不动。
+- `services/chatStore.ets`（**仅注释**，`:102` / `:261`）：两处注释原写详情页按 `kind` 决定「页头标签与 dots 独有的入口」，b48C 后入口按
+  **远程目标**判、与种类无关，那句话已反；现改为「决定页头标签，并把它当作远程能力判据的种类入参（`model/remoteCapability`）」。机械自证
+  （本批复算）：`git diff -U0` 恰好 2 个 hunk `@@ -102 +102 @@` / `@@ -261 +261 @@`、numstat `2 2`，两行都是 `*` 注释行；剥注释与空行后与
+  HEAD 逐字节相等（两侧 12,616 B，sha256 前 8 位 `60136ee0`）——只改注释，不是声明。
+- 测试：新 `tools/test/remoteCapability.test.mjs`（9 tests / **33 assert.**，RCP-01…09 覆盖 I1–I8）；改写 `chatDemoAlign.test.mjs`
+  （CDA-03 改成对等不变式 + `chatConversation` 导出白名单；CDA-05 的 import 断言换新集合 + 按种类分支数 = 4；CDA-06 改成
+  「有目标 → 两种会话都给出口」。）。断言：新文件 +33；`chatDemoAlign` 74 → **91**（+17）；weakened 0 / deleted 0。
+  **逐条分类**（口径 = **整测断言数**：每个 `test(` 块内全部 `assert.` 的条数，**不是**「改动 hunk 内的断言数」；来源
+  `.tmp/b48c2/REPORT.md` §2 的改写清单 + 本批复核 diff，评审 `docs/REVIEW-b48.md` P3-1 用自己的方法复测得到同值）：
+  CDA-03 整测 **3 → 10（+7）**（两种会话的 `converse` 深比较 + 与种类无关 + 无目标理由 + `dotsTool` 按授权两态 + 未授权不启用 +
+  `chatConversation` 键白名单）；CDA-05 整测 **16 → 19（+3）**（其中被改写的断言 1 → 4：import 集合换新 + 值/类型 import + 底部
+  `this.sessionKind` 出现次数 = 4）；CDA-06 整测 **7 → 14（+7）**（出口走 `converse`、底部不得按种类分支、闸门入参逐字段、
+  页面不得消费 `.dotsTool`）。三条都是**加强**，三者增量 +7 / +3 / +7 正好等于 `chatDemoAlign` 的 74 → 91（+17）；
+  **只剩 2 条纯消息改写是等价**（`ContinueOnPc()` / `ReadOnlySlotNote()` 两条正则原样）；weakened **0** / deleted **0**。
+
+**门闸（合并树；Rule 9 由 Designer 统一跑，本模块不单独跑构建）**：Rule 9 = `apps/arkui-schedule/.build-logs/build-20261206-103600.log`，
+**104,396 B**，mtime `2026-12-06 10:38:18.207` **晚于**最新被改的源码 `services/chatStore.ets` `10:32:39.460`：
+`Finished :entry:default@CompileArkTS... after 1 min 22 s 606 ms`（**EXECUTED**，`UP-TO-DATE.*CompileArkTS` = **0**）、`\bERROR\b` = **0**、
+`BUILD SUCCESSFUL in 2 min 6 s 312 ms`、`42 tasks in total: 23 executed, 19 up-to-date`；控制台尾 `.tmp/b48-rule9-r2/console-with-exit.out`
+（**3,789 B**）逐字含 `[overlay] applied=false`、`Exit code: 0`、`✓ 产物验收通过`。产物：HAP **6,222,437 B** @10:38:05.094，
+`ets/modules.abc`（3,576,232 B）串计数 `已在本机创建；内容会随后台同步到达` **=1**、`已创建；内容会随后台同步到达` **=0**、
+`remoteEntryVisible` **=0**、`本页只读：这条会话的消息由电脑上的 DSH 写入` **=1**（`.tmp/b48-rule9-r2/hap/`）；构建前后
+`git status --porcelain` 的 sha256 相同（`98B5B83D…`）。**范围诚实**：ArkTS 绿灯只证明**编译**过；设备行为本批**未装机、未观察** → `unverified`。
+断言（`.tmp/b48c2/ledger.*`，本批复核）：tracked 断言行 HEAD **15,987** → 工作树 **16,004**（+17 全在 `chatDemoAlign` 74→91），含未跟踪新文件
+**16,037**（+50 = +33 新文件 + +17 retarget）；tracked `test(` 3,556 → 3,565（+9 = 新文件 9 条）；`chatDemoAlign` 仍 **11 tests**；删除用例 **0**。
+作者声明的其余门禁（App 套件 3,703 / 3,703 / 0 / 0、518 suites、`tsc` exit 0、`validate-app` 8/8）本节**未复跑** → 一律 `unverified`，本节不把它们当 PASS；
+其中 `exportJson.test.mjs` 的全量偶发已单列进 `docs/FLAKES.md`（登记未关闭）。
+红证（`.tmp/b48c2/REPORT.md` §3）：镜像 HEAD 树 + 与工作树 **sha256 相同**的测试副本（`6a9bfb42…`）→ 11 tests / 8 pass / 3 fail，失败名正是
+CDA-03 / CDA-05 / CDA-06；绿侧 9/9 `remoteCapability`、11/11 `chatDemoAlign`、`tsc` exit 0。
+**登记**：本文 §1（`mod-app-remote-converse-parity` 行）/ §2（`ChatDetail.ets` + `chatConversation.ts` 的跨模块触碰）；`docs/VERIFICATION.md` §15.35；`docs/CHAT-DEMO-INTEGRATION.md` §9.2 #13 / §9.3 已按本节改写。
+**回滚**：提交前 = 删除 `model/remoteCapability.ts` 与 `tools/test/remoteCapability.test.mjs`，把 `remoteEntryVisible()` 及其「dots 独有能力」注释恢复进 `model/chatConversation.ts`，把 `pages/ChatDetail.ets` 底部改回按种类分支，并还原 `chatDemoAlign.test.mjs` 的 CDA-03/05/06；提交后 `git revert <hash>`（独立叶子：不碰服务、不碰协议、不碰 b48A/b48B 的文件；`.ets` 回滚后须重新编译）。**不得**只删 `remoteCapability.ts` 而不恢复 `remoteEntryVisible()` —— `ChatDetail.ets` 会立刻引用不到符号。
+**评审**：`docs/REVIEW-b48.md`（独立只读，**34,752 B / 450 行**）：`freeze-with-fixes — P0 0 / P1 0 / P2 2 / P3 4`，`weakened 0 / deleted 0` 已确认；
+评审**自己重跑了门禁**，数字与本节声明**完全一致**（App 套件 3,703 / 3,703 / 0 / 0、518 suites；插件套件 1,252 / 1,250 / 0 / 2；
+`validate-app` 8/8 = 70 / 681 / 939 / 12 / 2；app `tsc` exit 0）。
+**本批登记、不修的评审发现（本批的 open 集就是这三条）**：
+- **P2-1（登记，交由 b51 修）**：`pages/ChatDetail.ets:621` 传的是 `hasTargetInstance: this.remoteUrl.length > 0`，而
+  `model/remoteCapability.ts:34` 把这个字段定义成「这个远程目标是否对应实例表里的一个真实实例（平板侧的实例注册表今天还解析不到）」——
+  平板今天解析不到的事实，被页面用地址长度近似顶上；`tools/test/chatDemoAlign.test.mjs:258-262` 还把这个近似**钉住**了
+  （`hasTargetInstance: this\.remoteUrl\.length > 0,`）。今天**无作用**（本页不消费 `dotsTool`，`chatDemoAlign.test.mjs:264-265` 钉住），
+  但下一个模块（b51 `mod-dots-remote-control-tool`）一消费 `dotsTool`，它立刻变成「远程控制可用」的**假信号**（任何有地址的 dots 会话都算）。
+  所以 **b51 必须在消费 `dotsTool` 之前把近似换掉——要么做真实的实例解析，要么显式传「未知」——并同步 retarget 那条钉子**。
+- **P3-2（登记）**：`model/remoteCapability.ts:82-90` 把「没有目标实例」与「没有授权」压成同一个 `not-granted`；b51 需要能区分这两件事实。
+- **P3-3（登记，不是缺陷）**：`pages/ChatDetail.ets:713` 用 `kindResolved` 给（已与种类无关的）入口再上一道闸；这是 b47 P2-2/P3-10 起
+  就有的既定行为，已文档化，**保持不动**。
+**评审发现的修正（本轮已修）**：P2-2（`packages/dsh-dots/cordis.patch.yml` 的位置说明）已就地改写（见 §7.33）；P3-1（计数口径）与
+P3-4（`FLAKES.md` 条数）已在本文、`docs/VERIFICATION.md` §15.35 与 `docs/COMMIT-PLAN-2026-12-06.md` §M4 更正。修完之后本批以
+**P0 0 / P1 0 / P2 1 open（P2-1，登记给 b51）/ P3 2 open（登记）** 提交；open 集 = P2-1、P3-2、P3-3。
+**未验证**：真机（未装机、未观察：底部出口在两种会话里的实际呈现、无目标时的说明句）；`dotsTool` 的消费方（b51）尚不存在，所以「dots 多出一条按实例
+授权的控制能力」今天只有纯模型与单测证据（`unverified`）；`remoteGate()` 传 `grantsForTarget: []`、`hasTargetInstance` 由地址近似得到，真机上真实的
+按实例授权查询**未验证**。Rule 9 见本节门闸（编译绿；设备行为不在其中）。
+
+## 7.32 b48A 批次：声明行改说「已在本机创建」（2026-12-06，已提交 `9861e1c`）
+
+**动机**：`已创建；内容会随后台同步到达` 承诺了会话身份已经存在，而会话身份是电脑侧采纳时才铸出来的——采纳按设计对平板不可见（没有回执文件，`docs/CHAT-DECLARATION.md` §7.1），于是采纳静默失败时那句话就是**不可证伪**的空头支票（`docs/REVIEW-b47-merged.md` 的 P2-1 挂了两批）。平板能证明的只有 `chat-declarations/<id>.json` 与仓库外那份 journal 记录，所以句子改成只承诺能证明的那一半。
+
+**改动（1 个文案事实源 + 3 处引用 + 4 份测试的字面量）**：`model/chatDeclaration.ts:67` 的 `DECLARED_DETAIL` → `已在本机创建；内容会随后台同步到达`，`:55–66` 的取舍注释补成「证明不了电脑 / 不因此多出任何审批方」；`pages/ChatDetail.ets:85,529`、`pages/panes/CloudChatPane.ets:63` 只跟随引用（句子仍然只在模型里写一份，页面不许再写）；`model/declarationJournal.ts:9` 一处注释同步。协议、`chat-declarations/**` 字节、状态机、`DECLARED_TITLE`（「这个会话的内容还没同步过来」）一字未动。
+
+**断言**：4 条字节字面量钉子 retarget（`chatCreateCopy` CCP-03、`chatDeclaration` DCL-32、`chatDeclarationUi` CDU-06/07、`chatList` CL-10），**全部等价**（同一句子换字面量，强度不变）；strengthened 0 / weakened 0 / deleted 0。旧整句与 `已创建；` 在 `apps/arkui-schedule` 的 `git grep` 命中 7 → 0。
+
+**门闸（作者声明，本批文档未复跑）**：`tsc` exit 0；App 套件 **3,694 / 3,694 / 0 / 0**（517 suites）；`validate-app` 8/8（70/679/936/12/2）。红→绿：4 条失败（CCP-03 / DCL-32 / CDU-06 / CL-10）→ 定向 111/111。
+
+Rule 9（合并树，10:36–10:38 那一次）：`apps/arkui-schedule/.build-logs/build-20261206-103600.log`，**104,396 B**，mtime `2026-12-06 10:38:18.207` 晚于最新被改的源码；`Finished :entry:default@CompileArkTS... after 1 min 22 s 606 ms`（EXECUTED，`UP-TO-DATE.*CompileArkTS` = 0）、`\bERROR\b` = 0、`BUILD SUCCESSFUL in 2 min 6 s 312 ms`；控制台尾 `.tmp/b48-rule9-r2/console-with-exit.out`（3,789 B）含 `[overlay] applied=false` / `Exit code: 0` / `✓ 产物验收通过`；HAP **6,222,437 B** @10:38:05.094，其 `ets/modules.abc` 里 `已在本机创建；内容会随后台同步到达` **=1**、旧句 `已创建；内容会随后台同步到达` **=0**（本批复算）——**新句子确实进了产物**。同一份日志也被 §7.31 / §7.33 引用（一次构建覆盖 A/B/C 的源码改动），三节共用，不再各自声称。**范围诚实**：这只证明编译与打包；真机文案与 toast 未观察 → `unverified`。
+作者声明的 `apps/arkui-schedule/.build-logs/build-20261206-085523.log` **不得**当合并树证据引用：那份 HAP 是在 overlay 被移除的过程中打包的（`项目理解.md` §4.0i 的 incident），合并构建取代它。
+
+**评审**：`docs/REVIEW-b48.md`（独立只读，34,752 B / 450 行）：`freeze-with-fixes — P0 0 / P1 0 / P2 2 / P3 4`；本模块（b48A）的文案与 4 条字面量
+retarget 被判**等价**、`weakened 0 / deleted 0`；P 级发现均落在 b48B/b48C，登记见 §7.31 与 §7.33。
+**未验证**：真机文案与 toast（本批无装机）；`已在本机创建；` 在长句 / 大字号下的折行观感。
+
+## 7.33 b48B 批次：把 chat 的工具隔离真正接上（2026-12-06，未提交）
+
+**动机**：`installChatToolDeny()` 从 P3 起就是一个**没有生产调用者**的函数（`docs/CHAT-SYNC.md` §7 的「二期」一栏、`docs/CHAT-SEND-PATH.md` §6 的第 1 项）：它必须在**有 scope 的 agent ctx** 上调用 `ctx.tools.restrict()`，而挂在插件根 ctx 上会把 `standard` 会话的文件 / 命令工具一起摘掉。本批的答案是宿主里唯一存在的 per-preset 装配缝——**preset 自己的 `plugins` 行**。
+
+**一个模块 `mod-plugin-chat-tool-isolation`（2 个新文件 + 5 个共享面 + 1 个新测试）**：
+- `src/chatPreset/guard.ts`（新）：`installChatToolGuard(ctx)` 在**本 preset scope** 注册 `agent/created` 监听器（serial 派发，监听器 reject ⇒ `announce()` 抛错 ⇒ `agents.create()` 失败）；`guardChatAgent(agent)` 在该会话**自己的 agent scope** 上跑既有 `installChatToolDeny()`（反算 deny + 可见集断言），失败一律抛出、不吞、不降级；`apply()` 是 Cordis 入口。`standard` 会话的 scope 链里没有 chat preset scope，所以监听器**根本不会被调用**——「标准会话不受影响」是结构性的，不是 `if` 判断。
+- `cordis.patch.yml`：chat preset 的 `plugins` 新增 `chat-tool-guard` 行（`name: 'dsh-dots/chat-preset-guard'`），位置在 compaction 组**之前**
+  ——这是**排版/一致性选择**，不是逐字节比对的要求（评审 P2-2 的更正：`preset-dots-row.test.mjs` 的 (d) 切片由 `compactionGroupOf()`
+  （`:64-72`）截到 `name: '@deepseek-ai/dsh-command-compact'` 那一行的**末字符**为止，所以在组**之后**追加行同样安全，只有插进组**内部**
+  才会改变切片）；该位置另由 `test/chat-preset-wiring.test.mjs:354-359` 独立钉住：
+  `assert.deepEqual(rows, ['persona', CHAT_TOOL_GUARD_ROW_ID, 'compaction'], …)`。
+- `package.json`：新增子路径导出 `./chat-preset-guard` → `./dist/chatPreset/guard.js`（宿主按包内子路径解析这一行的 `name`）。
+- `src/chatPreset/index.ts`：头注释改成「接线已落地」，并把 guard 的四类符号再导出；`installChatToolDeny` 的导出与语义一字未改。
+- `dist/chatPreset/{guard,index}.js`：产物（`dist` 是提交物）。
+- `test/chat-preset-wiring.test.mjs`（新）：13 tests / **47 `assert.`**（本批文档按 `node -e` 复算，见 `docs/VERIFICATION.md` §15.34）。
+
+**生效时机与失败语义（必须写清，别把「接线了」读成「已生效」）**：这一行只在**下一次 DSH 启动**加载 chat preset 时生效；今天装着的进程里 guard 还没跑过。装配不起来（宿主 ctx 没有 `on()`、模块解析不到）⇒ preset `broken` ⇒ **新 chat 会话建不起来**；装配成功但隔离失败（读不到注册表 / 可见集多出工具 / `restrict` 抛错）⇒ 监听器 reject ⇒ **本次会话创建失败**。三层全是拒绝，没有降级，也没有 `catch` 把失败吞成「看起来建好了」。**这是已批准的产品行为，不是缺陷、不是待决问题**：2026-12-06 用户决定：**保持 fail-closed**——宁可这次会话建不起来，也不建一个没有隔离的会话。guard 仍**未**在当前进程里跑过，只在**下一次 DSH 启动**后生效。
+
+**门闸（b48B 车道已跑；本批复核了其中便宜可复现的项）**：插件包的「已编译」= `node scripts/build.mjs` exit 0 **且** `dist/` 与当前 `src/` 一次全新 `tsc` 逐字节一致（§0 规则 9 的插件对等条款）。`packages/dsh-dots` 下 `node scripts/build.mjs` → **EXIT=0**；`dist/**` **82/82** 文件哈希前后完全相同（`BEFORE_COUNT=82` / `AFTER_COUNT=82` / `HASH_SETS_IDENTICAL=yes`）；相对 HEAD 只有两条预期差异：`dist/chatPreset/index.js`（`M`）与 `dist/chatPreset/guard.js`（`??`）。宿主解析面：从 `C:\Users\GWL\.dsh\profiles\desktop`（其 `node_modules/dsh-dots` 是指向本仓库 `packages/dsh-dots` 的 **Junction**）执行 `await import('dsh-dots/chat-preset-guard')` → 导出 `CHAT_TOOL_GUARD_MODULE,CHAT_TOOL_GUARD_ROW_ID,apply,guardChatAgent,installChatToolGuard`，EXIT=0（本批复跑，逐字相同）。接线层单测：新文件单独 **13/13 pass / 0 fail / 0 skip**，exit 0（本批复跑）。全量插件套件第 3 次运行 **1,252 tests / 1,250 pass / 0 fail / 2 skip，exit 0**；第 1、2 次（6 fail、1 fail：AFP-02、4× `git-auth-env`、1× `gitee-auth` 的 `E_ASKPASS_NODE_MISSING`）按负载抖动归因并已登记 `docs/FLAKES.md`，**不是本模块的红**。2 条 skip 都是运行期 `t.skip`（`remote-listener.test.mjs:800` 的系统代理接管、`witness-capture-hygiene` 的 POSIX 0600 权限在 Windows 不适用），两条在 HEAD 上逐字存在，`git status --porcelain packages/dsh-dots/test` 只有新增文件 ⇒ **没有删掉任何 skip 守卫**。证据 `.tmp/b48b/`（`REPORT.md`、`build.out`、`dist-hashes-{before,after}.out`、`subpath-import.out`、`junction-target.out`、`suite-spec-3.out`、`test-status.out`）；红证 `.tmp/b48/red-on-head.out`（16,802 B）：同一份测试跑在 HEAD blob 的副本上 = 13 tests / **1 pass / 12 fail**（唯一那条 pass 不需要 guard 模块）。
+Rule 9：**ArkTS 条款对本模块不适用**（不碰 `.ets`），因此本节不填 ArkTS 构建日志；它的 Rule 9 等价物就是上面那段「build exit 0 + `dist` 与 `src` 逐字节一致」的插件包对等条款，已在 `.tmp/b48b/` 留存。生效边界不变：guard 仍未在任何真实宿主里跑过——**只在下次 DSH 启动加载 chat preset 后才生效**，本批**没有**重启（`unverified`）。
+
+**评审**：`docs/REVIEW-b48.md`（独立只读，34,752 B / 450 行）：`freeze-with-fixes — P0 0 / P1 0 / P2 2 / P3 4`；本节的两条 P 级发现
+**已在本地修掉**：
+- **P2-2（本轮已修，仅注释）** —— 上面那条位置说明原写「必须放在 compaction 组之前，否则 (d) 的逐字节比对会炸」，这是**假理由**（评审给出了
+  `compactionGroupOf()` 的实际切片规则）。现已改写为「排在前面是排版/一致性选择 + 切片止于 `command-compact` 的 `name:` 行、
+  **在组之后追加同样安全** + 位置由 `chat-preset-wiring.test.mjs:354-359` 独立钉住」，`fail-closed` 语义、`scopeTarget` / `scope` 派发引用、
+  子路径导出解释等**真**的段落逐字未动。**只改注释已机械自证**：把 `cordis.patch.yml` 剥掉注释行与空行后，本次编辑前副本 vs 工作树
+  **两侧 2,550 B / sha256 `733abf92…`，IDENTICAL=true**（`.tmp/b48-fixes/comment-only.out`）；相对 `HEAD` 的非注释差异**只有**
+  b48B 新增的两条 live 行（`- id: chat-tool-guard` / `name: 'dsh-dots/chat-preset-guard'`），不是本轮改动。
+- **P3-1（已在本文 §7.31 与 `docs/VERIFICATION.md` §15.35 更正）** —— 计数口径统一为**整测断言数**。
+**本轮修正后复跑（证据 `.tmp/b48-fixes/`）**：`packages/dsh-dots` 下 `node --test "test/*.test.mjs"` → **1,252 / 1,250 pass / 0 fail /
+2 skip，EXIT=0**（`plugin-suite.out`，167,776 B；与修正前**同值**，注释改写没动行为，(d) 切片用例与 `chat-preset-wiring` 顺序用例均 pass）；
+仓库根 `node apps/arkui-schedule/tools/validate-app.mjs` → **8/8**（70 / 681 / 939 / 12 / 2），`EXIT=0`（`validate-app.out`，384 B）。
+评审另记两条**不修**（登记，见 §7.31）：P2-1（`hasTargetInstance` 由地址近似、并被 `chatDemoAlign.test.mjs:258-262` 钉住，b51 消费
+`dotsTool` 前必须换掉并 retarget）、P3-2（`not-granted` 压掉「无实例 / 无授权」两件事）、P3-3（`kindResolved` 那道种类闸，既定行为）。
+本批因此以 **P0 0 / P1 0 / P2 1 open（P2-1）/ P3 2 open（P3-2、P3-3）** 提交。
+**未验证**：guard 在真实宿主里的首次生效（要重启 DSH 才会加载这一行——本批**没有**重启、没有装机，`unverified`）；监听器 reject 之后用户在 UI 上看到的是什么（今天只有类型与单测层面的证据，`unverified`）；真实宿主里 `agent/created` 的派发语义与 `tools.restrict` 的 scope 语义（`guard.ts` 头注释引用 ASAR 行号，未经运行期观测，`unverified`）；**失败语义不是待决问题**：一次隔离失败就让 chat 会话建不起来（fail-closed）——2026-12-06 用户决定：**保持 fail-closed**，宁可这次会话建不起来，也不建一个没有隔离的会话；这是已批准的产品行为，不是缺陷、不是待决问题。guard 仍未在当前进程里跑过，只在**下一次 DSH 启动**后生效。
+

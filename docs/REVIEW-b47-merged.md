@@ -1,5 +1,12 @@
 # REVIEW-b47-merged — independent review of the merged b45 + b46 + b47 tree
 
+> **SUPERSEDED IN ONE PART (2026-12-06, b48C):** the dots-only part of this review is **superseded by the user's
+> correction**. Both cloud and dots conversations converse with the remote DSH; what dots holds extra is a
+> **per-target-instance remote-control tool grant** (a real grant-table permission, not a UI assignment), keyed by
+> `model/remoteCapability.remoteGateStateOf().dotsTool`; the exit is keyed on a remote target
+> (`…converse.visible`), which is what `remoteEntryVisible()` was deleted for. Everything else stands as the
+> **historical record** of the merged tree as reviewed; no finding below is rewritten.
+
 Reviewer: `planner-b47/review-b47-merged`, route `dsh-opencode-go / deepseek-v4.1-flash / reasoning_effort: high`.
 I did **not** write any of the code, tests or docs under review. Read-only: no source/test/doc edit, no commit,
 push, tag, no `.git` write, no DSH restart, no subagent, no install on the tablet, **no build** (`tools/build-harmony.ps1`,

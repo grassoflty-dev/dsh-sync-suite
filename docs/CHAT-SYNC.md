@@ -329,7 +329,7 @@ App 侧 `entry/src/main/ets/model/chats/`（P1 只读）。*
 
 | 层 | 手段 | 覆盖 | 证据 |
 | --- | --- | --- | --- |
-| **结构性缺席** | chat preset 的 `plugins` 只列 persona + compaction，**不列任何 `tool-*`** | Web 面内置工具（read/write/edit/glob/grep/bash/pwsh/job_*/skill/present/subagent/office…） | `<ASAR>/dsh-web-app/cordis.patch.yml:497-611` 已把内置工具行在 Host 层 `disabled: true`，"由每个会话自己挂 preset"；不列 = 不注册 = schema 不存在 |
+| **结构性缺席** | chat preset 的 `plugins` 只列 persona + compaction（b48B 起多一行 `chat-tool-guard`：它**不注册任何工具**，只负责装下面那层运行期隔离），**不列任何 `tool-*`** | Web 面内置工具（read/write/edit/glob/grep/bash/pwsh/job_*/skill/present/subagent/office…） | `<ASAR>/dsh-web-app/cordis.patch.yml:497-611` 已把内置工具行在 Host 层 `disabled: true`，"由每个会话自己挂 preset"；不列 = 不注册 = schema 不存在 |
 | **运行期反算 + 白名单断言** | agent 作用域 `ctx.tools.restrict({ deny })`，`deny = 当前已注册的全部工具 − 纯对话白名单`，遮蔽后**再枚举可见集**做断言 | **第三方 Host 插件注册的全局工具**（`bcdp_*` 35 个、`codex_*`/`chatgpt_connectors_*` 7 个、本插件的 `schedule_*`/`dsh_dots` 4 个）以及**将来任何新插件** | 这些工具在全局层注册，任何 preset 的 agent 都继承，preset 摘不掉（`docs/RESEARCH-chat-preset.md` §3.2）；`restrict` 是唯一遮蔽手段（`<ASAR>/dsh-tools/src/index.ts:162-189`） |
 
 **为什么 deny 是必需的**：如果只做第一层，chat 会话的模型依然能调 `schedule_add`（写本机日程并 push）、
@@ -391,8 +391,10 @@ App 侧 `entry/src/main/ets/model/chats/`（P1 只读）。*
 | --- | --- | --- |
 | preset 声明 | `cordis.patch.yml` 第二个 `insert:` 块（`preset-chat`），**保持不变** | — |
 | 白名单 + 反算 + 断言 | `src/chatPreset/allow.ts` + `src/chatPreset/isolate.ts`（`computeDeny`/`assertIsolated`/`installChatToolDeny`） | 按产品语义增删白名单（改动只碰 `allow.ts` 与理由） |
-| 安装函数 | `installChatToolDeny(ctx, options?)` 存在且单测覆盖（假 `ctx.tools`，5 类失败情形） | 在 chat 会话的 agent 装配路径里调用（**不在 `src/index.ts` 自动安装**，否则会关掉标准会话的工具）；调用点必须能给出 agent 作用域对象 |
+| 安装函数 | `installChatToolDeny(ctx, options?)` 存在且单测覆盖（假 `ctx.tools`，5 类失败情形） | **已落地（b48B）**：装配行 `src/chatPreset/guard.ts` 在 chat preset 自己的 scope 里注册 `agent/created` 监听器，装配时在该 agent **自己的 scope** 上调用 `installChatToolDeny`（**仍不在 `src/index.ts` 自动安装**，那会关掉标准会话的工具）；只在下一次 DSH 启动后生效，装配或隔离失败 ⇒ 会话创建失败（fail-closed），接线层单测 `test/chat-preset-wiring.test.mjs`（13 tests / 47 `assert.`） |
 | 自检 | RPC `chatPresetInfo`（白名单 + 理由 + 可选计数） | UI 上展示白名单与理由；诊断脚本带注册表算 deny 条数 |
+
+> **b48B 边界（读上面第 4 行时一起读）**：`chat-tool-guard` 行只在下一次 DSH 启动、加载 chat preset 时生效；今天装着的进程里监听器还没注册过，所以**重启前不要**把「隔离已接线」当成「这台机器已经隔离」。真实宿主里的首次生效、失败时 UI 看到什么，都还是 `unverified`（`docs/MODULES.md` §7.33、`docs/VERIFICATION.md` §15.34）。
 
 ### 8. 复核方法（升级 DSH 或插件后照做）
 

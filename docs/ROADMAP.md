@@ -127,7 +127,7 @@
 | UU 复核（换角度查 blog/社区/帮助中心） | pm/research-uu2 | ✅ 完成 | `docs/RESEARCH-B2-uu-remote-ports.md` |
 | 设置页三字段人话说明 + 设备标识重复防护（`.device-fingerprint`） | pm/exec-device-fingerprint | 进行中 | 待评审（安全/数据边界） |
 | chat 单写者 + 租约设计（`docs/CHAT-SYNC.md`） | pm/exec-chat-design | 进行中 | 设计文档 + DATA-CONTRACT §10 |
-| chat P3 preset/工具隔离调研 | pm/research-chat-preset | 进行中 | `docs/RESEARCH-chat-preset.md` |
+| chat P3 preset/工具隔离调研 | pm/research-chat-preset | 已完成 | `docs/RESEARCH-chat-preset.md`；**b48B（2026-12-06）接线已落地**：`packages/dsh-dots/src/chatPreset/guard.ts` + `cordis.patch.yml` 的 `chat-tool-guard` 行，只在**下一次 DSH 启动**后生效，装配或隔离失败 ⇒ chat 会话建不起来（fail-closed） |
 | chat P1 上传 + App 只读查看 | —— | 排队 | 依赖 `docs/RESEARCH-session-import.md`（已出：slug 可复现、Node 自带 zstd、外部写入**有条件**被识别） |
 | 手写板 5 项 / 工具条两行真机复验 | —— | **挂起：用户要求先优化代码** | 设备离线，且用户明确"暂时不实测" |
 | 装最新 HAP / 横竖屏往返 / chat 内嵌 Web / UU 两实测点 | —— | **挂起：用户要求先优化代码** | 同上；UU 两实测点仍需用户用 UU 客户端验 |
@@ -136,7 +136,7 @@
 | `deny.ts` 注释绝对路径 → `<repo>/…` 占位符 | pm/exec-uuid-merge | 进行中 | 理由：注释会被复制、会贴进 issue，绝对路径属环境信息 |
 | chat P1 上传 + App 只读查看（实现） | pm/exec-chat-upload | 排队 | 设计已定：`docs/CHAT-SYNC.md` §2/§3/§7；格式事实见 `docs/RESEARCH-session-import.md` §2/§6.2 |
 | chat P2 导入回 DSH（`session.v4.jsonl.zstd`） | pm/exec-chat-import | 排队 | 依赖 `docs/RESEARCH-session-import.md` §1.1/§6.1/§6.3（slug 复刻、header `version=4`、`cwd` 必须指向本机存在目录） |
-| chat P3 纯对话 preset（工具隔离） | pm/exec-chat-preset | 调研中 | 依赖 `docs/RESEARCH-chat-preset.md`（待产出） |
+| chat P3 纯对话 preset（工具隔离） | pm/exec-chat-preset | **已接线（b48B `mod-plugin-chat-tool-isolation`，未提交）**；真实宿主首启未验 → `unverified` | 依赖 `docs/RESEARCH-chat-preset.md`（已产出）；接线 = `src/chatPreset/guard.ts` 的 `agent/created` 监听器 + `cordis.patch.yml` 的 `chat-tool-guard` 行（`package.json` 子路径导出 `./chat-preset-guard`）。**边界**：只在下一次 DSH 启动后加载；装配不起来 ⇒ preset `broken`，装配成功但隔离失败 ⇒ 会话创建失败（`docs/MODULES.md` §7.33、`docs/VERIFICATION.md` §15.34） |
 
 ### 第 5 轮关键事实订正
 

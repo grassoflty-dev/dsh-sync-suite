@@ -1,5 +1,11 @@
 # REVIEW-b47-merged-r2 — delta re-review of the merged b45+b46+b47 tree (M3 fix round)
 
+> **SUPERSEDED IN ONE PART (2026-12-06, b48C):** the dots-only part of this delta review is **superseded by the
+> user's correction**. Both cloud and dots conversations converse with the remote DSH; dots adds only a
+> **per-target-instance remote-control tool grant** (a real grant-table permission, not a UI assignment) —
+> `model/remoteCapability.remoteGateStateOf()`; `remoteEntryVisible()` is deleted and the exit is keyed on a remote
+> target. Everything else stands as the **historical record**; no finding below is rewritten.
+
 Reviewer: `planner-b47/review-b47-delta`, route `dsh-opencode-go / deepseek-v4.1-flash / reasoning_effort: high`.
 I did **not** write any of the code, tests or docs under review. Read-only: no source/test/doc edit, no commit, push,
 tag or `.git` write, no DSH restart, no subagent, nothing installed on the tablet, **no build** (`tools/build-harmony.ps1`,

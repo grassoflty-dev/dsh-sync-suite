@@ -101,7 +101,9 @@ there is **no wrapper exit code**; the log itself is complete. The 19:34 increme
 - **merged tree (b45+b46+b47): `docs/REVIEW-b47-merged.md` — independent** (`planner-b47/review-b47-merged`, read-only,
   wrote only that file; route `dsh-opencode-go` / `deepseek-v4.1-flash` / high): **`freeze-with-fixes — P0 0 / P1 0 /
   P2 4 / P3 11`**. It re-ran the gates itself (3,694/3,694/0/0; 8/8; tsc 0) and confirmed weakened 0 / deleted 0,
-  dots-only, fail-closed, tab-only, no extra disk read. Fixes applied in M3 after that verdict: P2-2 (bottom slot only
+  the then-current dots-only gate (**[b48C] superseded by the user's correction**: `converse` is keyed on a remote
+  target for both kinds, `dotsTool` on the per-instance grant; `remoteEntryVisible` deleted), fail-closed, tab-only,
+  no extra disk read. Fixes applied in M3 after that verdict: P2-2 (bottom slot only
   when there is a readable message), P3-5/P3-6/P3-10 (comments, joined `try`, kind reset on retry). Open by decision:
   P2-1 (`已创建` tense — b46 module), P3-7/8/9/11 (comments/docs, corrected where numeric). `docs/REVIEW-b47.md`
   remains the author's self-review and is labelled as such.

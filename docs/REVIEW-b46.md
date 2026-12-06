@@ -1,5 +1,10 @@
 # b46 review — create-path copy: "created here; content arrives with the background sync"
 
+> **ONE PREMISE SUPERSEDED (2026-12-06, b48C):** this review's scope note calls the `在电脑上继续` exit "dots-only".
+> That premise was corrected by the user: **both cloud and dots conversations** converse with the remote DSH; dots
+> adds only a **per-target-instance remote-control tool grant** (a real grant-table permission, not a UI assignment),
+> modelled in `model/remoteCapability.remoteGateStateOf()`. Findings below are the historical record, not rewritten.
+
 Reviewer: `planner-b46/review-b46`, route `dsh-opencode-go` / `deepseek-v4.1-flash` / `high`.
 **Read-only**: the only file I created is this one. I did not modify, stage, commit or push anything, did not
 write under `~/.dsh`, did not restart DSH, did not spawn subagents, and did not start or cancel a build.

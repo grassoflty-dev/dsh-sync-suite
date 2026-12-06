@@ -124,7 +124,7 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
   `updatedAt` 走 `formatChatTime`）。
 - **顶部固定一条只读提示**（在滚动区之外，滚到哪都看得见）：
   「这是从 Git 同步来的只读会话，不能在这里继续对话」。
-- 底部没有输入框、没有发送入口。底部那一块（demo 放输入区的位置）按会话种类二选一：**dots 会话**给「在电脑上继续」（远程控制页，dots 独有的能力）；**云端会话**只给一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。种类只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：云端会话不渲染禁用样式的假入口。）
+- 底部没有输入框、没有发送入口。底部那一块（demo 放输入区的位置）按**有没有归一化后的远程目标**二选一（b48C 起；b47 曾按会话种类二选一，已被用户纠正）：有目标 → 「在电脑上继续」（远程控制页，`ChatDetail.ets:714` 的 `converse.visible`），**云端会话与 dots 会话一样都有**——判据是纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，只与目标有关、与种类无关；没有目标 → 一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。dots 相对云端多出来的**不是对话入口**，而是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要 `kind === 'dots'`、有目标实例、且该实例的授权表里显式列出 `session.prompt`）。本页只消费 `converse`：平板解析不到「这个地址属于实例表里的哪个实例」（`instanceGrantStore.grantedTools()` 要一个 `targetInstanceId`），所以 `ChatDetail.ets:617` 的 `remoteGate()` 显式传空授权表，`dotsTool` 由 **dots 面那个模块**消费。种类（页头副标题用）只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：不渲染禁用样式的假入口。）
 - 排版：**对齐 demo 的形状——user 右侧气泡 + assistant 左侧整行**。只有 user 侧上气泡
   （宽度上限 `USER_BUBBLE_MAX_WIDTH`，提问通常很短，不会挤掉行宽），`我` 的身份由位置表达、
   不再重复一行角色小字；assistant / system / other 整行铺满，角色小字照旧（`助手` / `系统` / `其他`），

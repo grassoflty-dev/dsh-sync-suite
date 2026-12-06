@@ -245,7 +245,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 4. **三个能力入口**：远程控制有 ArkUI 页（`pages/RemoteControl.ets:1-2`）、日程有面板（`pages/panes/SchedulePane.ets:1-2,1371,1384`），**平板本地定时任务没有专属 ArkUI 入口**（`docs/FEATURE-BACKLOG.md:411-413,422`）；用户已批准新增页面（§3.4），DSH 自己的任务在 DSH 调度器里、不在本页（§3.4）。
 5. **「四条失败横幅」**：代码里是四句 typed 文案（`model/chatHide.ts:99-106`），当前渲染是一条 `hideHint` Text + toast（`pages/Chats.ets:678-685,268-271`）；「四条失败横幅」是交接文档的叫法（`docs/HANDOFF-2026-11-28.md:146`）。
 6. **新建会话的界面形态**：b40 已落地「声明」通道（平板写 `chat-declarations/<id>.json`，电脑端无条件采纳，没有回执、没有「待电脑处理」状态）；b35–b39 的 `chat-requests/**` 请求/回执握手已删除，`grep chat-requests` 在源码里 0 命中是**现在的正确状态**，不是缺口（`docs/CHAT-DECLARATION.md` §6）。
-7. **授权表不是 preset 闸**：`services/instanceGrantStore.ets:35-36,67-167` 是 per-instance 工具授权，dots 面板只读（`pages/panes/DotsPane.ets:99-134`）；工具隔离安装器只为 chat 写好且**未接线**（`packages/dsh-dots/src/chatPreset/index.ts:2-8`、`isolate.ts:370-421`）。所以「缺 grant 的 dots 会话 fail closed」今天没有现成机制，需按 §3.5 组合实现。
+7. **授权表不是 preset 闸**：`services/instanceGrantStore.ets:35-36,67-167` 是 per-instance 工具授权，dots 面板只读（`pages/panes/DotsPane.ets:99-134`）；工具隔离已在 **b48B 接线**（`packages/dsh-dots/src/chatPreset/guard.ts` 的 `agent/created` 监听器 + `cordis.patch.yml` 的 `chat-tool-guard` 行，`isolate.ts:370-421` 的反算与可见集断言原样保留；只在下一次 DSH 启动后生效，装配或隔离失败 ⇒ chat 会话建不起来）。但它回答的是「这条会话里有没有本机工具」，**不回答**「这是哪条实例的会话、有没有 grant」；所以「缺 grant 的 dots 会话 fail closed」今天仍然没有现成机制，需按 §3.5 组合实现。
 
 ## 9 参考物实测（b47，2026-12-05）：demo 的元素清单与平板差距
 
@@ -285,14 +285,14 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 | 3 | 删除在行尾「更多」菜单里 | 每行一个常驻 `danger` 删除按钮（`pages/Chats.ets:544`）+ 确认弹层 | 形状不同，但入口与「一次只删一条」由 `chatHide*` 测试逐字钉住；不改（改了就是削弱活断言） |
 | 4 | 会话页页头只有标题 | `pages/ChatDetail.ets` `PageLayout(title, subtitle)`；b47 起副标题 = `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`（`model/chatConversation.ts:50` `subtitleOf`） | —（已对齐；多出来的「只读」是产品事实，保留） |
 | 5 | 消息：user 右侧气泡 / assistant 左侧整行 | b47 起同形：`pages/ChatDetail.ets:428` `MessageRow`（user = `FlexAlign.End` + `brand_soft` 气泡 + 宽度上限；assistant = 整行 + 「助手」小字）；工具行灰字等宽不变；消息间不再画分隔线 | Markdown / 代码块 / KaTeX / Mermaid **缺**（只渲染纯文本）。这不是排版问题，是要引入一个渲染器（§1 的 vendor 方案或自写），本批不做 |
-| 6 | 底部输入区（文本框 + 发送键） | **没有输入区**（全页无 `TextInput` / `TextArea` / 「发送」，由 `bBatch.test.mjs` E3 与 `chatDemoAlign.test.mjs` CDA-07 双钉）。b47 在 demo 放输入区的位置按种类二选一：dots → 「在电脑上继续」（`ChatDetail.ets:598`，远程控制入口）；云端 → 一句事实（`ChatDetail.ets:632`，句子在 `model/chatConversation.ts:36`） | **发送通道没有**，所以没有输入框。设计见 `docs/CHAT-SEND-PATH.md`；下一批先接 chat 工具隔离，再上输入区 |
+| 6 | 底部输入区（文本框 + 发送键） | **没有输入区**（全页无 `TextInput` / `TextArea` / 「发送」，由 `bBatch.test.mjs` E3 与 `chatDemoAlign.test.mjs` CDA-07 双钉）。demo 放输入区的位置按**有没有远程目标**二选一（b48C 起）：有目标 → 「在电脑上继续」（`ChatDetail.ets:634`，远程控制页，两种会话一样）；没有目标 → 一句事实（`ChatDetail.ets:668`，句子在 `model/chatConversation.ts:36`） | **发送通道没有**，所以没有输入框。设计见 `docs/CHAT-SEND-PATH.md`；chat 工具隔离已在 b48B 接线（`guard.ts` + `chat-tool-guard` 行，下次 DSH 启动后生效、失败即 fail-closed），剩下的前置是投递通道与单写者判据，之后才是输入区 |
 | 7 | 流式 + 停止 + 等待点 | 无流、无等待点，也不伪造（`chatDemoAlign.test.mjs` CDA-10 钉住代码里没有「正在输入 / 正在生成 / typing / setInterval」） | 没有推送通道：桥只能返回「当前已导出的文本」（§7）。**永远不**做打字机；将来最多显示「电脑上还在回答」这种由电脑写入的状态，而这需要一个回执/状态文件，属未建模块 |
 | 8 | 自动标题 + 重命名 | 标题来自声明（用户输入）或 `meta.title`（电脑端导出）；无重命名 | 自动标题要电脑端在首轮后改名（`rename`），重命名要一条写通道；都不在本批 |
 | 9 | 复制 / 重新生成 / 编辑提问 / 分支 / 朗读 | 只有长按复制（`copyOption`）；没有其余动作 | 重新生成/编辑要写通道；分支要事件里的 parent 关系，今天的导出投影没有稳定消息 id；朗读属语音能力。都不做 |
 | 10 | 附件 / 语音输入 | 无 | §7 已定 v1 不做上传；语音不在平板范围内 |
 | 11 | 列表/会话失败态：一句原因 + 重试 | `ErrorState` 三段式 + 诊断行 + 重试（列表 `pages/Chats.ets` `ErrorBlock`；详情 `ChatDetail.ets` `ErrorBlock`） | —（平板更细，是超集，保留） |
 | 12 | 空列表 = 一个空白新对话 | 事实空态（`pages/Chats.ets:614` / `CloudChatPane.ets:261` / `DotsPane.ets:268`，显式 `showAction:false`）+ 声明未同步态（`ChatDetail.ets:522` `DeclaredPending`） | 产品规则要求「空态只讲事实、不给同步/导出按钮」，与 demo 的「总有一个空对话」不同；保留平板口径 |
-| 13 | dots 只多一个远程控制 | dots 会话详情 b47 起显示「在电脑上继续」（`ChatDetail.ets:598`，只有 `remoteEntryVisible('dots')` 为真才渲染，`model/chatConversation.ts:62`）；云端会话不再显示这个入口。dots 面板另有只读授权行（`DotsPane.ets:60`）与禁用发指令（`DotsPane.ets:317`） | 满足「dots 是超集」；发指令仍是禁用的**文字**（不是假输入框），等 `CHAT-SEND-PATH.md` §6 的前置模块 |
+| 13 | dots 只多一个远程控制 | **b48C 更正**：「在电脑上继续」**不再是 dots 独有**——`model/remoteCapability.ts` 的 `remoteGateStateOf().converse` 只看有没有归一化后的远程目标，云端与 dots 一视同仁（`ChatDetail.ets:714`）；dots 多出来的是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要该实例显式授予 `session.prompt`），由 dots 面那个模块消费。dots 面板另有只读授权行（`DotsPane.ets:60`）与禁用发指令（`DotsPane.ets:317`） | 满足「dots 是超集」；发指令仍是禁用的**文字**（不是假输入框），等 `CHAT-SEND-PATH.md` §6 的前置模块 |
 
 > 行号以 b47 最终树为准。合并评审（docs/REVIEW-b47-merged.md §5 P3-9）指出原表有 4 处漂移，已更正为：ChatDetail.ets **440**（MessageRow）/ **534**（DeclaredPending）/ **610**（ContinueOnPc）/ **644**（ReadOnlySlotNote）/ **689**（底部二选一的 gate）；Chats.ets **545**（行尾删除按钮）/ **614**（空态）；CloudChatPane.ets **237**（列表）/ **340**（新建按钮）。
 
@@ -302,11 +302,11 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 
 1. 会话页消息形状对齐 demo（user 右侧气泡 / assistant 左侧整行 / 无分隔线），并保留工具行与复制。
 2. 打开会话停在最新一条（demo 的行为）：`Scroller` + `scrollEdge(Edge.Bottom)`，布局未完成时延后再滚一次。
-3. 页头副标题带种类；底部按种类二选一：dots → 远程入口，云端 → 一句事实（`READ_ONLY_SLOT_NOTE`）。
-4. 种类只从 store 的公开事实读——载荷用 `chatStore.loadChat()` 顺带返回的 `preset`（同一份 `session.jsonl`）、声明用 `chatStore.declarationPresetOf(id)`；读不到就留在云端（fail-closed：dots 独有入口
-   不会因为一次读失败而出现）。
+3. 页头副标题带种类；底部按**有没有远程目标**二选一：有 → 远程出口（两种会话一样），没有 → 一句事实（`READ_ONLY_SLOT_NOTE`）。（b47 当时按种类二选一，b48C 按用户纠正改成按目标。）
+4. 种类只从 store 的公开事实读——载荷用 `chatStore.loadChat()` 顺带返回的 `preset`（同一份 `session.jsonl`）、声明用 `chatStore.declarationPresetOf(id)`；读不到就留在云端（fail-closed：dots 的能力入口
+   不会因为一次读失败而出现，b48C 起「能力入口」指 `dotsTool`，对话出口与种类无关）。
 
-**故意没落地**：输入区/发送（无通道，且 chat 工具隔离未接线——见 `docs/CHAT-SEND-PATH.md` §1）；
+**故意没落地**：输入区/发送（无通道；chat 工具隔离已在 b48B 接线、只在下一次 DSH 启动后生效，因此它是**必要但不充分**的前提——见 `docs/CHAT-SEND-PATH.md` §1）；
 时间分组（要改 WS-07 这条活断言）；Markdown 渲染（要引入渲染器）；自动标题/重命名/分支/重新生成
 （都要写通道或事件关系）；流式与等待点（无推送，且不许伪造）。
 
