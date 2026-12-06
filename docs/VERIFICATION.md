@@ -3291,7 +3291,7 @@ weakened 0 / deleted 0）；目标测试 `chatDemoAlign.test.mjs` **11/11**；`v
 （全仓命中 10 行 / 3 个文件 → 0）；`pages/ChatDetail.ets:714` 改成 `if (this.remoteGate().converse.visible)`，有目标时**两种会话**都渲染
 `ContinueOnPc()`，没有目标时才渲染 `ReadOnlySlotNote()`；`remoteGate()`（`:617`）显式传 `grantsForTarget: []`（平板解析不到「地址属于
 哪个实例」），本页不消费 `dotsTool`。`chatDemoAlign.test.mjs` 的 CDA-03/05/06 按此改写（8/11 红 → 20/20 绿，`.tmp/b48c/`）。
-**本节没有新增构建证据**：Rule 9 由 Designer 在本模块之后统一跑，真机仍**未装机、未观察**。
+**本节没有新增构建证据**：Rule 9 由 Designer 在本模块之后统一跑。**订正（2026-12-06，本节写作时的那句「真机仍未装机、未观察」已被推翻）**：b48 的产物在该窗口内**已装机并观察**（见 §15.36 的真机验收记录）——但底部出口那两支仍**未观察**（唯一可进的会话 0 条消息），所以本节这一项按 `unverified` 保留。
 
 ### 15.33 b48A 批次：声明行改说「已在本机创建」——只承诺能证明的那一半（2026-12-06；append-only）
 
@@ -3320,7 +3320,7 @@ Rule 9（合并树，10:36–10:38 的一次 `build-harmony.ps1`）：日志 `ap
 （`项目理解.md` §4.0i 的 incident），合并构建取代它；本节因此不引用它的任何字节数。
 
 **评审**：`docs/REVIEW-b48.md`（待本批独立评审产出）。
-**未验证**：真机文案与 toast（本批无装机）；大字号 / 长句折行；`已在本机创建` 是否仍被用户读成「电脑上也有了」——这是产品文案判断，
+**未验证**：**成功 toast**（真机**已装机**，见 §15.36；但那次没有创建会话，toast 未观察）；大字号 / 长句折行；`已在本机创建` 是否仍被用户读成「电脑上也有了」——这是产品文案判断，
 不是可测事实。
 
 ### 15.34 b48B 批次：chat 工具隔离真正接线（`chat-tool-guard` 装配行）（2026-12-06；append-only）
@@ -3352,7 +3352,7 @@ Rule 9：**ArkTS 条款不适用于本模块**（不碰 `.ets`），本节因此
 **评审**：`docs/REVIEW-b48.md`（待本批独立评审产出）。
 **未验证**：guard 在真实宿主里的首次生效（要重启 DSH 才会加载这一行，本批**没有**重启、没有装机，`unverified`）；监听器 reject 之后用户在 UI 上
 看到的是什么（`unverified`）；真实宿主里 `agent/created` 监听器的作用域是否真如 `guard.ts` 文件头所论证（依据是 ASAR 源码行号，未经运行期观测，
-`unverified`）；**失败语义已定，不是待决问题**：隔离失败即 chat 会话建不起来（fail-closed）——2026-12-06 用户决定：**保持 fail-closed**，宁可这次会话建不起来，也不建一个没有隔离的会话；这是已批准的产品行为，不是缺陷、不是待决问题。**真机验证（App 产物，b48A/b48C）已获授权但尚未执行**：在当前提交的产物上装机（先确认干净 Rule 9 构建 `build-20261206-103600.log`，源码在它之后有改动则先重建；`-AllowLegacyV1Key` 签名，v1 debug 钥匙、只复现、不可分发；证明 `updateTime` 前后与 `modules.abc` 内串；**不**建任何测试会话或声明，并证明 `chats/**` 与 `chat-declarations/**` 计数前后一致；未亲眼观察到的一律 `unverified`）——它**不**验证本节这行 guard（guard 要重启 DSH 才加载，见 `docs/COMMIT-PLAN-2026-12-06.md` §4）。**截至本文写作，一次设备验证都还没跑过。**
+`unverified`）；**失败语义已定，不是待决问题**：隔离失败即 chat 会话建不起来（fail-closed）——2026-12-06 用户决定：**保持 fail-closed**，宁可这次会话建不起来，也不建一个没有隔离的会话；这是已批准的产品行为，不是缺陷、不是待决问题。**真机验证（App 产物，b48A/b48C）——已执行（2026-12-06 11:2x），本节原文的「已获授权但尚未执行 / 一次设备验证都还没跑过」作废**：在**已提交的 b48 产物**上执行完毕，结论与门闸见 §15.36 的真机验收记录（`192.168.1.6:33023` / MLR-AL00 / API 26；未签名 HAP **6,222,437 B** 未重建即已新于全部产品输入；`-AllowLegacyV1Key` 签名（v1 debug 钥匙，**只复现、不可分发**），`install bundle successfully.`，`updateTime` **1796463808351 → 1796527352049**；装进去的 `ets/modules.abc` **3,576,232 B / sha256 `f3529c8f…`** 与评审过的产物同字节；**没有**创建任何会话或声明，`chats/**` 0→0、`chat-declarations/**` 1→1）。它**不**验证本节这行 guard——guard 要**重启 DSH** 才加载，那次没有重启，见 `docs/COMMIT-PLAN-2026-12-06.md` §4。
 （`dist/` 与 `src/` 的字节一致性**已由 `.tmp/b48b/` 证明**：82/82 哈希不变，本节不再把它列为未验证项。）
 
 ### 15.35 b48C 批次：远程对话对等——云端与 dots 都能和远程 DSH 对话（2026-12-06；append-only）
@@ -3400,5 +3400,68 @@ Rule 9（合并树，10:36–10:38）：日志 `apps/arkui-schedule/.build-logs/
 一次构建覆盖 b48A/b48B/b48C 的源码改动。**ArkTS 绿只证明编译；设备行为 `unverified`**。
 
 **评审**：`docs/REVIEW-b48.md`（待本批独立评审产出）。
-**未验证**：真机（未装机、未观察：底部出口在两种会话里的实际呈现、无目标时的说明句，`unverified`）；`dotsTool` 的消费方（b51）尚未存在，
+**未验证**：真机**已装机（2026-12-06 11:2x，见 §15.36）但底部出口仍未观察**——唯一可进的会话 0 条消息，两种呈现（`在电脑上继续` / 本页只读说明）与无目标时的说明句都没渲染过（`unverified`）；`dotsTool` 的消费方（b51）尚未存在，
 所以「dots 多出一条按实例授权的控制能力」今天只有纯模型与单测证据（`unverified`）；`grantsForTarget: []` 的近似在真机上查不到真实授权（`unverified`）。
+
+### 15.36 b49 批次 + 本窗口共用门闸 + b48 真机验收记录（2026-12-06；append-only）
+
+> 只追加，不改写 §15.1–§15.35（其中四句「真机未装机」已按事实就地订正，见本节末的「订正清单」）。本节先给**三模块共用**的合并门闸与**已执行**的 b48 真机验收记录，再给 b49 自己的门闸。
+
+**共用合并门闸（b49 + b51 的 app 侧改动，同一棵树、同一次构建）**
+- `tsc -p apps/arkui-schedule/tools/tsconfig.json` → **`TSC_EXIT=0`**（`.tmp/b4951-rule9/gates-tsc.out`，26 B）。
+- `node apps/arkui-schedule/tools/validate-app.mjs` → **8/8**（JSON5/JSON 70 个、相对 import **689** 条、main 静态 import **950** 条、页面 12 个、rawfile/git 2 个文件），`VALIDATE_EXIT=0`（`.tmp/b4951-rule9/gates-validate.out`，402 B）。
+- App 全量套件（本批自己读的捕获，逐字）：`ℹ tests 3742` / `ℹ suites 526` / `ℹ pass 3742` / `ℹ fail 0` / `ℹ cancelled 0` / `ℹ skipped 0` / `ℹ todo 0` / `ℹ duration_ms 46015.0212` / **`APP_SUITE_EXIT=0`**（`.tmp/b4951-rule9/gates-app-suite.out`，**530,988 B**）。相对 b48 终值 3,703 / 518 suites，**+39 例 / +8 suites** = 新文件 29 + `instanceTarget` 9 + `remoteCapability` +1；suites = chatPrompt 的 7 个 describe + `instanceTarget` 的 1 个。
+- **Rule 9（合并树）**：`apps/arkui-schedule/.build-logs/build-20261206-120010.log`，**104,298 B**，mtime **2026-12-06 12:02:00.927** **晚于**最新产品输入 `entry/src/main/ets/pages/ChatDetail.ets` **11:53:45.881**（`.tmp/b4951-rule9/pre-newest-src.out`）；`Finished :entry:default@CompileArkTS... after 33 s 902 ms`（**EXECUTED**）、`UP-TO-DATE.*CompileArkTS` = **0**、`\bERROR\b` = **0**、`BUILD SUCCESSFUL in 1 min 4 s 413 ms`、`42 tasks in total: 25 executed, 17 up-to-date`。控制台尾 `.tmp/b4951-rule9/console.out`（**6,642 B**）逐字含 `[overlay] applied=false`、`[overlay] orphans=0`、`Exit code: 0`、`✓ 产物验收通过`、`BUILD_EXIT=0`；构建前后 `overlay.mjs status` 都是 `applied=false` / `orphans=0`（`pre-overlay.out` / `post-overlay.out`），`git status --porcelain` 的 sha256 前后相同（**`0294E03DEB3F…`**，各 **35** 行；`pre-git-status.sha` / `post-git-status.sha`）。
+- 产物：`entry-default-unsigned.hap` **6,246,246 B**（`console.out` 的产物行）；其 `ets/modules.abc` **3,588,556 B / sha256 `afab97c6077772d3af8442d509388cd91a66d10bc3b9f3542d484d36e03888ed`**（本节复算，`.tmp/b4951-rule9/hap/ets/modules.abc`），串计数：`chat-prompts` **=2**、`tp-[0-9a-f]{16}` **=2**、`no-instance` **=1**、`not-granted` **=1**、`resolveTargetInstance` **=2**、`targetRowsOf` **=2**、`remoteEntryVisible` **=0**、`已在本机创建；内容会随后台同步到达` **=1**、旧句 `已创建；内容会随后台同步到达` **=0**、`本页只读：这条会话的消息由电脑上的 DSH 写入` **=1**；同一 HAP 内的 `resources/rawfile/git/git-bridge.js`（**131,181 B**）`chat-prompts` **=5**、`chat-declarations/tab` **=2**。
+- **范围诚实**：ArkTS 绿只证明**编译与打包**过；设备行为不在这份日志里（本窗口没有重新装机，见下条）。
+
+**b48 真机验收（2026-12-06 11:2x；已执行，证据 `.tmp/device-b48/REPORT.md` 与同目录 captures）**
+- **设备**：`192.168.1.6:33023`（唯一目标），`MLR-AL00` / HUAWEI MatePad Mini 悦读版 / **API 26** / `OpenHarmony-7.0.0.130`；仓库 `main` @ `7f09baa` == `origin/main`，全程未动。
+- **产物与签名**：装机用的是**已提交的 b48 产物**（未签名 HAP **6,222,437 B** / sha256 `9a7e2fe6…`，mtime **10:38:05.094**；`newest product input` 是 `chatStore.ets` **10:32:39.460** ⇒ 无需重建，`build-harmony.ps1` **没有跑**）。签名用 **`-AllowLegacyV1Key`**（v1 debug key，`sign.out` 里带 `LEAKED v1 signing key … reproduce-only, never ship` 原文；v2 材料确实不齐：只有 `.p12`，没有 `.cer` / `.p7b`）⇒ **v1 私钥已泄露、此包只用于复现，不可分发**；`sign-app success` + `verify-app success`。
+- **装机证明**：`hdc install -r` → `install bundle successfully.`；`bm dump` 前后对照 `updateTime` **1796463808351 → 1796527352049**（2026-12-05 17:43:28.351 → 2026-12-06 11:22:32.049），`versionCode` **1000014 前后相同**（所以 (a) 本身不是装机证据，(b)/(c) 才是）；设备侧 HAP 字节仍不可证明（`ls` / `recv` → `Permission denied`）。
+- **装进去的 `ets/modules.abc`**：**3,576,232 B / sha256 `f3529c8f…`**，与评审过的 `.tmp/b48-rule9-r2/hap/ets/modules.abc` **同字节**；四条串：`已在本机创建；内容会随后台同步到达` **=1**、旧句 **=0**、`remoteEntryVisible` **=0**、`本页只读：这条会话的消息由电脑上的 DSH 写入` **=1**。
+- **屏幕上真实看到的**（每一下点击坐标都取自当时的 `uitest dumpLayout`）：五段导航轨；**dots 面板非空**——一条已声明会话「测试」（`2026-12-05 18:20 · 0 条消息`）+ 权限行「dots 权限（只读）：未授权 / 未知（还没有保存过 dots 授权）；命令工具 session.prompt 未授予。」；**云端对话面板空态**；**新建弹层的两档面**——选中「纯云端对话」= 白胶囊 `#FFFFFF` + 品牌蓝字 `#007DFF`，未选「dots 对话」无胶囊、底色 `#F1F3F5`、字 `#182431`，**「取消」与未选中同一面同色**（b45 的修法成立）；弹层**只打开并取消、从未确认**；**详情页**显示 `这是从 Git 同步来的只读会话，不能在这里继续对话` + 声明块 `这个会话的内容还没同步过来` + **`已在本机创建；内容会随后台同步到达`**。
+- **卫生**：没有创建任何会话或声明（没点「创建」、没输入标题）；`chats/**` 桌面 0→0、平板 `0 → 0`；`chat-declarations/**` 桌面 0→0、平板 **1 → 1**（同一个 `tab-5c0b1f28a6de5fcc.json`）；`git status --porcelain chats chat-declarations` = 0 行；该车道 HEAD 未动、无 `git add/commit/push/tag/worktree`。
+- **仍未验证**：详情页底部那两个变体（**唯一的会话 0 条消息** ⇒ `在电脑上继续` 与只读说明都没渲染过）；消息行渲染（气泡 / 大字 / 横屏 / 长会话）；创建成功的 toast；平板是否有归一化后的远程目标（未读设置）；设备侧 HAP 字节。
+- **当前树没有装机**：装机的是 **b48 产物**（`modules.abc` 3,576,232 B），而今天的工作树（b49/b50/b51）产出的 `modules.abc` 是 **3,588,556 B / `afab97c6…`**——两者不同，所以**不得**把这次真机结论读成「b49/b50/b51 已在设备上」。
+
+**b49 `mod-app-chat-prompt-model` 自己的门闸（捕获 `.tmp/b49/`）**
+- `tsc` → `TSC_EXIT=0`（`02c-tsc-clean.out`，15 B）。
+- 新文件单独跑：`ℹ tests 29` / `ℹ suites 7` / `ℹ pass 29` / `ℹ fail 0` / `EXIT=0`（`03b-chatPrompt-alone-final.out`）。
+- 红证（HEAD 镜像 `.tmp/b49/red/head`）：`ERR_MODULE_NOT_FOUND … tools/.build/model/chatPrompt.js`，`ℹ tests 1` / `ℹ pass 0` / `ℹ fail 1`（`07-red-on-head.out`）。
+- 变异体（把上传谓词从集成路径里摘掉）：**26 pass / 3 fail**，红的正是 P-50 / P-51 / P-52（`08-mutant-upload-red.out`）。
+- 定向：**75 / 75 / 0 / 0，`EXIT=0`**（`09-targeted.out`，13 suites）。
+- 断言台账：app 测试树 HEAD `7f09baa` **16,037 `assert.`**（`15c-ledger-final2.out`）→ 工作树 **16,290** = 16,037 + b49 **+184** + b51 **+69**；b49 的 +184 = 新文件 170 + 14 retarget（6 + 5 + 3）。**weakened 0 / deleted 0。**
+- **未验证**：见 `docs/MODULES.md` §7.34（无设备证据；`chatPrompt.ts` 的 ArkTS 接受度由合并构建而非测试给出；桥只在 Node 里测过；b52 之前无生产调用者；跨端字节一致性是两份手写测试）。
+- **评审**：`docs/REVIEW-b49*.md` 不存在 ⇒ 无独立评审判定，评审一项 `unverified`。
+
+**订正清单（本轮就地改的句子，只改被推翻的那一句）**：§15.32 末段「真机仍未装机、未观察」→ 已装机、底部出口仍未观察；§15.33「真机文案与 toast（本批无装机）」→ 已装机、声明行看到一次、**toast 未观察**；§15.34「已获授权但尚未执行 / 一次设备验证都还没跑过」→ 已执行，并指向本节；§15.35「真机（未装机、未观察…）」→ 已装机、底部出口未观察。以上四句原文见 `git diff`，其余字节未动。
+
+### 15.37 b50 批次：把待发消息送进真实会话（阶段 1.45）（2026-12-06；append-only）
+
+**结论（交付了什么）**：插件侧新增 `src/chats/prompts.ts`（**360 行**：路径 / id / **八个**冻结码 / fail-closed 解析（含「正文逐字节等于 `JSON.stringify(parsed) + '\n'`」的字节框架，`:195`）/ 排序 / 分组 / 账本查询）、`src/chats/promptDelivery.ts`（**834 行**：`createChatPromptDeliveryPhase()` `:290` 只做「读 → 分组 → 逐条投 → 记后果」，视图带 `unreadable` `:203` 与 `ran`）与 `src/chats/promptPendingGuard.ts`（**175 行**：仓库外事实文件 `<dots 根>/prompt-ledger-pending.json`（`:30`），schema `{v:1,items:[{sessionId,promptId,atMs}]}`，tmp → 回读 → rename（`:153`）→ 再回读，解码 fail-closed（`:73-79`））；`src/sync/cycle.ts` 增阶段 **1.45**（`:1985-2002`，采纳 1.4 之后、导出之前），`CycleResult.chatPrompt` **每周期恒在场**（`:595`，`ran: boolean` 在 `:696`）；`sync/bootstrap.ts` 的 `recordChatPrompt()` 只在 `ran === true` 时写 `state.json`（`:704` / `:707`），`engine/settings.ts` 落 `chatPrompt` 键（`:308`），`client.js`（码表 `:379`）+ 两份 locale（各 8 键，`zh.json:67-74`）出面板逐码一行。**零仓库写入**（不删 prompt 文件、不写回执、不碰 `chats/**`）。
+
+**复修轮（评审七条发现，本节复核 `.tmp/b50-fix/`）**：① 第八个冻结码 `E_PROMPT_QUEUE_UNREADABLE`（`prompts.ts:81`）——队列目录读不出 ⇒ `unreadable: 1` + 该码，**不算干净轮次**、**在 `seen` 不变式之外**；② `delivered` 改为「已投递**且**已落账」，`seen` 的七个分项**互斥恒真**（PDL-45 复现评审反例 `seen=2`／三项和 3）；③ 持久不发重投的事实文件（`promptPendingGuard.ts`，补写成功与否只以「重新 `load()` 看得见结果」为准，补不进去按 `alreadyDelivered` 计、留 `E_PROMPT_LEDGER_FAILED`、**绝不重投**；**残留边界**：账本单独坏、事实文件可写时**保证仍在**（重启能证明、0 次重投，PDL-41 / PDL-53）；真正不安全的是 (a) 事实文件不可写 / 无 store 与 (b) 宿主 `accept` 之后、事实文件写入之前崩溃——代码注释里的措辞仍偏宽，见 P3-1s）；④ 解析与平板同一条字节框架（PDL-47）；⑤ 声明文件 `stat` 抛非 ENOENT/ENOTDIR ⇒ `deferred` + `E_PROMPT_SESSION_NOT_READY`、**不入闩**（PDL-48）；⑥ 账本 `atMs` 只收有限正整数，坏时钟回退 `Date.now()`、两个都坏则**跳过落账**并报 `E_PROMPT_LEDGER_FAILED`（PDL-49）；⑦ 只有 `ran === true` 的轮次才能清上一条已知码（PDL-50）。
+
+**本节复核的（捕获 `.tmp/b50/` 初版、`.tmp/b50-fix/` 复修后，逐字）**：`node scripts/build.mjs` → **`BUILD_EXIT=0`**；`dist` 初版 **82 → 84**（`ADDED=2` / `REMOVED=0` / `CHANGED=6`，`UNSTABLE_AFTER_REBUILD=0`），复修后 **84 → 85**（`ADDED=1`：`chats/promptPendingGuard.js` 7,324 B / `REMOVED=0` / `CHANGED=5`，`dist-final-delta.out`；r3 后仍是 **85** 个文件）；提交的 `dist/` 与一次全新 `tsc` 输出 **`EMIT_FILES=84` / `DIFF_OR_MISSING=0` / `CLIENT_SRC_EQUALS_DIST=True` / `EMIT_EXIT=0`**（`emit-compare.out`）——§0 规则 9 的插件对等条款；`tsc --noEmit` → `TSC_NOEMIT_EXIT=0`；新测试的 **`54 / 54`** 在下面这次全量套件里全部 pass（套件计数含它）；**插件全量套件（r3 后 Designer 跑）`ℹ tests 1306` / `ℹ pass 1304` / `ℹ fail 0` / `ℹ skipped 2` / `DESIGNER_SUITE_EXIT=0`**（`.tmp/b50-fix/suite-designer-r2.out`，**175,208 B**）；红证三份：HEAD 归档树 `ERR_MODULE_NOT_FOUND … dist/chats/prompts.js`（`tests 1 / pass 0 / fail 1`，`red-on-head.out`）、初版修复前源码 **13 条钉子红**（`red/red-run.out`：`tests 50 / pass 37 / fail 13`）、r2 修复前源码 **4 条钉子红**（`r2-red-summary.out`：PDL-51…54，`RED_TEST_EXIT=1`）。
+
+**断言台账**：同一脚本，插件测试树 HEAD **`HEAD(TRACKED) asserts=7290` / `tests=1133`** → 工作树 **`TREE(ALL) asserts=7652` / `tests=1187`**（`DELTA=+362 / +54` = 新测试文件 360 / 54 + locale retarget 2；`.tmp/b50-fix/r2-ledger.out`）。初版与 r2 的 `7289→7527`、`7290→7613` 两组读数均作废。**weakened 0 / deleted 0。**
+
+**抖动（登记，未关闭）**：一次全量红 `TGR-04`（`test/v2-trigger-stamp.test.mjs:269`，断言 `:291`，`150 ms 内至少要跑 2 个周期，实际 1`），该轮 `tests 1292 / pass 1289 / fail 1 / skipped 2`、`duration_ms 172161.1097`；两次复跑与权威跑全绿。已按 `docs/FLAKES.md` 的格式登记为**一次性负载抖动**，**不声称已修**；该用例注入的 `cycleRunner` **从不调用**本模块的新相位。
+
+**环境修复（不是模块改动）**：本窗口开始前 `node_modules/.pnpm` 缺失 / 悬空（一个 `typescript` 联接），`tsc` 与 `build.mjs` 报 `MODULE_NOT_FOUND`；b50 车道跑 `pnpm install --offline --frozen-lockfile --ignore-scripts`（**616 ms**，store 本地、零网络，**未改** `package.json` / lockfile，只动 gitignore 的 `node_modules`；`pnpm-offline.out`）。
+
+**未验证**：真实宿主 `sessionController.prompt()` 对活会话、重复 `requestId` 语义、真实 `session/agent-busy`、进程内闩与仓库外事实文件跨真实重启（事实文件只有单测证据）、由平板真正写下的 prompt 文件（b52）、`<dots 根>/prompt-ledger.json` 的真实落盘（只有源码级常量一致性）、`state.json` 真实写入、真实 5 分钟周期里的成本 —— 一律 `unverified`。**登记未关闭（评审 r3 唯一剩项）**：P3-1s 仅注释（`promptDelivery.ts:143-145` / `promptPendingGuard.ts:21-23` 的「账本**或** guard 不可写」写宽了，真实窗口只有 guard 不可写与 `accept` 后崩溃两条），错在安全方向，**随 b52 波次的 `dist` 重建一起收口**。
+**评审**：`docs/REVIEW-b49-b51.md`（独立只读，**61,666 B**）：第 1 轮 **`freeze-with-fixes — P0 0 / P1 1 / P2 2 / P3 4`**；`## Delta re-review (r2)` **`P0 0 / P1 0 / P2 1 / P3 1`**；`## Delta re-review (r3)` **`P0 0 / P1 0 / P2 0 / P3 1`**，`weakened 0 / deleted 0`。P1/P2 全部 CLOSED，唯一未关闭项是仅注释的 **P3-1s**（登记在 `docs/MODULES.md` §7.35）。
+
+### 15.38 b51 批次：按目标实例解析远程控制（2026-12-06；append-only）
+
+**结论**：关闭 b48 的 **P2-1** 与 **P3-2**。新增纯模型 `model/instanceTarget.ts`（**99 行**；`TargetRow` `:44`、`targetRowsOf()` `:60` 只投影 `{id,url}`、`resolveTargetInstance()` `:79`：归一后**整串逐字相等**、**恰好一行**才返回 id，**0 或 ≥2 一律 `''`**，`:98`）；`model/remoteCapability.ts`（+36 / −8）的 `CapabilityReason` 增 `'no-instance'`（`:37`、`:110-117`）⇒ `dotsTool.reason` 三档可区分；`pages/ChatDetail.ets`（+78 / −9）新增 `@State targets`（`:138`）与 `loadTargetTables()`（`:382`，挂在既有 `aboutToAppear()` 上，`:158`），`remoteGate()`（`:678`）用解析出的实例 **id** + `grantedTools(grants, id, now)`（`:682`）。**无新 UI、无新消费方**；本页 `DsInstance` 出现 0 次。
+
+**本节复核的（`.tmp/b51/`）**：`tsc --noEmit` 等价的 `TSC_EXIT=0`（`tsc-delta.out`）；三份单独跑：`instanceTarget` **`tests 9 / pass 9 / fail 0`**、`remoteCapability` **`tests 10 / pass 10 / fail 0`**（9 → 10 = 新增 RCP-10）、`chatDemoAlign` **`tests 11 / pass 11 / fail 0`**（`test-*-delta2.out`）；`validate-app` **8/8（70 / 689 / 950 / 12 / 2）`EXIT=0`**（`validate-delta.out`）。红证（HEAD 镜像 `.tmp/b51/red`）：`instanceTarget` → `ERR_MODULE_NOT_FOUND` + `tests 1 / pass 0 / fail 1`；`remoteCapability` → `tests 10 / pass 8 / fail 2`（RCP-06、RCP-10，红在 `'not-granted'` vs `'no-instance'`）；`chatDemoAlign` → `tests 11 / pass 10 / fail 1`（CDA-06，红在页面 import 集合，期望 `import { resolveTargetInstance, targetRowsOf } from '../model/instanceTarget'`）。
+
+**断言台账**：b51 自身 **+69**（`chatDemoAlign` 91 → 100、`remoteCapability` 33 → 48、`instanceTarget` 0 → 45）；`ledger.out` 把 `mine` / `sibling` 两段分开列出。按整测口径：CDA-06 **14 → 23**、RCP-06 **4 → 6**、RCP-10 新增 **13**（`per-test.out`）。**weakened 0 / deleted 0。**
+**编译证据**：`.ets` 由 §15.36 的合并构建覆盖（`modules.abc` 3,588,556 B 里 `resolveTargetInstance` =2、`targetRowsOf` =2、`no-instance` =1、`not-granted` =1、`remoteEntryVisible` =0）。
+**登记、不修**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 来自「至少一条活跃授权行」，与解析口径双向不一致；建议改为 `resolveTargetInstance(settings.remoteUrl, instanceStore.list())` + `grantedTools(...)`，**b51 没有做**（详见 `docs/MODULES.md` §7.36）。
+**未验证**：无设备证据；ArkTS 是否接受 `@State targets: TargetRow[]`（只有合并构建的绿灯，真机重开页面未观察）；真机真实授权表；`instanceStore` 表内仍有 `token`（本批只钉住本页拿不到）；带 `#fragment` 的设置地址会解析成 `no-instance`，未在设备上演练 —— 一律 `unverified`。
+**评审**：`docs/REVIEW-b51*.md` 不存在 ⇒ 无独立评审判定。

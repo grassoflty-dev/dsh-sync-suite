@@ -1,6 +1,7 @@
-# 平板的「写」通道：把消息送进会话（b47 设计记录，**未实现**）
+# 平板的「写」通道：把消息送进会话（b47 设计记录；**模型与投递已交付**（b49/b50），平板侧输入区仍待建（b52））
 
-> 状态：设计记录，不是实现。本批（b47）**没有**任何一行发送代码：平板仍然不能写会话。
+> 状态：本文是 b47 的设计记录。**本批（b47）**没有一行发送代码：平板仍然不能写会话。
+> **2026-12-06 更新（只改状态，不改以下 §1–§5 的设计正文）**：第 2、3 项（纯模型 + 白名单、阶段 1.45 投递）已由 b49 / b50 交付并**待 Lead 提交**，第 4 项（输入区）是队列里的下一件；平板今天仍然不能写会话——**写者不存在**。证据见 `docs/MODULES.md` §7.34 / §7.35 与 `docs/VERIFICATION.md` §15.36 / §15.37。
 > 本文说明为什么不能在这一批里做成、通道的精确形状、谁写什么、幂等与顺序、失败怎么浮出，
 > 以及下一批必须先建什么。参考物：`deepseek-ai/chat-demo` 的输入区（见
 > `docs/CHAT-DEMO-INTEGRATION.md` §9）；既有同构机制：会话声明（`docs/CHAT-DECLARATION.md` §3）
@@ -109,6 +110,17 @@
    （离线无法证明 DSH 的「去重命中」与「首次写入」的区别——`src/remote/sessionPrompt.ts:29-31`
    已经把这个推理写清楚了）。`unverified`：宿主重复 requestId 的真实行为没有实测。
 
+**「最多一次」现在由两层持久事实共同保证（2026-12-06 复修，b50）**：第 1 层账本之外，多一份**仓库外**的
+事实文件 `<dots 根>/prompt-ledger-pending.json`（`packages/dsh-dots/src/chats/promptPendingGuard.ts`，
+schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 fail-closed）：投递成功而账本没写成的那条
+先落进它，下一轮在相位开头把它补写进真账本，**只有重新读回来确认已落账才从事实文件里删掉**，补不进去就继续计
+`alreadyDelivered` 并保留 `E_PROMPT_LEDGER_FAILED`，**绝不重投**。同一份事实还钉住了「队列目录读不出来」这条
+新路径：`E_PROMPT_QUEUE_UNREADABLE` + `unreadable: 1`，**不算干净轮次**、**在 `seen` 不变式之外**（不知道里面有
+几条，编进任何一个桶都是假数字）。**残余窗口（真实集合，2026-12-06 r3 复审更正）**：**账本单独坏掉不会丢保证**——
+事实文件可写就把那条持久化了，重启能证明、0 次重投（PDL-41 / PDL-53）；真正不安全的是两条：**(a) 事实文件不可写
+（或没有注入 store）**，以及 **(b) 进程在宿主 `accept` 之后、事实文件写入之前崩溃**——这两条只剩进程内闩，跨重启的
+那一段无法证明，本设计承认而不做工程化消除。另：宿主重复 `requestId` 的真实语义仍未实测（见第 3 层）。
+
 **不做的事**：不做 outbox 重试队列的第二套状态机（本机日志只用于「推失败后把文件补回来」）；
 不做跨设备并发（第二台平板/电脑同时写同一会话超出范围，与 `docs/CHAT-DECLARATION.md` §7.2 同）；
 不做编辑/重发/重新生成（demo 有，但那是「同一条消息的第二版」，需要消息 id 与分支语义，
@@ -142,12 +154,10 @@
    只在下一次 DSH 启动后加载；装配或隔离失败 ⇒ 会话创建失败（fail-closed），不是降级。**红证缺口**：
    「未接线时白名单外的工具可见」这条对照没有在本仓库文档里登记，本节不声称已捕获（`unverified`）——
    发送功能不能只靠「接线了」这一个词放行。
-2. `mod-app-chat-prompt-model`：纯模型（`tp-` 命名空间、五键、文本上限、字节构造、fail-closed
-   解析），平板与插件各一份字节级测试；`syncUploadScope.ts` 与 `git-bridge.js` 的两处白名单。
-3. `mod-plugin-chat-prompt-delivery`：阶段 1.45 + 账本 + 每 id 闩 + 冻结码 + 面板行 + `state.json`；
-   单测覆盖：顺序、停在前一条失败、重复文件只投一次、账本写失败、非 `tab-` 拒收。
-4. `mod-app-chat-composer`：真正的输入区（`TextArea`，回车发送、Shift+回车换行）、发送后乐观显示
-   本机那一句事实、本机日志与 reconcile。**只有前三条都在树上，这个模块才允许把输入框换上。**
+2. ~~`mod-app-chat-prompt-model`~~ **已交付**（b49，已提交 `e247e5f`）：纯模型 `model/chatPrompt.ts`（`tp-` 命名空间、五键定序、4000 字上限、字节构造、**比写入更严**的 fail-closed 解析、`parsePromptAt` 的文件名一致）与 `tools/test/chatPrompt.test.mjs`（29 tests / 170 `assert.`）；`syncUploadScope.ts` 的第三条例外与 `git-bridge.js` 的两处白名单（`protectPathsFromJson:797` / `addCommit:2880`）都复用同一条路径正则。**没有写者、没有 UI、没有生产调用者**（写者归第 4 项）。门闸：`tsc` 0、新测试 29/29、红证 `ERR_MODULE_NOT_FOUND`、合并 App 套件 3,742 / 526 / 0 / 0——见 `docs/MODULES.md` §7.34 与 `docs/VERIFICATION.md` §15.36。
+3. ~~`mod-plugin-chat-prompt-delivery`~~ **已交付**（b50，已提交 `45c7b20`）：阶段 **1.45** + 账本（record-on-success）+ 仓库外事实文件 `prompt-ledger-pending.json`（补写与删除都以回读为准）+ 每 id 进程内闩 + **八**个冻结码（含 `E_PROMPT_QUEUE_UNREADABLE`）+ 面板行 + `state.json` 的 `chatPrompt`；单测 `test/chat-prompt-delivery.test.mjs`（**54 tests / 360 `assert.`**）覆盖顺序、停在前一条失败、重复文件只投一次、账本读写失败、非 `tab-` 拒收、`CycleResult.chatPrompt` 恒在场与**互斥**不变式。插件全量套件 **1,306 / 1,304 / 0 / 2**。**真实宿主里的一次投递、重复 `requestId`、真实 `session/agent-busy` 都还没有跑过 → `unverified`**；见 `docs/MODULES.md` §7.35 与 `docs/VERIFICATION.md` §15.37。
+4. **`mod-app-chat-composer`（下一个）**：真正的输入区（`TextArea`，回车发送、Shift+回车换行）、发送后乐观显示
+   本机那一句事实、本机日志与 reconcile。**前三条都在树上才能把输入框换上**——第 1–3 项已交付（第 2、3 项待 Lead 提交），所以它是队列里的下一件。
 5. 可选 `mod-chat-prompt-ack`（§5 的回执）；以及与 `mod-plugin-chat-declaration` 的排序冲突检查
    （1.4 与 1.45 的先后已在设计里定死）。
 6. **先做两件前置测量**：宿主 `prompt` 在「会话已存在且空闲」时的真实返回（`accepted:true` 之外还

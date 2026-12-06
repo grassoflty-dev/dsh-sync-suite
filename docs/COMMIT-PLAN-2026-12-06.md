@@ -128,7 +128,7 @@ Revert path: `git revert <hash>` (pure docs; independent leaf). `C:\Users\GWL\De
 | Wiring test | **13/13 pass / 0 fail / 0 skip**, exit 0 (re-run by this lane) | `.tmp/b48b/test-new-file.out` |
 | Red proofs | plugin: 13 tests / 1 pass / **12 fail** on HEAD blobs; app: 11 tests / 8 pass / **3 fail** (CDA-03/05/06) | `.tmp/b48/red-on-head.out`; `.tmp/b48c2/red-newtest-vs-head.out` |
 | Overlay | `applied=false` / `orphans=0` before and after the build; pre/post `git status` sha256 identical | `.tmp/b48-rule9-r2/{pre,post}-git-status.out` |
-| Device | **unverified everywhere**: nothing installed, no hdc, no session/declaration created, no DSH restart | — |
+| Device | **executed 2026-12-06 11:2x** (this row was "unverified everywhere" before that pass): installed the **committed b48 artifact**, `updateTime` 1796463808351 → 1796527352049, no session/declaration created, no DSH restart | `.tmp/device-b48/REPORT.md`; `docs/VERIFICATION.md` §15.36 |
 
 ## 3. Review status
 
@@ -145,7 +145,7 @@ Revert path: `git revert <hash>` (pure docs; independent leaf). `C:\Users\GWL\De
 - `docs/REVIEW-b46.md` / `REVIEW-b47.md` / `REVIEW-b47-merged.md` / `REVIEW-b47-merged-r2.md` are historical records;
   only the sentences falsified by b48B/b48C were swept, and no verdict was rewritten.
 - **Two questions are no longer open (2026-12-06, both final):** fail-closed stays as approved product behaviour (M2's
-  `unverified` paragraph; §5), and the device pass is **authorised but not yet run** (§4).
+  `unverified` paragraph; §5), and the device pass was **authorised on 2026-12-06 and has since been executed** (§4).
 
 ## 4. Hygiene / "leave nothing behind"
 
@@ -154,12 +154,35 @@ Revert path: `git revert <hash>` (pure docs; independent leaf). `C:\Users\GWL\De
 - `.tmp/b48*`, `.tmp/b48b/`, `.tmp/b48c2/` are git-ignored evidence; keep them.
 - **Owed (Lead, writes `.git`):** `git worktree remove .tmp/b45/iso`.
 
-**Next step — device pass authorised (2026-12-06), not yet run.** The user approved installing the HAP and running device
-verification **on the committed artifact**, under non-negotiable conditions: the clean Rule 9 build
+**Device pass — authorised 2026-12-06, EXECUTED the same morning (11:2x).** The user approved installing the HAP and running
+device verification **on the committed artifact**, under non-negotiable conditions: the clean Rule 9 build
 `build-20261206-103600.log`, and a rebuild first if any source moved after it; sign with `-AllowLegacyV1Key` (v1 debug
 key — reproduce-only, not distributable); prove `updateTime` before/after and the strings inside `modules.abc`; create
 **no** test session or declaration and prove the `chats/**` and `chat-declarations/**` counts are identical before and
-after; anything not personally observed stays `unverified`. **No device run has happened yet** at the time of writing.
+after; anything not personally observed stays `unverified`.
+
+**Result (evidence `.tmp/device-b48/REPORT.md` + its captures; full record `docs/VERIFICATION.md` §15.36):**
+- Device `192.168.1.6:33023`, `MLR-AL00` / HUAWEI MatePad Mini 悦读版 / API **26**; repo `main` @ `7f09baa` == `origin/main`
+  before and after.
+- **No rebuild needed**: unsigned HAP **6,222,437 B**, mtime **10:38:05.094**, newer than every product input
+  (`chatStore.ets` **10:32:39.460**); `build-harmony.ps1` was not run.
+- Signed with **`-AllowLegacyV1Key`** — the **v1 debug key is leaked**, so this package is **reproduce-only, not
+  distributable** (v2 material is genuinely incomplete: `.p12` only, no `.cer` / `.p7b`); `sign-app success` +
+  `verify-app success`.
+- Installed: `install bundle successfully.`; `updateTime` **1796463808351 → 1796527352049** (`versionCode` 1000014
+  unchanged, so (a) alone is not install evidence); device-side HAP bytes still unprovable (`ls`/`recv` → permission denied).
+- Installed `ets/modules.abc` **3,576,232 B / sha256 `f3529c8f…`** = the reviewed artifact; strings
+  `已在本机创建；内容会随后台同步到达` **1**, old sentence **0**, `remoteEntryVisible` **0**, read-only note **1**.
+- **On screen**: create sheet's selected face (white pill + brand text) vs `取消`'s face (`secondary`) confirmed —
+  sheet opened and **cancelled, never confirmed**; dots pane **not** empty (one declared session 「测试」 + the permission
+  line 「…未授权 / 未知…」); cloud pane empty state; detail page showed `已在本机创建；内容会随后台同步到达`.
+- Hygiene: no session and no declaration created; `chats/**` desktop 0→0 / tablet 0→0; `chat-declarations/**` desktop
+  0→0 / tablet **1→1** (same `tab-5c0b1f28a6de5fcc.json`); that lane wrote no git.
+- **Still `unverified`**: the detail page's bottom slot in either variant (the only conversation had **0 messages**),
+  message-row rendering, the success toast, whether the tablet has a normalised remote target, device-side HAP bytes.
+
+**The current tree is NOT installed.** What is on the tablet is the **b48 artifact** (`modules.abc` 3,576,232 B);
+today's tree (b49/b50/b51) produces `modules.abc` **3,588,556 B / sha256 `afab97c6…`** — no device run covers it.
 
 ## 5. Review outcome and what is registered
 

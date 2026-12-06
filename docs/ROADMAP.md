@@ -823,3 +823,15 @@ B 批 **2179 / 2178 / 0 / 1** 保留在上表，便于对比。）
 **注意一件容易误判的事**：本机 `remote.json` 里 `lanAddress=192.168.137.1` 且**没有** `lanAddressChosen` 标记，按新规则**不算手选**，重启后自动选中 `192.168.1.5`，面板会明说「已忽略落盘的 192.168.137.1（未记录为你手选的地址，按自动挑选）」。**不要为此去改文件**；要固定地址就在面板存一次。
 
 **已登记延后（有理由，不静默丢弃）**：`accepting` 缺监听失败通道；`sameParent` 兜底边角（生产形状不可达）；见证捕获里出现真实登录名（**该捕获不得贴进任何 issue**）；`saveSettings`-stop 路径上 `enabled` 不跟随句柄（`enabled` = 上次保存的偏好，唯一活真相是 `accepting`）；真实 `HTTPS_PROXY` 407 与真实远端 401/403/404/302/DNS 仍未跑。
+
+## 交接：2026-12-06 13:4x（b48 + b49 `e247e5f` + b51 `281cf3d` + b50 `45c7b20` 均已提交；工作树只剩本批文档）
+
+**队列（按序）**：
+
+1. ~~b49 `mod-app-chat-prompt-model`~~（**`e247e5f`**）/ ~~b51 `mod-dots-remote-control-tool`~~（**`281cf3d`**）/ ~~b50 `mod-plugin-chat-prompt-delivery`~~（**`45c7b20`**）——**三件都已提交**（HEAD `45c7b20`；工作树只剩本批文档 6 个 `M` + 未跟踪的 `docs/REVIEW-b49-b51.md`，零源码 / 零 `dist` 改动）。门闸：`tsc` 0、`validate-app` 8/8、App 全量 **3,742 / 526 / 3,742 / 0 / 0**（b49 的合并构建 `build-20261206-120010.log`：`CompileArkTS` EXECUTED 33 s 902 ms、`UP-TO-DATE` 0、`ERROR` 0）、插件 `build.mjs` exit 0 且 `dist` 与全新 `tsc` **84 files / 0 diff**、插件全量套件 **1,306 / 1,304 / 0 / 2**（`.tmp/b50-fix/suite-designer-r2.out`，175,208 B）。登记见 `docs/MODULES.md` §1 / §2 / §7.34–§7.36，证据见 `docs/VERIFICATION.md` §15.36–§15.38，评审 `docs/REVIEW-b49-b51.md`（r1 `P0 0 / P1 1 / P2 2 / P3 4` → r2 `P1 0 / P2 1 / P3 1` → r3 **`P0 0 / P1 0 / P2 0 / P3 1`**，P1/P2 全 CLOSED，只剩仅注释的 P3-1s，随 b52 的 `dist` 重建收口）。
+2. **b52 `mod-app-chat-composer`（下一件）**：真正的输入区（`TextArea`，回车发送、Shift+回车换行）+ 发送后乐观显示本机那句事实 + 本机日志与 reconcile。第 1–3 项已在树上，所以它现在可以动手；它之前平板**仍然不能写会话**（没有写者）。
+3. **b53 `mod-chat-parity-extras`（其后）**：回执（`mod-chat-prompt-ack`，可选）与剩余对齐项。
+4. **未结项**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径（b51 登记、**未修**）；b48B 的 guard 仍只在**下一次 DSH 启动**后生效；两条前置测量（宿主 `prompt` 的真实返回、重复 `requestId`）仍是 `unverified`。
+
+**状态诚实**：设备上装的是 **b48 产物**（`ets/modules.abc` 3,576,232 B / `f3529c8f…`），**当前树（b49/b50/b51）没有装机**（其产物是 3,588,556 B / `afab97c6…`）；平板仍可达 `192.168.1.6:33023`，但这一点不构成任何模块的已验证结论。
+
