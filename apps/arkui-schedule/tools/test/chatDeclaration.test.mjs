@@ -8,6 +8,7 @@
 // `tab-` 命名空间 / 解析 fail-closed 且比写入更严：多一个键也拒）。
 // 断言里的字节串逐字对应共享仓库里的文件内容，改字节就是改契约。
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, test } from 'node:test';
 
 import {
@@ -332,5 +333,208 @@ describe('isChatDeclarationUploadPath：恰好两段 + 字面量形状', () => {
       assert.equal(isChatDeclarationUploadPath(path), false, `不得接受：${path}`);
     }
     assert.equal(DECLARED_DETAIL, '已在本机创建；内容会随后台同步到达', 'b48 措辞逐字保留：只说平板这一侧已在本机创建、内容随后台同步到达，不把电脑写成必须先同意的一步');
+  });
+});
+
+// ---------------------------------------------------------------- b53 字节框架（跨读者 parity）
+
+/**
+ * b53 `mod-app-declaration-framing`：读侧**字节框架**闸门（一份契约、两个读者）。
+ *
+ * 判据（与桌面插件 `packages/dsh-dots/src/chats/declarations.ts::parseRecord` 逐字同一条）：
+ * 正文必须逐字节等于它**自己**的规范重建 `JSON.stringify(parsed) + '\n'`。
+ *
+ * 下面三张表的**每一行字节与结论**都必须与插件同表逐字相同
+ * （`packages/dsh-dots/test/chat-declaration.test.mjs` 的 CDL-11 / CDL-12 / CDL-13）：
+ * 两端读同一批 `chat-declarations/*.json`，一端放宽就是「平板列出一行、电脑静默拒收」，
+ * 一端收紧就是「电脑接受了、平板看不见」。这份表就是 parity 的钉子。
+ */
+
+/** parity 表的规范文档：与插件 `doc()` 同字节（标题 `周报提纲`，createdAt 1796296628993）。 */
+function parityDoc(overrides = {}) {
+  return {
+    id: ID,
+    title: '周报提纲',
+    kind: 'chat',
+    createdAt: CREATED_AT,
+    origin: 'tablet',
+    messageCount: 0,
+    sha256: '',
+    ...overrides
+  };
+}
+
+/** 规范重建的一行（键序 = 写侧契约顺序，紧凑 JSON，恰好一个 LF）。 */
+function parityText(overrides = {}) {
+  return `${JSON.stringify(parityDoc(overrides))}\n`;
+}
+
+/** 框架是否本就规范（证明某一行是被**形状**规则拒掉的，不是被框架闸门顺手拒掉）。 */
+function isSelfCanonical(text) {
+  return text === `${JSON.stringify(JSON.parse(text))}\n`;
+}
+
+describe('b53 字节框架：与插件读侧同一张 parity 表', () => {
+  test('DCL-22 拒收表：缺/多 LF、CRLF、内部空白、重复键、多余键、缺键、坏命名空间/kind/标题/时间戳、BOM、顶层数组', () => {
+    const base = parityText();
+    const obj = JSON.parse(base);
+    const without = (key) => {
+      const copy = { ...obj };
+      delete copy[key];
+      return `${JSON.stringify(copy)}\n`;
+    };
+    // [行号, 说明, 字节, 框架本身是否规范（true ⇒ null 必须由形状规则给出）]
+    const rows = [
+      ['g', '缺结尾 LF', base.slice(0, -1), false],
+      ['h', '多一个结尾 LF', `${base}\n`, false],
+      ['i', 'CRLF 行尾', base.replace('\n', '\r\n'), false],
+      ['j', '冒号后空格', base.replace('"id":"', '"id": "'), false],
+      ['j', '花括号前空格', ` ${base}`, false],
+      ['k', '重复键（JSON.parse 只留最后一个）', base.replace(`"id":"${ID}"`, `"id":"${ID}","id":"${ID}"`), false],
+      ['l', '多余键 agentPreset', `${JSON.stringify({ ...obj, agentPreset: 'chat' })}\n`, true],
+      ['l', '多余键 cwd', `${JSON.stringify({ ...obj, cwd: '/tmp/x' })}\n`, true],
+      ['m', '缺键 sha256', without('sha256'), true],
+      ['m', '缺键 kind', without('kind'), true],
+      ['n', '非法 id 命名空间', `${JSON.stringify({ ...obj, id: `session-${'0'.repeat(16)}` })}\n`, true],
+      ['o', 'kind=standard', `${JSON.stringify({ ...obj, kind: 'standard' })}\n`, true],
+      ['p', '81 字标题', `${JSON.stringify({ ...obj, title: 'x'.repeat(81) })}\n`, true],
+      ['q', 'createdAt 负数', `${JSON.stringify({ ...obj, createdAt: -1 })}\n`, true],
+      ['q', 'createdAt 小数', `${JSON.stringify({ ...obj, createdAt: 1.5 })}\n`, true],
+      ['r', 'BOM 前缀', `\uFEFF${base}`, false],
+      ['s', '顶层数组', `[${JSON.stringify(obj)}]\n`, false]
+    ];
+    for (const [row, label, text, framed] of rows) {
+      if (framed) {
+        // 框架规范的行被拒，只能是因为形状规则 —— 否则这张表测的是框架而不是它自称的那条规则。
+        assert.equal(isSelfCanonical(text), true, `${row} ${label}：夹具必须框架规范，否则测的是框架不是形状`);
+      }
+      assert.equal(parseDeclaration(text), null, `${row} ${label}`);
+    }
+    // 负控制：同一份字节的规范形态必须仍然接受，证明上面的拒绝不是「什么都拒」。
+    assert.notEqual(parseDeclaration(base), null);
+    assert.notEqual(parseDeclaration(parityText({ kind: 'dots' })), null);
+    // 关键区分：多余键 / 缺键在**框架规范**时仍被拒 ⇒ 键集合规则没有被框架闸门顶替掉。
+    assert.equal(parseDeclaration(`${JSON.stringify({ ...obj, agentPreset: 'chat' })}\n`), null, '框架规范 + 多余键');
+    assert.equal(parseDeclaration(without('sha256')), null, '框架规范 + 缺键');
+  });
+
+  test('DCL-23 接受表：规范行、dots 行、重排键、CJK/emoji、createdAt 0、80 字标题', () => {
+    // (a) 规范 chat 行：与写侧基准、与插件 FIXED_TEXT 逐字节相同。
+    const a = parityText();
+    const PARITY_CANONICAL =
+      '{"id":"tab-0123456789abcdef","title":"周报提纲","kind":"chat","createdAt":1796296628993,' +
+      '"origin":"tablet","messageCount":0,"sha256":""}\n';
+    assert.equal(a, PARITY_CANONICAL, '与插件 CDL-12 (a) 同一行字节');
+    const pa = parseDeclaration(a);
+    assert.notEqual(pa, null);
+    assert.equal(pa.id, ID);
+    assert.equal(pa.title, '周报提纲');
+    assert.equal(pa.kind, 'chat');
+    assert.equal(pa.createdAt, CREATED_AT);
+    assert.equal(pa.origin, 'tablet');
+    assert.equal(pa.messageCount, 0);
+    assert.equal(pa.sha256, '');
+    // (b) 规范 dots 行。
+    const pb = parseDeclaration(parityText({ kind: 'dots' }));
+    assert.notEqual(pb, null);
+    assert.equal(pb.kind, 'dots');
+    // (c) 重排键：重排过的正文对它自己仍是「规范重建相等」，两个读者都必须接受。
+    const reordered = `${JSON.stringify({
+      title: '周报提纲',
+      id: ID,
+      kind: 'chat',
+      createdAt: CREATED_AT,
+      origin: 'tablet',
+      messageCount: 0,
+      sha256: ''
+    })}\n`;
+    assert.notEqual(reordered, a, '重排夹具必须真的换了字节顺序');
+    assert.equal(isSelfCanonical(reordered), true);
+    const pc = parseDeclaration(reordered);
+    assert.notEqual(pc, null);
+    assert.deepEqual(pc, pa);
+    // 再换一种排列（键集合不变）：闸门**不做**键序检查，而不是恰好放行某一种排列。
+    const reordered2 = `${JSON.stringify({
+      sha256: '',
+      messageCount: 0,
+      origin: 'tablet',
+      createdAt: CREATED_AT,
+      kind: 'chat',
+      title: '周报提纲',
+      id: ID
+    })}\n`;
+    assert.notEqual(reordered2, a);
+    assert.equal(isSelfCanonical(reordered2), true);
+    assert.deepEqual(parseDeclaration(reordered2), pa);
+    // (d) CJK / emoji 标题逐字保留。
+    const emojiTitle = '周报😀提纲';
+    const pd = parseDeclaration(parityText({ title: emojiTitle }));
+    assert.notEqual(pd, null);
+    assert.equal(pd.title, emojiTitle);
+    // (e) createdAt 0 合法（≥ 0 是契约；0 不是「未来时间」）。
+    const pe = parseDeclaration(parityText({ createdAt: 0 }));
+    assert.notEqual(pe, null);
+    assert.equal(pe.createdAt, 0);
+    // (f) 80 字标题（上限本身合法）。
+    const title80 = '字'.repeat(80);
+    const pf = parseDeclaration(parityText({ title: title80 }));
+    assert.notEqual(pf, null);
+    assert.equal(pf.title, title80);
+    assert.equal(pf.title.length, 80);
+  });
+
+  test('DCL-24 历史写者字节（七键 + 一个 LF）仍被接受，且写侧一个字节都没改', () => {
+    // 这些字面量是**历史写者**的产物（b40–b52 的 `buildDeclarationText`），不经今天任何函数生成：
+    // 读侧加框架闸门之后必须仍读得懂，否则就是行为丢失。与插件 CDL-13 同字节。
+    const HIST_1796296628993 =
+      '{"id":"tab-5c0b1f28a6de5fcc","title":"周报","kind":"chat","createdAt":1796296628993,' +
+      '"origin":"tablet","messageCount":0,"sha256":""}\n';
+    const HIST_NON_ASCII =
+      '{"id":"tab-5c0b1f28a6de5fcc","title":"实验记录 2026/12/06 · 草稿","kind":"chat",' +
+      '"createdAt":1796296628993,"origin":"tablet","messageCount":0,"sha256":""}\n';
+    const HIST_DOTS =
+      '{"id":"tab-fedcba9876543210","title":"指向 dots 面板😀","kind":"dots",' +
+      '"createdAt":1765000000000,"origin":"tablet","messageCount":0,"sha256":""}\n';
+
+    const ph = parseDeclaration(HIST_1796296628993);
+    assert.notEqual(ph, null, '历史规范行必须仍被接受');
+    assert.equal(ph.id, 'tab-5c0b1f28a6de5fcc');
+    assert.equal(ph.title, '周报');
+    assert.equal(ph.kind, 'chat');
+    assert.equal(ph.createdAt, 1796296628993);
+    // 与共享仓库里已知的平板声明文件算术一致：空标题 128 B + 2 个汉字 6 B = 134 B。
+    assert.equal(Buffer.byteLength(HIST_1796296628993, 'utf8'), 134);
+
+    const pn = parseDeclaration(HIST_NON_ASCII);
+    assert.notEqual(pn, null, '非 ASCII 标题的历史规范行必须仍被接受');
+    assert.equal(pn.title, '实验记录 2026/12/06 · 草稿');
+    assert.deepEqual(parseDeclaration(HIST_NON_ASCII), pn, '往返：读侧 → 同一份字节仍是同一条声明');
+
+    const pdot = parseDeclaration(HIST_DOTS);
+    assert.notEqual(pdot, null, '历史 dots 规范行必须仍被接受');
+    assert.equal(pdot.kind, 'dots');
+    assert.equal(pdot.title, '指向 dots 面板😀');
+
+    // 写侧没有任何变化：今天的写者产出的字节与历史夹具逐字节相同（b53 不碰写入器）。
+    assert.equal(buildDeclarationText('tab-5c0b1f28a6de5fcc', '周报', 'chat', 1796296628993),
+      HIST_1796296628993);
+    assert.equal(
+      buildDeclarationText('tab-5c0b1f28a6de5fcc', '实验记录 2026/12/06 · 草稿', 'chat', 1796296628993),
+      HIST_NON_ASCII
+    );
+    assert.equal(
+      buildDeclarationText('tab-fedcba9876543210', '指向 dots 面板😀', 'dots', 1765000000000),
+      HIST_DOTS
+    );
+
+    // 固定样本的写侧字节锚点（与 HEAD 写者逐字节同值，用运行期两次编译对照验证过：
+    // HEAD 版与工作区版在 10 个样本上 0 差异；这里把该样本的字节与 sha256 钉进测试）。
+    const fixed = buildDeclarationText(ID, '标题', 'chat', CREATED_AT);
+    assert.equal(fixed, EXACT_TEXT, '固定样本必须与 HEAD 的写侧字节逐字相同');
+    assert.equal(Buffer.byteLength(fixed, 'utf8'), 134);
+    assert.equal(createHash('sha256').update(fixed, 'utf8').digest('hex'),
+      '6c1017f21f18991b9cbcf71338a39b81d73a79168b301c6bd2364688c8d61cfa');
+    // 写侧产出的每一行，读侧都必须读回来（框架闸门不会拒掉写者自己的字节）。
+    assert.deepEqual(parseDeclaration(fixed).title, '标题');
   });
 });

@@ -20,9 +20,13 @@
  * （第三条独立理由：`chats/index.jsonl` 有精确 schema 门禁，任何其他形状的行会让电脑端导出整轮
  * 失败 `index-schema-rejected`，连时间线一起停摆。）
  *
- * 三条硬约束：
- * - **字节形状是契约**：键序固定 `id, title, kind, createdAt, origin, messageCount, sha256`，
- *   一行 + `\n`，紧凑 `JSON.stringify`；测试逐字节钉住。
+ * 三条硬约束（b53 `mod-app-declaration-framing`：与桌面插件读侧**同一条**契约，一份契约两个读者）：
+ * - **字节框架由读侧自证**：正文必须逐字节等于它**自己**的规范重建 `JSON.stringify(parsed) + '\n'`
+ *   （与插件 `src/chats/declarations.ts::parseRecord`、`src/chats/prompts.ts::parseRecord` 同一判据）。
+ *   于是恰好一个结尾 LF、紧凑 JSON、无 `\r\n`、无前导 / 内部 / 尾随空白、无 BOM、无重复键。
+ *   **键序不是读侧判据**：`JSON.stringify` 的键序跟随解析顺序，重排过的行对它自己仍是规范重建，
+ *   两个读者都接受；写侧仍按 `id, title, kind, createdAt, origin, messageCount, sha256` 顺序
+ *   产出一行 + `\n`（`buildDeclarationText`，b53 未改一个字节，测试用固定样本钉住）。
  * - **解析 fail-closed 且比写入更严**：恰好那七个键（**多一个键也拒** —— 多出来的键是把数据偷带进
  *   共享仓库的通道）、每条值规则、以及 `id` 必须落在 `tab-` 命名空间；任何一条不满足 ⇒ `null`，
  *   调用方据此忽略并计数，绝不「猜一个能用的值」。
@@ -131,7 +135,17 @@ function kindOf(value: unknown): DeclarationKind | null {
   return null;
 }
 
-/** 一行 JSON 对象（不是对象 / 数组 / 坏 JSON → null；绝不抛）。 */
+/**
+ * 一行 JSON 对象（不是对象 / 数组 / 坏 JSON / 框架不成立 → null；绝不抛）。
+ *
+ * b53 起这里多一道**字节框架**闸门（与插件读侧逐字同一条）：解析成功之后，正文必须逐字节等于
+ * 它自己的规范重建 `JSON.stringify(parsed) + '\n'`。所以
+ *   - 缺结尾 `\n`、两个结尾 `\n`、`\r\n`、前导 / 尾随空白、对象内部空格、BOM ⇒ 拒绝；
+ *   - 重复键 ⇒ `JSON.parse` 只留最后一个，重建后少一段字节 ⇒ 拒绝；
+ *   - **键序不是判据**：重建跟随输入文本里的键序，重排过的正文对它自己仍然「规范重建相等」；
+ *     键**集合**由 `hasExactDeclarationKeys` 单独钉死（恰好七个键）。
+ * 框架先于形状：先钉「这些字节是不是规范的一行」，再钉这一行里的七个值。
+ */
 function parseRawDoc(text: string): Record<string, unknown> | null {
   if (typeof text !== 'string' || text.length === 0) {
     return null;
@@ -140,6 +154,10 @@ function parseRawDoc(text: string): Record<string, unknown> | null {
   try {
     parsed = JSON.parse(text);
   } catch (error) {
+    return null;
+  }
+  // 字节框架：解析器接受的字节，不等于它自己规范重建的字节时，一律读不懂。
+  if (text !== `${JSON.stringify(parsed)}\n`) {
     return null;
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -311,12 +329,18 @@ export function buildDeclarationText(
 /**
  * 解析一条声明（fail-closed，绝不抛）。
  *
- * 接受规则 = b40 DESIGN §1：恰好七个键；`id` 匹配 `^tab-[0-9a-f]{16}$`；标题是单行、**已 trim**、
- * trim 后 1..80 字；`kind ∈ {chat, dots}`；`createdAt` 整数毫秒且 ≥ 0；`origin === 'tablet'`；
- * `messageCount === 0`；`sha256 === ''`。任何一条不满足 ⇒ `null`。
+ * 接受规则 = b40 DESIGN §1 + b53 的字节框架：
+ * - **框架**：正文逐字节等于 `JSON.stringify(parsed) + '\n'`（恰好一个结尾 LF、紧凑 JSON；
+ *   少 / 多一个 LF、`\r\n`、前导 / 内部 / 尾随空白、BOM、重复键都拒）。**键序不是判据**：
+ *   重排过的行对它自己仍是规范行，两端都接受；写侧契约顺序仍是
+ *   `id, title, kind, createdAt, origin, messageCount, sha256`，键**集合**由下一条钉死；
+ * - 恰好七个键；`id` 匹配 `^tab-[0-9a-f]{16}$`；标题是单行、**已 trim**、
+ *   trim 后 1..80 字；`kind ∈ {chat, dots}`；`createdAt` 整数毫秒且 ≥ 0；`origin === 'tablet'`；
+ *   `messageCount === 0`；`sha256 === ''`。任何一条不满足 ⇒ `null`。
  *
  * 比写入侧更严的两处（故意的）：`title` 必须等于它自己的 trim（写入器会 trim，读侧不接受
- * 「没 trim 过」的值），以及键集合必须精确相等（多一个键也拒）。
+ * 「没 trim 过」的值），以及键集合必须精确相等（多一个键也拒）；外加框架本身 —— 写入器产出的
+ * 就是规范重建的字节，读侧不额外放宽任何「等价但有别写法」的输入。
  */
 export function parseDeclaration(text: string): ChatDeclaration | null {
   const raw: Record<string, unknown> | null = parseRawDoc(text);
