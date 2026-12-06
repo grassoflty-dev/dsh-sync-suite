@@ -18,9 +18,13 @@
  * 读法 fail-closed：文件不存在 ⇒ 空清单（正常）；读失败 / JSON 坏 / 版本不认识 / 任一记录坏 ⇒ `null`
  * （= "无法证明幂等"），调用方据此**一条都不投**——宁可等下一轮，也不冒重复发送的风险。
  *
- * 边界：本文件写不进去（磁盘满 / 权限）时，相位退回内存闩，仍然在**本进程内**不重投；
- * "账本不可写 **或** 这个文件不可写"就是设计承认的残余窗口（重启后无法证明），
- * 已在 `chats/promptDelivery.ts` 的端口注释与代码注释里逐字写明。
+ * 边界（唯一两处，逐字）：(a) 本文件写不进去（磁盘满 / 权限 ⇒ `save()` 返回 `false`）或根本
+ * 没有注入 store 时，相位退回内存闩，仍然在**本进程内**不重投，重启后无法证明该条已投递；
+ * (b) 进程在宿主接受投递之后、本文件写入之前崩溃。**账本单独写失败不在此列**：只要本文件可写，
+ * 那件事实就已经落盘，重启后照样算 `alreadyDelivered`、**0 次重投**（PDL-41 / PDL-53）。
+ * (a) 与 (b) 是接受了的代价，不声称已工程化消除；同一段边界也写在 `chats/promptDelivery.ts`
+ * 的端口注释里。本文件只在投递成功之后记一条（record-on-success）；账本恢复后由下一轮补写，
+ * **只有重新 `load()` 证明账本里已经有了**才删除这条。
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

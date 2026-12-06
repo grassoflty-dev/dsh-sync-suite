@@ -8,8 +8,10 @@
  * 覆盖，平板写它等于自己伪造转录。新目录 + 新文件 + 唯一写者（平板）才不会被共享字节区间吞掉。
  *
  * 四条硬约束：
- *  1. **键序与行尾逐字节固定**（`id,sessionId,text,createdAt,origin` + 恰好一个 `\n`）：两端读同一份
- *     文件，格式漂移必须让测试当场红，而不是让电脑"偶尔解析失败"。
+ *  1. **行尾与紧凑度逐字节固定，键序只在写侧固定**（写侧永远产出 `id,sessionId,text,createdAt,origin`
+ *     + 恰好一个 `\n`）：两端读同一份文件，格式漂移必须让测试当场红，而不是让电脑"偶尔解析失败"。
+ *     读侧闸门是"自规范重建逐字节相等" + 五个键集合精确，**不含键序**：重排过的行对它自己仍是规范
+ *     行，两端都接受（字段名承载语义，行内顺序不承载；写侧契约顺序不变）。
  *  2. **读比写更严**（fail-closed）：恰好五个键，多一个键都算坏文件——多余字段是把数据偷带进共享
  *     公开仓库的通道；任何坏文件的结论只有 `null`（忽略并计 `E_PROMPT_INVALID`），绝不抛。
  *  3. **`tp-` / `tab-` 是安全边界不是装饰**：`tp-` 同时是宿主 `requestId`（幂等键）与仓库路径分量；
@@ -59,7 +61,7 @@ const PROMPT_SUFFIX = '.json'
  * 一律不进——它们会出现在共享仓库与 Git 历史里（b39 的教训）。
  */
 export const CHAT_PROMPT_CODE = {
-  /** 文件读不懂 / 键数不对 / 字段非法 / 字节框架不是写侧规范行 / 文档 id 与文件名或目录不符。 */
+  /** 文件读不懂 / 键数不对 / 字段非法 / 字节框架不是自规范行 / 文档 id 与文件名或目录不符。 */
   INVALID: 'E_PROMPT_INVALID',
   /** 目标会话还没就绪（声明刚写、电脑还没采纳）：本轮不投递、不失败终结，下一轮再看。 */
   SESSION_NOT_READY: 'E_PROMPT_SESSION_NOT_READY',
@@ -192,10 +194,14 @@ const PROMPT_KEYS = ['id', 'sessionId', 'text', 'createdAt', 'origin'] as const
  * `JSON.parse` + **字节框架**闸门 + 形状闸门。
  *
  * 框架判据与平板模型（`model/chatPrompt.ts::parsePrompt`，`JSON.stringify(raw) === body`）**同一条**：
- * 正文必须逐字节等于写侧的规范重建 `JSON.stringify(parsed) + '\n'`。于是
+ * 正文必须逐字节等于它**自己的**规范重建 `JSON.stringify(parsed) + '\n'`。于是
  *   - 缺结尾 `\n`、两个结尾 `\n`、`\r\n`、前导空白、对象内部空格 ⇒ 拒绝；
- *   - 键序不是写侧顺序 ⇒ `JSON.stringify` 的键序跟随解析顺序，因此不等 ⇒ 拒绝；
- *   - 重复键 ⇒ `JSON.parse` 只留最后一个，重建后少一段字节 ⇒ 拒绝。
+ *   - 重复键 ⇒ `JSON.parse` 只留最后一个，重建后少一段字节 ⇒ 拒绝；
+ *   - **键序不是判据**：`JSON.stringify` 的键序跟随解析顺序（= 输入文本里的键序），所以一行重排过
+ *     的正文对它自己仍然"规范重建相等"，**两端都接受**（平板 `model/chatPrompt.ts::parsePrompt`
+ *     是同一条判据）。这是有意的留白：字段名承载语义，行内顺序不承载。写侧契约仍是
+ *     `id,sessionId,text,createdAt,origin`（平板只按这个顺序写），而键**集合**由下面
+ *     `parsePrompt` 单独钉死（恰好五个键），所以重排既加不进字段，也删不掉字段。
  * 只做 `JSON.parse` 的宽松读会让平板拒绝的字节在电脑上被投进会话（P3-1）。
  */
 function parseRecord(text: unknown): Record<string, unknown> | null {
@@ -207,7 +213,7 @@ function parseRecord(text: unknown): Record<string, unknown> | null {
   } catch {
     return null
   }
-  // 先钉框架再钉形状：解析器接受而写侧不会产出的字节，一律读不懂。
+  // 先钉框架再钉形状：解析器接受、但不是它自己规范重建的字节，一律读不懂。
   if (text !== `${JSON.stringify(parsed)}\n`) return null
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   return parsed as Record<string, unknown>
@@ -222,8 +228,10 @@ function isEpochMillis(value: unknown): value is number {
  * 解析一条待发消息；任何一条规则不满足都返回 `null`（调用方据此忽略并计 `E_PROMPT_INVALID`）。
  *
  * 读侧比写侧**更严**，逐条：
- *   - 字节框架：正文必须逐字节等于 `JSON.stringify(parsed) + '\n'`（恰好一个结尾 LF、紧凑 JSON、
- *     键序与写侧一致；多一个 LF / 少一个 LF / 空格 / 重复键都拒——与平板模型同一条判据）；
+ *   - 字节框架：正文必须逐字节等于 `JSON.stringify(parsed) + '\n'`（恰好一个结尾 LF、紧凑 JSON；
+ *     多一个 LF / 少一个 LF / 空格 / 重复键都拒——与平板模型同一条判据）。**键序不是判据**：
+ *     重排过的行对它自己仍是规范行，两端都接受；写侧契约顺序仍是
+ *     `id,sessionId,text,createdAt,origin`，键**集合**由下一条钉死，重排加不进也删不掉字段；
  *   - 恰好五个键（多一个键 = 走私通道 ⇒ 拒绝）；
  *   - `id` 是字符串且匹配 `^tp-[0-9a-f]{16}$`；
  *   - `sessionId` 是非空字符串（**形状**的判定不在这里：非 `tab-` 是 `E_PROMPT_SESSION_NOT_ALLOWED`

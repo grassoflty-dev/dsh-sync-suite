@@ -140,9 +140,20 @@ export interface ChatPromptPorts {
    *
    * 与 `pendingGuard` 记的是同一句事实：文件写不进去（磁盘满 / 权限）时这是本进程内最后一道
    * 防线——本进程后续轮次不再投、也不再报码（`ledgerFailed` 计数照实上涨）。
-   * **残余窗口（已登记边界，逐字）**：**账本不可写 或 这个 guard 文件不可写**（两者任一，不必同时）
-   * 时，只有内存闩有效；重启之后无法证明该条已投递，只能由人先刷新会话再决定。这是文档承认的
-   * 边界，不是静默路径：本轮已报 `E_PROMPT_LEDGER_FAILED`，而且那一组当场停住（fail-closed）。
+   *
+   * **「最多一次」的真实边界只有两处（已登记边界，逐字）**：
+   *  (a) **这个事实文件不可写**（磁盘满 / 权限 ⇒ `save()` 返回 `false`），或**根本没有注入**
+   *      `pendingGuard` store；
+   *  (b) 进程在宿主**接受投递之后、这个事实文件写入之前**崩溃。
+   * **账本单独写失败不在此列**：只要事实文件可写，那句"已经进过会话"就已经落盘
+   * （`promptPendingGuard.ts` 的临时文件 → 回读 → rename → 再回读），重启之后照样算
+   * `alreadyDelivered`、**0 次重投**——PDL-41 / PDL-53 逐字钉住这一点（坏账本 + 可写事实文件 ⇒
+   * 重启后 `calls=[]`）。上面 (b) 是接受了的代价，本相位**不**声称已把它工程化消除。
+   *
+   * 走到 (a) 时也不是静默路径：本轮已报 `E_PROMPT_LEDGER_FAILED`，而且那一组当场停住
+   * （fail-closed），重启之后只能由人先刷新会话再决定。账本只在投递成功之后记录
+   * （record-on-success）；事实文件里的条目由下一轮补写，**只有重新 `load()` 证明账本里已经有了**
+   * 才从清单里删掉，账本里已有的 `(sessionId, promptId)` **永不重投**。
    */
   deliveredUnledgered?: Set<string>
   /**
@@ -481,7 +492,8 @@ export function createChatPromptDeliveryPhase(ports: ChatPromptPorts): { run(): 
    * 补写账本时才要求正数（见 `flushPending`）。
    *
    * 返回 `true` = 事实已经在盘上（重启后仍然有效）；`false` = 没写成 / 没有 store，只剩内存闩
-   * （残余窗口 = 账本不可写 **或** 事实文件不可写，见 `deliveredUnledgered` 的注释）。
+   * （残余窗口只有两处：本文件不可写 / 没有注入 store，以及宿主接受之后、写入之前崩溃——
+   * 账本单独写失败**不**在此列，见 `deliveredUnledgered` 的注释）。
    */
   async function rememberPending(prompt: ChatPrompt, atMs: number): Promise<boolean> {
     const store = ports.pendingGuard
@@ -769,8 +781,9 @@ export function createChatPromptDeliveryPhase(ports: ChatPromptPorts): { run(): 
             /*
              * `durable === true` ⇒ 事实已经在盘上，重启后仍然算 alreadyDelivered；
              * `durable === false` ⇒ **只剩内存闩**（事实文件没写成 / 没有 store）：本进程内仍然
-             * 绝不重投，但重启后无法证明这条已投递——残余窗口 = 账本不可写 **或** 事实文件不可写，
-             * 逐字写在本端口的 `deliveredUnledgered` 注释里，不声称更多。
+             * 绝不重投，但重启后无法证明这条已投递——残余窗口只有"事实文件不可写 / 没有注入 store"
+             * 与"宿主接受之后、写入之前崩溃"这两处（账本单独写失败不在此列），逐字写在本端口的
+             * `deliveredUnledgered` 注释里，不声称更多。
              * 无论 durable 与否，本组都到此停住（fail-closed：继续往下投只会积累更多
              * "无法证明幂等"的投递）。
              */

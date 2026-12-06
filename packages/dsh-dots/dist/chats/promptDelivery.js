@@ -309,7 +309,8 @@ export function createChatPromptDeliveryPhase(ports) {
      * 补写账本时才要求正数（见 `flushPending`）。
      *
      * 返回 `true` = 事实已经在盘上（重启后仍然有效）；`false` = 没写成 / 没有 store，只剩内存闩
-     * （残余窗口 = 账本不可写 **或** 事实文件不可写，见 `deliveredUnledgered` 的注释）。
+     * （残余窗口只有两处：本文件不可写 / 没有注入 store，以及宿主接受之后、写入之前崩溃——
+     * 账本单独写失败**不**在此列，见 `deliveredUnledgered` 的注释）。
      */
     async function rememberPending(prompt, atMs) {
         const store = ports.pendingGuard;
@@ -602,8 +603,9 @@ export function createChatPromptDeliveryPhase(ports) {
                         /*
                          * `durable === true` ⇒ 事实已经在盘上，重启后仍然算 alreadyDelivered；
                          * `durable === false` ⇒ **只剩内存闩**（事实文件没写成 / 没有 store）：本进程内仍然
-                         * 绝不重投，但重启后无法证明这条已投递——残余窗口 = 账本不可写 **或** 事实文件不可写，
-                         * 逐字写在本端口的 `deliveredUnledgered` 注释里，不声称更多。
+                         * 绝不重投，但重启后无法证明这条已投递——残余窗口只有"事实文件不可写 / 没有注入 store"
+                         * 与"宿主接受之后、写入之前崩溃"这两处（账本单独写失败不在此列），逐字写在本端口的
+                         * `deliveredUnledgered` 注释里，不声称更多。
                          * 无论 durable 与否，本组都到此停住（fail-closed：继续往下投只会积累更多
                          * "无法证明幂等"的投递）。
                          */
