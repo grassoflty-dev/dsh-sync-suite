@@ -8,6 +8,11 @@
 //   - 判据输入里**没有**任何「分配 / 启用」状态（I7）；
 //   - 跨实例不泄漏由调用方边界保证（I8：只传目标实例自己的授权）。
 //
+// b51（`mod-dots-remote-control-tool`）起原因键分三档，不再把两件事实压成一个：
+//   `no-instance`（解析不到目标实例）/ `not-granted`（有目标实例、没有显式授权）/ `ok`（可用）。
+// 输入侧同时要求是**事实**：`hasTargetInstance` 来自 `model/instanceTarget.resolveTargetInstance()`，
+// `grantsForTarget` 只取那个实例的授权（`remoteCapability.test` 的兄弟文件 `instanceTarget.test.mjs` 钉解析规则）。
+//
 // 前置（与其它纯逻辑单测同一口径：先编译 `model/**` + `common/**` 到 `tools/.build/`）：
 //   node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json
 //   node --test apps/arkui-schedule/tools/test/remoteCapability.test.mjs
@@ -156,8 +161,8 @@ describe('RCP. 远程能力闸 model/remoteCapability：converse 只看目标，
     assert.equal(nearMiss.dotsTool.enabled, false, '近似 id 不得被当成授权');
   });
 
-  test('RCP-06 I6 未授权 ⇒ reason 恒为 not-granted；reason 是键不是句子（ok ⇔ enabled）', () => {
-    const allowed = ['ok', 'no-target', 'not-granted'];
+  test('RCP-06 I6 原因键按「实例 → 授权」给出；reason 是键不是句子（ok ⇔ enabled）', () => {
+    const allowed = ['ok', 'no-target', 'no-instance', 'not-granted'];
     for (const item of allCombos()) {
       const state = remoteGateStateOf(item);
       for (const view of [state.converse, state.dotsTool]) {
@@ -165,10 +170,53 @@ describe('RCP. 远程能力闸 model/remoteCapability：converse 只看目标，
         assert.equal(/[\u4e00-\u9fff\s。]/.test(view.reason), false, 'reason 不得是句子或含中文');
         assert.equal(view.reason === 'ok', view.enabled, 'reason===ok 必须与 enabled 同真同假');
       }
-      if (!item.grantsForTarget.includes(CONTROL_TOOL) || !item.hasTargetInstance) {
-        assert.equal(state.dotsTool.reason, 'not-granted', '没有授权时必须给出 not-granted');
+      // retarget（b51 / 评审 P3-2，**加强**）：旧断言把「没有目标实例」与「没有授权」都要求成
+      // `not-granted`；现在两件事必须分开说，且「实例 + 显式授权 + dots 会话」必须给出 `ok`。
+      if (item.hasTargetInstance !== true) {
+        assert.equal(state.dotsTool.reason, 'no-instance',
+          '没有目标实例时必须给出 no-instance（not-granted 预设了实例存在）');
+      } else if (item.kind !== 'dots' || !item.grantsForTarget.includes(CONTROL_TOOL)) {
+        assert.equal(state.dotsTool.reason, 'not-granted',
+          '目标实例存在但没有这份显式授权（或不是 dots 会话）时必须给出 not-granted');
+      } else {
+        assert.equal(state.dotsTool.reason, 'ok', '实例 + 显式授权 + dots 会话 ⇒ ok');
       }
     }
+  });
+
+  test('RCP-10 P3-2 三档原因：no-instance / not-granted / ok 逐档可区分，且 ok ⇔ enabled', () => {
+    // 三条输入只差一个事实：同种类、同目标，只有「实例在不在」与「授权有没有」不同。
+    const noInstance = remoteGateStateOf(input('dots', true, false, [CONTROL_TOOL]));
+    const noGrant = remoteGateStateOf(input('dots', true, true, []));
+    const granted = remoteGateStateOf(input('dots', true, true, [CONTROL_TOOL]));
+    assert.equal(noInstance.dotsTool.reason, 'no-instance', '没有实例 → no-instance');
+    assert.equal(noGrant.dotsTool.reason, 'not-granted', '有实例、没授权 → not-granted');
+    assert.equal(granted.dotsTool.reason, 'ok', '实例 + 授权 → ok');
+    // 三档里前两档的「可用」都是 false，但可见性不同：没有实例连入口都不该出现。
+    assert.equal(noInstance.dotsTool.visible, false, '没有目标实例时入口不可见');
+    assert.equal(noInstance.dotsTool.enabled, false);
+    assert.equal(noGrant.dotsTool.visible, true, '有目标实例时入口可见（可见 ≠ 可用）');
+    assert.equal(noGrant.dotsTool.enabled, false);
+    // 「有授权但没有实例」仍必须说 no-instance：授权表里那一行不构成目标实例。
+    assert.notEqual(noInstance.dotsTool.reason, noGrant.dotsTool.reason,
+      '两种缺失必须给出不同的原因键（这正是评审 P3-2 的缺陷）');
+    // 全 24 组合：原因由 (实例, 显式授权, 种类) 唯一决定，且 ok 与 enabled 同真同假。
+    for (const item of allCombos()) {
+      const view = remoteGateStateOf(item).dotsTool;
+      const expected = item.hasTargetInstance !== true
+        ? 'no-instance'
+        : (item.kind === 'dots' && item.grantsForTarget.includes(CONTROL_TOOL) ? 'ok' : 'not-granted');
+      assert.equal(view.reason, expected,
+        `原因键与事实不符：${item.kind}/${item.hasTargetInstance}/${item.grantsForTarget}`);
+      assert.equal(view.reason === 'ok', view.enabled, 'reason===ok 必须与 enabled 同真同假');
+      assert.equal(view.visible, item.kind === 'dots' && item.hasTargetInstance === true,
+        '可见性仍只看 (dots, 目标实例)，不随原因键变化');
+    }
+    // 云端会话（即使该实例的 dots 授权存在）恒不可用、且原因不是 ok：授权属于 dots 这个主体。
+    const cloudGranted = remoteGateStateOf(input('cloud', true, true, [CONTROL_TOOL]));
+    assert.equal(cloudGranted.dotsTool.reason, 'not-granted', '云端会话不因实例有 dots 授权而可用');
+    assert.equal(cloudGranted.dotsTool.reason === 'ok', cloudGranted.dotsTool.enabled,
+      '云端会话的 reason / enabled 仍须同真同假');
   });
 
   test('RCP-07 I7 判据输入恰好四个字段，且没有任何分配 / 监控 / 启用标识符', () => {

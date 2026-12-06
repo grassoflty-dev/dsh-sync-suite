@@ -13,6 +13,9 @@
  *   `model/remoteCapability.remoteGateStateOf()` 的 `converse`，**与种类无关**——b47 曾把这条出口
  *   做成 dots 独有，用户纠正后推翻：dots 相对云端多出来的不是对话入口，而是「按目标实例的远程控制
  *   工具授权」（`dotsTool`），那是授权表里的真实权限，由 dots 面那个模块消费，本页不消费。
+ *   b51 起本页喂给能力闸的 `hasTargetInstance` / `grantsForTarget` 都是**读出来的事实**：
+ *   前者由 `model/instanceTarget.resolveTargetInstance()` 从实例表按归一地址解析（解析不到就是
+ *   false = 显式未知，不用地址长度近似），后者只取该实例自己的授权；`dotsTool` 仍不由本页消费。
  *   两者都不是输入框、都不是发送按钮，`docs/CHAT-APP.md` §8.5「不做接管入口」的纪律不变；
  * - 种类来源只有两处 store 公开事实：**载荷已发布**时是 `chatStore.loadChat()` 顺带返回的 `preset`
  *   （它刚读过同一份 `session.jsonl`），**声明行**时是 `chatStore.declarationPresetOf(id)`（只读声明目录）；
@@ -50,6 +53,10 @@ import type { ChatIndexEntry, ChatKind, ChatMessage } from '../model/chatList';
 import { READ_ONLY_SLOT_NOTE, subtitleOf } from '../model/chatConversation';
 import { remoteGateStateOf } from '../model/remoteCapability';
 import type { RemoteGateInput, RemoteGateState } from '../model/remoteCapability';
+import { resolveTargetInstance, targetRowsOf } from '../model/instanceTarget';
+import type { TargetRow } from '../model/instanceTarget';
+import { grantedTools } from '../model/instanceGrant';
+import type { GrantTool, InstanceGrant } from '../model/instanceGrant';
 import { DECLARED_DETAIL, isChatSessionId } from '../model/chatDeclaration';
 import { normalizeRemoteUrl, routeToRemote } from '../model/remoteUrl';
 import type { RemoteUrlCheck } from '../model/remoteUrl';
@@ -57,6 +64,8 @@ import { formatDiagnostics } from '../model/stateView';
 import type { DiagnosticsInput } from '../model/stateView';
 import { chatStore } from '../services/chatStore';
 import type { ChatDetailResult, ChatListResult } from '../services/chatStore';
+import { instanceGrantStore } from '../services/instanceGrantStore';
+import { instanceStore } from '../services/instanceStore';
 import { describeError } from '../services/scheduleStore';
 import { settingsStore } from '../services/settingsStore';
 import { ActionButton } from '../components/ActionButton';
@@ -121,6 +130,17 @@ struct ChatDetail {
   @State kindResolved: boolean = false;
   /** `meta.updatedAt` 的展示文本（页头副标题与种类拼在一起，缺字段就是空串）。 */
   @State updatedText: string = '';
+  /**
+   * 目标行快照（`model/instanceTarget.targetRowsOf(instanceStore.list())`）：只有 `id` + `url`，
+   * 实例行里的 `token` / `lastSeen` / `reachable` / `name` / `mode` 都不进本页状态。
+   * 读不到 / 还没有实例都是空数组 —— 那时解析结果是空串，能力闸拿到的是显式未知，不是猜。
+   */
+  @State targets: TargetRow[] = [];
+  /**
+   * 授权表快照（`services/instanceGrantStore.list()` 的副本）：**不整体**交给能力闸，
+   * 只按解析出来的目标实例过滤（`grantedTools()`）后再传，跨实例不借授权（I8）。
+   */
+  @State grants: InstanceGrant[] = [];
 
   /** 消息流滚动控制器：打开会话时停在最新一条（与 demo 的行为一致）。 */
   private listScroller: Scroller = new Scroller();
@@ -133,6 +153,9 @@ struct ChatDetail {
     this.load();
     // 唯一出口的地址与正文读取互不依赖：并行取；失败也只是按钮禁用，不影响会话内容。
     this.loadRemoteTarget();
+    // 目标实例解析要用的两张表：只读既有 store 的 list()，与上面同一条装配路径
+    // （不新增周期、不新增 store API、不改任何写入路径）。
+    this.loadTargetTables();
   }
 
   aboutToDisappear(): void {
@@ -339,6 +362,36 @@ struct ChatDetail {
       if (!this.disposed) {
         this.remoteUrl = '';
       }
+    }
+  }
+
+  /**
+   * 读实例表与授权表的**只读快照**（b51）：只调两个 store 既有的 `list()`，不写、不探测、
+   * 不新增周期，也不改 store API。两张表都随 `aboutToAppear()` 那一次装配一起取。
+   *
+   * 实例表先经 `targetRowsOf()` 投影成 `{id, url}`：页面只解析「这个地址属于哪一行」，
+   * 不需要、也就不持有实例行里的令牌与其它字段（结构上没有，渲染 / 日志都拿不到）。
+   *
+   * 失败一律落空数组：空目标行 ⇒ 解析不到目标实例 ⇒ 能力闸拿到 `false`（显式未知）；
+   * 空授权表 ⇒ 没有授权。两个方向都不会把「读不到」升级成「有」。
+   *
+   * 为什么不在这里就调用 `grantedTools()`：地址是 `loadRemoteTarget()` 异步读回来的，
+   * 解析必须用**当前**地址做；把两张原始表留在状态里，`remoteGate()` 每次渲染都拿同一份
+   * 输入算同一个结果（也就不需要在设置变化时另开订阅）。
+   */
+  private loadTargetTables(): void {
+    if (this.disposed) {
+      return;
+    }
+    try {
+      this.targets = targetRowsOf(instanceStore.list());
+    } catch {
+      this.targets = [];
+    }
+    try {
+      this.grants = instanceGrantStore.list();
+    } catch {
+      this.grants = [];
     }
   }
 
@@ -605,21 +658,37 @@ struct ChatDetail {
   }
 
   /**
-   * 远程能力闸（b48C）：把「会话种类 / 有没有目标 / 该实例的授权」交给纯模型，拿回两个能力视图。
+   * 远程能力闸（b48C 建立，b51 把输入换成事实）：把「会话种类 / 有没有目标 / 目标实例 /
+   * 该实例的授权」交给纯模型，拿回两个能力视图。
    *
-   * 本页只消费 `converse`（与远程 DSH 对话）：它只看有没有归一化后的远程目标，**与种类无关**，
-   * 所以云端与 dots 会话的底部是同一支。第二个视图（dots 的远程控制工具）要求「目标实例 + 该实例
-   * 显式授予 `session.prompt`」，而平板今天解析不到「这个地址属于哪个实例」——
-   * `services/instanceGrantStore` 的 `grantedTools()` 要一个 `targetInstanceId`，本页拿不到，
-   * 所以这里显式传空表（不编造授权），并**不消费**第二个视图；它由 dots 面那个模块消费
-   * （`docs/CHAT-APP.md` §5）。
+   * **输入全部是读出来的事实，不是近似**（b48 评审 P2-1 的修复）：
+   * - `hasTargetInstance` 由 `model/instanceTarget.resolveTargetInstance()` 按「归一后逐字相等」
+   *   从目标行里解析（实例表先经 `targetRowsOf()` 投影成 `{id, url}`，令牌等字段不进本页）；
+   *   地址非空只说明设置里填过东西，证明不了实例表里有一行属于它，
+   *   所以**不能**再用地址长度冒充这个字段。解析不到（0 行 / 2 行以上命中）就是 `false`——
+   *   显式未知，页面不猜；
+   * - `grantsForTarget` 只取**那个实例**的授权（`grantedTools(grants, targetInstanceId, now)`），
+   *   没有目标实例时显式空表：不把别的实例的授权借过来（I8 的调用方边界）。
+   *
+   * 本页仍然只消费 `converse`（与远程 DSH 对话，与种类无关）；`dotsTool` 由 dots 面那个模块
+   * 消费，本页不读（`docs/CHAT-APP.md` §5）。这里只负责把诚实的事实喂给模型。
    */
   private remoteGate(): RemoteGateState {
+    const nowMs: number = Date.now();
+    const targetInstanceId: string = resolveTargetInstance(this.remoteUrl, this.targets);
+    // I8：只传目标实例自己的授权；没有目标实例就没有「该实例的授权」可言（显式空表）。
+    const grantsForTarget: string[] = [];
+    if (targetInstanceId.length > 0) {
+      const tools: GrantTool[] = grantedTools(this.grants, targetInstanceId, nowMs);
+      for (const tool of tools) {
+        grantsForTarget.push(tool);
+      }
+    }
     const input: RemoteGateInput = {
       kind: this.sessionKind,
       hasRemoteTarget: this.remoteUrl.length > 0,
-      hasTargetInstance: this.remoteUrl.length > 0,
-      grantsForTarget: []
+      hasTargetInstance: targetInstanceId.length > 0,
+      grantsForTarget: grantsForTarget
     };
     return remoteGateStateOf(input);
   }

@@ -254,12 +254,69 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.match(bottom, /this\.ContinueOnPc\(\)/, '有远程目标时渲染远程出口（云端与 dots 相同）');
     assert.match(bottom, /this\.ReadOnlySlotNote\(\)/, '没有远程目标时渲染一句事实');
 
-    // 闸的输入：页面只能填「有没有目标」，授权表这一页解析不到 → 显式空表，且不消费第二个能力视图。
+    // 闸的输入（retarget，b51 / 评审 P2-1：**加强**）：目标实例与授权都必须是读出来的事实。
+    // 旧断言把「地址非空 ⇒ 目标实例存在」这条近似钉住（消息还写着「只能由地址近似」）；
+    // 现在三个方向都钉：解析必须调纯模型、`hasTargetInstance` 必须取解析结果、近似写法必须绝迹。
     const gate = between(DETAIL, 'private remoteGate(): RemoteGateState {', 'ContinueOnPc() {');
     assert.match(gate, /kind: this\.sessionKind,/, '判据要带上会话种类');
     assert.match(gate, /hasRemoteTarget: this\.remoteUrl\.length > 0,/, '目标来自归一化后的地址');
-    assert.match(gate, /hasTargetInstance: this\.remoteUrl\.length > 0,/, '目标实例是否存在只能由地址近似');
-    assert.match(gate, /grantsForTarget: \[\]/, '授权表本页解析不到：必须显式传空表，不得编造授权');
+    assert.match(
+      DETAIL,
+      /import \{ resolveTargetInstance, targetRowsOf \} from '\.\.\/model\/instanceTarget';/,
+      '目标实例解析与「只留 id/url」的投影都必须来自纯模型（不得在页面里自己比较地址或裁剪实例行）'
+    );
+    assert.match(
+      DETAIL,
+      /import \{ grantedTools \} from '\.\.\/model\/instanceGrant';/,
+      '按实例过滤授权必须用既有纯模型 API（view 权不隐含命令权那条判据只有一份）'
+    );
+    assert.match(
+      DETAIL,
+      /import \{ instanceStore \} from '\.\.\/services\/instanceStore';/,
+      '实例表必须读既有 store（页面不自己解析持久层）'
+    );
+    // delta（b51 硬化）：页面**不得**持有 `DsInstance`（它带 `token?`）。目标行只能来自
+    // `targetRowsOf()` 的投影，所以这条与上面那条 import 断言一起把「页面状态里没有令牌」钉死。
+    assert.equal(
+      DETAIL_CODE.includes('DsInstance'),
+      false,
+      '页面不得持有 DsInstance（带 token）：实例行必须先经 targetRowsOf 投影成 {id, url}'
+    );
+    assert.match(
+      DETAIL,
+      /import \{ instanceGrantStore \} from '\.\.\/services\/instanceGrantStore';/,
+      '授权表必须读既有 store'
+    );
+    assert.match(
+      gate,
+      /const targetInstanceId: string = resolveTargetInstance\(this\.remoteUrl, this\.targets\);/,
+      '目标实例必须由 resolveTargetInstance 从目标行解析出来（地址长度不是「实例存在」的证据）'
+    );
+    assert.match(
+      gate,
+      /hasTargetInstance: targetInstanceId\.length > 0,/,
+      '「目标实例存在」必须是解析结果：解析不到就是 false（显式未知，不猜）'
+    );
+    assert.equal(
+      /hasTargetInstance: this\.remoteUrl\.length > 0/.test(gate),
+      false,
+      '地址长度不得再冒充「目标实例存在」（b48 评审 P2-1 钉住的缺陷形态）'
+    );
+    assert.match(
+      gate,
+      /grantedTools\(this\.grants, targetInstanceId, nowMs\)/,
+      '授权必须按解析出来的目标实例过滤（只取该实例自己的授权，I8）'
+    );
+    assert.match(
+      gate,
+      /if \(targetInstanceId\.length > 0\) \{/,
+      '解析不到目标实例时必须走显式空表那一支（未知就是未知，不把整张表传进去）'
+    );
+    assert.equal(
+      /grantsForTarget: this\.grants,/.test(gate),
+      false,
+      '不得把整张授权表当成「目标实例的授权」传给闸门（跨实例越权）'
+    );
     assert.match(gate, /return remoteGateStateOf\(input\);/, '判据必须调纯模型，不得在页面里复算');
     // 本页不得**消费**第二个视图（名字可以出现在注释里说明它归谁，代码里不行）。
     assert.equal(/\.dotsTool/.test(DETAIL_CODE), false, '`dotsTool` 由 dots 面那个模块消费，本页不得消费（见 docs/CHAT-APP.md §5）');
