@@ -618,8 +618,8 @@ describe('mergeDeclaredRows（声明并入列表，导出条目胜出）', () =>
     assert.equal(row.messageCount, 0);
     assert.equal(row.sha256, '');
     assert.equal(row.declared, true, '声明行必须带 declared 标记');
-    assert.equal(row.detail, DECLARED_DETAIL, '现状句逐字来自模型（b46：说明平板已做什么 + 内容随后台同步到达，不把电脑写成审批步骤）');
-    assert.equal(DECLARED_DETAIL, '已创建；内容会随后台同步到达');
+    assert.equal(row.detail, DECLARED_DETAIL, '现状句逐字来自模型（b48：说明平板在本机做了什么 + 内容随后台同步到达，不把电脑写成审批步骤）');
+    assert.equal(DECLARED_DETAIL, '已在本机创建；内容会随后台同步到达');
   });
 
   test('CL-11 kind=dots 的声明 → dots 段 / preset dots', () => {

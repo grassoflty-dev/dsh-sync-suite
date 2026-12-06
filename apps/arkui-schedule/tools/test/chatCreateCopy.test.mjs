@@ -3,11 +3,11 @@
 // 本批做了什么（b46）：「在平板新建一个云端会话」这件事**没有同意环节**——写下声明就已经完成了本机这一侧
 // 的全部动作，剩下的只是内容随后台同步到达。旧文案把它叙述成「已写进共享仓库 → 电脑下次同步会建好」/
 // 「由电脑在同步后执行创建」，读起来像一次等待电脑点头的审批。b46 把一句现状句 + 三处空态句换成
-// 「本机已创建；内容随后台同步到达」，并明确电脑只是**额外**来源（「电脑上以 Chat 模式新建的会话也会
+// 「已在本机创建；内容会随后台同步到达」（b48 把 b46 的「已创建」收紧成平板能证明的事实），并明确电脑只是**额外**来源（「电脑上以 Chat 模式新建的会话也会
 // 同步过来」），不是闸门。
 //
 // 本文件钉住的批准句（逐字，全角标点，不许在测试里改写——要改先改 Designer 的批准）：
-//   NEW_DECLARED_DETAIL   = 已创建；内容会随后台同步到达
+//   NEW_DECLARED_DETAIL   = 已在本机创建；内容会随后台同步到达（b48 起；b46 的「已创建」是平板证明不了的那半句）
 //   NEW_CLOUD_EMPTY       = 先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。
 //   NEW_DOTS_PANE_EMPTY   = 先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。
 //   NEW_CHATS_DOTS_EMPTY  = dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。
@@ -49,7 +49,7 @@ import { ETS_ROOT, readEts, stripComments } from './helpers/etsSource.mjs';
 // ------------------------------------------------------------------ 批准句（逐字）
 
 /** 何时何地都只有这一句现状句：本机已经创建，内容随后台同步到达。 */
-const NEW_DECLARED_DETAIL = '已创建；内容会随后台同步到达';
+const NEW_DECLARED_DETAIL = '已在本机创建；内容会随后台同步到达';
 
 /** 云端空态（Chats.ets 与 CloudChatPane.ets 必须逐字节相同）。 */
 const NEW_CLOUD_EMPTY =
@@ -188,7 +188,7 @@ function builderRegion(code, name) {
   return code.slice(openIndex);
 }
 
-describe('b46 新建会话文案（本机已创建；内容随后台同步到达）', () => {
+describe('新建会话文案（已在本机创建；内容会随后台同步到达）', () => {
   test('CCP-01 八份在范围内的文件都可读，扫描集合恰好 8 份', () => {
     assert.equal(SCOPED_FILES.length, 8, '扫描集合就是审计过的这八份，多一份少一份都要先改审计');
     const unreadable = [];
@@ -231,10 +231,10 @@ describe('b46 新建会话文案（本机已创建；内容随后台同步到达
       `新建路径不得残留旧句 / 审批词汇（共 ${violations.length} 处，file + shape）：\n${violations.join('\n')}`);
   });
 
-  test('CCP-03 模型里的现状句逐字等于 b46 批准句，且不提电脑、不含审批词', () => {
+  test('CCP-03 模型里的现状句逐字等于 b48 批准句，且不提电脑、不含审批词', () => {
     const model = sourceOf(MODEL_DECLARATION);
     const detail = stringConst(model, 'DECLARED_DETAIL');
-    assert.equal(detail, NEW_DECLARED_DETAIL, `DECLARED_DETAIL 必须逐字等于 b46 批准句，实测「${detail}」`);
+    assert.equal(detail, NEW_DECLARED_DETAIL, `DECLARED_DETAIL 必须逐字等于 b48 批准句，实测「${detail}」`);
     assert.equal(detail.includes('电脑'), false,
       `现状句不得把创建说成经过电脑（电脑只是额外来源），实测「${detail}」`);
     for (const shape of APPROVAL_SHAPES) {
@@ -256,7 +256,7 @@ describe('b46 新建会话文案（本机已创建；内容随后台同步到达
     }
   });
 
-  test('CCP-05 三处空态文案逐字对齐 b46 批准句，电脑只是额外来源', () => {
+  test('CCP-05 三处空态文案逐字对齐 b48 批准句，电脑只是额外来源', () => {
     const chats = sourceOf(PAGE_CHATS);
     const cloudPane = sourceOf(PANE_CLOUD);
     const dotsPane = sourceOf(PANE_DOTS);

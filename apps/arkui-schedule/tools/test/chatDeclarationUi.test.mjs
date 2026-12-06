@@ -44,8 +44,8 @@ const PANE = stripComments(PANE_RAW);
 const DETAIL = stripComments(DETAIL_RAW);
 const ACTION = stripComments(readEts(ACTION_REL));
 
-/** b46 那一句（唯一来源是 `model/chatDeclaration.DECLARED_DETAIL`，任何页面都不许再写一遍）：只说平板这一侧已经做成的事，以及内容随后台同步到达 —— 不得把电脑写成审批环节。 */
-const DECLARED_SENTENCE = '已创建；内容会随后台同步到达';
+/** b48 那一句（唯一来源是 `model/chatDeclaration.DECLARED_DETAIL`，任何页面都不许再写一遍）：只说平板这一侧在本机已经做成的事，以及内容随后台同步到达 —— 不得把电脑写成审批环节。 */
+const DECLARED_SENTENCE = '已在本机创建；内容会随后台同步到达';
 
 /** 逐字取 `const NAME: string = '…';`（跨行写法不参与：本批常量都是单行）。 */
 function stringConst(source, name) {
@@ -259,7 +259,7 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
 
   test('CDU-06 声明行的现状句只在模型里：页面渲染行内 detail，不重写那句', () => {
     assert.equal(stringConst(MODEL_RAW, 'DECLARED_DETAIL'), DECLARED_SENTENCE,
-      'model/chatDeclaration.DECLARED_DETAIL 必须逐字等于 b46 那一句');
+      'model/chatDeclaration.DECLARED_DETAIL 必须逐字等于 b48 那一句');
     for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE]]) {
       assert.match(code, /private summaryOf\(item: ChatIndexEntry\): string/, `${label} 必须有一个行摘要出口`);
       assert.match(code, /item\.declared === true/, `${label} 必须只在声明行上换现状句`);
