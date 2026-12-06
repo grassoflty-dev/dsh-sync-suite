@@ -6,7 +6,7 @@
 
 | 语义键 | 平板码 | 平板常量 | 插件码 | 插件常量 | 逐字中文 | 产生位置 |
 | --- | --- | --- | --- | --- | --- | --- |
-| prompt.target.missing | E_COMMAND_TARGET_MISSING | COMMAND_WORDING | — | — | 请先选择一个已配对的实例 | `remoteCommandGate.ts` |
+| prompt.target.missing | E_COMMAND_TARGET_MISSING | COMMAND_WORDING | — | — | dots 还不能控制电脑上的远程 DSH | `remoteCommandGate.ts` |
 | prompt.tool.notAllowed | E_COMMAND_TOOL_NOT_ALLOWED | COMMAND_WORDING | — | — | 该工具不是允许的指令工具（只允许 session.prompt） | `remoteCommandGate.ts` |
 | prompt.text.empty | E_COMMAND_TEXT_EMPTY | COMMAND_WORDING | E_VALIDATION | PROMPT_WORDING | 请先输入要发送的指令 | 两侧 |
 | prompt.text.tooLong | E_COMMAND_TEXT_TOO_LONG | COMMAND_WORDING | E_VALIDATION | PROMPT_WORDING | 指令过长（上限 2000 字） | 两侧 |

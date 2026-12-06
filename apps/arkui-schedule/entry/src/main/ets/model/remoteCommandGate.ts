@@ -41,7 +41,7 @@ export type CommandRefusalCode =
 
 /** 固定中文文案：不含地址 / token / 指纹；每条都可直接上屏。 */
 export const COMMAND_WORDING: Readonly<Record<CommandRefusalCode, string>> = Object.freeze({
-  E_COMMAND_TARGET_MISSING: '请先选择一个已配对的实例',
+  E_COMMAND_TARGET_MISSING: 'dots 还不能控制电脑上的远程 DSH',
   E_COMMAND_TOOL_NOT_ALLOWED: '该工具不是允许的指令工具（只允许 session.prompt）',
   E_COMMAND_TEXT_EMPTY: '请先输入要发送的指令',
   E_COMMAND_TEXT_TOO_LONG: `指令过长（上限 ${COMMAND_TEXT_LIMIT} 字）`,

@@ -11,12 +11,16 @@
  * 不读 `chats/index.jsonl` 的 `kind`（投影胜出），不另建 store、不自行解析 JSON。
  * 点行进既有 `pages/ChatDetail`（只传 id，路由写法与 `pages/Chats.ets` 完全一致）。
  *
- * mod-dots-readonly：只读消费 `services/instanceGrantStore`（仅 lastProblem / redacted 两个 read API，
- * 不调 upsert / revoke），在列表上方渲染一条紧凑的授权行 —— 当前有效实例的 view 工具并集 +
- * 「命令工具 session.prompt 未授予」；坏信封 / 空表由 store 的 typed problem _fail-closed_ 到
- * 「未授权 / 未知」，绝不声称权限存在。**发指令保持禁用**：原因写在禁用的 Text 上（渲染文案，
- * 不是日志），且逐字来自冻结闸门 `COMMAND_WORDING`（经纯函数 `placeholderRefusalReason`），
- * 没有手写拒绝文案。没有 grant UI / 没有 RPC / 没有配置面。
+ * b53（mod-app-dots-target-facts）：只读消费 `services/instanceGrantStore`（仅 lastProblem / redacted
+ * 两个 read API，不调 upsert / revoke）、`services/instanceStore`（只 list）与 `services/settingsStore`
+ * （只 cached；首次挂载再异步 load 一次补齐），把「目标实例 / 命令工具」事实**整体交给纯模型**
+ * `model/dotsTargetFacts.dotsTargetFacts()`：设置里的地址 → `resolveTargetInstance()` 解出唯一目标实例
+ * → 只取**那个实例**的活跃授权 → `remoteGateStateOf().dotsTool`。列表上方那条紧凑授权行因此只说这一台
+ * 目标实例的 view 工具 + 派生的命令工具事实（旧的「N 个实例已授权查看」跨实例并集已移进纯模型，
+ * 面板不再自行累加，也就不可能把 A 实例的授权说成 B 实例的）。坏信封 / 存储不可用由 store 的 typed
+ * problem _fail-closed_ 到「未授权 / 未知（原因）」，绝不声称权限存在。**发指令保持禁用**：原因写在
+ * 禁用的 Text 上（渲染文案，不是日志），且逐字来自冻结闸门 `COMMAND_WORDING`（经纯函数
+ * `placeholderRefusalReason`），没有手写拒绝文案。没有 grant UI / 没有 RPC / 没有配置面。
  * 加载 / 空 / 错误+重试 / 列表四态齐全，不渲染任何假行。
  * 空态经 `components/state/EmptyState` 显式 `showAction: false`：没有可点的东西时只给一句事实，
  * 不渲染同步 / 导出形状的按钮（旧「下一步 + 刷新按钮」口径已作废）。
@@ -42,12 +46,18 @@ import { ErrorState } from '../../components/state/ErrorState';
 import { LoadingState } from '../../components/state/LoadingState';
 import { chatSummaryLine, filterBySegment, sortChats } from '../../model/chatList';
 import type { ChatIndexEntry, ChatKind } from '../../model/chatList';
-import { isViewTool, problemText, TOOL_SESSION_PROMPT, VIEW_TOOLS } from '../../model/instanceGrant';
+import { dotsTargetFacts } from '../../model/dotsTargetFacts';
+import type { DotsTargetFacts, DotsTargetFactsInput } from '../../model/dotsTargetFacts';
+import { problemText, TOOL_SESSION_PROMPT } from '../../model/instanceGrant';
 import type { GrantProblem, RedactedGrant } from '../../model/instanceGrant';
+import { targetRowsOf } from '../../model/instanceTarget';
+import type { TargetRow } from '../../model/instanceTarget';
 import { placeholderRefusalReason, remoteChannelVerified } from '../../model/remoteCommandDraft';
 import { chatStore } from '../../services/chatStore';
 import type { ChatListResult } from '../../services/chatStore';
 import { instanceGrantStore } from '../../services/instanceGrantStore';
+import { instanceStore } from '../../services/instanceStore';
+import { settingsStore } from '../../services/settingsStore';
 import { describeError } from '../../services/scheduleStore';
 
 /** 本分段只看 dots 会话；云端会话不在这里展示（分段切换只由 ShellRail 负责）。 */
@@ -59,6 +69,15 @@ const DOTS_SUBTITLE: string = 'dots 只读查看会话，暂不能发指令。';
 /** 只读授权行的固定片段：前缀 + 命令工具未授予的结论（view 权永不隐含 command 权）。 */
 const GRANT_LINE_PREFIX: string = 'dots 权限（只读）：';
 const GRANT_LINE_NO_COMMAND: string = `；命令工具 ${TOOL_SESSION_PROMPT} 未授予。`;
+
+/**
+ * b53：授权行的三种**目标事实**句（旧句「N 个实例已授权查看 …」是跨实例并集，已移进纯模型）。
+ * 三句都只说事实，不给「去配置 / 去选择」这类指令：没有目标实例、该实例没有 view 授权、
+ * 该实例有 view 授权（工具名由模型按 canonical 顺序给出）。命令结论仍走上面那条。
+ */
+const GRANT_LINE_NO_TARGET: string = '没有可控制的目标实例';
+const GRANT_LINE_TARGET_VIEWS: string = '目标实例已授权查看';
+const GRANT_LINE_NO_VIEWS: string = '该目标实例未授权查看';
 
 /** 空态文案（b40 old→new / b46 再改）：第一句与第三句逐字不变（配置仓库前提 / 只读现状）；第二句旧值把内部词「声明」当成用户动作（读起来像要用户办一道手续），既没交代内容怎么到，又把电脑写成建造方；新句只陈述两件真事——用户做过什么（在新建弹层里选「dots 对话」并创建）与后台同步的事实（内容随后台同步到达），电脑端 Dots 预设保留为第二个来源（电脑上以 Dots 模式新建的会话也会同步过来）。新建弹层在云端分段 / `pages/Chats.ets`，本面板**没有**新建按钮，所以不写「本页新建」。第三句只说「本页显示上次读取到的同步结果」而不说「最近一次」——重读来自 aboutToAppear、@Watch 的 tick 变化（周期 settle 与每次回到首页 Home.onPageShow() 两处推进）与错误态重试，只读本地会话索引；回首页虽会重读，但 Chats 页在途 pull 未落地时仍可能是上次结果（详见文件头），故不承诺时效性。 */
 const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';
@@ -92,29 +111,113 @@ export struct DotsPane {
   @State errorText: string = '';
   /** 首次读取中。 */
   @State loading: boolean = true;
-  /** 只读授权行（单一 aboutToAppear 内算一次；坏信封 / 空表 fail-closed 到「未授权 / 未知」）。 */
+  /** 只读授权行（aboutToAppear / 设置补读 / 全局 tick 各重算一次；坏信封 / 空表 fail-closed 到「未授权 / 未知」）。 */
   @State grantLine: string = '';
   /** 发指令禁用原因：逐字来自 COMMAND_WORDING，经纯函数派生；常量与面板都不写第二份中文。 */
   @State refusalReason: string = '';
+
+  /**
+   * 设置缓存是否已补读过（b53）。**普通字段**，不是 `@State`：它不参与渲染，
+   * 而本面板的 `@State` 恰好五个是守卫钉住的契约（structureGuards SG-S7）。
+   */
+  private settingsLoaded: boolean = false;
+  /** 组件是否已销毁（b53）：异步补读设置回来后不再写 `@State`（普通字段同上）。 */
+  private disposed: boolean = false;
 
   aboutToAppear(): void {
     chatStore.prepare(getContext(this) as common.UIAbilityContext);
     this.reload();
     this.grantLine = this.buildGrantLine();
     this.refusalReason = this.buildRefusalReason();
+    // 首帧 `cached()` 可能还是 null（设置从没加载过）。本面板是保活的，框架不会再调 aboutToAppear，
+    // 所以这一次异步补读只能自己发：读完重算两条事实，不订阅、不定时、不弹 toast。
+    this.loadSettingsOnce();
   }
 
-  /** 外壳全局刷新信号有两源：一次周期 settle，以及从其他页面返回首页这一页级事件 Home.onPageShow()（页内切段不推进 tick）；这里只从 chatStore 重读本地会话索引，不跑同步 / 网络 / 定时器；Chats 页在途 pull 未落地时仍是上次结果（见文件头）。 */
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
+
+  /** 外壳全局刷新信号有两源：一次周期 settle，以及从其他页面返回首页这一页级事件 Home.onPageShow()（页内切段不推进 tick）；这里只从 chatStore 重读本地会话索引、并从本地缓存重算两条目标/命令事实，不跑同步 / 网络 / 定时器；Chats 页在途 pull 未落地时仍是上次结果（见文件头）。 */
   onGlobalRefreshTick(): void {
     this.reload();
+    // 回到首页时设置可能刚被改过：只重算两条本地事实（同一个 `factsOf()`），不跑周期、不弹 toast。
+    this.grantLine = this.buildGrantLine();
+    this.refusalReason = this.buildRefusalReason();
+  }
+
+  /**
+   * 一次性补齐设置缓存（b53）：`cached()` 只返回「最近一次 load 的结果」，首次挂载可能还是 null；
+   * 不补读的话，两条事实会一直停在「没有目标」这个悲观值上（宁可悲观，也绝不冒充权限）。
+   *
+   * 只在这里读一次、失败不重试：读失败就保持悲观事实（空地址 ⇒ `no-instance`），不弹 toast、
+   * 不抛给渲染层；`disposed` 守卫保证异步回来后不写已经销毁的组件状态。
+   */
+  private async loadSettingsOnce(): Promise<void> {
+    if (this.settingsLoaded) {
+      return;
+    }
+    this.settingsLoaded = true;
+    try {
+      await settingsStore.load(getContext(this) as common.UIAbilityContext);
+    } catch {
+      return;
+    }
+    if (this.disposed) {
+      return;
+    }
+    this.grantLine = this.buildGrantLine();
+    this.refusalReason = this.buildRefusalReason();
   }
 
   // ------------------------------------------------------------------ 数据
 
   /**
-   * 只读授权行：只调 `instanceGrantStore.lastProblem()` / `redacted()`，绝不 grant / revoke。
-   * 坏信封 / 空表 / 无有效实例 → 「未授权 / 未知」+ typed 原因，绝不声称权限存在；
-   * 健康表 → 当前有效实例的 view 工具并集（canonical 顺序），命令工具固定给「未授予」结论。
+   * 目标 / 命令事实：**只在这里**把四件事实各读一次，判决整体交给纯模型 `dotsTargetFacts()`。
+   *
+   * - `settingsStore.cached()`：零 IO 的已加载设置（首次挂载可能还是 null ⇒ 空地址 ⇒ 没有目标，
+   *   随后 `loadSettingsOnce()` 补齐并重算）；
+   * - `instanceStore.list()` 经 `targetRowsOf()` 投影成 `{id, url}`（结构上没有令牌）；
+   * - `instanceGrantStore.lastProblem()`：不是 `ok` 时授权表**证明不了**任何权限，按空表传下去
+   *   （fail-closed；授权行仍由 `buildGrantLine()` 说 typed 原因，两件事不互相冒充）；
+   * - `redacted(nowMs)`：与 `lastProblem()` 同一次加载、同一个时刻。
+   *
+   * 面板不再自己数「有几条活跃授权行」、不再跨实例求 view 工具并集：那正是 b51 §7.36 登记的
+   * 双向不一致（A 的授权说成 B 的 / 没授权说成没目标），判据现在只有纯模型一份。
+   */
+  private factsOf(): DotsTargetFacts {
+    const nowMs: number = Date.now();
+    const problem: GrantProblem = instanceGrantStore.lastProblem();
+    const views: RedactedGrant[] = instanceGrantStore.redacted(nowMs);
+    const cached = settingsStore.cached();
+    const remoteUrl: string = cached === null ? '' : cached.remoteUrl;
+    let rows: TargetRow[] = [];
+    try {
+      rows = targetRowsOf(instanceStore.list());
+    } catch {
+      rows = [];
+    }
+    // 授权表证明不了权限时传空表：宁可说「没有授权」，也绝不把读不到升级成「有」。
+    const grants: RedactedGrant[] = [];
+    if (problem === 'ok') {
+      for (const view of views) {
+        grants.push(view);
+      }
+    }
+    const input: DotsTargetFactsInput = {
+      remoteUrl: remoteUrl,
+      targets: rows,
+      grants: grants,
+      nowMs: nowMs
+    };
+    return dotsTargetFacts(input);
+  }
+
+  /**
+   * 只读授权行：只调 `instanceGrantStore.lastProblem()` / `redacted()`（`redacted()` 在 `factsOf()` 里），
+   * 绝不 grant / revoke。坏信封 / 存储不可用 → 「未授权 / 未知（typed 原因）」+ 命令未授予，
+   * 绝不声称权限存在；健康表 → 这一台**目标实例**的事实：没有目标实例 / 该实例未授权查看 /
+   * 该实例的 view 工具（canonical 顺序），命令工具固定给「未授予」结论（view 权永不隐含 command 权）。
    */
   private buildGrantLine(): string {
     const problem: GrantProblem = instanceGrantStore.lastProblem();
@@ -122,59 +225,27 @@ export struct DotsPane {
     if (problem !== 'ok') {
       return `${GRANT_LINE_PREFIX}未授权 / 未知（${problemText(problem)}）${tail}`;
     }
-    const nowMs: number = Date.now();
-    const views: RedactedGrant[] = instanceGrantStore.redacted(nowMs);
-    const granted: string[] = [];
-    let instances: number = 0;
-    for (const view of views) {
-      if (!view.active) {
-        continue;
-      }
-      instances++;
-      for (const tool of view.tools) {
-        if (isViewTool(tool) && granted.indexOf(tool) < 0) {
-          granted.push(tool);
-        }
-      }
+    const facts: DotsTargetFacts = this.factsOf();
+    if (!facts.hasTarget) {
+      return `${GRANT_LINE_PREFIX}${GRANT_LINE_NO_TARGET}${tail}`;
     }
-    if (instances === 0 || granted.length === 0) {
-      return `${GRANT_LINE_PREFIX}未授权 / 未知${tail}`;
+    if (facts.viewTools.length === 0) {
+      return `${GRANT_LINE_PREFIX}${GRANT_LINE_NO_VIEWS}${tail}`;
     }
-    const ordered: string[] = [];
-    for (const tool of VIEW_TOOLS) {
-      if (granted.indexOf(tool) >= 0) {
-        ordered.push(tool);
-      }
-    }
-    return `${GRANT_LINE_PREFIX}${instances} 个实例已授权查看 ${ordered.join(' / ')}${tail}`;
+    return `${GRANT_LINE_PREFIX}${GRANT_LINE_TARGET_VIEWS} ${facts.viewTools.join(' / ')}${tail}`;
   }
 
   /**
    * 禁用原因 = 前置条件 → 闸门文案的唯一映射（纯函数在 model 里，面板只喂布尔、只渲染结果）。
-   * 坏信封 / 空表没有目标 ⇒ 目标缺失句；有目标但未显式授予 session.prompt ⇒ 未授权句；
-   * 已授权但通道未过真机门禁 ⇒ 通道未校验句。今天 `remoteChannelVerified()` 恒 false。
+   *
+   * 三个布尔全部来自 `factsOf()` 的同一次判决：**目标是否存在**不再由「有没有授权行」反推
+   * （那是旧缺陷的另一种说法）。没有目标实例 ⇒ 事实句；有目标但未显式授予 session.prompt ⇒
+   * 未授权句；已授权但通道未过真机门禁 ⇒ 通道未校验句。今天 `remoteChannelVerified()` 恒 false。
    */
   private buildRefusalReason(): string {
-    const problem: GrantProblem = instanceGrantStore.lastProblem();
-    if (problem !== 'ok') {
-      return placeholderRefusalReason({
-        hasTarget: false, commandGranted: false, remoteVerified: remoteChannelVerified()
-      });
-    }
-    const views: RedactedGrant[] = instanceGrantStore.redacted(Date.now());
-    let hasTarget: boolean = false;
-    let commandGranted: boolean = false;
-    for (const view of views) {
-      if (!view.active) {
-        continue;
-      }
-      hasTarget = true;
-      if (view.canPrompt) {
-        commandGranted = true;
-      }
-    }
+    const facts: DotsTargetFacts = this.factsOf();
     return placeholderRefusalReason({
-      hasTarget: hasTarget, commandGranted: commandGranted, remoteVerified: remoteChannelVerified()
+      hasTarget: facts.hasTarget, commandGranted: facts.commandGranted, remoteVerified: remoteChannelVerified()
     });
   }
 

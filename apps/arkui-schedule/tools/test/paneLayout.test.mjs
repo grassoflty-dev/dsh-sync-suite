@@ -713,8 +713,11 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.equal(/pushUrl/.test(dots.body), false, '渲染树内不得直接 push');
   });
 
-  // mod-dots-readonly（新增正向守卫）：只读授权行 + 渲染在 Text 上的禁用原因 + 新副标题 + 零 mutation。
-  test('P-26 dots 只读授权行来自 instanceGrantStore；禁用原因是渲染文案；旧副标题绝迹；无 grant/revoke/prompt', () => {
+  // b53 retarget（mod-app-dots-target-facts，严格更强、旧断言一条不删）：目标的 `hasTarget`
+  // 不再由「至少有一条活跃授权行」反推，授权行也不再是跨实例并集——两者都改成
+  // 「设置缓存里的地址 → 实例表解析出的**唯一目标实例** → 那个实例的 view 工具 + 派生的命令工具事实」，
+  // 判据收进纯模型 `model/dotsTargetFacts.dotsTargetFacts()`（旧注释：「当前有效实例的 view 工具并集」）。
+  test('P-26 dots 只读授权行来自实例表目标 + 授权表；禁用原因是渲染文案；旧副标题绝迹；无 grant/revoke/prompt', () => {
     const dots = pane('DotsPane');
     const raw = PANE_RAW.get('DotsPane');
     const body = dots.body;
@@ -725,6 +728,18 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
       '必须读 typed problem（坏信封 fail-closed 的入口）');
     assert.match(dots.source, /const views: RedactedGrant\[\] = instanceGrantStore\.redacted\(nowMs\);/,
       '必须读 redacted 视图（view 权永不隐含 command 权）');
+    // b53（收紧）：目标 / 命令事实由纯模型组合，面板只喂「设置缓存 + 实例表投影 + 授权视图」；
+    // 旧的跨实例并集（手数活跃行 + isViewTool 过滤 + VIEW_TOOLS 排序）必须整体移出本文件。
+    assert.match(dots.source, /dotsTargetFacts\(/,
+      '目标 / 命令事实必须由纯模型 dotsTargetFacts() 派生（面板不自己算）');
+    assert.match(dots.source, /settingsStore\.cached\(\)/,
+      '目标地址必须来自已加载的设置缓存（零 IO 读，不是面板自己解析偏好）');
+    assert.match(dots.source, /targetRowsOf\(instanceStore\.list\(\)\)/,
+      '目标实例行必须来自实例表投影（只取 id / url，结构上没有令牌）');
+    assert.equal(dots.source.includes('instances++'), false,
+      '旧的跨实例累加必须绝迹（并集已移进纯模型）');
+    assert.equal(dots.source.includes('isViewTool('), false,
+      'view 工具过滤必须只在纯模型里（面板不得再自己筛）');
     assert.ok(body.includes('Text(this.grantLine)'), '授权行必须渲染在 Text 上（用户可见，不是日志）');
     assert.ok(/buildGrantLine\(\)/.test(dots.source) && raw.includes('this.grantLine = this.buildGrantLine();'),
       '授权行必须在单一 aboutToAppear 里算一次');
