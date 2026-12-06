@@ -1,14 +1,16 @@
-// b47「会话页对齐 chat demo」的契约守卫。
+// b47「会话页对齐 chat demo」的契约守卫（b48C 已按用户的纠正改口径）。
 //
 // 参考物：`deepseek-ai/chat-demo`（MIT）的会话页 —— 页头标题、消息流（user 右侧气泡 /
 // assistant 左侧整行）、底部输入区。平板今天**没有**把消息送进会话的通道，所以底部那一块
-// 按种类二选一：dots 会话给「在电脑上继续」（远程控制入口，dots 独有），云端会话只给一句事实。
+// **按「有没有归一化后的远程目标」二选一**（b48C 口径：云端与 dots 都能和远程 DSH 对话；
+// 两者的差别只是 dots 作为 agent 多一份按目标实例的远程控制工具授权——那是授权表里的权限，
+// 不是页面按种类分的支）：有目标 → 「在电脑上继续」；没有目标 → 一句事实。
 // 参考清单与差距表：`docs/CHAT-DEMO-INTEGRATION.md` §9；发送通道设计：`docs/CHAT-SEND-PATH.md`。
 //
 // 两类断言：
-// 1. 纯模型（`model/chatConversation.ts`）——走 tsc 产出的 `.build`，直接跑；
-// 2. 页面源码（`pages/ChatDetail.ets`）——ArkTS 在 Node 里跑不起来，但「种类从哪里读」
-//    「哪一块归 dots」「有没有长出输入框 / 假流式」都是纯文本可判定的事实。
+// 1. 纯模型（`model/chatConversation.ts` + `model/remoteCapability.ts`）——走 tsc 产出的 `.build`，直接跑；
+// 2. 页面源码（`pages/ChatDetail.ets`）——ArkTS 在 Node 里跑不起来，但「能力判据从哪里来」
+//    「哪一块归谁」「有没有长出输入框 / 假流式」都是纯文本可判定的事实。
 //
 // 前置：
 //   node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json
@@ -35,15 +37,19 @@ registerHooks({
   }
 });
 
+const conversation = await import('../.build/model/chatConversation.js');
+
 const {
   kindLabelOf,
   KIND_LABEL_CLOUD,
   KIND_LABEL_DOTS,
   READ_ONLY_SLOT_NOTE,
   READ_ONLY_TAG,
-  remoteEntryVisible,
   subtitleOf
-} = await import('../.build/model/chatConversation.js');
+} = conversation;
+
+/** 远程能力闸（b48C）：`converse` 只看目标，`dotsTool` 只看按实例授权。 */
+const { CONTROL_TOOL, remoteGateStateOf } = await import('../.build/model/remoteCapability.js');
 
 /** 声明行的种类映射（与 `mergeDeclaredRows` 同一条规则）——store 的查询只是它的转发。 */
 const { declaredPresetOf } = await import('../.build/model/chatList.js');
@@ -73,7 +79,7 @@ function between(source, startAnchor, endAnchor) {
   return source.slice(start, end);
 }
 
-describe('A. 纯模型 model/chatConversation：种类标签 / 副标题 / 入口可见性 / 底部那句话', () => {
+describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能力闸的对等判据', () => {
   test('CDA-01 种类标签与列表页顶部分段逐字同词；未知值不升级成 dots', () => {
     assert.equal(KIND_LABEL_CLOUD, '云端对话', '云端标签必须与列表分段的词逐字相同');
     assert.equal(KIND_LABEL_DOTS, 'dots 对话', 'dots 标签必须与列表分段的词逐字相同');
@@ -94,11 +100,43 @@ describe('A. 纯模型 model/chatConversation：种类标签 / 副标题 / 入�
     assert.equal(subtitleOf('cloud', '').includes('未知'), false);
   });
 
-  test('CDA-03 远程控制入口只属于 dots 会话', () => {
-    assert.equal(remoteEntryVisible('dots'), true, 'dots 是超集：远程入口必须在');
-    assert.equal(remoteEntryVisible('cloud'), false, '云端会话不得出现远程控制入口');
-    // 这个判据只看种类，不读任何授权表 / 地址 / 标题：签名只收一个 kind。
-    assert.equal(remoteEntryVisible.length, 1, '入口可见性只允许由种类决定（不要偷偷加第二个参数）');
+  test('CDA-03 远程对话对等（b48C）：有目标时两种会话都能继续；dots 多出的只是按实例的工具授权', () => {
+    // 有目标：云端与 dots 的 converse 都可见、都可用，而且两者逐字节相同（与种类无关）。
+    const cloud = remoteGateStateOf({
+      kind: 'cloud', hasRemoteTarget: true, hasTargetInstance: true, grantsForTarget: []
+    });
+    const dots = remoteGateStateOf({
+      kind: 'dots', hasRemoteTarget: true, hasTargetInstance: true, grantsForTarget: [CONTROL_TOOL]
+    });
+    assert.deepEqual(cloud.converse, { visible: true, enabled: true, reason: 'ok' },
+      '有目标时云端会话必须有「在电脑上继续」出口（b47 把这条抹掉了）');
+    assert.deepEqual(dots.converse, cloud.converse, 'converse 不得随种类变化');
+    // 没有目标：两种会话都没有出口——原因是「没有地址」，不是「云端被排除」。
+    for (const kind of ['cloud', 'dots']) {
+      const state = remoteGateStateOf({
+        kind: kind, hasRemoteTarget: false, hasTargetInstance: false, grantsForTarget: []
+      });
+      assert.equal(state.converse.visible, false, `没有目标时 ${kind} 会话不得给出口`);
+      assert.equal(state.converse.reason, 'no-target', '没有目标的原因键必须是 no-target');
+      assert.equal(state.converse.enabled, false, '没有目标时出口不可启用');
+    }
+    // dots 多出来的那一项：只在 dots + 目标实例 + 显式授权时可用。
+    assert.equal(dots.dotsTool.visible, true, 'dots 会话可以有远程控制工具入口');
+    assert.equal(dots.dotsTool.enabled, true, 'dots 有该实例的 session.prompt 授权 → 可用');
+    assert.equal(cloud.dotsTool.visible, false, '云端会话不得出现 dots 的远程控制工具');
+    assert.equal(
+      remoteGateStateOf({ kind: 'dots', hasRemoteTarget: true, hasTargetInstance: true, grantsForTarget: [] })
+        .dotsTool.enabled,
+      false,
+      '没有授权时入口在但不可用（授权是表里的权限，不是页面给的）'
+    );
+    // 旧的 dots-only 判据必须**真的删除**：`model/chatConversation` 的导出表被完整钉住
+    // （白名单，比按名字查更严——任何新长出来的第二个「谁能远程」判据都会在这里红）。
+    assert.deepEqual(
+      Object.keys(conversation).sort(),
+      ['KIND_LABEL_CLOUD', 'KIND_LABEL_DOTS', 'READ_ONLY_SLOT_NOTE', 'READ_ONLY_TAG', 'kindLabelOf', 'subtitleOf'],
+      'chatConversation 只能有展示口径（标签 / 副标题 / 那一句事实），不得再长能力判据'
+    );
   });
 
   test('CDA-04 底部那句话：说清「只读 + 电脑写入」，且没有把电脑写成审批者 / 没有假入口词', () => {
@@ -130,12 +168,29 @@ describe('A. 纯模型 model/chatConversation：种类标签 / 副标题 / 入�
   });
 });
 
-describe('B. pages/ChatDetail.ets：种类从投影读、dots 独有入口、云端只给一句事实', () => {
+describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标给、远端 dots 工具按授权给', () => {
   test('CDA-05 种类只从 store 的公开事实读：载荷用 loadChat 的 preset，声明用声明读取；读不到留在云端', () => {
     assert.match(
       DETAIL,
-      /import \{ READ_ONLY_SLOT_NOTE, remoteEntryVisible, subtitleOf \} from '\.\.\/model\/chatConversation';/,
-      '页面必须引用纯模型的句子与判据，不得在页面里另写一份'
+      /import \{ READ_ONLY_SLOT_NOTE, subtitleOf \} from '\.\.\/model\/chatConversation';/,
+      '页面必须引用纯模型的句子，不得在页面里另写一份'
+    );
+    assert.match(
+      DETAIL,
+      /import \{ remoteGateStateOf \} from '\.\.\/model\/remoteCapability';/,
+      '远程能力判据必须来自纯模型（b48C：不得在页面里自己按种类分）'
+    );
+    assert.match(
+      DETAIL,
+      /import type \{ RemoteGateInput, RemoteGateState \} from '\.\.\/model\/remoteCapability';/,
+      '判据的入参与出参类型也必须来自纯模型'
+    );
+    assert.equal(
+      // 页面里「按种类」的地方只有三处（重置、setKind、页头副标题）+ 判据入参这一处；
+      // 底部不再按种类分支（b47 的 dots-only 口径已被推翻）。
+      (DETAIL_CODE.match(/this\.sessionKind/g) ?? []).length,
+      4,
+      '按种类的分支数必须是 4（重置 / setKind / 判据入参 / 页头副标题），底部不得再加一条'
     );
     assert.match(DETAIL, /@State sessionKind: ChatKind = 'cloud';/, '默认种类必须是云端（保守侧）');
     assert.match(DETAIL, /@State kindResolved: boolean = false;/, '种类要有一个「读过了」的标记');
@@ -170,13 +225,13 @@ describe('B. pages/ChatDetail.ets：种类从投影读、dots 独有入口、云
     assert.equal(/entry\.kind/.test(DETAIL), false, '不得读 chats/index.jsonl 的 kind');
     assert.equal(/loadKind/.test(DETAIL), false, '不得为一个标签再读一遍整张会话列表');
 
-    // 重试要重新判定种类（合并评审 P3-10）：否则上一轮解析成 dots 的页面在失败后仍显示 dots 独有入口。
+    // 重试要重新判定种类（合并评审 P3-10）：否则上一轮解析成 dots 的页面在失败后仍显示 dots 的工具入口。
     const load = between(DETAIL, 'private async load(): Promise<void> {', 'private refreshSubtitle');
     assert.match(load, /this\.kindResolved = false;/, '每次 load 都要把「种类已读出」重置');
     assert.match(load, /this\.sessionKind = 'cloud';/, '重置后的默认种类必须是云端');
   });
 
-  test('CDA-06 底部只在「有记录可谈」时渲染：dots 给远程入口，云端只给一句事实；声明/空态都不渲染', () => {
+  test('CDA-06 底部只在「有记录可谈」时渲染：有目标 → 两种会话都给远程出口；没有目标 → 两种会话只给一句事实', () => {
     const bottom = between(
       DETAIL,
       'if (this.kindResolved && !this.declaredPending && this.messages.length > 0) {',
@@ -185,9 +240,29 @@ describe('B. pages/ChatDetail.ets：种类从投影读、dots 独有入口、云
     // 合并评审 P2-2：声明未同步态与「没有可读消息」态里不渲染这一块（否则「这里显示已经同步过来的记录」是假的）。
     assert.match(bottom, /this\.messages\.length > 0/, '只有真的有消息时才渲染底部');
     assert.match(bottom, /!this\.declaredPending/, '声明的未同步态不得渲染底部');
-    assert.match(bottom, /if \(remoteEntryVisible\(this\.sessionKind\)\)/, '入口可见性必须走模型的判据');
-    assert.match(bottom, /this\.ContinueOnPc\(\)/, 'dots 会话保留远程入口');
-    assert.match(bottom, /this\.ReadOnlySlotNote\(\)/, '云端会话渲染一句事实');
+    // b48C：判据是远程能力闸的 `converse`（与种类无关），底部不得再对种类分支。
+    assert.match(
+      bottom,
+      /if \(this\.remoteGate\(\)\.converse\.visible\) \{/,
+      '出口可见性必须走远程能力闸的 converse（有目标就给，两种会话一样）'
+    );
+    assert.equal(
+      /this\.sessionKind/.test(bottom),
+      false,
+      '底部不得再按会话种类分支（b47 的 dots-only 口径已被推翻）'
+    );
+    assert.match(bottom, /this\.ContinueOnPc\(\)/, '有远程目标时渲染远程出口（云端与 dots 相同）');
+    assert.match(bottom, /this\.ReadOnlySlotNote\(\)/, '没有远程目标时渲染一句事实');
+
+    // 闸的输入：页面只能填「有没有目标」，授权表这一页解析不到 → 显式空表，且不消费第二个能力视图。
+    const gate = between(DETAIL, 'private remoteGate(): RemoteGateState {', 'ContinueOnPc() {');
+    assert.match(gate, /kind: this\.sessionKind,/, '判据要带上会话种类');
+    assert.match(gate, /hasRemoteTarget: this\.remoteUrl\.length > 0,/, '目标来自归一化后的地址');
+    assert.match(gate, /hasTargetInstance: this\.remoteUrl\.length > 0,/, '目标实例是否存在只能由地址近似');
+    assert.match(gate, /grantsForTarget: \[\]/, '授权表本页解析不到：必须显式传空表，不得编造授权');
+    assert.match(gate, /return remoteGateStateOf\(input\);/, '判据必须调纯模型，不得在页面里复算');
+    // 本页不得**消费**第二个视图（名字可以出现在注释里说明它归谁，代码里不行）。
+    assert.equal(/\.dotsTool/.test(DETAIL_CODE), false, '`dotsTool` 由 dots 面那个模块消费，本页不得消费（见 docs/CHAT-APP.md §5）');
 
     const note = between(DETAIL, 'ReadOnlySlotNote() {', 'build() {');
     assert.match(note, /Text\(READ_ONLY_SLOT_NOTE\)/, '说明句必须逐字取模型常量');

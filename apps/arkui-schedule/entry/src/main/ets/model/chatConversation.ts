@@ -11,8 +11,9 @@
  * 唯一诚实形态是「一句事实」而不是输入框：见 `READ_ONLY_SLOT_NOTE`。
  * 设计记录：`docs/CHAT-SEND-PATH.md`；参考清单与差距表：`docs/CHAT-DEMO-INTEGRATION.md` §9。
  *
- * 这里**不做权限判定**：`remoteEntryVisible()` 只表达产品口径（远程入口是 dots 会话独有的能力），
- * 页面照它渲染；真正的授权表在 `services/instanceGrantStore`，两者不互相替代。
+ * 这里**只放展示口径**（标签 / 副标题 / 那一句事实），不做能力判定：远程对话与 dots 的远程控制
+ * 工具由 `model/remoteCapability` 的 `remoteGateStateOf()` 给出（b48C：对话对云端与 dots 一视同仁，
+ * 差别只是 dots 多一份按目标实例的工具授权）。本文件里没有第二个「谁能远程」的判据。
  */
 import type { ChatKind } from './chatList';
 
@@ -51,14 +52,4 @@ export function subtitleOf(kind: ChatKind, updated: string): string {
   const head: string = `${kindLabelOf(kind)} · ${READ_ONLY_TAG}`;
   const at: string = updated === undefined || updated === null ? '' : `${updated}`.trim();
   return at.length > 0 ? `${head} · ${at}` : head;
-}
-
-/**
- * 远程控制入口是否属于这一条会话：**只有 dots 会话**。
- *
- * 这是产品口径（用户原话：dots 与其他会话的唯一区别是「多一个远程控制 DSH 的权限」），
- * 不是从数据猜出来的：云端会话即使读到了 dots 的授权表，也不显示这个入口。
- */
-export function remoteEntryVisible(kind: ChatKind): boolean {
-  return kind === 'dots';
 }

@@ -99,7 +99,7 @@ export interface ChatDetailResult {
   /**
    * 会话种类：`session.jsonl` 的 preset 投影（与列表准入同一个 `sessionPresetOf`）。
    * 只在这个文件刚读过 `session.jsonl` 的成功分支里给，**不额外读盘**；
-   * 详情页据此决定页头标签与 dots 独有的入口（`model/chatConversation`）。
+   * 详情页据此决定页头标签，并把它当作远程能力判据的种类入参（`model/remoteCapability`）。
    */
   preset?: ChatSessionPreset;
 }
@@ -258,7 +258,7 @@ export class ChatStore {
   /**
    * 一条**可读声明**的 preset（`dots` / `chat`；没有声明 / 解析失败 ⇒ `other`）。
    *
-   * 详情页在「声明已写、载荷还没到」时用它决定页头标签与 dots 独有的入口。只读声明目录
+   * 详情页在「声明已写、载荷还没到」时用它决定页头标签，并把它当作远程能力判据的种类入参。只读声明目录
    * （通常 0–2 个文件），不碰 `chats/**`；映射本身在纯模型 `declaredPresetOf` 里，
    * 与 `mergeDeclaredRows` 用的是同一条规则，这里不再比较 `kind`。
    *

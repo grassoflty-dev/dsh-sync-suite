@@ -6,15 +6,17 @@
  * 平板在这里续写会制造两条分叉的事件流（§1.1 的坏结局）。所以本页：
  * - 顶部固定一条说明「这是从 Git 同步来的只读会话，不能在这里继续对话」；
  * - **底部没有输入框**，也没有发送按钮（不给假入口）；
- * - 底部那一块（demo 放输入区的位置）按会话种类二选一，b47 起如此：
- *   **dots 会话**保留唯一出口「在电脑上继续」——跳转到远程控制页（写入仍发生在电脑端），
- *   这是 dots 相对其它会话多出来的那一项能力；**云端会话**不显示这个入口，只渲染一句事实
- *   （`model/chatConversation` 的 `READ_ONLY_SLOT_NOTE`）：内容是电脑上的 DSH 写的，
- *   本页显示同步过来的记录。两者都不是输入框、都不是发送按钮，`docs/CHAT-APP.md` §8.5
- *   「不做接管入口」的纪律不变；
+ * - 底部那一块（demo 放输入区的位置）按**有没有归一化后的远程目标**二选一（b48C 口径）：
+ *   有目标 → 唯一出口「在电脑上继续」（跳远程控制页，写入仍发生在电脑端），**云端会话与 dots 会话
+ *   一样都有**；没有目标 → 只渲染一句事实（`model/chatConversation` 的 `READ_ONLY_SLOT_NOTE`）：
+ *   内容是电脑上的 DSH 写的，本页显示同步过来的记录。判据来自纯模型
+ *   `model/remoteCapability.remoteGateStateOf()` 的 `converse`，**与种类无关**——b47 曾把这条出口
+ *   做成 dots 独有，用户纠正后推翻：dots 相对云端多出来的不是对话入口，而是「按目标实例的远程控制
+ *   工具授权」（`dotsTool`），那是授权表里的真实权限，由 dots 面那个模块消费，本页不消费。
+ *   两者都不是输入框、都不是发送按钮，`docs/CHAT-APP.md` §8.5「不做接管入口」的纪律不变；
  * - 种类来源只有两处 store 公开事实：**载荷已发布**时是 `chatStore.loadChat()` 顺带返回的 `preset`
  *   （它刚读过同一份 `session.jsonl`），**声明行**时是 `chatStore.declarationPresetOf(id)`（只读声明目录）；
- *   两者都拿不到就是云端（fail-closed：dots 独有的入口不会因为一次读失败而出现）。
+ *   两者都拿不到就是云端（fail-closed：不把 dots 的能力给出去）。
  *   页头副标题因此变成 `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`。
  * - 工具调用只显示一行灰字等宽摘要（`🔧 <name>`），不渲染参数/结果（参数含绝对路径与命令输出）。
  *
@@ -45,7 +47,9 @@ import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
 import { formatChatTime } from '../model/chatList';
 import type { ChatIndexEntry, ChatKind, ChatMessage } from '../model/chatList';
-import { READ_ONLY_SLOT_NOTE, remoteEntryVisible, subtitleOf } from '../model/chatConversation';
+import { READ_ONLY_SLOT_NOTE, subtitleOf } from '../model/chatConversation';
+import { remoteGateStateOf } from '../model/remoteCapability';
+import type { RemoteGateInput, RemoteGateState } from '../model/remoteCapability';
 import { DECLARED_DETAIL, isChatSessionId } from '../model/chatDeclaration';
 import { normalizeRemoteUrl, routeToRemote } from '../model/remoteUrl';
 import type { RemoteUrlCheck } from '../model/remoteUrl';
@@ -111,7 +115,7 @@ struct ChatDetail {
   @State declaredPending: boolean = false;
   /** 远程控制可用的地址；空串 = 不可用，按钮禁用并给原因。 */
   @State remoteUrl: string = '';
-  /** 这条会话的种类（载荷用 `loadChat().preset`、声明用 `declarationPresetOf`）；默认云端 = 不显示 dots 独有入口。 */
+  /** 这条会话的种类（载荷用 `loadChat().preset`、声明用 `declarationPresetOf`）；默认云端 = 不把 dots 的能力给出去。 */
   @State sessionKind: ChatKind = 'cloud';
   /** 种类是否已经读过（没读过之前底部不渲染任何入口，避免先给一次再收回）。 */
   @State kindResolved: boolean = false;
@@ -204,7 +208,7 @@ struct ChatDetail {
     this.errorText = '';
     this.declaredPending = false;
     this.loading = true;
-    // 重试也要重新判定种类：上一轮可能已经解析成 dots，这一轮失败后不能再显示 dots 独有的入口。
+    // 重试也要重新判定种类：上一轮可能已经解析成 dots，这一轮失败后不能再把 dots 的能力留在页面上。
     this.kindResolved = false;
     this.sessionKind = 'cloud';
     this.refreshSubtitle();
@@ -226,7 +230,7 @@ struct ChatDetail {
         }
         if (pendingDeclaration) {
           this.declaredPending = true;
-          // 声明行的种类只由 store 的声明读取给出；拿不到就留在云端（不显示 dots 独有入口）。
+          // 声明行的种类只由 store 的声明读取给出；拿不到就留在云端（不把 dots 的能力给出去）。
           this.applyDeclaredKind(this.chatId);
           this.loading = false;
           return;
@@ -266,7 +270,7 @@ struct ChatDetail {
    * - 载荷存在：`chatStore.loadChat()` 顺带返回的 `preset`（它刚刚读过 `session.jsonl`，
    *   与列表准入同一个 `sessionPresetOf`，不另造判据）；
    * - 载荷还没到（声明行）：`chatStore.declarationPresetOf(id)`（只读声明目录）。
-   * 两者都拿不到 ⇒ 默认 `cloud`。fail-closed 的方向是「不显示 dots 独有的远程入口」，
+   * 两者都拿不到 ⇒ 默认 `cloud`。fail-closed 的方向是「不把 dots 的能力给出去」，
    * 绝不会因为一次读失败就把入口给出去。**不读** `chats/index.jsonl` 的 `kind`（投影胜出）。
    */
   private setKind(kind: ChatKind): void {
@@ -601,6 +605,26 @@ struct ChatDetail {
   }
 
   /**
+   * 远程能力闸（b48C）：把「会话种类 / 有没有目标 / 该实例的授权」交给纯模型，拿回两个能力视图。
+   *
+   * 本页只消费 `converse`（与远程 DSH 对话）：它只看有没有归一化后的远程目标，**与种类无关**，
+   * 所以云端与 dots 会话的底部是同一支。第二个视图（dots 的远程控制工具）要求「目标实例 + 该实例
+   * 显式授予 `session.prompt`」，而平板今天解析不到「这个地址属于哪个实例」——
+   * `services/instanceGrantStore` 的 `grantedTools()` 要一个 `targetInstanceId`，本页拿不到，
+   * 所以这里显式传空表（不编造授权），并**不消费**第二个视图；它由 dots 面那个模块消费
+   * （`docs/CHAT-APP.md` §5）。
+   */
+  private remoteGate(): RemoteGateState {
+    const input: RemoteGateInput = {
+      kind: this.sessionKind,
+      hasRemoteTarget: this.remoteUrl.length > 0,
+      hasTargetInstance: this.remoteUrl.length > 0,
+      grantsForTarget: []
+    };
+    return remoteGateStateOf(input);
+  }
+
+  /**
    * 底部跳转出口「在电脑上继续」：**只跳转，不接管**（写入仍在电脑端）。
    *
    * 地址不可用时给出 `disabledReason`（由 `ActionButton` 在点击时 toast），而不是给一个点了
@@ -687,7 +711,7 @@ struct ChatDetail {
           // 只在**真的有记录可谈**时渲染（内容已到、种类已知）：声明未同步态与「没有可读消息」态里
           // 既没有可继续的东西，也不该说「这里显示已经同步过来的记录」——那两句事实由上面的空态说。
           if (this.kindResolved && !this.declaredPending && this.messages.length > 0) {
-            if (remoteEntryVisible(this.sessionKind)) {
+            if (this.remoteGate().converse.visible) {
               this.ContinueOnPc()
             } else {
               this.ReadOnlySlotNote()
