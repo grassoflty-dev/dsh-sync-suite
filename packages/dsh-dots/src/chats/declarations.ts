@@ -9,8 +9,12 @@
  * 于是"旧 blob + 自己那行"会**删掉**电脑刚推的那行。新文件没有共享字节区间，就不可能吞掉别人的行。
  *
  * 三条硬约束：
- *  1. **键序与行尾逐字节固定**（`id,title,kind,createdAt,origin,messageCount,sha256` + 恰好一个 `\n`），
- *     两端读同一份文件，格式漂移必须让测试当场红，而不是让平板"偶尔解析失败"。
+ *  1. **字节框架由读侧自证**（与 `src/chats/prompts.ts::parseRecord` 同一条判据）：正文必须逐字节等于
+ *     它**自己**的规范重建 `JSON.stringify(parsed) + '\n'`。于是恰好一个结尾 LF、紧凑 JSON、无 `\r\n`、
+ *     无前导 / 内部 / 尾随空白、无 BOM、无重复键；**键序不是读侧判据**（`JSON.stringify` 的键序跟随解析
+ *     顺序，重排过的行对它自己仍是规范重建，两端都接受），写侧仍按
+ *     `id,title,kind,createdAt,origin,messageCount,sha256` 顺序产出一行。格式漂移必须让测试当场红，
+ *     而不是让平板"偶尔解析失败"。
  *  2. **读比写更严**（fail-closed）：恰好七个键，多一个键都算坏行——多余键是把数据偷渡进共享
  *     公开仓库的一条通道；任何坏行的结论只有 `null`（忽略并计数），绝不抛。
  *  3. **`tab-` 命名空间是安全边界不是装饰**：采纳会对这个 id 调 `rename(sessionId,title)`。
@@ -110,7 +114,14 @@ export function isConfinedDeclarationPath(path: string): boolean {
 }
 
 /**
- * `JSON.parse` + 形状闸门：非字符串、空白、坏 JSON、非对象（含数组、`null`）都返回 null。
+ * `JSON.parse` + **字节框架**闸门 + 形状闸门：非字符串、空白、坏 JSON、非对象（含数组、`null`）都返回 null。
+ *
+ * 框架判据与平板模型（`model/chatDeclaration.ts::parseRawDoc`）是**同一条**：正文必须逐字节等于
+ * 它自己的规范重建 `JSON.stringify(parsed) + '\n'`（见 `prompts.ts:217`）。于是
+ *   - 缺结尾 `\n`、两个结尾 `\n`、`\r\n`、前导空白、对象内部空格、BOM ⇒ 拒绝；
+ *   - 重复键 ⇒ `JSON.parse` 只留最后一个，重建后少一段字节 ⇒ 拒绝；
+ *   - **键序不是判据**：重建跟随解析顺序（= 输入文本里的键序），所以重排过的正文对它自己仍然
+ *     "规范重建相等"，两端都接受；键**集合**由 `parseDeclaration` 单独钉死（恰好七个键）。
  * 注意这里**不**丢弃多余键：多余键的拒绝由 `parseDeclaration` 用键数显式判定（见下）。
  */
 function parseRecord(text: unknown): Record<string, unknown> | null {
@@ -122,6 +133,8 @@ function parseRecord(text: unknown): Record<string, unknown> | null {
   } catch {
     return null
   }
+  // 先钉框架再钉形状：解析器接受、但不是它自己规范重建的字节，一律读不懂。
+  if (text !== `${JSON.stringify(parsed)}\n`) return null
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
   return parsed as Record<string, unknown>
 }
@@ -138,6 +151,10 @@ const DECLARATION_KEYS = ['id', 'title', 'kind', 'createdAt', 'origin', 'message
  * 解析一条声明；任何一条规则不满足都返回 `null`（调用方据此忽略并计 `E_DECLARATION_INVALID`）。
  *
  * 读侧比写侧**更严**，逐条：
+ *   - 字节框架：正文必须逐字节等于 `JSON.stringify(parsed) + '\n'`（恰好一个结尾 LF、紧凑 JSON；
+ *     少 / 多一个 LF、`\r\n`、前导 / 内部 / 尾随空白、BOM、重复键都拒）。**键序不是判据**：
+ *     重排过的行对它自己仍是规范行，两端都接受；写侧契约顺序仍是
+ *     `id,title,kind,createdAt,origin,messageCount,sha256`，键**集合**由下一条钉死；
  *   - 恰好七个键（多一个键 = 走私通道 ⇒ 拒绝）；
  *   - `id` 是字符串且匹配 `^tab-[0-9a-f]{16}$`（安全边界）；
  *   - `title` 是字符串、不含 CR/LF、**已经 trim**（`raw === raw.trim()`）、长度 1..80；
