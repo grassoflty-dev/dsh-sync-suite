@@ -3490,3 +3490,47 @@ Rule 9（合并树，10:36–10:38）：日志 `apps/arkui-schedule/.build-logs/
 **本批登记、不修（详见 `docs/MODULES.md` §7.37「本批登记、不修」）**：(1) `packages/dsh-dots/src/chats/declarations.ts:12-13` 声称字节框架，但 `parseDeclaration` **没有**框架闸门——缺/多 LF、CRLF、空白、重复键、重排行全接受（探针 `.tmp/b52fixp/declarations-probe.out`，8 种输入一律 `ACCEPT`；b40 时代，比 P3-3 更宽），归下一批；(2) `services/promptJournalStore.ets:4` 仍写「永不抛、绝不阻断同步周期」，后半句是同一过度承诺，改它要动 `.ets` 注释 ⇒ 欠一次 Rule 9 构建 ⇒ b53；(3) `syncProtocolStore ⇄ chatPromptStore` 的 import 环刻意且被合并构建接受，但**没有测试**钉住「字段初始化器不得跨引用」；(4) 声明了但未采纳的 `tab-` 会话也显示输入区，早发的那条会被电脑记 `E_PROMPT_SESSION_NOT_READY` 并下一轮重试（队列语义），没有测试钉住。
 
 **评审**：**有独立只读评审落盘**——`docs/REVIEW-b52.md`（`review-b52`，**45,569 B / 643 行**），r1 判定 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**，六项在修复轮全部关闭；**第二名独立评审 r2 最终判定 `freeze — P0 0 / P1 0 / P2 0 / P3 0`**。对应提交：平板 `4a4423d`、插件注释 `eac3609`。另引用的既有评审是 `docs/REVIEW-b49-b51.md`（r3 判定 **`freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 1`**，其唯一未关闭项 P3-1s 由本批的 `mod-plugin-prompt-boundary-truth` 关闭）。
+
+### 15.40 b53 批次：dots 面板事实归位 + 声明行框架两个读者 + 注释真话 + 环的钉子（2026-12-06；append-only）
+
+> 编号说明：§15.39 已经是 b52 的小节，b53 这一批顺延为 **§15.40**（不覆盖、不改写 §15.1–§15.39）。评审基线 = `ebf44ae`，改动 **14** 个 A–E 路径和 **4** 份登记文档；分模块提交见 `MODULES.md` §1 / §7.39–§7.41，**本批不装机、不重启 DSH**。
+
+**结论（交付了什么）**：五个模块，四个是「把话说成真的」、一个是「把判据搬到该在的地方」：
+- **A `mod-app-dots-target-facts`**：新纯模型 `model/dotsTargetFacts.ts`（**155 行**）把「设置里的地址 → 实例表里的**唯一**目标实例 → **该实例**的活跃授权 → `remoteGateStateOf().dotsTool` 判决」组合成面板要展示的两个事实（`hasTarget` / `commandGranted` 都由 `reason` 单点派生），`pages/panes/DotsPane.ets`（**431 行**，+127 / −56）改成只喂四件事实（设置缓存 / `targetRowsOf(instanceStore.list())` / `redacted(nowMs)` / 时刻）、只渲染结果：授权行只说**这一台目标实例**的 view 工具（`没有可控制的目标实例` / `该目标实例未授权查看` / `目标实例已授权查看 …`），跨实例并集（`instances++` / `isViewTool(`）整体移出页面，**`@State` 仍是五个**（SG-S7 不变）。`model/remoteCommandGate.ts:44` 的 1 个字面量把「请先选择一个已配对的实例」换成事实句「dots 还不能控制电脑上的远程 DSH」（键集仍 8 个），`docs/REFUSAL-WORDING.md` 第 9 行同批改（插件 `refusal-wording-parity` 同时读三处）。测试：新 `tools/test/dotsPaneTarget.test.mjs`（**12 tests / 66 `assert.`**）+ `paneLayout` P-26 收紧（**+5 `assert.`**）。**`dotsTool` 从此有消费方**（`dotsTargetFacts.ts`），`ChatDetail` 仍不消费它。
+- **B `mod-app-prompt-journal-truth`**：`services/promptJournalStore.ets` **只改注释**（460 → **469 行**）：文件头不再说「永不抛、绝不阻断同步周期」，改成可证的一句（方法不抛 + 周期不依赖返回值）并写明代价；「为什么不删」限定在**记录文件**；终态回读按 P3-4 写成「只返回 false、不回滚」。行为零变化由**剥注释 + 空行后逐字节相等**自证（两侧 9,906 B / sha `82ace271…`）。
+- **C `mod-plugin-declaration-framing`**：插件读侧补上**字节框架**闸门（`parseRecord()` 在 `JSON.parse` 之后要求正文逐字节等于它自己的规范重建，与 `src/chats/prompts.ts:217` 同一条判据），缺 / 多 LF、CRLF、空白、BOM、重复键全部拒绝，**键序不是判据**，七键集合与写侧字节不变；`dist/chats/declarations.js`（10,626 B）重建。测试 `chat-declaration.test.mjs` **10 → 13 tests / 47 → 89 `assert.`**（CDL-11 拒收表 / CDL-12 接受表含重排键 / CDL-13 历史写者字节）。
+- **D `mod-app-declaration-framing`**：同一条判据搬到 app 读者 `model/chatDeclaration.ts`（+32 / −8，**400 行**），**写者一个字节未改**（10 份样本 `WRITER_MISMATCHES=0`）。测试 `chatDeclaration.test.mjs` **20 → 23 tests / 114 → 164 `assert.`**（DCL-22 / 23 / 24）。C 与 D 是**一份契约两个读者**，必须同批发布（见 §7.40 的发布纪律）。
+- **E `mod-app-import-cycle-pin`**：测试-only，给 `syncProtocolStore ⇄ chatPromptStore` 这个**刻意**的 import 环补钉子（E-01…E-04：两侧按名字互导且各只一处、字段初始化区 / 模块顶层零跨模块引用、违规样本必红、反方向同样只许在方法体内），并把 `chatComposer.test.mjs` 的 CC-40 标题「十句」改成「十一句」（评审 r2 的 N2）。
+
+**本节复核的（Designer 在最终树上跑；本 docs 车道另跑了 `validate-app` 与断言台账，捕获在 `.tmp/b53-gates/` 与 `.tmp/b53-g/`）**：
+- `node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json` → **exit 0**。
+- App 全量套件 → **`ℹ tests 3829` / `ℹ suites 546` / `ℹ pass 3829` / `ℹ fail 0` / `ℹ skipped 0`**（`.tmp/b53-gates/app-suite.out`；基线 3,810 / 543，Δ **+19 例** / **+3 suites**）。
+- 插件套件（cwd **`packages/dsh-dots`**）→ **`ℹ tests 1309` / `ℹ pass 1307` / `ℹ fail 0` / `ℹ skipped 2`**（`.tmp/b53-gates/plugin-suite-pkg.out`；基线 1,306 / 1,304 / 0 / 2）。**同一命令在仓库根跑仍红**：`.tmp/b53-gates/plugin-suite.out` = `tests 1291 / pass 1282 / fail 4 / skipped 5`，4 个失败全是 **ENOENT on `…\dsh-sync-suite\locale\zh.json`**——locale 路径相对 cwd 的**既有**问题（§7.12），与本批无关，也不是本批引入的；引用插件门闸时必须写明是从 `packages/dsh-dots` 里跑的。
+- `node apps/arkui-schedule/tools/validate-app.mjs` → **`✅ 全部通过：8/8 条规则（JSON5/JSON 70 个、相对 import 720 条、main 静态 import 996 条、页面 12 个、rawfile/git 2 个文件）`**，`VALIDATE_EXIT=0`（本车道复跑，逐字相同）。**导入计数 712 / 982 是 b52 的值**，A 新增四个 import 后合法上移；断言的是 8/8 + 70 + 12 + 2。
+- 插件构建：`node scripts/build.mjs`（cwd `packages/dsh-dots`）**exit 0 ×2**，`dist` **85** 个文件，第二次与第一次**逐字节相同**（`FRESH_EMIT_DIFF=0`）。
+- **C / D 跨读者对拍**：24 行样本（两侧接受 / 拒收表合并）分别跑 C 的 `dist` 与 D 的 app 实现，**0 分歧**（独立评审已在最终产物上复跑）。
+- **Rule 9（合并树，一次构建）**：`apps/arkui-schedule/.build-logs/build-20261206-174307.log`，**105,094 B**，mtime **2026-12-06 17:43:42.849** **晚于**最新产品源 `pages/panes/DotsPane.ets` **17:37:18.501**（本车道用 `Get-Item` 复核过这两个数）；`Finished :entry:default@CompileArkTS` **×1（EXECUTED）**、`UP-TO-DATE … CompileArkTS` **0**、`\bERROR\b` **0**、`BUILD SUCCESSFUL` **×1**；控制台 `.tmp/b53-gates/build-console.out` 逐字含 `[overlay] applied=false`、`[overlay] orphans=0`、`Exit code: 0`、`✓ 产物验收通过`；构建前后 `overlay` 都是 `applied=false` / `orphans=0`。**`build-20261206-140645.log` 已被取代，不得引用。**
+- **产物**：`entry-default-unsigned.hap` **6,389,247 B**，sha256 **`4F94D54F2286D65DCBBE9A9321910638B43D83FF3480B79595BCC0E227D025FB`**，**16** 个条目；`ets/modules.abc` **3,676,952 B**，sha256 **`9E0544DA210B8B5DDD44379487423116A08D0642D71DDEF52AB84EA8848211F4`**（本车道从 HAP 里解出 `ets/modules.abc` 复核：字节数与 sha 逐值相同）。串计数（同一份 abc）：`dots 还不能控制电脑上的远程 DSH` **=1**、`请先选择一个已配对的实例` **=0**、`dotsTargetFacts` **=5**、`没有可控制的目标实例` **=1**、`可发消息` **=1**、`写一条消息` **=2**、`本机写下，等同步带过去` **=1**、`已送达` **=0**、`发送成功` **=0**。**范围诚实**：ArkTS 绿只证明编译与打包，不证明设备上任何行为。
+
+**断言台账（本车道自己算的，不抄模块报告）**：命令 = `git archive --format=tar HEAD apps/arkui-schedule/tools/test packages/dsh-dots/test -o .tmp/b53-g/head-tests.tar` → `tar -xf` 到 `.tmp/b53-g/head/`，然后对两侧同名文件逐份统计整文件 `/assert\./` 与行首 `/^\s*test\(/gm`（与 §7.37/§7.38 同一口径，捕获在 `.tmp/b53-g/`）：
+- **app**：HEAD **16,755 `assert.` / 3,672 用例 / 179 文件** → 工作树 **16,904 / 3,691 / 180 文件** = **+149 / +19**。逐文件增量：`paneLayout` **+5 / 0**、`chatDeclaration` **+50 / +3**、`chatPromptStore` **+28 / +4**、新文件 `dotsPaneTarget` **+66 / +12**（`chatComposer` **0 / 0**：只改标题）。
+- **插件**：HEAD **7,652 `assert.` / 1,175 用例 / 104 文件** → 工作树 **7,694 / 1,178 / 104** = **+42 / +3**（全部在 `chat-declaration.test.mjs`：47 → 89 `assert.`、10 → 13 用例）。**口径差异（如实登记）**：§7.38 记的插件用例数 **1,187** 用同一正则复现不出来（本次实测 1,175，差 12，未解释）——**增量 +3 与 `assert.` 的 7,652 → 7,694 都完全对得上**，故不影响本批结论，但后续引用时以本条实测为准。
+- **weakened 0 / deleted 0**：逐文件比对两侧两个计数，**没有任何文件下降**；唯一被改动的既有守卫是 `paneLayout` P-26，它只增不减（+5）。
+
+**本批登记、不修（不是遗漏，是范围）**：
+1. **`mod-app-kind-gate`（F）仍延后**：b48 的 P3-3（种类闸门落在与种类无关的入口上）是**产品决定**，没有用户 / Lead 的批准不动；A–E 都不碰 `pages/ChatDetail.ets`。
+2. **声明了但未被采纳的 `tab-` 会话仍显示输入区**（§7.37 第 4 条）：电脑采纳前发出的那条会被记一次 `E_PROMPT_SESSION_NOT_READY` 并在下一轮重试（队列语义，不丢不重），仍没有测试钉住「未采纳 ⇒ 仍显示输入区」这一事实。
+3. **没有回执模块**：`mod-chat-prompt-ack` 仍不存在，所以 prompt 文件永不删除、平板永远学不到「已送达」；A 的文案改动**不**引入任何送达状态。
+4. **dots 的远程控制工具本身仍不存在**（b53 的 P3 结论）：只有 4 个日程工具注册，RPC `sessionPrompt` 是 typed `E_CHANNEL_UNVERIFIED` 占位，没有 grant 生产者。A 只把**显示事实**摆正，不建工具、不建通道、不把 `发指令` 变成可点。
+5. **`src/remote/**` 与传输面仍按用户要求停手**（`项目理解.md` §3 的暂停令），本批一字未碰。
+
+**评审**：独立只读评审最终判定 `freeze — P0 0 / P1 0 / P2 0 / P3 7`。样本对拍、写入字节兼容性、测试、构建证据与断言台账均已复核；文档路径计数及行号两项已订正，其余为非阻断记录。原始评审报告保留在本机。
+
+**未验证（整批，诚实边界，按同一句话读）**：
+- **设备侧：本批没有任何设备动作**（没有 `hdc`、没有安装、没有重启 DSH）。平板跑的还是 **b52 的构建**；本批 HAP 只是产物，**从未安装**。因此：新句「dots 还不能控制电脑上的远程 DSH」在真机页头 `Row` 里的折行、授权行三句的实际观感、`aboutToDisappear` 在 Home 被 pop 时是否触发、真实的实例表 / 授权表内容、`instanceStore` 未播种时的「无目标」空态，一律未观测。
+- **ArkTS 的接受度只由那一次合并构建证明**，不是逐文件编译；`dotsTargetFacts.ts` 的命名类型入参（`readonly TargetRow[]` / `readonly RedactedGrant[]`）是否被 ArkTS 严格模式完全接受，同样只有那次构建的绿灯。
+- **线上那份 134 B 的声明文件没人读过字节**（`chat-declarations/tab-5c0b1f28a6de5fcc.json`）：算术上它是规范的（七键 + 一个 LF），但「它到底是不是」没有证据 —— 如果它不是，新闸门会让电脑端静默忽略一条已经存在的声明。
+- **插件读侧没有被「重启后的 DSH」加载过**：C 改的是 `dist`，而宿主里的插件只在**下一次 DSH 启动**时才换成新字节；本批没有重启，所以「新闸门在活宿主里生效」没有任何证据。
+- **B 的注释改动对运行时的零影响**由剥注释比对证明，不是运行时观察。
+- **C / D 的 24 行对拍已由独立评审复跑**；真实混合版本与**不对称回滚**（只回 C 或只回 D）未演练。两个模块必须同批发布、同批回滚。
+- **E 的运行时求值顺序**：钉子只证明「源码里没有字段初始化器跨引用」，不证明 ArkTS 运行时的模块装载顺序（那需要一次真实的冷启动）。
