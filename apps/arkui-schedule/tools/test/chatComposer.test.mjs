@@ -302,7 +302,7 @@ describe('pendingFactLine：本机那一句事实', () => {
 });
 
 describe('禁用词表：整片文案里没有送达 / 审批 / 生成中的承诺', () => {
-  test('CC-40 十句冻结文案 + 动态句子里一个禁用词都没有', () => {
+  test('CC-40 十一句冻结文案 + 动态句子里一个禁用词都没有', () => {
     const banned = ['已送达', '发送成功', '送达', '审批', '同意', '等待电脑', '正在生成', '正在输入'];
     const sentences = [
       COMPOSER_PLACEHOLDER, COMPOSER_SEND_LABEL, COMPOSER_BUSY_REASON,
