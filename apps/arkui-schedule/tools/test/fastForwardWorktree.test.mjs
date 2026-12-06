@@ -61,6 +61,12 @@ function declarationText(id, title, kind = 'chat', createdAt = 1796296628993) {
 const DECL_TEXT = declarationText(DECL_ID_REMOTE, '另一台设备写的声明');
 const OWN_DECL_TEXT = declarationText(DECL_ID_OWN, '平板自己已提交的声明');
 const NEW_DECL_TEXT = declarationText(DECL_ID_NEW, '平板刚写、还没提交的声明');
+// b49：第二个平板单写者文件族 —— chat-prompts/<tab-id>/<tp-id>.json（一条消息 = 一个文件）。
+const NEW_PROMPT_SESSION = 'tab-000000000000000a';
+const NEW_PROMPT_REL = `chat-prompts/${NEW_PROMPT_SESSION}/tp-000000000000000c.json`;
+const NEW_PROMPT_TEXT =
+  '{"id":"tp-000000000000000c","sessionId":"tab-000000000000000a",' +
+  '"text":"把周报提纲补成三段","createdAt":1796296628993,"origin":"tablet"}\n';
 const CHAT_INDEX_TEXT = '{"id":"chat-1","title":"b40-two-writers","updatedAt":1796296628993}\n';
 
 const tempDirs = [];
@@ -511,13 +517,19 @@ describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库�
       '对照：夹具里已提交的声明文件仍在（独立文件不会消失）');
   });
 
-  test('T-B40-3 addCommit 白名单：只接受声明字面量，旧协议与载荷路径一律 typed 拒绝', async () => {
+  test('T-B40-3 addCommit 白名单：只接受声明与消息字面量，旧协议与载荷路径一律 typed 拒绝', async () => {
     const fx = makeFixture();
     const call = bridgeOf(fx.tablet);
     writeFileSync(join(fx.tablet, NEW_DECL_REL), NEW_DECL_TEXT);
     const ok = await call('v2Git', { op: 'addCommit', paths: JSON.stringify([NEW_DECL_REL]) });
     assert.equal(ok.ok, true, `合法的声明路径必须能提交：${JSON.stringify(ok.error)}`);
     assert.equal(g(['show', `HEAD:${NEW_DECL_REL}`], fx.tablet), NEW_DECL_TEXT);
+    // b49：第三个窄例外（平板写下的一条待投递消息）同样必须能进这一轮提交。
+    mkdirSync(join(fx.tablet, 'chat-prompts', NEW_PROMPT_SESSION), { recursive: true });
+    writeFileSync(join(fx.tablet, NEW_PROMPT_REL), NEW_PROMPT_TEXT);
+    const okPrompt = await call('v2Git', { op: 'addCommit', paths: JSON.stringify([NEW_PROMPT_REL]) });
+    assert.equal(okPrompt.ok, true, `合法的消息路径必须能提交：${JSON.stringify(okPrompt.error)}`);
+    assert.equal(g(['show', `HEAD:${NEW_PROMPT_REL}`], fx.tablet), NEW_PROMPT_TEXT);
     const rejects = [
       'chat-requests/cr-0123456789abcdef.json',
       'chat-requests/cr-0123456789abcdef.ack.json',
@@ -526,6 +538,14 @@ describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库�
       'chat-declarations/tab-0123456789ABCDEF.json',
       'chat-declarations/tab-0123456789abcde.json',
       'chat-declarations//tab-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789ABCDEF/tp-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789ABCDEF.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcde.json',
+      'chat-prompts//tab-0123456789abcdef/tp-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json.tmp-1',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json.bak',
+      'chat-prompts/tp-0123456789abcdef/tp-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json/x',
       'devices/tablet-a/open.jsonl',
       '../escape.json'
     ];
@@ -565,29 +585,35 @@ describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 /
   test('FF-08 protect 只认本轮 union / 提交真正拥有的路径（P2-1）', () => {
     const bridge = loadBridge(createHost(makeTempDir()));
     const protect = bridge.internals.protectPathsFromJson;
-    // timeline/** 与 chat-declarations/tab-<16 小写 hex>.json 之外的一律不保护：
+    // timeline/**、chat-declarations/tab-<16 小写 hex>.json 与
+    // chat-prompts/tab-<16 小写 hex>/tp-<16 小写 hex>.json 之外的一律不保护：
     // chats/index.jsonl 没有 union，保护它等于让下一轮提交把电脑导出的行退回旧 blob。
     assert.deepEqual(protect(JSON.stringify([
       'timeline/2026-12-03/records.json',
       'chat-declarations/tab-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json',
       'chats/index.jsonl',
       'chat-declarations/tab-0123456789ABCDEF.json',
       'chat-requests/cr-0123456789abcdef.json',
+      'chat-prompts//tab-0123456789abcdef/tp-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789ABCDEF.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json.tmp-1',
       'devices/phone-a/schedules/x.jsonl',
       'timelineish/x.json'
-    ])), ['timeline/2026-12-03/records.json', 'chat-declarations/tab-0123456789abcdef.json']);
+    ])), ['timeline/2026-12-03/records.json', 'chat-declarations/tab-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json']);
   });
 
   /**
-   * FF-14（b40 评审 P9 收口）：`protectPathsFromJson` 的**白名单边界**必须由源码形状钉住。
+   * FF-14（b40 评审 P9 收口 + b49 扩充）：`protectPathsFromJson` 的**白名单边界**必须由源码形状钉住。
    *
-   * 为什么需要这一条：T-B40-1 里的声明文件是**未跟踪**的，永远不会出现在快进/对齐的
-   * `changed` / `stale` 名单里，所以拿掉白名单里的声明字面量，所有行为用例仍然全绿 —— 这条边界
-   * 是防御性的，只有源码形状能证明它真的在。反过来，把共享追加索引晒进来会推回电脑那一版的旧
-   * 字节（FF-12 同类），所以 `chats/index.jsonl` 必须**不在**名单里；旧的请求路径也必须真的
+   * 为什么需要这一条：T-B40-1 里的声明文件、b49 的消息文件都是**未跟踪**的，永远不会出现在
+   * 快进/对齐的 `changed` / `stale` 名单里，所以拿掉白名单里的字面量，所有行为用例仍然全绿 ——
+   * 这条边界是防御性的，只有源码形状能证明它真的在。反过来，把共享追加索引晒进来会推回电脑那一版
+   * 的旧字节（FF-12 同类），所以 `chats/index.jsonl` 必须**不在**名单里；旧的请求路径也必须真的
    * 消失，而不是「留着但没人用」。
    */
-  test('FF-14 protect 白名单：单写者声明文件在、共享 index 与旧请求路径不在', () => {
+  test('FF-14 protect 白名单：单写者声明 / 消息文件在、共享 index 与旧请求路径不在', () => {
     const start = BRIDGE_SOURCE.indexOf('function protectPathsFromJson(');
     assert.ok(start >= 0, '桥必须仍有 protectPathsFromJson（否则无法证明边界）');
     // 切片到下一个声明为止：只审这一个函数的策略，不把文件里别处的字符串算进来。
@@ -600,17 +626,24 @@ describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 /
       'protect 白名单必须含声明文件的整条字面量正则（否则该路径不再受保护）');
     assert.match(body, /var isChatDeclaration = \/\^chat-declarations/,
       '声明槽位必须是命名变量 isChatDeclaration（可读的边界，不是匿名正则）');
+    // ①b b49：消息文件的槽位同样存在，且是**整条三段字面量**（不是 chat-prompts/ 前缀）。
+    assert.equal(body.includes('^chat-prompts\\/tab-[0-9a-f]{16}\\/tp-[0-9a-f]{16}\\.json$'), true,
+      'protect 白名单必须含消息文件的整条字面量正则（否则刚写、还没提交的消息会被快进对齐覆盖）');
+    assert.match(body, /var isChatPrompt = \/\^chat-prompts/,
+      '消息槽位必须是命名变量 isChatPrompt（可读的边界，不是匿名正则）');
     // ② 共享追加索引**不在**名单里：保护它就会把电脑那一版的旧字节推回去（FF-12 同一种丢失）。
     assert.equal(body.includes('chats/index.jsonl'), false,
       'protect 不得接受 chats/index.jsonl：该文件是共享追加索引，保护它等于推回桌面旧字节');
     assert.equal(body.includes("indexOf('chats/')"), false,
       'protect 不得用 chats/ 前缀兜底（那会把载荷路径一起保护起来）');
+    assert.equal(body.includes("indexOf('chat-prompts/')"), false,
+      'protect 不得用 chat-prompts/ 前缀兜底（那会把残留与别名一起保护起来）');
     // ③ 旧请求路径必须真的消失（不是留着但没人调）。
     assert.equal(body.includes('chat-requests'), false,
       'protect 不得再接受 chat-requests/**：旧请求/回执协议已随模块删除');
-    // ④ 只有两个槽位：timeline/** 与声明文件；条件里不允许出现第三个或「不是 other」式放宽。
-    assert.match(body, /if \(!isTimeline && !isChatDeclaration\)/,
-      '白名单必须恰好是两个槽位（timeline + 声明），第三槽一律拒绝');
+    // ④ 恰好三个槽位：timeline/**、声明文件、消息文件；条件里不允许出现第四槽或「不是 other」式放宽。
+    assert.match(body, /if \(!isTimeline && !isChatDeclaration && !isChatPrompt\)/,
+      '白名单必须恰好是三个槽位（timeline + 声明 + 消息），第四槽一律拒绝');
     assert.equal(/isChatRequest/.test(body), false, '旧命名不得残留（改名必须是真的改名）');
   });
 

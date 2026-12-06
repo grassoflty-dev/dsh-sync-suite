@@ -64,19 +64,25 @@ function confirmHideBody(src) {
 }
 
 describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chats/ 前缀）', () => {
-  test('WS-01 isUploadableTimelinePath 的窄例外只有两个精确字面量形状（隐藏行 + 声明文件）', () => {
+  test('WS-01 isUploadableTimelinePath 的窄例外只有三个精确字面量形状（隐藏行 + 声明文件 + 消息文件）', () => {
     assert.equal(CHAT_HIDE_INDEX_PATH, 'chats/index.jsonl');
     assert.equal(isUploadableTimelinePath('chats/index.jsonl'), true);
     assert.equal(CHAT_DECLARATIONS_DIR, 'chat-declarations');
     assert.equal(isUploadableTimelinePath('chat-declarations/tab-0123456789abcdef.json'), true,
       '平板自己写的声明文件必须随周期上传（否则电脑永远看不到它）');
+    // b49：第三个窄例外 —— 平板写下的「一条待投递消息」。
+    assert.equal(isUploadableTimelinePath('chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json'),
+      true, '平板自己写的消息文件必须随周期上传（否则电脑永远投递不到）');
     for (const path of [
       'chats/<id>/meta.json', 'chats/s1/meta.json', 'chats/s1/session.jsonl',
       'chats/', 'chats', 'chats//index.jsonl', 'chats/index.jsonl.bak',
       'chats/../chats/index.jsonl', '/chats/index.jsonl', 'C:\\repo\\chats\\index.jsonl',
       'devices/tablet-a/open.jsonl', 'README.md', 'timeline/notes.txt',
       'chat-declarations/', 'chat-declarations', 'chat-declarations//tab-0123456789abcdef.json',
-      'chat-requests/cr-0123456789abcdef.json'
+      'chat-requests/cr-0123456789abcdef.json',
+      'chat-prompts/', 'chat-prompts', 'chat-prompts//tab-0123456789abcdef/tp-0123456789abcdef.json',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json.bak',
+      'chat-prompts/tab-0123456789abcdef/tp-0123456789ABCDEF.json'
     ]) {
       assert.equal(isUploadableTimelinePath(path), false, `不得接受：${path}`);
     }
@@ -139,7 +145,7 @@ describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chat
     assert.equal(daysInStageSet(malformedFirst), 0, '隐藏行仍不属于任何日');
   });
 
-  test('WS-03 桥侧 addCommit 白名单同样只多字面量（隐藏行 + 声明文件，各有精确形状）', () => {
+  test('WS-03 桥侧 addCommit 白名单同样只多字面量（隐藏行 + 声明文件 + 消息文件，各有精确形状）', () => {
     assert.equal(bridge.includes("paths[i] === 'chats/index.jsonl'"), true);
     assert.equal(bridge.includes("paths[i].indexOf('timeline/') === 0"), true);
     assert.equal(bridge.includes("paths[i].indexOf('chats/') === 0"), false, '不得改成 chats/ 前缀');
@@ -149,6 +155,11 @@ describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chat
       '桥侧必须用整条字面量正则放行声明文件（不得放宽成目录前缀）');
     assert.equal(bridge.includes("indexOf('chat-declarations/') === 0"), false,
       '桥侧不得按 chat-declarations/ 前缀放行');
+    // b49：第三个窄例外同样是整条三段字面量正则（不是 chat-prompts/ 前缀）。
+    assert.ok(bridge.includes('/^chat-prompts\\/tab-[0-9a-f]{16}\\/tp-[0-9a-f]{16}\\.json$/'),
+      '桥侧必须用整条三段字面量正则放行消息文件（不得放宽成目录前缀）');
+    assert.equal(bridge.includes("indexOf('chat-prompts/') === 0"), false,
+      '桥侧不得按 chat-prompts/ 前缀放行');
     // 已删除的请求/回执协议在桥里一个字节都不许剩下（注释也算：那是死路一条的假白名单）。
     assert.equal(bridge.includes('chat-requests'), false, '桥里不得再出现 chat-requests（协议已删除）');
     assert.equal(bridge.includes('.ack.json$'), false,
@@ -159,6 +170,8 @@ describe('mod-app-chat-hide：上传范围谓词（精确字面量，不是 chat
 // mod-chat-declaration（b40）：第二个**同样窄**的例外 —— 平板的声明文件 `chat-declarations/<tab-id>.json`。
 // 它与隐藏行共用同一条窄通道：字面量精确相等、不按目录前缀放宽、不因 days 范围被漏提交；
 // `chat-requests/**`（旧请求/回执协议）已随模块删除，任何位置都不再接受它。
+// （b49 起还有第三个同样窄的例外 `chat-prompts/<tab-id>/<tp-id>.json`，判据与测试见
+// `tools/test/chatPrompt.test.mjs` 与 `model/chatPrompt.ts`。）
 describe('mod-chat-declaration：声明文件的上传范围（与隐藏行同一条窄通道）', () => {
   const ID = 'tab-0123456789abcdef';
   const ID2 = 'tab-ffffffffffffffff';
@@ -231,7 +244,7 @@ describe('mod-chat-declaration：声明文件的上传范围（与隐藏行同�
     assert.equal(daysInStageSet([DECL]), 0, '不改变 [v2] sync <n> days 的日数');
   });
 
-  test('WS-13 两个窄例外互不冒充，且上传范围与 model/chatDeclaration 的判断完全一致', () => {
+  test('WS-13 窄例外互不冒充，且上传范围与 model/chatDeclaration 的判断完全一致', () => {
     // 既不是隐藏行也不是声明文件的目录级写法一律拒绝（没有 chats/ 或 chat-declarations/ 前缀放宽）。
     assert.equal(isUploadableTimelinePath('chats'), false);
     assert.equal(isUploadableTimelinePath('chat-declarations'), false);

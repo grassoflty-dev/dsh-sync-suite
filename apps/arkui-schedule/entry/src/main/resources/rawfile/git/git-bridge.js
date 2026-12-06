@@ -770,7 +770,11 @@
    * 只认本轮真的**重新推导或提交**的路径，这是白名单而不是「所有脏路径」（评审 P2-1）：
    * - `timeline/**`：union 会重算这些字节，提交集合也来自它们；
    * - `chat-declarations/tab-<16 位小写十六进制>.json`：平板自己的声明文件
-   *   （mod-chat-declaration），本层唯一另一个写口，提交集合也总是带上它。
+   *   （mod-chat-declaration），本层唯一另一个写口，提交集合也总是带上它；
+   * - `chat-prompts/tab-<16 位小写十六进制>/tp-<16 位小写十六进制>.json`：平板自己写的
+   *   「一条待投递消息」（mod-app-chat-prompt-model），同一个理由 —— 这个文件由**本机**写入、
+   *   而且是**同一轮**提交集合里的路径，所以快进后的工作副本对齐不得用远端那份（远端还没有它）
+   *   覆盖它，否则用户刚打的那句话会被静默删掉。
    * 其余（`chats/index.jsonl`、`devices/**`、仓库根文件……）**不保护**：它们没有 union，
    * 「保护」等于让下一轮提交把电脑导出的旧字节再推上去。`chats/index.jsonl` 尤其如此。
    *
@@ -790,7 +794,8 @@
       }
       var isTimeline = p.indexOf('timeline/') === 0;
       var isChatDeclaration = /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(p);
-      if (!isTimeline && !isChatDeclaration) {
+      var isChatPrompt = /^chat-prompts\/tab-[0-9a-f]{16}\/tp-[0-9a-f]{16}\.json$/.test(p);
+      if (!isTimeline && !isChatDeclaration && !isChatPrompt) {
         continue;
       }
       out.push(p);
@@ -2853,20 +2858,27 @@
     }
     if (op === 'addCommit') {
       var paths = pathsFromJson(args.paths);
-      // 只接受 timeline/** 或**两个窄例外**：字面量恰好 chats/index.jsonl（mod-app-chat-hide，
-      // docs/CHAT-DELETE-DESIGN.md §5），以及 chat-declarations/tab-<16 位小写十六进制>.json
+      // 只接受 timeline/** 或**三个窄例外**：字面量恰好 chats/index.jsonl（mod-app-chat-hide，
+      // docs/CHAT-DELETE-DESIGN.md §5），chat-declarations/tab-<16 位小写十六进制>.json
       // （mod-chat-declaration：平板新建云端会话写下的声明文件，一条声明 = 一个文件 = 一个写者，
-      // 见 docs/CHAT-DECLARATION.md §3）。旧的请求/回执协议已随模块删除，这里**不再**接受它，
-      // 也不接受任何目录前缀（平板只写这两种路径，其余一律是越界）。
-      // chats/<id>/**、chat-declarations/ 下的残留（.tmp-/.bak-）、devices/**、仓库外路径、
-      // 归一化同形路径与 .. 穿越一律被拒（契约：devices/ 零写入、载荷不可写、声明一写者一文件）。
+      // 见 docs/CHAT-DECLARATION.md §3），以及
+      // chat-prompts/tab-<16 位小写十六进制>/tp-<16 位小写十六进制>.json
+      // （mod-app-chat-prompt-model：平板写下的一条待投递消息，一条消息 = 一个文件 = 一个写者，
+      // 见 docs/CHAT-SEND-PATH.md §2；平板是唯一写者，所以它必须能进这一轮的提交）。
+      // 旧的请求/回执协议已随模块删除，这里**不再**接受它，
+      // 也不接受任何目录前缀（平板只写这三种路径，其余一律是越界）。
+      // chats/<id>/**、chat-declarations/ 与 chat-prompts/ 下的残留（.tmp-/.bak-）、devices/**、
+      // 仓库外路径、归一化同形路径与 .. 穿越一律被拒（契约：devices/ 零写入、载荷不可写、
+      // 声明与消息都是一写者一文件）。
       for (var i = 0; i < paths.length; i++) {
         var isHideIndex = paths[i] === 'chats/index.jsonl';
         var isTimeline = typeof paths[i] === 'string' && paths[i].indexOf('timeline/') === 0 &&
           paths[i].indexOf('..') < 0;
         var isChatDeclaration = typeof paths[i] === 'string' &&
           /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(paths[i]);
-        if (!isHideIndex && !isTimeline && !isChatDeclaration) {
+        var isChatPrompt = typeof paths[i] === 'string' &&
+          /^chat-prompts\/tab-[0-9a-f]{16}\/tp-[0-9a-f]{16}\.json$/.test(paths[i]);
+        if (!isHideIndex && !isTimeline && !isChatDeclaration && !isChatPrompt) {
           throw bridgeError('E_GIT', 'v2 提交路径越界：' + String(paths[i]));
         }
         await git.add({ fs: session.fs, dir: root, filepath: paths[i] });
