@@ -44,20 +44,32 @@
                 web page.
               includeRuntimeContext: false
           # ── 工具隔离的装配行（mod-plugin-chat-tool-isolation）──────────────────────
-          # 这一行的 apply 只做一件事：在本 preset 的 scope 里注册 `agent/created` 监听器。
-          # 事件按 `<ASAR>/dsh-agent/src/index.ts:479` 的 `scopeTarget(agent, agent)` 派发，
-          # 监听器又登记在本 preset scope 的 ctx 上，所以**只有 chat 会话**会触发它
-          # （`<ASAR>/dsh-scope/src/index.ts:170-185`）；`standard` 会话的 scope 链里没有
-          # chat preset scope，监听器不会被调用——"标准会话不受影响"是结构性的。
+          # 主路径：在**本 preset 自己的 scope** 上装 `tools.restrict` 掩码。
+          # `restrict` 把 restriction 追加到调用 ctx 所在 scope 的层（`dsh-tools/src/index.ts:162-189`），
+          # 而每个视图沿整条 scope 链求交（同文件 `:199-227`，admission 在 `:214`），所以挂在
+          # preset scope 上就覆盖**所有**绑定该 preset 的 agent——新建、冷恢复、切换 preset、
+          # 热复用都一样（切 preset 只 `binding.parent.rebind(...)` 重写父链，
+          # `dsh-agent-preset-registry/src/index.ts:266-279`），**不依赖** `agent/created` 再发一次；
+          # 而 `agent/created` 每个 agent 只宣告一次（`dsh-agent/src/index.ts:551-573`），
+          # 正是"空白会话切到 chat 后从没被遮蔽"的根因。
           #
-          # 每个 chat 会话装配时，监听器在该 agent **自己的 scope** 上反算 deny
-          # （`src/chatPreset/isolate.ts` 的 `computeDeny`）并断言可见集；失败则监听器 reject →
-          # `agent/created` 是 serial 派发（`dsh-agent/src/index.ts:551-573`）→ **会话创建失败**。
+          # 掩码装好之后再注册的全局工具由同一行的 `tools/change` 监听器补进 deny（同步、只加不减，
+          # 失败就抛——不让无法体检的工具变可见）。
+          #
+          # 兜底：同一行还注册 `agent/created` 监听器（`dsh-agent/src/index.ts:551-573` serial 派发），
+          # 在每个 chat 会话**自己的 agent scope** 上再反算一遍 deny（`src/chatPreset/isolate.ts`
+          # 的 `computeDeny`）并断言可见集；失败则监听器 reject → **会话创建失败**。
+          # 事件按 `scopeTarget(agent, agent)`（`:479`）派发、监听器登记在本 preset scope 的 ctx 上，
+          # 所以只有 chat 会话会触发它（`dsh-scope/src/index.ts:170-185`）；`standard` 会话的
+          # scope 链里没有 chat preset scope——"标准会话不受影响"是结构性的。
+          #
+          # 行起不来（没有 tools/restrict、没有 on()、读不到工具名）→ preset `broken`
+          # （`dsh-agent-preset-registry/src/index.ts:248-264`）→ chat 会话建不起来，仍是 fail-closed。
           # 宁可建不起来，也不建一个没隔离的会话。
           #
           # `name` 是包内子路径导出（package.json `exports` 的 `./chat-preset-guard` ↔
           # `dist/chatPreset/guard.js`）：profile 里 `dsh-dots` 是符号链接，解析到本仓库 dist。
-          # 解析不到 / 这一行起不来 → preset `broken` → chat 会话建不起来（仍是 fail-closed）。
+          # 该模块导出 `inject = ['tools']`，等 tools 服务就绪后才 apply。
           #
           # 位置说明：放在 compaction 组**之前**是**排版/一致性选择**，不是逐字节比对的要求——
           # `preset-dots-row.test.mjs` 的 (d) 切片（`compactionGroupOf()`，`:64-72`）自 `- id: compaction`

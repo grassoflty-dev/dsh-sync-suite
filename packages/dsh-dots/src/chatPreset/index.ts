@@ -3,8 +3,11 @@
  *
  * 仍然**不**在 `src/index.ts` 里调用 `installChatToolDeny`：那会把 deny 施加到
  * 标准会话（`standard` preset）上，等于把用户的文件/命令工具全关掉。真正的接线点是
- * "chat 会话的装配路径"——chat preset `plugins` 里的 `chat-tool-guard` 行（`./guard.ts`），
- * 它注册的 `agent/created` 监听器只收本 preset 的会话事件，在 agent 自己的 scope 上安装掩码并断言。
+ * "chat preset 自己的 scope"——chat preset `plugins` 里的 `chat-tool-guard` 行（`./guard.ts`）：
+ * 它在 **preset scope** 上装 `tools.restrict` 掩码，所有绑定该 preset 的 agent 在视图求值时都会
+ * 继承这层掩码（新建 / 冷恢复 / 切换 preset / 热复用都一样），不需要事件再宣告一次；
+ * 同一行另注册 `agent/created` 监听器 + `tools/change` 闸门作为 per-agent 兜底与晚注册工具闸门。
+ * `standard` 会话的 scope 链里没有 chat preset scope，结构上不受影响。
  *
  * 本模块的契约（2026-11-18 二次裁决后）：
  * 1. **deny 不是常量，是反算结果**：`deny = 当前已注册的全部工具 − 纯对话白名单`
@@ -16,9 +19,13 @@
  *    + 打日志，同样拒绝。**绝不静默吞**（静默 = 以为隔离了其实没有，是最坏的一种"看起来安全"）。
  * 3. `chatPresetInfo()` 给 RPC 用：只交出 `presetId` / `allow` / `rationale`（以及可选的
  *    计数），**不再交出静态名单**——名单在运行期才有意义。
- * 4. `installChatToolGuard(ctx)` 是**唯一**的生产接线（`./guard.ts`）：装配行注册 `agent/created`
+ * 4. `installChatToolPresetMask(ctx)` 是**主路径**（`./guard.ts`）：在 preset scope 上
+ *    `restrict` 初始掩码，并挂 `tools/change` 监听器把晚注册的工具补进 deny（只加不减）。
+ *    读不到注册表 / 装不上 restrict / 没有 `on()` → 抛冻结码 → 行失败 → preset `broken` →
+ *    chat 会话建不起来（fail-closed）。
+ * 5. `installChatToolGuard(ctx)` 是**per-agent 兜底**（`./guard.ts`）：装配行注册 `agent/created`
  *    监听器（serial 派发，监听器 reject ⇒ 会话创建失败），在**该会话自己的 agent scope** 上安装
- *    掩码并断言可见集。`standard` 会话的 scope 链里没有 chat preset scope，监听器不会被调用。
+ *    掩码并断言可见集。它不再承担"切 preset 后重新遮蔽"的职责（那一层由主路径负责）。
  */
 import { ALLOW_RATIONALE, CHAT_ALLOW_TOOLS } from './allow.js'
 import { computeDeny } from './isolate.js'
@@ -55,19 +62,24 @@ export {
   validateDenyList,
 } from './deny.js'
 export { CHAT_PRESET_ID, CHAT_PRESET_LOADER_ID, CHAT_PRESET_NAME } from './ids.js'
-// 装配行（`cordis.patch.yml` 的 `chat-tool-guard`）与它在会话装配时做的事：
-// 真正调用 `installChatToolDeny` 的唯一生产路径就是这里（见 `./guard.ts` 文件头）。
+// 装配行（`cordis.patch.yml` 的 `chat-tool-guard`）与它在 preset scope 上做的事：
+// 主路径 `installChatToolPresetMask`（preset scope 掩码 + tools/change 闸门），
+// 兜底 `installChatToolGuard` / `guardChatAgent`（agent/created 监听器）。见 `./guard.ts` 文件头。
 export {
+  CHAT_TOOL_GUARD_INJECT,
   CHAT_TOOL_GUARD_MODULE,
   CHAT_TOOL_GUARD_ROW_ID,
   apply as applyChatToolGuard,
   guardChatAgent,
   installChatToolGuard,
+  installChatToolPresetMask,
 } from './guard.js'
 export type {
   AgentCreatedPayload,
   ChatToolGuardContext,
   ChatToolGuardOptions,
+  ChatToolPresetMaskHandle,
+  ChatToolPresetMaskOptions,
   GuardedAgent,
 } from './guard.js'
 
