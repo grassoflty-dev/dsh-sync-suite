@@ -283,6 +283,8 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
 
 **平板看不到任何一条失败码**——这是「没有回执文件」的代价，不是遗漏（`docs/CHAT-DECLARATION.md` §7.1）。
 
+**被采纳的会话受哪一层工具隔离约束（b55）**：上表第 2 行的 `create({sessionId, agentPreset:'chat'})` 把这条会话**绑在 chat preset 那一代上**，所以它创建时就先受 **preset scope 的 `deny` 掩码**（b55 的主路径：掩码挂在 preset 自己的 scope 上，视图求值时沿整条 scope 链求交）约束，再由 `agent/created` 上的 **per-agent 断言**复核一次可见集；**之后在 GUI 里把会话切到 chat 也一样**——切换只是重写 scope 父链，掩码照样在视图求值时继承，不依赖 `agent/created` 再宣告一次（它每个 agent 只宣告一次）。两条边界必须一起读：① **已加载；路径 (b) 已真机探针 PASS，其余路径未验**：用户于 **2026-12-07 18:24:32** 自己重启了 DSH，`~/.dsh/dots/host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00 ⇒ 那次加载的就是 b55 的 `dist`（**这份 `host-load.json` 是 2026-12-07 18:57 捕获的快照**：该文件每次 dsh-dots 激活都会重写，`src/sync/hostLoad.ts:35-42`，同一 pid 在 19:16:45 已被重新落戳，「加载了哪些字节」以 lane-F 的 85/85 sha256 台账 + 18:27 的 pre==build1==build2 对等为准）；**唯一授权的一次探针（2026-12-07 19:30–19:35）已跑：路径 (b) 切 preset 真机 PASS**（`request/header` 里**没有 `tools` 键**（0 个工具）、模型恰好只答 `NONE`），但 (a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`；② 一条**正确隔离**的 chat 会话，其 persisted `request/header` 工具列表**今天就是空的**——chat preset 不挂任何 `tool-*`，`ask_user_question` / `todo_write` 是权限**上限**而不是「已挂载的工具」，把它当期望可见集读会把「空」误判成「少了两个」。本节不声称任何设备证据（见 `docs/MODULES.md` §7.42、`docs/VERIFICATION.md` §15.41）。
+
 ### 9.5 白名单、已删除的东西与边界
 
 | 位置 | 放行 | 拒绝 |

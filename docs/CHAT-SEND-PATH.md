@@ -7,7 +7,8 @@
 > - **已提交（b52 `4a4423d`）**：第 4 项**输入区本身**——平板第一次能写会话，但**只对 `tab-` 会话**，
 >   而且写下去的只是「共享仓库里的一个文件」：**没有回执、没有送达状态、没有流式**。见 §5 与 §6 第 4 项。
 > - **仍未做**：可选的回执模块（§5 末段，`mod-chat-prompt-ack`）与**两项宿主测量**（§6 第 6 项，`unverified`）。
-> 证据：`docs/MODULES.md` §7.34 / §7.35 / §7.37 / §7.38 与 `docs/VERIFICATION.md` §15.36 / §15.37 / §15.39。
+> 证据：`docs/MODULES.md` §7.34 / §7.35 / §7.37 / §7.38 / §7.42 与 `docs/VERIFICATION.md` §15.36 / §15.37 / §15.39 / §15.41
+> （§7.42 / §15.41 = b55：工具掩码改为挂在 chat preset 自己的 scope 上，切换 / 热复用因此也覆盖）。
 > 评审：`docs/REVIEW-b52.md`（独立只读，r1 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**，六项已在修复轮关闭；
 > 第二名独立评审 r2 最终判定 **`freeze — P0 0 / P1 0 / P2 0 / P3 0`**）。
 > 本文说明为什么不能在这一批里做成、通道的精确形状、谁写什么、幂等与顺序、失败怎么浮出，
@@ -34,13 +35,22 @@
 **本批不实现的三个理由是硬性的，不是工作量问题：**
 
 - **安全前提**：`chat` preset 的工具隔离（`deny = 已注册工具 − 白名单`，白名单只有
-  `ask_user_question` / `todo_write`，`src/chatPreset/allow.ts:30`）曾经**没有接线**；b48B 起接了——
-  装配行 `src/chatPreset/guard.ts` 与 `cordis.patch.yml` 的 `chat-tool-guard` 行在 chat preset scope 里
-  注册 `agent/created` 监听器，在该会话**自己的 agent scope** 上反算 deny 并断言可见集，失败不吞。
-  **但它只在下一次 DSH 启动后生效**，而且装配 / 隔离失败时按 fail-closed 让 chat 会话**根本建不起来**——
-  「已接线」不等于「这台机器今天已经隔离」。一旦平板能发 prompt，电脑上的 agent 就会带着这段由平板写下的
-  自然语言跑，所以 `docs/CHAT-APP.md` §9.4 与 `docs/CHAT-SYNC.md` 的隔离边界仍是发送的前置条件；差别只是
-  它现在有了生产调用路径（`mod-plugin-chat-tool-isolation`，`docs/MODULES.md` §7.33、`docs/VERIFICATION.md` §15.34）。
+  `ask_user_question` / `todo_write`，`src/chatPreset/allow.ts:30`——它是**权限上限**，不是「这两个工具会挂上」；
+  chat preset 不挂任何 `tool-*`，所以一条**正确隔离**的 chat 会话，其 persisted `request/header` 的工具列表
+  **今天就是空的**）曾经**没有接线**；b48B 接了事件层，**b55 起形状是两层**：
+  **主路径**是 chat preset **自己 scope** 上的 `tools.restrict({ deny })` 掩码（`src/chatPreset/guard.ts` 的
+  `installChatToolPresetMask`，由 `cordis.patch.yml` 的 `chat-tool-guard` 行装配），视图沿整条 scope 链求交 ⇒
+  绑定该 preset 的每个 agent（新建 / 冷恢复 / **切 preset** / 热复用）在**视图求值时**都被遮蔽，晚注册的全局工具
+  由同一行的 `tools/change` 闸门按单调 delta 补进 deny；**兜底**是同一条里的 `agent/created` 监听器，在会话
+  **自己的 agent scope** 上再反算一遍 deny 并断言可见集，失败不吞。
+  **它的生效需要一次重启，而那次重启已经发生**：用户于 **2026-12-07 18:24:32** 自己重启 DSH（主进程 pid 16012、dsh-dots 宿主半进程
+  pid 21368），`~/.dsh/dots/host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00（**这份 JSON 是 2026-12-07 18:57 捕获的快照**；该文件每次 dsh-dots 激活都会重写，`src/sync/hostLoad.ts:35-42`，同一 pid 在 19:16:45 已被重新落戳 ⇒ 这两个时间只描述那次激活，加载字节以 lane-F 的 `dist-build1/2.sha256.txt` 台账 + 18:27 的 pre==build1==build2 对等 + lane-h 的台账 / 新构建对拍为准）⇒ 这一次加载的就是 b55 的
+  `dist`（工作树 `dist` 与那份加载字节、与当前 `src` 的新构建逐字节相同，85/85 文件）；**唯一授权的一次探针（2026-12-07 19:30–19:35）已跑：路径 (b) 切 preset 真机 PASS**（GUI 新会话 → preset chip → Chat → 一句话 → Enter，`request/header` 里**没有 `tools` 键**（0 个工具）、模型恰好只答 `NONE`），
+  但 (a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`，「已加载」不等于「全部路径已验证隔离」。装配 / 隔离失败时按 fail-closed
+  让 chat 会话**根本建不起来**——一旦平板能发 prompt，电脑上的 agent
+  就会带着这段由平板写下的自然语言跑，所以 `docs/CHAT-APP.md` §9.4 与 `docs/CHAT-SYNC.md` 的隔离边界仍是发送的
+  前置条件；差别只是它现在有了生产调用路径（`mod-plugin-chat-tool-isolation` b48B + `mod-plugin-chat-scope-mask`
+  b55，`docs/MODULES.md` §7.33 / §7.42、`docs/VERIFICATION.md` §15.34 / §15.41）。
 - **单写者规则会被绕过**：`docs/CHAT-SYNC.md` §1/§5 规定同一会话同一时刻只有一个写者。
   仓库投递发生在**电脑进程内**，于是「电脑上正开着这条会话的人」与「平板排队进来的 prompt」
   会同时写同一条会话。今天没有任何租约关系能表达「这条会话正被人用着」（`promptGate` 的
@@ -178,13 +188,30 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
 
 ## 6. 下一批必须按顺序建的东西（每一件都是独立可评审的模块）
 
-1. ~~`mod-plugin-chatpreset-wire`~~ **已交付**（b48B `mod-plugin-chat-tool-isolation`）：`installChatToolDeny`
-   现在有一条生产调用路径——`src/chatPreset/guard.ts` 的 `agent/created` 监听器 + `cordis.patch.yml` 的
-   `chat-tool-guard` 行，`restrict` 之后的可见集断言（`src/chatPreset/isolate.ts:370-421`）原样保留，
-   接线层单测 `test/chat-preset-wiring.test.mjs`（13 tests / 47 `assert.`）。**两个边界必须一起读**：这一行
-   只在下一次 DSH 启动后加载；装配或隔离失败 ⇒ 会话创建失败（fail-closed），不是降级。**红证缺口**：
-   「未接线时白名单外的工具可见」这条对照没有在本仓库文档里登记，本节不声称已捕获（`unverified`）——
-   发送功能不能只靠「接线了」这一个词放行。
+1. ~~`mod-plugin-chatpreset-wire`~~ **已交付（b48B），切换路径已由 b55 补齐**：`installChatToolDeny`
+   现在有生产调用路径，但形状是**两层**——**主路径**是 chat preset 自己 scope 上的 `tools.restrict` 掩码
+   （`src/chatPreset/guard.ts` 的 `installChatToolPresetMask`，由 `cordis.patch.yml` 的 `chat-tool-guard` 行装配；
+   同一行挂 `tools/change` 闸门补晚注册的工具），覆盖**新建 / 冷恢复 / 切 preset / 热复用 / 晚注册**；
+   **兜底**是同一条里的 `agent/created` 监听器 + `guardChatAgent`，在会话自己的 agent scope 上反算并断言可见集
+   （`src/chatPreset/isolate.ts:370-421` 原样保留）。接线层单测 `test/chat-preset-wiring.test.mjs`
+   （13 tests / 47 `assert.`）+ b55 新增 `test/chat-preset-scope-mask.test.mjs`。**四个边界必须一起读**：
+   ① 要一次 DSH 重启才加载——用户已于 2026-12-07 18:24:32 重启，这次加载的就是这份 `dist`，唯一授权的一次探针（2026-12-07 19:30–19:35）走路径 (b) 切 preset 已真机 PASS，但 (a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`；② 装配或隔离失败 ⇒ 建会话 / 恢复 / 切 preset 一律失败（fail-closed），不是降级；
+   ③ 期望可见集是**空**的（白名单只是上限）；④ **只写 header 的 chat 标签、以及只按记录恢复却不装 preset**
+   的路径不在覆盖范围——`meta.agentPreset` 只是创建时写下的持久数据（`<ASAR>/dsh-agent/src/index.ts:80-87`），
+   装配世界的是 `setup`（`:101-120`）。建的那个变体：直接 `agents.create({ meta:{agentPreset:'chat'} })` 而不 compose
+   chat preset，本部署里没有这种调用者（全档（`src/**/*.ts`）扫到 **14 处** `agents.create` / `agents.resume`——**12 个调用点 + 2 处 JSDoc 提及**（`dsh-subagent/src/child-agent.ts:96,133` 只是注释），凡是写
+   `agentPreset` 的都同时组装 preset：session controller ×3、`dsh-subagent` 的 `presets.mount` / `composeFrom`（含 fork），
+   逐条见 `docs/MODULES.md` §7.42）。**恢复的那个变体**：
+   `dsh-acp`（`<ASAR>/dsh-acp/src/session.ts:137-145`，`setup` 只调 `composeAgent` = 装模型选择 + MCP，`:82-85`）与
+   `dsh-sdk-jsonrpc-server`（`<ASAR>/dsh-sdk-jsonrpc-server/src/server.ts:564-596`，`setup` 只 `model.select`，注释
+   `:568-571` 明写 "No preset composition"）恢复会话时**不装它记录的 preset** ⇒ 一条 chat 标签的会话恢复后 scope 链里
+   没有 chat preset 那一层，掩码与被 chat scope 过滤的 `agent/created` 兜底都进不来（`dsh-headless` 则显式拒绝这类会话：
+   `<ASAR>/dsh-headless/src/index.ts:224-230`）。**这三条路本部署都不走**——`~/.dsh/profiles/desktop/package.json` 的
+   `dsh.profile.bundles` 只组 base / web-app / voice / codex-subscription / browser-cdp / airremote / dsh-dots / opencode-go。
+   整套记为宿主 API 级残余（`unverified`），不是本模块的缺陷。
+   **红证**：「未接线时白名单外的工具可见」不再只是缺口——2026-12-06 19:23–19:24 的实机探针捕获了 fail-open
+   （空白会话切到 chat 后 9 个全局工具全可见，`.tmp/b55-guard/PROBE-REPORT.md`），b55 修的就是它；发送功能
+   不能只靠「接线了」这个词放行。
 2. ~~`mod-app-chat-prompt-model`~~ **已交付**（b49，已提交 `e247e5f`）：纯模型 `model/chatPrompt.ts`（`tp-` 命名空间、五键定序、4000 字上限、字节构造、**比写入更严**的 fail-closed 解析、`parsePromptAt` 的文件名一致）与 `tools/test/chatPrompt.test.mjs`（29 tests / 170 `assert.`）；`syncUploadScope.ts` 的第三条例外与 `git-bridge.js` 的两处白名单（`protectPathsFromJson:797` / `addCommit:2880`）都复用同一条路径正则。**没有写者、没有 UI、没有生产调用者**（写者归第 4 项）。门闸：`tsc` 0、新测试 29/29、红证 `ERR_MODULE_NOT_FOUND`、合并 App 套件 3,742 / 526 / 0 / 0——见 `docs/MODULES.md` §7.34 与 `docs/VERIFICATION.md` §15.36。
 3. ~~`mod-plugin-chat-prompt-delivery`~~ **已交付**（b50，已提交 `45c7b20`）：阶段 **1.45** + 账本（record-on-success）+ 仓库外事实文件 `prompt-ledger-pending.json`（补写与删除都以回读为准）+ 每 id 进程内闩 + **八**个冻结码（含 `E_PROMPT_QUEUE_UNREADABLE`）+ 面板行 + `state.json` 的 `chatPrompt`；单测 `test/chat-prompt-delivery.test.mjs`（**54 tests / 360 `assert.`**）覆盖顺序、停在前一条失败、重复文件只投一次、账本读写失败、非 `tab-` 拒收、`CycleResult.chatPrompt` 恒在场与**互斥**不变式。插件全量套件 **1,306 / 1,304 / 0 / 2**。**真实宿主里的一次投递、重复 `requestId`、真实 `session/agent-busy` 都还没有跑过 → `unverified`**；见 `docs/MODULES.md` §7.35 与 `docs/VERIFICATION.md` §15.37。
 4. ~~`mod-app-chat-composer`~~ **已提交（b52 `4a4423d`）**：真正的输入区 + 唯一写者 + 仓库外的待恢复记录。

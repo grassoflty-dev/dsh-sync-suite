@@ -330,7 +330,7 @@ App 侧 `entry/src/main/ets/model/chats/`（P1 只读）。*
 | 层 | 手段 | 覆盖 | 证据 |
 | --- | --- | --- | --- |
 | **结构性缺席** | chat preset 的 `plugins` 只列 persona + compaction（b48B 起多一行 `chat-tool-guard`：它**不注册任何工具**，只负责装下面那层运行期隔离），**不列任何 `tool-*`** | Web 面内置工具（read/write/edit/glob/grep/bash/pwsh/job_*/skill/present/subagent/office…） | `<ASAR>/dsh-web-app/cordis.patch.yml:497-611` 已把内置工具行在 Host 层 `disabled: true`，"由每个会话自己挂 preset"；不列 = 不注册 = schema 不存在 |
-| **运行期反算 + 白名单断言** | agent 作用域 `ctx.tools.restrict({ deny })`，`deny = 当前已注册的全部工具 − 纯对话白名单`，遮蔽后**再枚举可见集**做断言 | **第三方 Host 插件注册的全局工具**（`bcdp_*` 35 个、`codex_*`/`chatgpt_connectors_*` 7 个、本插件的 `schedule_*`/`dsh_dots` 4 个）以及**将来任何新插件** | 这些工具在全局层注册，任何 preset 的 agent 都继承，preset 摘不掉（`docs/RESEARCH-chat-preset.md` §3.2）；`restrict` 是唯一遮蔽手段（`<ASAR>/dsh-tools/src/index.ts:162-189`） |
+| **运行期反算 + 白名单断言** | **主路径（b55）**：把 `deny` 装进 **chat preset 自己的 scope**——`ctx.tools.restrict({ deny })`，`deny = 当前已注册的全局工具 − 纯对话白名单`；同一行再用 `tools/change` 闸门把掩码之后注册的工具按**单调 delta** 追加进 deny。**兜底（b48B）**：`agent/created` 监听器在会话**自己的 agent scope** 上再算一遍并**断言可见集** | **第三方 Host 插件注册的全局工具**（`bcdp_*` 35 个、`codex_*`/`chatgpt_connectors_*` 7 个、本插件的 `schedule_*`/`dsh_dots` 4 个）以及**将来任何新插件**；掩码挂在 preset scope ⇒ 绑定该 preset 的**每个** agent（新建 / 冷恢复 / **切 preset** / 热复用）在**视图求值时**都被遮蔽 | 这些工具在全局层注册，任何 preset 的 agent 都继承，preset 摘不掉（`docs/RESEARCH-chat-preset.md` §3.2）；`restrict` 是唯一遮蔽手段（`<ASAR>/dsh-tools/src/index.ts:162-189`），视图沿整条 scope 链求交（同文件 `:199-227`）。**期望可见集是空的**：chat preset 不挂 `tool-*`，白名单是**上限**，不是「这两个工具已挂载」 |
 
 **为什么 deny 是必需的**：如果只做第一层，chat 会话的模型依然能调 `schedule_add`（写本机日程并 push）、
 `dsh_dots`（读本机状态）、`bcdp_navigate`/`bcdp_cdp`（完全控制真实浏览器）、`bcdp_download`（下载落盘）——
@@ -391,10 +391,10 @@ App 侧 `entry/src/main/ets/model/chats/`（P1 只读）。*
 | --- | --- | --- |
 | preset 声明 | `cordis.patch.yml` 第二个 `insert:` 块（`preset-chat`），**保持不变** | — |
 | 白名单 + 反算 + 断言 | `src/chatPreset/allow.ts` + `src/chatPreset/isolate.ts`（`computeDeny`/`assertIsolated`/`installChatToolDeny`） | 按产品语义增删白名单（改动只碰 `allow.ts` 与理由） |
-| 安装函数 | `installChatToolDeny(ctx, options?)` 存在且单测覆盖（假 `ctx.tools`，5 类失败情形） | **已落地（b48B）**：装配行 `src/chatPreset/guard.ts` 在 chat preset 自己的 scope 里注册 `agent/created` 监听器，装配时在该 agent **自己的 scope** 上调用 `installChatToolDeny`（**仍不在 `src/index.ts` 自动安装**，那会关掉标准会话的工具）；只在下一次 DSH 启动后生效，装配或隔离失败 ⇒ 会话创建失败（fail-closed），接线层单测 `test/chat-preset-wiring.test.mjs`（13 tests / 47 `assert.`） |
+| 安装函数 | `installChatToolDeny(ctx, options?)` 存在且单测覆盖（假 `ctx.tools`，5 类失败情形） | **已落地（b48B）并在 b55 改写**：装配行 `src/chatPreset/guard.ts` 的**主路径**是 `installChatToolPresetMask(ctx)`——在 chat preset 自己的 scope 上装 `tools.restrict` 掩码 + 挂 `tools/change` 闸门（`apply()` 先掩码、后监听器；导出 `inject = ['tools']`）；**兜底**仍在 `agent/created` 时调用 `installChatToolDeny`（`guardChatAgent`），在会话自己的 agent scope 上反算 + 断言（**仍不在 `src/index.ts` 自动安装**，那会关掉标准会话的工具）。**加载事实**：用户于 2026-12-07 18:24:32 重启 DSH，`~/.dsh/dots/host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00（**18:57 快照；该戳每次激活都会被重写，加载字节以 §9 的 sha256 台账为准**）⇒ 那次加载的就是 b55 的 `dist`；**已加载 + 唯一授权探针已跑：路径 (b) 切 preset 已真机 PASS（见 §9）；(a) 直接铸造 / (c) 冷恢复 / 类型化拒绝路径仍未探针 ⇒ 那几条仍 `unverified`**。装配或隔离失败 ⇒ 建会话 / 恢复 / 切 preset 一律拒绝（fail-closed）。单测 `test/chat-preset.test.mjs`（35 tests / 125 `assert.`）+ `test/chat-preset-wiring.test.mjs`（13 / 47）+ b55 新增 `test/chat-preset-scope-mask.test.mjs`（**14 tests / 80 `assert.`**） |
 | 自检 | RPC `chatPresetInfo`（白名单 + 理由 + 可选计数） | UI 上展示白名单与理由；诊断脚本带注册表算 deny 条数 |
 
-> **b48B 边界（读上面第 4 行时一起读）**：`chat-tool-guard` 行只在下一次 DSH 启动、加载 chat preset 时生效；今天装着的进程里监听器还没注册过，所以**重启前不要**把「隔离已接线」当成「这台机器已经隔离」。真实宿主里的首次生效、失败时 UI 看到什么，都还是 `unverified`（`docs/MODULES.md` §7.33、`docs/VERIFICATION.md` §15.34）。
+> **b48B / b55 边界（读上面第 4 行时一起读）**：两版都要一次 DSH 重启、加载 chat preset 才生效——**重启用户已经在 2026-12-07 18:24:32 做过**，`~/.dsh/dots/host-load.json` 的 `distBuiltAt`（2026-12-06 21:29:53 +08:00）说明那次加载的正是 b55 的 `dist`，所以「隔离已接线」今天已经等于「这份代码在跑」；**唯一授权的一次探针（2026-12-07 19:30–19:35）已跑：路径 (b) 切 preset 真机 PASS**（空白会话切到 chat 后 `request/header` 里**没有 `tools` 键**（0 个工具）、模型恰好只答 `NONE`）；但**仍然不要**把「已加载」当成「这台机器已验证隔离」——(a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`。b48B 那层只覆盖「装配时被宣告过一次」的会话——`agent/created` 每个 agent 只宣告一次，切 preset 只是重写 scope 父链，于是**空白会话切到 chat 时监听器不会再跑**：2026-12-06 19:23–19:24 的实机探针就是从这个洞漏出去的（`session-e34d0908-862e-4a5c-a455-d1aaf1bc2c56` 切到 chat 后 `request/header` 仍带 9 个全局工具，`.tmp/b55-guard/PROBE-REPORT.md`）；b55 把掩码挂到 **preset scope**，切换 / 热复用因此也被覆盖。**期望可见集是空的**（chat preset 不挂任何 `tool-*`；`ask_user_question` / `todo_write` 只是权限**上限**）。失败时 UI 看到什么、`restrict` 的层语义，仍 `unverified`（`docs/MODULES.md` §7.33 / §7.42、`docs/VERIFICATION.md` §15.34 / §15.41）。
 
 ### 8. 复核方法（升级 DSH 或插件后照做）
 
@@ -410,6 +410,14 @@ Select-String -Path C:\Users\GWL\.dsh\profiles\desktop\node_modules\dsh-browser-
 
 复核重点变了：**不再核对"名单对不对"，而是核对反算与断言有没有被绕过**（例如有人把
 `installChatToolDeny` 的失败 catch 掉、或把可见集断言删了）。证据表只用来解释"为什么禁"。
+
+### 9. b55（2026-12-06）：掩码落在 preset scope，切 preset 不再漏
+
+`agent/created` **每个 agent 只宣告一次**（`<ASAR>/dsh-agent/src/index.ts:551-573`：`announce()` 对已宣告的条目抛错），而切 preset 只把 scope 父链重新指过去（`<ASAR>/dsh-agent-preset-registry/src/index.ts:364-383` 的 `select` → `recompose` → `mount` → `bind`，绑定已存在时唯一的动作是 `binding.parent.rebind(generation.key)`，`:266-279`）——所以 b48B「只在 preset scope 里注册 `agent/created` 监听器」的接线，对**空白会话切到 chat** 从未被调用：实机 `session-e34d0908-862e-4a5c-a455-d1aaf1bc2c56` 在 19:23:12 切到 chat，19:24:04 那一轮的 `request/header` 仍带 **9 个**全局工具（`bcdp_status`、`codex_image_generate`、`codex_subscription_preferences`、`dsh_dots`、`load_workspace_dependencies`、`timeline_add`、`timeline_list`、`timeline_summary`、`working_directory`），没有 deny、没有 `E_CHAT_*`。
+
+b55 把 `deny` 装到**视图求值必然经过**的那一层：chat preset 自己的 scope（`ctx.tools.restrict({ deny })`，`<ASAR>/dsh-tools/src/index.ts:162-189`；视图沿整条 scope 链求交、只有视图自己的注册豁免，同文件 `:199-227`，`admits()` `:78-85`；链每次现算，`<ASAR>/dsh-scope/src/store.ts:192-199`，所以 `rebind()` 之后立刻生效）。于是**新建 / 冷恢复 / 切 preset / 热复用**都被遮蔽，晚注册的全局工具（`bcdp_*` 是惰性注册）由同一行的 `tools/change` 闸门按单调 delta 补进 deny；`agent/created` 监听器保留为 per-agent 兜底，在 create/resume 时再断言一次可见集。**失败仍然 fail-closed**：掩码装不上 ⇒ 行失败 ⇒ preset `broken` ⇒ 建会话、恢复、切 preset **一起拒绝**（`<ASAR>/dsh-agent-preset-registry/src/mount.ts:204-216`、`:119-138`、`:248-264`、`:151-162`），宁可没有会话，也不给一个没隔离的会话。
+
+**部署状态与探针（JSON 快照捕获于 2026-12-07 18:57；唯一授权探针 19:30–19:35）**：`~/.dsh/dots/host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00（lane-F 重建；**这份 JSON 是 2026-12-07 18:57 捕获的快照**——该文件每次 dsh-dots 激活都会重写，`src/sync/hostLoad.ts:35-42`，同一 pid 在 19:16:45 已被重新落戳，故 `loadedAt` / `distBuiltAt` 只描述那次激活；加载字节以 lane-F 的 `dist-build1/2.sha256.txt` 台账 + 18:27 的 pre==build1==build2 对等 + lane-h 的台账 / 新构建对拍为准）、`pid` = 21368、`loadedAt` = 2026-12-07T10:24:56.560Z ⇒ 这个进程加载的正是 b55 的 `dist`；工作树 `dist` 与那份加载字节、以及与当前 `src` 的新构建逐字节相同（85/85 文件；2026-12-07 18:27 闸门 0 差异）。**唯一授权的一次探针（2026-12-07 19:30–19:35）已跑：路径 (b) 切 preset 真机 PASS**（`request/header` 里**没有 `tools` 键**（0 个工具）、模型恰好只答 `NONE`）；(a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`，不写「已全部验证」。覆盖 / 不覆盖的完整表（含「在 chat preset 自己的 scope 里新挂工具行」与「只写 header 的 chat 标签 / 只按记录恢复却不装 preset」两条残余）见 `docs/MODULES.md` §7.42 与 `docs/VERIFICATION.md` §15.41。
 
 ---
 

@@ -127,7 +127,7 @@
 | UU 复核（换角度查 blog/社区/帮助中心） | pm/research-uu2 | ✅ 完成 | `docs/RESEARCH-B2-uu-remote-ports.md` |
 | 设置页三字段人话说明 + 设备标识重复防护（`.device-fingerprint`） | pm/exec-device-fingerprint | 进行中 | 待评审（安全/数据边界） |
 | chat 单写者 + 租约设计（`docs/CHAT-SYNC.md`） | pm/exec-chat-design | 进行中 | 设计文档 + DATA-CONTRACT §10 |
-| chat P3 preset/工具隔离调研 | pm/research-chat-preset | 已完成 | `docs/RESEARCH-chat-preset.md`；**b48B（2026-12-06）接线已落地**：`packages/dsh-dots/src/chatPreset/guard.ts` + `cordis.patch.yml` 的 `chat-tool-guard` 行，只在**下一次 DSH 启动**后生效，装配或隔离失败 ⇒ chat 会话建不起来（fail-closed） |
+| chat P3 preset/工具隔离调研 | pm/research-chat-preset | 已完成 | `docs/RESEARCH-chat-preset.md`；**接线已落地并改形（b48B 2026-12-06 + b55 同日）**：`packages/dsh-dots/src/chatPreset/guard.ts` + `cordis.patch.yml` 的 `chat-tool-guard` 行——主路径是 **chat preset 自己 scope 上的 `tools.restrict` 掩码**（覆盖新建 / 冷恢复 / 切 preset / 热复用 / 晚注册），`agent/created` 监听器为 per-agent 兜底；要一次 DSH 重启才加载，而**用户已在 2026-12-07 18:24:32 重启并加载了这份 `dist`**（`~/.dsh/dots/host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00；该戳每次 dsh-dots 激活都会重写，2026-12-07 18:57 捕获的那份快照与加载字节对拍见 `docs/MODULES.md` §7.42），**唯一授权的一次探针（2026-12-07 19:30–19:35）已跑：路径 (b) 切 preset 真机 PASS**，(a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`（细节见 `docs/MODULES.md` §7.42 / `docs/VERIFICATION.md` §15.41）；装配或隔离失败 ⇒ chat 会话建不起来（fail-closed）（`docs/MODULES.md` §7.42、`docs/VERIFICATION.md` §15.41） |
 | chat P1 上传 + App 只读查看 | —— | 排队 | 依赖 `docs/RESEARCH-session-import.md`（已出：slug 可复现、Node 自带 zstd、外部写入**有条件**被识别） |
 | 手写板 5 项 / 工具条两行真机复验 | —— | **挂起：用户要求先优化代码** | 设备离线，且用户明确"暂时不实测" |
 | 装最新 HAP / 横竖屏往返 / chat 内嵌 Web / UU 两实测点 | —— | **挂起：用户要求先优化代码** | 同上；UU 两实测点仍需用户用 UU 客户端验 |
@@ -136,7 +136,7 @@
 | `deny.ts` 注释绝对路径 → `<repo>/…` 占位符 | pm/exec-uuid-merge | 进行中 | 理由：注释会被复制、会贴进 issue，绝对路径属环境信息 |
 | chat P1 上传 + App 只读查看（实现） | pm/exec-chat-upload | 排队 | 设计已定：`docs/CHAT-SYNC.md` §2/§3/§7；格式事实见 `docs/RESEARCH-session-import.md` §2/§6.2 |
 | chat P2 导入回 DSH（`session.v4.jsonl.zstd`） | pm/exec-chat-import | 排队 | 依赖 `docs/RESEARCH-session-import.md` §1.1/§6.1/§6.3（slug 复刻、header `version=4`、`cwd` 必须指向本机存在目录） |
-| chat P3 纯对话 preset（工具隔离） | pm/exec-chat-preset | **已接线（b48B `mod-plugin-chat-tool-isolation`，未提交）**；真实宿主首启未验 → `unverified` | 依赖 `docs/RESEARCH-chat-preset.md`（已产出）；接线 = `src/chatPreset/guard.ts` 的 `agent/created` 监听器 + `cordis.patch.yml` 的 `chat-tool-guard` 行（`package.json` 子路径导出 `./chat-preset-guard`）。**边界**：只在下一次 DSH 启动后加载；装配不起来 ⇒ preset `broken`，装配成功但隔离失败 ⇒ 会话创建失败（`docs/MODULES.md` §7.33、`docs/VERIFICATION.md` §15.34） |
+| chat P3 纯对话 preset（工具隔离） | pm/exec-chat-preset | **已接线（b48B）+ 切换路径已补（b55 `mod-plugin-chat-scope-mask` 已提交 `4aac395`）**；用户 2026-12-07 18:24:32 的重启已加载这份 `dist`，路径 (b) 切 preset 已由 2026-12-07 19:30 的唯一授权探针真机 PASS，(a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified` | 依赖 `docs/RESEARCH-chat-preset.md`（已产出）；接线 = `src/chatPreset/guard.ts` 的**两层**：**主路径**是 chat preset 自己 scope 上的 `tools.restrict` 掩码（`installChatToolPresetMask` + `tools/change` 闸门，覆盖新建 / 冷恢复 / 切 preset / 热复用 / 晚注册），**兜底**是 `agent/created` 监听器在会话自己的 agent scope 上反算 + 断言可见集；声明侧 = `cordis.patch.yml` 的 `chat-tool-guard` 行 + `package.json` 子路径导出 `./chat-preset-guard`。**边界**：要一次 DSH 重启才加载（用户 2026-12-07 18:24:32 的那次重启已经加载了这份 `dist`，见上）；装配不起来 / 隔离失败 ⇒ 建、恢复、切换一律拒绝（fail-closed）；期望可见集是**空**（白名单是上限，不是已挂载）。`docs/MODULES.md` §7.42、`docs/VERIFICATION.md` §15.41（b48B 的旧登记见 §7.33 / §15.34） |
 
 ### 第 5 轮关键事实订正
 
@@ -831,7 +831,7 @@ B 批 **2179 / 2178 / 0 / 1** 保留在上表，便于对比。）
 1. ~~b49 `mod-app-chat-prompt-model`~~（**`e247e5f`**）/ ~~b51 `mod-dots-remote-control-tool`~~（**`281cf3d`**）/ ~~b50 `mod-plugin-chat-prompt-delivery`~~（**`45c7b20`**）——**三件都已提交**（HEAD `45c7b20`；工作树只剩本批文档 6 个 `M` + 未跟踪的 `docs/REVIEW-b49-b51.md`，零源码 / 零 `dist` 改动）。门闸：`tsc` 0、`validate-app` 8/8、App 全量 **3,742 / 526 / 3,742 / 0 / 0**（b49 的合并构建 `build-20261206-120010.log`：`CompileArkTS` EXECUTED 33 s 902 ms、`UP-TO-DATE` 0、`ERROR` 0）、插件 `build.mjs` exit 0 且 `dist` 与全新 `tsc` **84 files / 0 diff**、插件全量套件 **1,306 / 1,304 / 0 / 2**（`.tmp/b50-fix/suite-designer-r2.out`，175,208 B）。登记见 `docs/MODULES.md` §1 / §2 / §7.34–§7.36，证据见 `docs/VERIFICATION.md` §15.36–§15.38，评审 `docs/REVIEW-b49-b51.md`（r1 `P0 0 / P1 1 / P2 2 / P3 4` → r2 `P1 0 / P2 1 / P3 1` → r3 **`P0 0 / P1 0 / P2 0 / P3 1`**，P1/P2 全 CLOSED，只剩仅注释的 P3-1s，随 b52 的 `dist` 重建收口——**已完成**，见下面 14:1x 节）。
 2. ~~b52 `mod-app-chat-composer`~~（**已提交 `4a4423d`**，见下面 14:1x 那一节）——不再是「下一件」。**注意**：原条目写的「`TextArea`，回车发送、Shift+回车换行」**没有交付**，改成**按钮发送、回车保持换行**，API 约束与一行改法见 `docs/CHAT-SEND-PATH.md` §6 第 4 项。
 3. **b53 `mod-chat-parity-extras`（下一件）**：回执（`mod-chat-prompt-ack`，可选）与剩余对齐项；**必须带上** `docs/MODULES.md` §7.36 登记的 `pages/panes/DotsPane.ets:167-175` 口径差（见 14:1x 节）。
-4. **未结项**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径（b51 登记、**未修**）；b48B 的 guard 仍只在**下一次 DSH 启动**后生效；两条前置测量（宿主 `prompt` 的真实返回、重复 `requestId`）仍是 `unverified`。
+4. **未结项**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径（b51 登记、**未修**）；b48B / b55 的 guard 已加载（用户 2026-12-07 18:24:32 重启，`~/.dsh/dots/host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00；该戳每次激活都会重写，见 `docs/MODULES.md` §7.42），路径 (b) 切 preset 已由 2026-12-07 19:30 的唯一授权探针真机 PASS，但 (a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`；两条前置测量（宿主 `prompt` 的真实返回、重复 `requestId`）仍是 `unverified`。
 
 **状态诚实**：设备上装的是 **b48 产物**（`ets/modules.abc` 3,576,232 B / `f3529c8f…`），**当前树（b49/b50/b51）没有装机**（其产物是 3,588,556 B / `afab97c6…`）；平板仍可达 `192.168.1.6:33023`，但这一点不构成任何模块的已验证结论。
 
@@ -841,7 +841,7 @@ B 批 **2179 / 2178 / 0 / 1** 保留在上表，便于对比。）
 
 1. ~~b52 `mod-app-chat-composer`~~（**`4a4423d`**）+ ~~b52 `mod-plugin-prompt-boundary-truth`~~（**`eac3609`**）——见本节下面的两条交付记录。
 2. **b53 `mod-chat-parity-extras`（下一件）**：见本节「下一件必须带上」。
-3. **未结项**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径（b51 登记、**未修**）；b48B 的 guard 仍只在**下一次 DSH 启动**后生效；两项前置测量（宿主 `prompt` 的真实返回、重复 `requestId`）仍是 `unverified`。
+3. **未结项**：`pages/panes/DotsPane.ets:167-175` 的 `hasTarget` 口径（b51 登记、**未修**）；b48B / b55 的 guard 已加载（用户 2026-12-07 18:24:32 重启，`host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00；该戳每次激活都会重写，见 `docs/MODULES.md` §7.42），路径 (b) 切 preset 已由 2026-12-07 19:30 的唯一授权探针真机 PASS，但 (a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`；两项前置测量（宿主 `prompt` 的真实返回、重复 `requestId`）仍是 `unverified`。
 
 **b52 已分模块提交，独立复审最终判定 `freeze — P0 0 / P1 0 / P2 0 / P3 0`**：
 
@@ -859,5 +859,5 @@ B 批 **2179 / 2178 / 0 / 1** 保留在上表，便于对比。）
 3. `syncProtocolStore ⇄ chatPromptStore` 的刻意 import 环只由合并构建接受，**没有测试**钉住「字段初始化器不得跨引用」（那会在启动时读到未定义值）。
 4. 声明了但还没被采纳的 `tab-` 会话**也会显示输入区**；电脑采纳前发出的那条会记一次 `E_PROMPT_SESSION_NOT_READY` 并在下一轮重试（队列语义，不丢不重），今天没有测试钉住「未采纳 ⇒ 仍显示输入区」。
 
-**状态诚实**：设备上装的仍是 **b48 产物**（`ets/modules.abc` 3,576,232 B / `f3529c8f…`）；**b49 / b50 / b51 / b52 都没有装机**——b52 的**最终**产物是 HAP **6,380,217 B**（sha256 `3FEC1E5B…`）、`ets/modules.abc` **3,672,428 B**（sha256 `C0DD8B97…`），由 `build-20261206-144350.log` 覆盖最终树。平板仍可达 `192.168.1.6:33023`，但可达性不构成任何模块的已验证结论。**仍未关闭**：b48B 的 guard 只在**下一次 DSH 启动**后生效（用户没有重启）；两项宿主测量（`prompt` 的真实返回、重复 `requestId`）仍 `unverified`；b52 的输入区观感 / 键盘行为 / 点击区、写盘期间锁住输入区的体感、记录失败警告行、以及本机记录在**真实** push 拒绝下的出队，全部 `unverified`（只在模拟周期里演练过；评审 r1 的 P2-1 / P3-2 都只有源码级钉子）。
+**状态诚实**：设备上装的仍是 **b48 产物**（`ets/modules.abc` 3,576,232 B / `f3529c8f…`）；**b49 / b50 / b51 / b52 都没有装机**——b52 的**最终**产物是 HAP **6,380,217 B**（sha256 `3FEC1E5B…`）、`ets/modules.abc` **3,672,428 B**（sha256 `C0DD8B97…`），由 `build-20261206-144350.log` 覆盖最终树。平板仍可达 `192.168.1.6:33023`，但可达性不构成任何模块的已验证结论。**仍未关闭**：b48B / b55 的 guard 已加载（用户 2026-12-07 18:24:32 重启，`~/.dsh/dots/host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00），但**路径 (b) 切 preset 已由唯一授权探针（2026-12-07 19:30）真机 PASS**，(a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`；两项宿主测量（`prompt` 的真实返回、重复 `requestId`）仍 `unverified`；b52 的输入区观感 / 键盘行为 / 点击区、写盘期间锁住输入区的体感、记录失败警告行、以及本机记录在**真实** push 拒绝下的出队，全部 `unverified`（只在模拟周期里演练过；评审 r1 的 P2-1 / P3-2 都只有源码级钉子）。
 

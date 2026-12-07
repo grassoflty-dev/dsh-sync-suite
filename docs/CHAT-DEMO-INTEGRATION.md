@@ -146,7 +146,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 
 1. **注册式 preset**：`ctx.agentPresets.register({id,label,description,plugins})` 只在 `docs/HANDOFF-2026-11-28.md:47` 被记载，指向 DSH Host 的 `preset-registry/src/index.ts:97`、`definition.ts:5-10`（本仓无该文件）；最小 preset = 空 `plugins`，只当标签、不改行为。全仓 `.ts` / `.ets` 没有 `agentPresets.register` 调用，也没有 `dots` preset id；本仓唯一的 preset 常量是 `CHAT_PRESET_ID = 'chat'`（`packages/dsh-dots/src/chatPreset/ids.ts:14-18`）。
 2. **按实例授权表**：`services/instanceGrantStore.ets:35-36,67-167`，单个 `instance-grants.json` 键、无 token 字段、`redacted()` 是唯一渲染出口；dots 面板只读它（`pages/panes/DotsPane.ets:99-134`），view 权永不隐含 `session.prompt`（`:49-51,141-163`、`model/remoteCommandDraft.ts:164-175`）。它管的是**远程实例上的工具授权**，不是「这条会话是不是 dots」。
-3. **插件的 chat 工具 deny**：`packages/dsh-dots/src/chatPreset/isolate.ts:21-31,370-421`，`deny = 已注册工具 − 白名单`，`restrict` 后再枚举可见集断言，多一个非白名单工具就抛 `E_CHAT_TOOLS_NOT_ISOLATED`；白名单只有 `ask_user_question` / `todo_write`（`chatPreset/allow.ts:30`）。它**目前故意没有接线**（`chatPreset/index.ts:2-8`），且只针对 chat，没有 dots 白名单。
+3. **插件的 chat 工具 deny**：`packages/dsh-dots/src/chatPreset/isolate.ts:21-31,370-421`，`deny = 已注册工具 − 白名单`，`restrict` 后再枚举可见集断言，多一个非白名单工具就抛 `E_CHAT_TOOLS_NOT_ISOLATED`；白名单只有 `ask_user_question` / `todo_write`（`chatPreset/allow.ts:30`），它是**权限上限**而不是期望可见集（正确隔离的 chat 会话可见集是**空**的）。它 **b48B 起已接线**（b55 起主路径是 chat preset scope 上的掩码，见 `docs/MODULES.md` §7.42），且只针对 chat，没有 dots 白名单。
 
 **建议：三者都要，各管一段，不互相替代。**
 
@@ -245,7 +245,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 4. **三个能力入口**：远程控制有 ArkUI 页（`pages/RemoteControl.ets:1-2`）、日程有面板（`pages/panes/SchedulePane.ets:1-2,1371,1384`），**平板本地定时任务没有专属 ArkUI 入口**（`docs/FEATURE-BACKLOG.md:411-413,422`）；用户已批准新增页面（§3.4），DSH 自己的任务在 DSH 调度器里、不在本页（§3.4）。
 5. **「四条失败横幅」**：代码里是四句 typed 文案（`model/chatHide.ts:99-106`），当前渲染是一条 `hideHint` Text + toast（`pages/Chats.ets:678-685,268-271`）；「四条失败横幅」是交接文档的叫法（`docs/HANDOFF-2026-11-28.md:146`）。
 6. **新建会话的界面形态**：b40 已落地「声明」通道（平板写 `chat-declarations/<id>.json`，电脑端无条件采纳，没有回执、没有「待电脑处理」状态）；b35–b39 的 `chat-requests/**` 请求/回执握手已删除，`grep chat-requests` 在源码里 0 命中是**现在的正确状态**，不是缺口（`docs/CHAT-DECLARATION.md` §6）。
-7. **授权表不是 preset 闸**：`services/instanceGrantStore.ets:35-36,67-167` 是 per-instance 工具授权，dots 面板只读（`pages/panes/DotsPane.ets:99-134`）；工具隔离已在 **b48B 接线**（`packages/dsh-dots/src/chatPreset/guard.ts` 的 `agent/created` 监听器 + `cordis.patch.yml` 的 `chat-tool-guard` 行，`isolate.ts:370-421` 的反算与可见集断言原样保留；只在下一次 DSH 启动后生效，装配或隔离失败 ⇒ chat 会话建不起来）。但它回答的是「这条会话里有没有本机工具」，**不回答**「这是哪条实例的会话、有没有 grant」；所以「缺 grant 的 dots 会话 fail closed」今天仍然没有现成机制，需按 §3.5 组合实现。
+7. **授权表不是 preset 闸**：`services/instanceGrantStore.ets:35-36,67-167` 是 per-instance 工具授权，dots 面板只读（`pages/panes/DotsPane.ets:99-134`）；工具隔离 **b48B 接线、b55 补齐切换路径**（`packages/dsh-dots/src/chatPreset/guard.ts` 的 **preset scope `tools.restrict` 掩码**为主路径 + `agent/created` 监听器为 per-agent 兜底，`cordis.patch.yml` 的 `chat-tool-guard` 行，`isolate.ts:370-421` 的反算与可见集断言原样保留；覆盖新建 / 冷恢复 / 切 preset / 热复用 / 晚注册，期望可见集是**空**的；用户 2026-12-07 18:24:32 的重启已加载这份 `dist`（`host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00，**该戳是 2026-12-07 18:57 捕获的快照、每次激活都会被重写**，加载字节以 `docs/MODULES.md` §7.42 的 sha256 台账为准）；唯一授权的一次探针（2026-12-07 19:30–19:35）走路径 (b) 切 preset 已真机 PASS，但 (a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针 ⇒ 那几条仍 `unverified`；装配或隔离失败 ⇒ chat 会话建不起来）。但它回答的是「这条会话里有没有本机工具」，**不回答**「这是哪条实例的会话、有没有 grant」；所以「缺 grant 的 dots 会话 fail closed」今天仍然没有现成机制，需按 §3.5 组合实现。
 
 ## 9 参考物实测（b47，2026-12-05）：demo 的元素清单与平板差距
 
@@ -308,8 +308,9 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
    不会因为一次读失败而出现，b48C 起「能力入口」指 `dotsTool`，对话出口与种类无关）。
 
 **故意没落地（b47 当时的清单）**：~~输入区/发送~~（**已由 b52 `mod-app-chat-composer` 交付**：`tab-` 会话有真输入区、
-写共享仓库、由电脑在周期里投递；chat 工具隔离仍在 b48B 接线、只在下一次 DSH 启动后生效，因此它是**必要但不充分**的前提——
-见 `docs/CHAT-SEND-PATH.md` §1 / §6 第 4 项与 `docs/MODULES.md` §7.37）；
+写共享仓库、由电脑在周期里投递；chat 工具隔离现在是 **b48B + b55 的两层接线**（preset scope 掩码 + per-agent 断言，
+覆盖切 preset / 热复用 / 晚注册），它的加载已经发生（用户 2026-12-07 18:24:32 重启，`host-load.json` 的 `distBuiltAt` = 2026-12-06 21:29:53 +08:00；该戳每次激活都会重写，2026-12-07 18:57 的捕获与对拍见 `docs/MODULES.md` §7.42）；唯一授权的一次探针（2026-12-07 19:30–19:35）走路径 (b) 切 preset 已真机 PASS，而 (a) 直接铸造 / (c) 冷恢复 / 类型化拒绝仍未探针，因此它仍是**必要但不充分**的前提——
+见 `docs/CHAT-SEND-PATH.md` §1 / §6 第 4 项与 `docs/MODULES.md` §7.37 / §7.42）；
 时间分组（要改 WS-07 这条活断言）；Markdown 渲染（要引入渲染器）；自动标题/重命名/分支/重新生成
 （都要写通道或事件关系）；流式与等待点（无推送，且不许伪造）。
 
