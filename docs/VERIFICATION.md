@@ -3574,9 +3574,9 @@ Rule 9（合并树，10:36–10:38）：日志 `apps/arkui-schedule/.build-logs/
 
 ### 15.42 b57 批次：v2 周期把删除 stage 进 index（2026-12-08；append-only）
 
-> 编号说明：§15.41 已是 b55 的小节，b57 这一批顺延为 **§15.42**（不覆盖、不改写 §15.1–§15.41）。本批**没有**设备动作、**没有**装 HAP、**没有**写远端；改动 = 一个 rawfile JS（`git-bridge.js`）+ 一份新测试（`tools/test/stageDeletion.test.mjs`）。
+> 编号说明：§15.41 已是 b55 的小节，b57 这一批顺延为 **§15.42**（不覆盖、不改写 §15.1–§15.41）。**本批落码当时**没有设备动作、没有装 HAP、没有写远端；**2026-12-08 20:14 的替换安装与一次真实 push 见本节末「真机结果」**（后续 docs 提交）。改动 = 一个 rawfile JS（`git-bridge.js`）+ 一份新测试（`tools/test/stageDeletion.test.mjs`）。
 
-**提交状态**：未提交（Designer 复审后由 Lead 提交）；文档改动三处（MODULES §7.43 / VERIFICATION §15.42 / FAILURE-MODES §12）。
+**提交状态**：模块 `68a347d`、文档 `171317a` 已由 Lead 提交并推送；本节的「真机结果」附录是后续 docs 提交（待 Lead 提交）。
 
 **实机证据（红证的第一份，逐字）**：平板是 b53 build（`versionCode 1000014`、`updateTime 1796556971336` = 2026-12-06 19:36:11，`.tmp/b56-sync/STATUS.md:10`）。设备侧状态键 `v:1.status` 原样（`.tmp/b56-sync/device/status-1834.txt`）：
 
@@ -3614,6 +3614,62 @@ Rule 9（合并树，10:36–10:38）：日志 `apps/arkui-schedule/.build-logs/
 
 版本与产物归属：`AppScope/app.json5` 的 `versionCode` 1000014 → 1000015（仅此一行；为替换安装的可证性），HAP 是**未签名**产物，签名与装机由设备车道执行（`unverified`）。
 
-**未验证（整批的诚实边界，一条都不许外推）**：① **设备**——本批没有一次设备动作，修复**未安装**，平板上跑的还是 b53 的旧桥，所以「装上新桥后那 11 条能推上去」是 `unverified`。② **ArkTS 调用方**——`GitSyncService` / `syncCycle` 在新桥下的真机行为没有跑过；用例走的是测试自带的 host 假实现（HTTP 恒 404，不验证传输）。③ **真实远端 push**——T-DEL-1 只推到本地 bare 远端，GitHub / Gitee 一次都没碰。④ **修复后的状态行**——用户应该看到的那句成功提示（以及「已同步」而非失败原因）仍是 `unverified`，本节不写它。⑤ 本批不改 `.ets`；HAP 打包由门闸车道验到「未签名产物 + 逐字节 sha256 + 条目数」（见本节门闩），但**签名与装机**仍归设备车道，仍是 `unverified`。
+**未验证（整批的诚实边界，一条都不许外推；2026-12-08 20:14 的真机结果见本节末「真机结果」，①③ 已由它关闭、④ 只剩屏上字面句子、⑤ 只剩正式签名与分发）**：① **设备**——装前边界是「没有一次设备动作、修复未安装、平板跑 b53 旧桥」；**现已被替换安装 + 一个真机周期关闭**（`install -r` → `install bundle successfully`，冷启动一次即 `synced`）。② **ArkTS 调用方**——`GitSyncService` / `syncCycle` 在新桥下的真机行为已随那个周期跑通；用例本身仍走测试自带的 host 假实现（HTTP 恒 404，不验证传输）。③ **真实远端 push**——T-DEL-1 只推到本地 bare 远端；**真机那一次 push 打到真实 `origin`，并由 PC 侧独立读到**（`9dc7f35 → 26759e2`，3 files / 24 insertions）。④ **修复后的状态行**——持久化的 after 记录已抓到（`"kind":"synced"`、`reason` 空），**屏上那句字面文案未抓到**（dumpLayout 回的是启动器，再前台化会跑第二个周期，禁止）⇒ 只剩这一项 `unverified`。⑤ 本批不改 `.ets`；HAP 打包与**装机**都已由门闸 / 设备车道验到（未签名产物 → legacy v1 签名的调试包），**正式签名与分发**仍未验。
 
 **复审**：独立只读复审 `b57-review`（`dsh-opencode-go/deepseek-v4.1-flash/high`），判定 **freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 7**；P3 全为文本与证据出处（`.tmp/b57-review/REVIEW.md`），内核无 P0–P2。本轮文本修正关闭 P3-1（本节末句自相矛盾）、P3-3（「真正的 NotFoundError」被写成已有用例钉住）、P3-5（提交集合的 index 前提）、P3-7（不在本轮 days 内的幽灵仍会复活）；P3-2 / P3-4 / P3-6 保留为记录项（P3-2 只涉及测试文件注释措辞、P3-4 是桥注释措辞、P3-6 是证据出处）。
+
+**真机结果（2026-12-08 20:12–20:18 +08:00；本附录是后续 docs 提交，前面各段的**其它**边界按当时保留，「未验证」①②③⑤ 已被本次真机关闭或收窄）**：修复**已装到平板并跑通一个周期** —— 设备的状态条从 `failed` 变 `synced`，平板把 11 条记录推上真实 `origin`，`9dc7f35 → 26759e2`。本节上面「未验证」的 ①③ 到此关闭，④ 只剩「屏上字面句子」一项，正式签名与分发仍 `unverified`。
+
+**安装身份（替换安装，不是清装）**：
+
+| | versionCode | updateTime | UTC+8 |
+| --- | --- | --- | --- |
+| before | 1000014（b53） | 1796556971336 | 2026-12-06 19:36:11.336 |
+| after | **1000015**（b57） | **1796732058240** | **2026-12-08 20:14:18.240** |
+
+命令 `hdc -t 192.168.1.6:33023 install -r "<signed>"` → `install bundle successfully`（`.tmp/b57-sync/install.out`）；**没有 uninstall、没有 clear-data、没有往 App 沙箱写过任何文件**。装的包由 v1 legacy 流程签出（`-AllowLegacyV1Key`，仅复现、不对外分发）：`entry-default-unsigned-signed.hap`，6,465,221 B，sha256 `BD96AA2280375A99F17759A83AB5E6613BC27E76B249ECBCD1B2E2573D58B5B5`，`verify-app success`。
+
+**签名偏差（写下来免得下一个操作者踩）**：第一跑不带密码参数即以 `[sign-hap] 密码无法打开 keystore：检查 -StorePass / signing/pass.txt` 失败 —— 就是 `signing/README.md` §FAQ 记的 24 B 陈旧 `pass.txt`；只在运行时从 README 记载的值解析 `SIGN_PASS` / `SIGN_KEY_PASS` 重试一次即成功（`pass.txt` 未改、值从未打印），`sign` + `verify-app success`。
+
+**状态（逐字）**：
+
+```
+before 20:10:06.431  {"v":1,"kind":"failed","at":"20:10","atMs":1796731806431,"reason":"远端仓库为空，或分支/引用不存在：Could not find chat-declarations/tab-2ebaed4487652e01.json."}
+after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"reason":""}
+```
+
+失败分支消失、`reason` 为空。周期数 **1**：只有一次 `aa start -b com.itwill.schedule -a EntryAbility`（20:14:33.409），没有下拉刷新、没有第二次启动。
+
+**提交与 refs**：平板 `refs/heads/main` == `refs/remotes/origin/main`：`9dc7f35` → `26759e2c7e2ba9b0fc41b9926c4c64c13c4e409d`；提交 `26759e2 [v2] sync 2 days`，父提交 `9dc7f35`（`.tmp/b57-sync/device/after/ref-heads-main.raw`、`ref-remotes-origin-main.raw`、`pc-log.txt`）。
+
+**远端证明（PC 产品自己的 fetch；活工作副本从未手工动过）**：`git diff --stat 9dc7f35..origin/main` 逐字 =
+
+```
+ chat-declarations/tab-5c0b1f28a6de5fcc.json |  1 +
+ timeline/2026-12-07/records.json            | 16 ++++++++++++++++
+ timeline/2026-12-08/records.json            |  7 +++++++
+ 3 files changed, 24 insertions(+)
+```
+
+幽灵的删除**不产生任何 diff 行**：`9dc7f35` 本来就没有 `chat-declarations/tab-2ebaed4487652e01.json`，所以「没有 D 行」是**预期形状**，不是没删掉；新增的 `chat-declarations/tab-5c0b1f28a6de5fcc.json` 是平板自己那条**活的**声明，不是日程数据。
+
+**数据安全（八份日文件 sha256 与离线备份逐一相等）**：
+
+| 日 | n | `records.json` sha256 | 与 `.tmp/b56-sync/device/sandbox-1208/` |
+| --- | --- | --- | --- |
+| 2026-11-21 | 1 | `60f9186cb49c4bb531f322c1a6bb5148225cf6ffb68dbcaeefbf24ea5360282e` | 相等 |
+| 2026-11-22 | 7 | `431ab8606f4888397feb00b8873d8ffb593b5603db1bc1551f47023f774061ce` | 相等 |
+| 2026-11-23 | 3 | `1a35c5f0f9927ca3ce2442150828f2f90823518a9b4cb6dd229d118449af0b4b` | 相等 |
+| 2026-11-25 | 4 | `7b5728320213206b842b42a3a9707768afd4b1dc8d9be42394d250ed162183e6` | 相等 |
+| 2026-11-27 | 2 | `514545cb0c03fae2e026221e77af543a7c64c20d50684042d8819458e4e0c778` | 相等 |
+| 2026-11-28 | 2 | `4448419fa69b2e3e0346fb57de222a6d7202d5871be205e4f309d44cde276d6a` | 相等 |
+| 2026-12-07 | 10 | `39eec0a9d2bcf62ff8ce172e00b1b03c76091a47d8338bef241fdb3b7e604286` | 相等 |
+| 2026-12-08 | 1 | `de42f61441196A7374261E7A1CB1E4BE9CBF26EC4D4F1A57D30F3EA750279592` | 相等（`mxedkahz-e7p7`） |
+
+`2026-12-06` 前后都不存在（`Test-Path` false）；`timeline/**` 前后同 11 个文件，六个老日 19 条记录一字未动。
+
+**PC 读路径**：20:17:06 插件的 5 分钟 tick 把活工作副本快进到 `HEAD == origin/main == 26759e2`（`.tmp/b57-sync/pc-poll.log` 第 2 行；20:16:36 那次还是 `9dc7f35`）。随后 `timeline_list 2026-12-07` = **10 条**（此前 `0 条`）、`timeline_list 2026-12-08` = **1 条**，id 恰是 `mxcukqhz-recn`、`mxcuk016-m94h`、`mxcumbxf-o5h5`、`mxcun4kh-mqkq`、`mxcuo6aw-v2lg`、`mxcuow62-zztp`、`mxcupep2-aqi0`、`mxcuq0o9-z0fj`、`mxcuvcgl-os17`、`mxcvfrqm-39z5` 加 `mxedkahz-e7p7`，设备列 `desktop-pvrp3qs`。读的是本地共享工作副本（不 pull、不 rebase），所以这里的 `26759e2` 是 20:17:06 的观察值，不是「此刻」的断言。此后 PC 侧自己的周期又在 `26759e2` 之上新增了 `334a5c8 [v2] sync 0 days`（`chats/index.jsonl` + `chats/tab-5c0b1f28a6de5fcc/*`，3 files / 20 insertions，不碰 `timeline/**`），八份日文件的内容不受影响。
+
+**`unverified`（明确留白）**：屏上那句**字面文案**没抓到 —— `uitest dumpLayout` 成功（126,325 B，`device/after/layout.json`）但回的是**启动器**（用户已把另一个 App 提到前台，`com.itwill.schedule` 在 `#BACKGROUND`），再前台化会跑**第二个周期**（本任务禁止）。因此能证明的是持久化记录，而它恰是 `model/syncStatusLine.ts:14/81` 渲染的那份数据；「用户眼睛看到的那一句话」仍是 `unverified`。
+
+**证据与红线**：`.tmp/b57-sync/STATUS.md`、`.tmp/b57-sync/device/before/`、`.tmp/b57-sync/device/after/`、`.tmp/b57-sync/sign.out`、`.tmp/b57-gates/`、`.tmp/b57-review/REVIEW.md`；`schedule_settings` / `persistent_storage` 从未被读，任何令牌 / 口令都没有打印过（证据里也扫过 `token=` / `access_token` / `Bearer` / `AKIA`，零命中）。

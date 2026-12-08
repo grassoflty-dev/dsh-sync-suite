@@ -2091,7 +2091,7 @@ Rule 9：**ArkTS 条款对本模块不适用**（不碰 `.ets`），因此本节
 **回滚**：见 §1 本行（还原两个 `src` + 重建 `dist` + 撤销 `cordis.patch.yml` 的注释块）。
 **评审（三轮，全部独立只读）**：r1（`b55-review`）`freeze-with-fixes — P0 0 / P1 0 / P2 2 / P3 5`，全部关闭；r2（`b55-review-r2`）`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`，全部关闭（那个 P2 是过时的部署状态断言，已修）；r3 delta（`b55-review-r2`）`freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 3`（N-7 / N-8 / N-9，纯文本；不改代码、不改 `dist`，评审建议一次文档收口）。**在 r3 之后由本车道收口，文本级；独立评审复核见 `.tmp/b55-guard/review-r2-delta/`**。三轮证据目录：`.tmp/b55-guard/review/`、`review-r2/`、`review-r2-delta/`。
 
-## 7.43 b57 批次：v2 周期把删除 stage 进 index（「同步并测试」中断修复，2026-12-08；模块待 Lead 提交）
+## 7.43 b57 批次：v2 周期把删除 stage 进 index（「同步并测试」中断修复，2026-12-08；模块 `68a347d`，文档 `171317a` + 本附录）
 
 **动因（真机、逐字，不是推演）**：平板（b53 build，`versionCode 1000014`、`updateTime 1796556971336` = 2026-12-06 19:36:11，`.tmp/b56-sync/STATUS.md:10`）上有 **11 条日程记录**没有任何产品路径能推上去：10 条在 `timeline/2026-12-07/records.json`（`mxcukqhz-recn`、`mxcuk016-m94h`、`mxcumbxf-o5h5`、`mxcun4kh-mqkq`、`mxcuo6aw-v2lg`、`mxcuow62-zztp`、`mxcupep2-aqi0`、`mxcuq0o9-z0fj`、`mxcuvcgl-os17`、`mxcvfrqm-39z5`），1 条在 `timeline/2026-12-08/records.json`（`mxedkahz-e7p7`，15:25 建；`.tmp/b56-sync/device/sandbox-1208/timeline/2026-12-08/records.json:3`）。每个 v2 周期都失败，App 那一行状态逐字是：
 
@@ -2134,8 +2134,8 @@ Rule 9：**ArkTS 条款对本模块不适用**（不碰 `.ets`），因此本节
 | 磁盘上存在的白名单路径（正常 add） | 覆盖（行为与旧版逐字一致） | `:2943`；T-DEL-3 |
 | 树与父提交相同（幽灵唯一一轮 / 空集合） | 覆盖（跳过 commit，不造空提交） | `:2971-2994`；T-DEL-2 |
 | 上传范围要不要继续保留幽灵路径 | 覆盖（纯模块，修复前后同绿：它记录的是范围契约） | `syncUploadScope.ts:301-304`；T-DEL-5 |
-| ArkTS 调用方（`GitSyncService` / `syncCycle`）在新桥下的真机行为 | **不覆盖，`unverified`** | 本批没有一次设备动作，也没装 HAP |
-| 真实远端 push（GitHub / Gitee） | **不覆盖，`unverified`** | 用例只推到本地 bare 远端（T-DEL-1 ⑤） |
+| ArkTS 调用方（`GitSyncService` / `syncCycle`）在新桥下的真机行为 | **覆盖（2026-12-08 20:14 真机一个周期）** | 替换安装 + 冷启动一次 ⇒ `synced`，见本节末「真机结果」 |
+| 真实远端 push（GitHub / Gitee） | **覆盖（真机一次 push 到真实 `origin`，PC 侧独立读到）** | 平板 refs `9dc7f35 → 26759e2`；`git diff --stat 9dc7f35..origin/main` = 3 files / 24 insertions；用例侧仍只推到本地 bare 远端（T-DEL-1 ⑤） |
 | fetch / read 阶段的 `NotFoundError` 分类 | 不改（`git-bridge.js:414-415` 仍是那条路） | 本批只翻译 stage 段 |
 | `timeline/<day>` 的 index-only 幽灵，且该 day 不在本轮的 `days` 内 | **仍会随任意提交被复活**（`stagePathsForCycle` 按 days 过滤、`staleIndexPaths` 跳过 head=0 行，本批不改 stage 范围） | 后续批次候选：把所有 head=0 幽灵纳入 stage 集合，或扩展 `staleIndexPaths` |
 
@@ -2151,6 +2151,17 @@ Rule 9：**ArkTS 条款对本模块不适用**（不碰 `.ets`），因此本节
 - 规则 9：`apps/arkui-schedule/.build-logs/build-20261208-192609.log`（**105,309 B**，mtime **2026-12-08 19:31:19** 晚于最新产品源 `AppScope/app.json5` 的 19:24:19）；`Finished :entry:default@CompileArkTS... after 2 min 16 s 83 ms` **×1（EXECUTED）**、`UP-TO-DATE.*CompileArkTS` **0**、`\bERROR\b` **0**、`BUILD SUCCESSFUL in 4 min 28 s 290 ms` **×1**，`42 tasks / 32 executed / 10 up-to-date`；控制台 `Exit code: 0` + `✓ 产物验收通过`。
 - HAP 产物（本批不改 `.ets`，构建只为证明这段 rawfile JS 没把打包拖坏）：`entry/build/default/outputs/default/entry-default-unsigned.hap` **6,396,360 B**，sha256 **`D19DF9F8DED1349252A742014254A496DAD56414D0EE8453B891E1CB7C6A0150`**，**16** 个条目；`ets/modules.abc` **3,676,952 B**，sha256 **`4465B6AC0B144A74C9D508BFDB5C1661F9E12D5CD5B5E23584227B0BFAAFB1B3`**；HAP 内 `module.json` 的 `versionCode=1000015`，打包的 `git-bridge.js`（138,294 B）含 `git.remove` / `statusMatrix` / `待提交的文件不存在`。
 
-**回滚**：还原 `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js` 一个文件 + 删除 `apps/arkui-schedule/tools/test/stageDeletion.test.mjs`。本批没有 schema、数据、远端历史或设备侧改动可回滚（不写远端、不装设备）；回滚后那条幽灵路径立刻回到「每轮打死周期」的旧行为，而用户的 11 条记录仍在平板工作区（三条独立副本：平板工作区、`.tmp` 备份、逐字节复核副本，`.tmp/b56-sync/STATUS.md:55`）。**提交状态**：`git status --short` = ` M …/rawfile/git/git-bridge.js`、`?? …/tools/test/stageDeletion.test.mjs`；本批**未提交**。
+**回滚**：还原 `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js` 一个文件 + 删除 `apps/arkui-schedule/tools/test/stageDeletion.test.mjs`。数据与远端历史都没有被本次修复改写（真机那一次 push 是**新增** `26759e2`，不回滚、也不该回滚；设备侧唯一的动作是替换安装，见本节末「真机结果」）；回滚后那条幽灵路径立刻回到「每轮打死周期」的旧行为，而用户的 11 条记录仍在平板工作区（三条独立副本：平板工作区、`.tmp` 备份、逐字节复核副本，`.tmp/b56-sync/STATUS.md:55`）。**提交状态**：模块 = `68a347d`（`[mod-app-stage-deletions]`），文档 = `171317a`（`[mod-doc-registration-b57]`），已由 Lead 提交并推送；本节末「真机结果」是后续 docs 提交（待 Lead 提交）。
+
+**真机结果（2026-12-08 20:12–20:18 +08:00；本段是后续 docs 提交。上面「覆盖 / 不覆盖」里被真机推翻的两行已就地改为「覆盖」并指向本段，其余原文未动；「未验证」的 ①③ 到此关闭、④ 只剩屏上字面句子）**：修复**已装到平板并跑通一个周期**，同步中断到此关闭。
+
+- **替换安装，不是清装**：`versionCode 1000014 → 1000015`，`updateTime 1796556971336`（2026-12-06 19:36:11.336）→ `1796732058240`（2026-12-08 20:14:18.240）；命令 `hdc -t 192.168.1.6:33023 install -r "<signed>"` → `install bundle successfully`（`.tmp/b57-sync/install.out`）。**没有 uninstall、没有 clear-data、没有往 App 沙箱写过任何文件**。装的是 v1 legacy 流程签出的调试包（`-AllowLegacyV1Key`，仅复现、不对外分发）：`entry-default-unsigned-signed.hap`，6,465,221 B，sha256 `BD96AA2280375A99F17759A83AB5E6613BC27E76B249ECBCD1B2E2573D58B5B5`，`verify-app success`。首跑未带密码参数时以 `[sign-hap] 密码无法打开 keystore：检查 -StorePass / signing/pass.txt` 失败（就是 `signing/README.md` §FAQ 记的 24 B 陈旧 `pass.txt`），重试只在运行时从 README 记载的值解析 `SIGN_PASS` / `SIGN_KEY_PASS`（`pass.txt` 未改、值从未打印）即成功。
+- **一个周期就把状态从失败变成功（逐字）**：装前 20:10:06.431 的持久化记录 `{"v":1,"kind":"failed","at":"20:10","atMs":1796731806431,"reason":"远端仓库为空，或分支/引用不存在：Could not find chat-declarations/tab-2ebaed4487652e01.json."}`；装后 20:14:46.705 是 `{"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"reason":""}` —— 失败分支消失、`reason` 为空。冷启动只有 **1 次**（`aa start -b com.itwill.schedule -a EntryAbility` 20:14:33.409），没有下拉刷新、没有第二次启动。
+- **提交与 refs**：平板 `refs/heads/main` == `refs/remotes/origin/main`，`9dc7f35` → `26759e2c7e2ba9b0fc41b9926c4c64c13c4e409d`；提交 `26759e2 [v2] sync 2 days`，父提交 `9dc7f35`（`.tmp/b57-sync/device/after/ref-heads-main.raw`、`ref-remotes-origin-main.raw`、`pc-log.txt`）。
+- **远端证明（PC 产品自己的 fetch，活工作副本从未手工动过）**：`git diff --stat 9dc7f35..origin/main` 逐字 = ` chat-declarations/tab-5c0b1f28a6de5fcc.json | 1 +` / ` timeline/2026-12-07/records.json | 16 ++++++++` / ` timeline/2026-12-08/records.json | 7 +++++` / ` 3 files changed, 24 insertions(+)`。**幽灵的删除不产生任何 diff 行**——`9dc7f35` 本来就没有 `chat-declarations/tab-2ebaed4487652e01.json`，所以「没有 D 行」是**预期形状**，不是没删掉；新增的 `chat-declarations/tab-5c0b1f28a6de5fcc.json` 是平板自己那条**活的**声明，不是日程数据。
+- **数据安全**：八份日文件 `records.json` 与离线备份 `.tmp/b56-sync/device/sandbox-1208/timeline/**` 逐一 sha256 相等（11-21 n=1、11-22 n=7、11-23 n=3、11-25 n=4、11-27 n=2、11-28 n=2、12-07 n=10 `39eec0a9d2bcf62ff8ce172e00b1b03c76091a47d8338bef241fdb3b7e604286`、12-08 n=1 `mxedkahz-e7p7` `de42f61441196A7374261E7A1CB1E4BE9CBF26EC4D4F1A57D30F3EA750279592`）；`2026-12-06` 前后都不存在；`timeline/**` 同 11 个文件。
+- **PC 读路径**：20:17:06 插件的 5 分钟 tick 把活工作副本快进到 `HEAD == origin/main == 26759e2`（`.tmp/b57-sync/pc-poll.log` 第 2 行）；`timeline_list 2026-12-07` = **10 条**（此前 `0 条`）、`2026-12-08` = **1 条**，id 恰是 `mxcukqhz-recn`…`mxcvfrqm-39z5` 这十个加 `mxedkahz-e7p7`，设备列 `desktop-pvrp3qs`。
+- **仍 `unverified`**：屏上那句**字面文案**没抓到 —— `uitest dumpLayout` 成功（126,325 B）但回的是启动器（用户已把另一个 App 提到前台），再次前台化会跑**第二个周期**（禁止）；能证明的是持久化记录，而它恰是 `model/syncStatusLine.ts:14/81` 渲染的那份数据。
+- **证据与红线**：`.tmp/b57-sync/STATUS.md`、`device/before/`、`device/after/`、`sign.out`、`.tmp/b57-gates/`、`.tmp/b57-review/REVIEW.md`；`schedule_settings` / `persistent_storage` 从未被读，任何令牌 / 口令都没有打印过。
 
 
