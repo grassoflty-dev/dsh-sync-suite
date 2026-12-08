@@ -2881,7 +2881,116 @@
         if (!isHideIndex && !isTimeline && !isChatDeclaration && !isChatPrompt) {
           throw bridgeError('E_GIT', 'v2 提交路径越界：' + String(paths[i]));
         }
-        await git.add({ fs: session.fs, dir: root, filepath: paths[i] });
+      }
+      // 这一轮要 stage 的集合 **就是** 上面校验通过的入参路径本身：内容与顺序都不扩张。
+      // 这里不提供「顺手把其它脏路径也 stage 进来」的兜底 —— 哪些路径属于这一轮由调用方
+      // （上传范围）决定，桥只按名单执行；多 stage 一个路径就等于把不属于本轮改动绑进提交。
+      //
+      // stage **之前**先读一次 statusMatrix（一份快照；staging 之后还会再读一次，用来判断这一轮
+      // 是否真的 stage 出了相对 HEAD 的改动，见下），理由有两个：
+      //  1) 真机上存在**只活在 index 里的幽灵路径**：HEAD 已经删过它、工作区也没有它，但
+      //     index 仍跟踪它（行形状 `[path, 0, 0, 3]`，例
+      //     chat-declarations/tab-2ebaed4487652e01.json）。上传范围把它当上传例外留在 stage
+      //     集合里，旧代码对它直接 `git.add` → isomorphic-git 抛 NotFoundError → 分类器把它
+      //     误说成「远端仓库为空，或分支/引用不存在」，周期在 commit 之前就死掉，这一轮的
+      //     记录永远推不上去。快照让每个路径先分清「该 add」还是「该以删除入 index」，
+      //     不必逐路径重复扫描全树。
+      var stageMatrix = await git.statusMatrix({ fs: session.fs, dir: root });
+      var stageRows = asArray(stageMatrix);
+      var rowByPath = Object.create(null);
+      for (var mi = 0; mi < stageRows.length; mi++) {
+        var matrixRow = stageRows[mi];
+        if (!Array.isArray(matrixRow) || matrixRow.length < 4) {
+          continue; // 坏行跳过（与 changedFromStatusMatrix 同口径），不把 undefined 当数组
+        }
+        rowByPath[String(matrixRow[0])] = matrixRow;
+      }
+      for (var si = 0; si < paths.length; si++) {
+        var stagePath = paths[si];
+        var row = rowByPath[stagePath];
+        var workdir = row ? row[2] : 0;
+        var tracked = row ? (row[1] === 1 || row[3] !== 0) : false;
+        var stageAsRemoval;
+        if (workdir !== 0) {
+          stageAsRemoval = false; // 文件在磁盘上：普通 staging，与旧行为逐字一致
+        } else if (tracked) {
+          stageAsRemoval = true; // 磁盘没有、但 index 仍跟踪它：幽灵，删除也必须写进 index
+        } else {
+          // 磁盘没有、index 也没有：本轮没有任何东西可 stage（调用方 bug）。宁可 fail-closed
+          // 也不能静默跳过 —— 跳过会让这一轮「以为提交了」而实际什么都没提交。
+          throw bridgeError(
+            'E_GIT',
+            '待提交的文件不存在：' + stagePath + '（本地索引与工作区都没有它，本轮提交已中止）'
+          );
+        }
+        try {
+          if (stageAsRemoval) {
+            // 为什么是「把删除写进 index」而不是「把这个路径从名单里丢掉」：`git.commit` 用
+            // **index** 造树，陈旧 entry 留在 index 里就会把 HEAD（也许还有远端）已经删掉的
+            // 声明**复活**进这一轮的树；把删除写进 index 之后，index 才与 HEAD、工作区三者
+            // 一致，树里既没有幽灵也没有复活。
+            //
+            // 数据安全不变式（三条同时成立才会走到这里，缺一条都不行）：
+            //  1) 该路径已通过上面的白名单校验（只有四种形状）—— `git.remove` 的作用域因此
+            //     被钉死在 timeline/**、chats/index.jsonl、chat-declarations/tab-*.json、
+            //     chat-prompts/tab-*/tp-*.json 之内，绝不可能是别的路径；
+            //  2) `workdir === 0`，即工作区里**本来就没有**这个文件 —— 没有文件可删，remove
+            //     只重写 index，所以它**永远不会删掉用户数据**；
+            //  3) 只传精确字面 `filepath`，不带 recursive / force / glob，不可能波及同目录
+            //     的其它路径。
+            await git.remove({ fs: session.fs, dir: root, filepath: stagePath });
+          } else {
+            await git.add({ fs: session.fs, dir: root, filepath: stagePath });
+          }
+        } catch (error) {
+          // 诚实分类：stage 阶段的 NotFoundError 意思是「这个路径本地找不到」，**不是**
+          // 「远端仓库为空 / 分支或引用不存在」—— 后者只可能来自 fetch / read 时的 ref 解析，
+          // 仍由 :414 的分类器负责。这里必须在本地翻译掉它，别让周期死在错误的诊断上。
+          var errorName = String(error && (error.name || error.code));
+          if (errorName === 'NotFoundError' || /NotFound/.test(errorName) ||
+            /NotFound/.test(String(error && error.message))) {
+            throw bridgeError(
+              'E_GIT',
+              '待提交的文件不存在：' + stagePath + '（本地索引与工作区不一致，本轮提交已中止）：' +
+                String(error && error.message)
+            );
+          }
+          throw error;
+        }
+      }
+      // 再读一次 statusMatrix（这次在 staging **之后**），只判一件事：这一轮到底有没有 stage
+      // 出**相对 HEAD 的改动**。树层面没变就必须跳过 commit —— vendored isomorphic-git 1.25.3
+      // 在树与父提交相同时**不会**抛 NothingToCommit，而是照造一个空提交并推进分支（bundle 里
+      // 根本没有 NothingToCommit / EmptyCommit 这两个名字，桥里的 isNothingToCommit 对这种
+      // 情况是死代码）。典型场景：stage 集合里只有那条 index-only 幽灵，`git.remove` 只清掉
+      // index 里的记录，树与 HEAD 完全相同 —— 若照常 commit，周期会平白推一条空提交上去。
+      //
+      // 行语义（isomorphic-git）：`[1,1,1]` 未改；`[1,0,0]` 已暂存删除；`[0,2,2]` 已暂存新增；
+      // `[1,2,1]` 未暂存修改；`[1,0,1]` 未暂存删除；`[0,2,0]` 未跟踪。
+      // 判据：head 列与 stage 列「一致」（同为 1 或同为 0）即视为没有已暂存改动。
+      var afterMatrix = await git.statusMatrix({ fs: session.fs, dir: root });
+      var afterRows = asArray(afterMatrix);
+      var hasStaged = false;
+      for (var ai = 0; ai < afterRows.length; ai++) {
+        var afterRow = afterRows[ai];
+        if (!Array.isArray(afterRow) || afterRow.length < 4) {
+          continue; // 坏行跳过（沿用同一口径）
+        }
+        if (!((afterRow[1] === 1 && afterRow[3] === 1) || (afterRow[1] === 0 && afterRow[3] === 0))) {
+          hasStaged = true;
+        }
+      }
+      if (!hasStaged) {
+        // 没有相对 HEAD 的已暂存改动 ⇒ 一个提交都不产出，返回当前 HEAD oid 让调用方仍知道树在哪。
+        try {
+          var headOid = await v2OidOf(git, 'HEAD');
+          if (headOid.length > 0) {
+            out.oid = headOid;
+          }
+        } catch (error) {
+          // HEAD 还不存在（空仓首提交）：保持 out.oid 原样，不把「没有 HEAD」当成本轮失败
+        }
+        return out;
       }
       try {
         out.oid = String(await git.commit({
