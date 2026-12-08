@@ -2091,4 +2091,66 @@ Rule 9：**ArkTS 条款对本模块不适用**（不碰 `.ets`），因此本节
 **回滚**：见 §1 本行（还原两个 `src` + 重建 `dist` + 撤销 `cordis.patch.yml` 的注释块）。
 **评审（三轮，全部独立只读）**：r1（`b55-review`）`freeze-with-fixes — P0 0 / P1 0 / P2 2 / P3 5`，全部关闭；r2（`b55-review-r2`）`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`，全部关闭（那个 P2 是过时的部署状态断言，已修）；r3 delta（`b55-review-r2`）`freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 3`（N-7 / N-8 / N-9，纯文本；不改代码、不改 `dist`，评审建议一次文档收口）。**在 r3 之后由本车道收口，文本级；独立评审复核见 `.tmp/b55-guard/review-r2-delta/`**。三轮证据目录：`.tmp/b55-guard/review/`、`review-r2/`、`review-r2-delta/`。
 
+## 7.43 b57 批次：v2 周期把删除 stage 进 index（「同步并测试」中断修复，2026-12-08；模块待 Lead 提交）
+
+**动因（真机、逐字，不是推演）**：平板（b53 build，`versionCode 1000014`、`updateTime 1796556971336` = 2026-12-06 19:36:11，`.tmp/b56-sync/STATUS.md:10`）上有 **11 条日程记录**没有任何产品路径能推上去：10 条在 `timeline/2026-12-07/records.json`（`mxcukqhz-recn`、`mxcuk016-m94h`、`mxcumbxf-o5h5`、`mxcun4kh-mqkq`、`mxcuo6aw-v2lg`、`mxcuow62-zztp`、`mxcupep2-aqi0`、`mxcuq0o9-z0fj`、`mxcuvcgl-os17`、`mxcvfrqm-39z5`），1 条在 `timeline/2026-12-08/records.json`（`mxedkahz-e7p7`，15:25 建；`.tmp/b56-sync/device/sandbox-1208/timeline/2026-12-08/records.json:3`）。每个 v2 周期都失败，App 那一行状态逐字是：
+
+```json
+{"v":1,"kind":"failed","at":"18:34","atMs":1796726056260,"reason":"远端仓库为空，或分支/引用不存在：Could not find chat-declarations/tab-2ebaed4487652e01.json."}
+```
+
+（设备侧 `v:1.status` 原样，`.tmp/b56-sync/device/status-1834.txt`）。同时成立的三条：`main == origin/main == 9dc7f35`（`.tmp/b56-sync/TRIGGER-REFUSED.md:28-29` 的 refs 对照、`.tmp/b56-sync/REVIEW-ABORT.md:26` 复算）、`9dc7f35` 的树里没有 12-06/07/08（同处）、而这两天的 `records.json` 已经躺在平板工作区里（union 写完、commit 没跑；`.tmp/b56-sync/CYCLE-ABORT.md:62-63`）。
+
+**根因（一条 index-only 路径，四处放大）**：`chat-declarations/tab-2ebaed4487652e01.json` **只活在 index 里**——`393a0d4` 添加它、`9dc7f35` 删除它（`.tmp/b56-sync/REVIEW-ABORT.md:26`），HEAD 没有它、工作区也没有它，index 仍跟踪它。`git.statusMatrix` 的行形状是 `["chat-declarations/tab-2ebaed4487652e01.json", 0, 0, 3]`（本窗口在系统临时目录的真实仓库夹具上、用 vendored isomorphic-git **1.25.3**（`docs/THIRD-PARTY.md:11`）复算；同一夹具的 `git status --porcelain` = `AD`，与 `apps/arkui-schedule/tools/test/stageDeletion.test.mjs:6` 记下的真机形状一致）。四处放大依次是：
+
+1. **上传范围把它留在 stage 集合里**：上传例外（`apps/arkui-schedule/entry/src/main/ets/model/syncUploadScope.ts:301-304` 的 `isUploadExceptionPath` 分支）对「不属于任何日」的例外路径总是 `ordered.push` ⇒ 一条只在 index 里的声明每轮都进名单。
+2. **脏路径列表不丢它**：`changedFromStatusMatrix`（`git-bridge.js:722`）只跳过 `[1,1,1]`（`:730` 的 `continue`），其余行全部保留 ⇒ `workdir = 0` 的幽灵也进 `dirtyPaths`（ArkTS 侧的 `v2DirtyPaths`，见 `.tmp/b56-sync/CYCLE-ABORT.md:48-51`）。
+3. **旧的 `addCommit` 对缺失文件调 `git.add`**：修前（HEAD 字节）`git-bridge.js:2884` 的 `await git.add({ fs, dir, filepath: paths[i] })` 就在白名单 for 循环里，而同一 op 唯一的 `try` 只包 `git.commit`（修前 `:2886-2896`）⇒ isomorphic-git 抛 `NotFoundError`（`Could not find <path>.`），直接逃出 `opV2Git`。
+4. **分类器把它说成远端问题**：`git-bridge.js:414-415` 的 `/NotFound|ResolveRef|NoRefspec|RemoteCapability/` 命中 `NotFoundError`，于是拼出「远端仓库为空，或分支/引用不存在：」+ 原始 message。`syncCycle.ts:900-903` 对**非 push 阶段**的异常原样上抛（`stage` 此时仍是 `'commit'`，`:875`）⇒ `commit`（`:882`）与 `pushMain`（`:885`）从未执行，记录永远留在平板。
+
+**无自愈（这条也要一起写）**：修前桥里 `git.remove` 出现 **0** 次；`alignWorktree` 依赖的 `staleIndexPaths`（`git-bridge.js:2622`）判据是 `row[1] !== 1 || row[3] === 1 || row[2] !== row[3]`（`:2631`），head=0 的行一律跳过 ⇒ 幽灵既不在对齐范围内，也不在任何删除路径上；`resetHardOrigin` 只在 push 阶段错误后可达，更碰不到它。
+
+**修法（一个文件：`apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js` 的 `addCommit` op，新行号 2859–3006；`git diff --numstat` = `110 1`，即 +110/−1、净 +109；注入块 2885–2994 替换掉旧 2884 的那一行 `await git.add`，其后的 `git.commit` / `isNothingToCommit` 段 2995–3005 逐字节未改）**：
+
+1. 白名单校验循环**逐字不动**（`:2873-2884`）：仍是四种形状（`timeline/**`、字面量 `chats/index.jsonl`、`chat-declarations/tab-<16 hex>.json`、`chat-prompts/tab-<16 hex>/tp-<16 hex>.json`），含 `..` 与其它形状一律 `E_GIT ... 越界`。
+2. stage **之前**读**一次** `git.statusMatrix`（`:2898`），建 `rowByPath` 映射（`:2900-2907`），坏行（非数组 / 长度 < 4）跳过——与 `changedFromStatusMatrix` 同口径。
+3. 逐路径分流（`:2908-2960`）：`workdir !== 0` ⇒ `git.add`（`:2943`，正常 staging，与旧行为逐字一致）；`workdir === 0 && tracked`（判据 `head === 1 || stage !== 0`，`:2911-2917`）⇒ `git.remove({ fs, dir, filepath })`（`:2941`）把删除写进 index；`workdir === 0 && !tracked` ⇒ typed 失败 `E_GIT 待提交的文件不存在：<path>（本地索引与工作区都没有它，本轮提交已中止）`（`:2921-2924`）。
+4. 两个 stage 调用抛出的 `NotFoundError` 就地翻译成 `E_GIT 待提交的文件不存在：<path>（本地索引与工作区不一致，本轮提交已中止）：<msg>`（`:2945-2959`）再抛 —— 「远端仓库为空」这句从此不可能再出现在一个本地文件缺失上；分类器 `:414-415` 仍负责 fetch / read 阶段的 ref 解析失败。
+5. stage **之后**再读一次 `statusMatrix`（`:2971`），用 `hasStaged = !((head === 1 && stage === 1) || (head === 0 && stage === 0))`（`:2979`）判断这一轮到底有没有相对 HEAD 的改动；没有就**不调** `git.commit`，把当前 HEAD oid 填进 `out.oid` 直接返回（`:2983-2994`）。理由是 vendored isomorphic-git 1.25.3 **不会**在树等于父提交时抛 `NothingToCommit`，而是照造一个空提交并推进分支（bundle 里没有这两个名字，桥里 `isNothingToCommit`（`:2086`）对这种情形是死代码）。
+6. 自愈的口径写实：滞留的 index 条目由**下一个周期的这次 commit** 解决（删除被 stage、被提交），不是由某个修复 op 主动清扫；`alignWorktree` / `staleIndexPaths` **故意不改**，它们跳过 head=0 的旧判据现在无害。
+
+**四条不变式（Lead 要求；每条都指到具体用例，不写「已被测试覆盖」）**：
+
+1. **`git.remove` 的入口收窄**：只有通过白名单的四种形状、且 `workdir === 0` **且**被跟踪（`head === 1 || stage !== 0`）时才可达；磁盘上存在的路径永远走 `add`，`remove` 不递归、不带 glob / force，只传精确字面 `filepath`（`:2927-2943`）。用例：**T-DEL-3**（存在且被 `add` 的文件绝不被删、磁盘字节逐字节不变）、**T-DEL-6**（源码形状：`addCommit` 块里 `git.remove(` 的实参必须含 `filepath:`、不得含 `recursive` / `force` / `*`，且必须出现在 `workdir` 判定之后）。
+2. **缺失 + 未跟踪 + 不在 index ⇒ 诚实 typed 错误**：点名路径、`ok:false`，绝不静默跳过，绝不说「远端仓库为空」。用例：**T-DEL-4**（`message` 含该路径、不含「远端仓库为空」、HEAD 不动、失败时 index 也不被写脏）。
+3. **删除 staging 不能删用户内容**：能进 `git.remove` 的前提是工作区本来就没有这个文件（没有文件可删，只重写 index）；真正的 `NotFoundError` 仍被如实翻译而不是吞掉（`git-bridge.js:2945-2959`）—— **源码级防御**：用例覆盖不到它（需在 statusMatrix 快照与 add 之间删掉文件才能触发），不冒充「已被钉住」；T-DEL-4 钉的是 `:2921` 的预检查分支。用例：**T-DEL-3**（数据安全 + 对照组「另一条声明不许被这次提交带走」）、**T-DEL-1** 的 ③（三个路径 `status --porcelain` 清零 ⇒ 幽灵确实被 staged 删除，而不是被无视）。
+4. **一次 stage 前快照 + 一次 stage 后读，提交集合恰等于校验通过的入参**：范围决定**哪些**路径，桥只决定**怎么** stage，没有「顺手把别的脏路径也 stage 进来」的兜底（`:2885-2888` 的注释就是这条契约）（前提：进入本 op 时 index 的其它条目已与 HEAD 对齐 —— 这是周期前序步骤的职责，不是本 op 的保证；`git.commit` 不带 filepaths，提交的是整个 index。）用例：**T-DEL-1** 的 ④（`git diff --name-status HEAD~1 HEAD` 恰好两条 `A`；父提交已无幽灵 ⇒ 不可能有 `D` 行）、**T-DEL-2**（幽灵轮与空集合都不产出提交对象，有真实改动时恰好一个）、**T-DEL-6**（`statusMatrix` 必须在场）。
+
+**覆盖 / 不覆盖（同一张表读，别只读半边）**：
+
+| 路径 | 本批 | 依据 |
+| --- | --- | --- |
+| 平板 `addCommit` 对 index-only 白名单路径（本轮修的这条） | 覆盖（源码 + node 用例） | `git-bridge.js:2885-2994`；T-DEL-1 / T-DEL-2 / T-DEL-4 |
+| 磁盘上存在的白名单路径（正常 add） | 覆盖（行为与旧版逐字一致） | `:2943`；T-DEL-3 |
+| 树与父提交相同（幽灵唯一一轮 / 空集合） | 覆盖（跳过 commit，不造空提交） | `:2971-2994`；T-DEL-2 |
+| 上传范围要不要继续保留幽灵路径 | 覆盖（纯模块，修复前后同绿：它记录的是范围契约） | `syncUploadScope.ts:301-304`；T-DEL-5 |
+| ArkTS 调用方（`GitSyncService` / `syncCycle`）在新桥下的真机行为 | **不覆盖，`unverified`** | 本批没有一次设备动作，也没装 HAP |
+| 真实远端 push（GitHub / Gitee） | **不覆盖，`unverified`** | 用例只推到本地 bare 远端（T-DEL-1 ⑤） |
+| fetch / read 阶段的 `NotFoundError` 分类 | 不改（`git-bridge.js:414-415` 仍是那条路） | 本批只翻译 stage 段 |
+| `timeline/<day>` 的 index-only 幽灵，且该 day 不在本轮的 `days` 内 | **仍会随任意提交被复活**（`stagePathsForCycle` 按 days 过滤、`staleIndexPaths` 跳过 head=0 行，本批不改 stage 范围） | 后续批次候选：把所有 head=0 幽灵纳入 stage 集合，或扩展 `staleIndexPaths` |
+
+用例文件：`apps/arkui-schedule/tools/test/stageDeletion.test.mjs`（6 例，T-DEL-1…6；红证在 §15.42）。
+
+**门闩（2026-12-08 19:24–19:31 捕获；本节只抄读数，不复述过程，也不把没跑过的东西写成跑过）**：
+
+- tsc 复算：`node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json` → **exit 0**，无诊断输出（`.tmp/b57-gates/tsc.out` 0 B；退出码由命令本身返回，未单独落盘）。
+- App 全量 `node --test` 套件：**`tests 3835 / suites 548 / pass 3835 / fail 0 / cancelled 0 / skipped 0`**，exit 0，36.4 s（`.tmp/b57-gates/app-suite.out`；b53 基线 3,829，本批 +6 = 新文件的 6 个用例）。
+- 断言台账：HEAD **180 文件 / 16,904 `assert.` / 3,691 用例** → 工作树 **181 / 16,965 / 3,697** = **+61 `assert.` / +6 用例，全部来自新文件 `stageDeletion.test.mjs`**；既有 180 个文件逐文件 delta 全 0，`weakened 0 / deleted 0`（`git archive HEAD` 对拍）。
+- validate：`node apps/arkui-schedule/tools/validate-app.mjs` → **exit 0**，`✅ 全部通过：8/8 条规则（JSON5/JSON 70 个、相对 import 720 条、main 静态 import 996 条、页面 12 个、rawfile/git 2 个文件）`。
+- overlay 状态（`node apps/arkui-schedule/tools/overlay.mjs status`）：构建前后均 `[overlay] applied=false` / `[overlay] orphans=0`。
+- 规则 9：`apps/arkui-schedule/.build-logs/build-20261208-192609.log`（**105,309 B**，mtime **2026-12-08 19:31:19** 晚于最新产品源 `AppScope/app.json5` 的 19:24:19）；`Finished :entry:default@CompileArkTS... after 2 min 16 s 83 ms` **×1（EXECUTED）**、`UP-TO-DATE.*CompileArkTS` **0**、`\bERROR\b` **0**、`BUILD SUCCESSFUL in 4 min 28 s 290 ms` **×1**，`42 tasks / 32 executed / 10 up-to-date`；控制台 `Exit code: 0` + `✓ 产物验收通过`。
+- HAP 产物（本批不改 `.ets`，构建只为证明这段 rawfile JS 没把打包拖坏）：`entry/build/default/outputs/default/entry-default-unsigned.hap` **6,396,360 B**，sha256 **`D19DF9F8DED1349252A742014254A496DAD56414D0EE8453B891E1CB7C6A0150`**，**16** 个条目；`ets/modules.abc` **3,676,952 B**，sha256 **`4465B6AC0B144A74C9D508BFDB5C1661F9E12D5CD5B5E23584227B0BFAAFB1B3`**；HAP 内 `module.json` 的 `versionCode=1000015`，打包的 `git-bridge.js`（138,294 B）含 `git.remove` / `statusMatrix` / `待提交的文件不存在`。
+
+**回滚**：还原 `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js` 一个文件 + 删除 `apps/arkui-schedule/tools/test/stageDeletion.test.mjs`。本批没有 schema、数据、远端历史或设备侧改动可回滚（不写远端、不装设备）；回滚后那条幽灵路径立刻回到「每轮打死周期」的旧行为，而用户的 11 条记录仍在平板工作区（三条独立副本：平板工作区、`.tmp` 备份、逐字节复核副本，`.tmp/b56-sync/STATUS.md:55`）。**提交状态**：`git status --short` = ` M …/rawfile/git/git-bridge.js`、`?? …/tools/test/stageDeletion.test.mjs`；本批**未提交**。
+
 

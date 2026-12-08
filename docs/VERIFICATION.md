@@ -3571,3 +3571,49 @@ Rule 9（合并树，10:36–10:38）：日志 `apps/arkui-schedule/.build-logs/
 **评审（三轮独立只读）**：r1（`b55-review`）`P0 0 / P1 0 / P2 2 / P3 5` → r2（`b55-review-r2`）`P0 0 / P1 0 / P2 1 / P3 5`（那个 P2 是过时的部署状态断言，已修）→ r3 delta `P0 0 / P1 0 / P2 0 / P3 3`（N-7 / N-8 / N-9，纯文本，不改代码 / `dist`）；**r3 之后由 lane-i 收口，文本级；独立评审复核见 `.tmp/b55-guard/review-r2-delta/`**。三轮证据目录与逐条结论见 `docs/MODULES.md` §7.42 的「评审」段。
 
 **两个宿主生命周期窗口（理论，本批不修）**：**(i)** 首次 `restrict` 与 `tools/change` 监听器注册之间有一个**同步窗口**——若别的插件在我们 `restrict` 的 emit 上、于它自己的 `tools/change` 监听器里做一次**重入的**全局注册，这次注册不会被掩码过闸。创建 / 恢复仍由 per-agent 兜底覆盖；**被切换**的 agent 会看到那个工具，直到下一次 `tools/change`。本 profile 里没有这种触发者。**(ii)** restriction 归**装配行自己的 fiber** 所有（`<ASAR>/dsh-scope/src/store.ts:226-266`）：这一行被重载 / 拆除（profile / preset 配置编辑）时，已经绑定的 agent 会**暂时**失去掩码，直到 `apply()` 重新跑；如果重载失败，新一代装配会被重新审计为失败（新绑定被拒），但**已经在跑的 agent 继续无掩码运行**。本 profile 里也没有这种触发者（这一行是静态的，没有 profile 编辑）。**本批故意不改这两条 `src`**：现在动 `src` 会让运行中宿主加载的字节不再等于最终字节，而活宿主探针必须验证**恰好**那个要提交的构建（2026-12-07 19:30 的探针验证的就是它，此后 `src` / `dist` 未再动）。
+
+### 15.42 b57 批次：v2 周期把删除 stage 进 index（2026-12-08；append-only）
+
+> 编号说明：§15.41 已是 b55 的小节，b57 这一批顺延为 **§15.42**（不覆盖、不改写 §15.1–§15.41）。本批**没有**设备动作、**没有**装 HAP、**没有**写远端；改动 = 一个 rawfile JS（`git-bridge.js`）+ 一份新测试（`tools/test/stageDeletion.test.mjs`）。
+
+**提交状态**：未提交（Designer 复审后由 Lead 提交）；文档改动三处（MODULES §7.43 / VERIFICATION §15.42 / FAILURE-MODES §12）。
+
+**实机证据（红证的第一份，逐字）**：平板是 b53 build（`versionCode 1000014`、`updateTime 1796556971336` = 2026-12-06 19:36:11，`.tmp/b56-sync/STATUS.md:10`）。设备侧状态键 `v:1.status` 原样（`.tmp/b56-sync/device/status-1834.txt`）：
+
+```json
+{"v":1,"kind":"failed","at":"18:34","atMs":1796726056260,"reason":"远端仓库为空，或分支/引用不存在：Could not find chat-declarations/tab-2ebaed4487652e01.json."}
+```
+
+即 `atMs 1796726056260`（2026-12-08 18:34）那一轮，App 显示的原因就是这句。**11 条记录**一条都没出去：`timeline/2026-12-07/records.json` 10 条（`mxcukqhz-recn`、`mxcuk016-m94h`、`mxcumbxf-o5h5`、`mxcun4kh-mqkq`、`mxcuo6aw-v2lg`、`mxcuow62-zztp`、`mxcupep2-aqi0`、`mxcuq0o9-z0fj`、`mxcuvcgl-os17`、`mxcvfrqm-39z5`，`.tmp/b56-sync/device/sandbox-1208/timeline/2026-12-07/records.json`）、`timeline/2026-12-08/records.json` 1 条（`mxedkahz-e7p7`，15:25，`.tmp/b56-sync/device/sandbox-1208/timeline/2026-12-08/records.json:3`）。同时成立：`main == origin/main == 9dc7f35`（`.tmp/b56-sync/TRIGGER-REFUSED.md:28-29`），`9dc7f35` 的树里没有 12-06/07/08（`.tmp/b56-sync/REVIEW-ABORT.md:26`）。
+
+**根因**：`chat-declarations/tab-2ebaed4487652e01.json` **只活在 index 里**——`393a0d4` 添加、`9dc7f35` 删除（`.tmp/b56-sync/REVIEW-ABORT.md:26`），HEAD 与工作区都没有它，index 仍跟踪它。调用链（每一环都有源码行）：上传例外把它留在名单（`apps/arkui-schedule/entry/src/main/ets/model/syncUploadScope.ts:301-304`）→ 脏路径不丢 `workdir = 0` 的行（`git-bridge.js:722`，跳过条件只有 `[1,1,1]`，`:730`）→ 旧 `addCommit` 对缺失文件 `git.add`（修前 `git-bridge.js:2884`，且**不在**同一 op 唯一的 `try` 内，那个 `try` 只包 `git.commit`，修前 `:2886-2896`）→ `NotFoundError` 被分类器 `/NotFound|ResolveRef|NoRefspec|RemoteCapability/` 认成远端问题（`:414-415`）→ `syncCycle.ts:900-903` 对非 push 阶段原样上抛（`stage` 仍是 `'commit'`，`:875`）⇒ `commit`（`:882`）/ `pushMain`（`:885`）从未跑。**没有自愈**：修前桥里 `git.remove` 出现 0 次；`staleIndexPaths`（`:2622`）的判据 `row[1] !== 1 || row[3] === 1 || row[2] !== row[3]`（`:2631`）跳过 head=0 的行；`resetHardOrigin` 只在 push 阶段错误后可达。
+
+**行形状复算（本窗口自己跑的那一步，不引用别人的读数）**：在系统临时目录按真机形状造夹具（提交声明 → 提交它的删除 → `git update-index --add --cacheinfo` 把 HEAD 那版 blob 塞回 index），`git status --porcelain` = `AD chat-declarations/tab-2ebaed4487652e01.json`，用本仓 vendored isomorphic-git **1.25.3**（`apps/arkui-schedule/entry/src/main/resources/rawfile/git/isomorphic-git.VERSION`，`docs/THIRD-PARTY.md:11`）取 `statusMatrix` → 该路径的行逐字是 `["chat-declarations/tab-2ebaed4487652e01.json",0,0,3]`。这解释了为什么判据不能只看 `stage !== 0`：`stage = 3` 表示「与 HEAD、与工作区都不同」，即 index 里有、别处都没有。
+
+**修法**：`git-bridge.js` 的 `addCommit` op（新行号 2859–3006）——白名单循环逐字不动（`:2873-2884`）；stage 前一次 `statusMatrix` 快照（`:2898`）+ `rowByPath`（`:2900-2907`）；逐路径分流（`:2908-2960`）：有文件就 `git.add`（`:2943`）、`workdir = 0` 且被跟踪就 `git.remove({ filepath })`（`:2941`）把删除写进 index、既缺又未跟踪就 typed 失败（`:2921-2924`）；两个 stage 调用的 `NotFoundError` 就地翻译成 `待提交的文件不存在：<path>（本地索引与工作区不一致，本轮提交已中止）`（`:2945-2959`）；stage 后再读一次 `statusMatrix`（`:2971`），`hasStaged` 判据 `!((head===1 && stage===1) || (head===0 && stage===0))`（`:2979`）为假就跳过 `git.commit` 并回当前 HEAD oid（`:2983-2994`）——因为 vendored 1.25.3 在树等于父提交时**不抛** `NothingToCommit`，而是照造空提交。`git.commit` / `isNothingToCommit` 段（`:2995-3005`）逐字节未改。
+
+**红证**：冻结的修前副本 = `.tmp/b57-red/git-bridge-preb57.js`，**131,181 B**、sha256 `2872753C1B4B15DFEE02CC6AA005380051EA214625E3C0EF9215616DA86C3B4E`；本窗口复算 HEAD 的 blob（`git show HEAD:…/git-bridge.js`）逐字节相同、sha256 一致 ⇒ 这份红证跑的确实是「修复前」。对这份冻结桥跑同一套断言（`.tmp/b57-red/stageDeletion.red.test.mjs`，与 `apps/arkui-schedule/tools/test/stageDeletion.test.mjs` 只差载入路径一行）：
+
+```
+ℹ tests 6
+ℹ pass 2
+ℹ fail 4
+```
+
+失败的是 **T-DEL-1 / T-DEL-2 / T-DEL-4 / T-DEL-6**，其中 T-DEL-1 与 T-DEL-2 的 `actual` 逐字是 `{"code":"E_GIT","message":"远端仓库为空，或分支/引用不存在：Could not find chat-declarations/tab-2ebaed4487652e01.json."}`——与真机那句同一个字符串（`.tmp/b57-red/red-run.log`）。T-DEL-4 的失败文本是「缺失的本地路径不许被说成『远端仓库为空』：远端仓库为空，或分支/引用不存在：Could not find timeline/2026-12-09/records.json.」。绿的两条是 T-DEL-3（修前也正常 add）与 T-DEL-5（纯范围契约，修复前后同绿）。在修好的桥上同一套断言 = **6/6**（`.tmp/b57-red/live-run-final.log`）。
+
+**门闩（2026-12-08 19:24–19:31 捕获；既有的读数照抄，未跑的东西不写）**：
+
+- tsc 复算：`node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json` → **exit 0**，无诊断输出（`.tmp/b57-gates/tsc.out` 0 B；退出码由命令本身返回，未单独落盘）。
+- App 全量 `node --test` 套件：**`tests 3835 / suites 548 / pass 3835 / fail 0 / cancelled 0 / skipped 0`**，exit 0，36.4 s（`.tmp/b57-gates/app-suite.out`；b53 基线 3,829，本批 +6 = 新文件的 6 个用例）。
+- 断言台账：HEAD **180 文件 / 16,904 `assert.` / 3,691 用例** → 工作树 **181 / 16,965 / 3,697** = **+61 `assert.` / +6 用例，全部来自新文件 `stageDeletion.test.mjs`**；既有 180 个文件逐文件 delta 全 0，`weakened 0 / deleted 0`（`git archive HEAD` 对拍）。
+- validate：`node apps/arkui-schedule/tools/validate-app.mjs` → **exit 0**，`✅ 全部通过：8/8 条规则（JSON5/JSON 70 个、相对 import 720 条、main 静态 import 996 条、页面 12 个、rawfile/git 2 个文件）`。
+- overlay 状态（`node apps/arkui-schedule/tools/overlay.mjs status`）：构建前后均 `[overlay] applied=false` / `[overlay] orphans=0`。
+- 规则 9：`apps/arkui-schedule/.build-logs/build-20261208-192609.log`（**105,309 B**，mtime **2026-12-08 19:31:19** 晚于最新产品源 `AppScope/app.json5` 的 19:24:19）；`Finished :entry:default@CompileArkTS... after 2 min 16 s 83 ms` **×1（EXECUTED）**、`UP-TO-DATE.*CompileArkTS` **0**、`\bERROR\b` **0**、`BUILD SUCCESSFUL in 4 min 28 s 290 ms` **×1**，`42 tasks / 32 executed / 10 up-to-date`；控制台 `Exit code: 0` + `✓ 产物验收通过`。
+- HAP 构建：`entry/build/default/outputs/default/entry-default-unsigned.hap` **6,396,360 B**，sha256 **`D19DF9F8DED1349252A742014254A496DAD56414D0EE8453B891E1CB7C6A0150`**，**16** 个条目；`ets/modules.abc` **3,676,952 B**，sha256 **`4465B6AC0B144A74C9D508BFDB5C1661F9E12D5CD5B5E23584227B0BFAAFB1B3`**；HAP 内 `module.json` 的 `versionCode=1000015`，打包的 `git-bridge.js`（138,294 B）含 `git.remove` / `statusMatrix` / `待提交的文件不存在`。
+
+版本与产物归属：`AppScope/app.json5` 的 `versionCode` 1000014 → 1000015（仅此一行；为替换安装的可证性），HAP 是**未签名**产物，签名与装机由设备车道执行（`unverified`）。
+
+**未验证（整批的诚实边界，一条都不许外推）**：① **设备**——本批没有一次设备动作，修复**未安装**，平板上跑的还是 b53 的旧桥，所以「装上新桥后那 11 条能推上去」是 `unverified`。② **ArkTS 调用方**——`GitSyncService` / `syncCycle` 在新桥下的真机行为没有跑过；用例走的是测试自带的 host 假实现（HTTP 恒 404，不验证传输）。③ **真实远端 push**——T-DEL-1 只推到本地 bare 远端，GitHub / Gitee 一次都没碰。④ **修复后的状态行**——用户应该看到的那句成功提示（以及「已同步」而非失败原因）仍是 `unverified`，本节不写它。⑤ 本批不改 `.ets`；HAP 打包由门闸车道验到「未签名产物 + 逐字节 sha256 + 条目数」（见本节门闩），但**签名与装机**仍归设备车道，仍是 `unverified`。
+
+**复审**：独立只读复审 `b57-review`（`dsh-opencode-go/deepseek-v4.1-flash/high`），判定 **freeze-with-fixes — P0 0 / P1 0 / P2 0 / P3 7**；P3 全为文本与证据出处（`.tmp/b57-review/REVIEW.md`），内核无 P0–P2。本轮文本修正关闭 P3-1（本节末句自相矛盾）、P3-3（「真正的 NotFoundError」被写成已有用例钉住）、P3-5（提交集合的 index 前提）、P3-7（不在本轮 days 内的幽灵仍会复活）；P3-2 / P3-4 / P3-6 保留为记录项（P3-2 只涉及测试文件注释措辞、P3-4 是桥注释措辞、P3-6 是证据出处）。

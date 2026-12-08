@@ -338,3 +338,16 @@ b40 起平板新建云端会话只写一条 `chat-declarations/<id>.json` 声明
 5. **无法从码里区分的东西**：同一码下不同根因（例如 `E_SESSION_CREATE_FAILED` 覆盖所有未知抛出）不可再分；
    宿主侧的原始异常**按红线不记录**，因此「为什么失败」在真机上仍然可能只能靠复现。宿主真实原因的定位方法见
    `docs/VERIFICATION.md` §15.26（探针）与 `docs/CHAT-DECLARATION.md` §3.2。
+
+---
+
+## 12. v2 周期的 stage 段（b57：index-only 幽灵路径与空提交，2026-12-08 追加）
+
+> 2026-12-08 追加（b57）。§2–§11 的行一条不改；本节按同一格式记一条**新**失败模式：v2 周期在 `addCommit` 阶段被一条只活在 index 里的路径打死。判定给的是源码行 + node 用例，**真机一律 `unverified`**（修复未安装，口径同 §8.3）。
+
+| 文件:行号 | 现象 | 当前行为 | 判定 | 处理 |
+| --- | --- | --- | --- | --- |
+| `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js:2885-2994`（修前同一 op 的 `:2884`，HEAD 字节） | 「同步并测试」每轮失败，App 逐字显示「远端仓库为空，或分支/引用不存在：Could not find chat-declarations/tab-2ebaed4487652e01.json.」，而工作区里已写好的 11 条记录一条都推不上去 | 修前：上传例外把这条 index-only 声明留在名单（`apps/arkui-schedule/entry/src/main/ets/model/syncUploadScope.ts:301-304`），脏路径列表又只跳过 `[1,1,1]`（`git-bridge.js:730`），于是 `addCommit` 对缺失文件直接 `git.add`（`:2884`，不在只包 `git.commit` 的那个 `try` 内）⇒ isomorphic-git 抛 `NotFoundError` → 分类器把它说成远端问题（`:414-415`）→ `model/syncCycle.ts:900-903` 对非 push 阶段原样上抛 ⇒ `commit` / `pushMain` 从未执行。修后：stage 前一次 `statusMatrix`（`:2898`）分流，`workdir = 0` 且被跟踪 ⇒ `git.remove({ filepath })`（`:2941`）把删除写进 index；既缺又未跟踪 ⇒ typed `待提交的文件不存在：<path>`（`:2921-2924`）；两个 stage 调用的 `NotFoundError` 就地翻译成同一句（`:2945-2959`） | 已加固（源码 `:2885-2994`；用例 `apps/arkui-schedule/tools/test/stageDeletion.test.mjs:292`（T-DEL-1）、`:415`（T-DEL-4）；冻结修前桥上 6 例 2 过 4 败，见 `docs/VERIFICATION.md` §15.42）。**真机 `unverified`**：修复未安装，平板上仍是 b53 的旧桥 | 无需改代码。装上后跑一次「同步并测试」：状态行必须变成成功而不是这句失败原因，且该路径从 `statusMatrix` 里消失（`docs/MODULES.md` §7.43） |
+| `apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js:2971-2994` | 只 stage 那条幽灵时，周期会平白推一条空提交上去（远端历史被零内容提交污染） | vendored isomorphic-git 1.25.3 在树与父提交相同时**不抛** `NothingToCommit`，而是照造一个空提交并推进分支（bundle 里没有这两个名字，`:2086` 的 `isNothingToCommit` 对这种情形是死代码）。修后：stage 之后第二次 `statusMatrix`（`:2971`），`hasStaged = !((head === 1 && stage === 1) \|\| (head === 0 && stage === 0))`（`:2979`）为假 ⇒ 跳过 `git.commit`、把当前 HEAD oid 回给调用方（`:2983-2994`） | 已加固（源码 `:2971-2994`；用例 `tools/test/stageDeletion.test.mjs:340`（T-DEL-2）：HEAD oid、`rev-list` 计数、对象库里提交对象数三者不变，`paths: []` 同样；对照组「真有改动时恰好一个提交」在 `:373-384`）。**真机 `unverified`** | 无需改代码。若以后换 isomorphic-git 版本，先复验「空树 commit 是否仍不抛 NothingToCommit」，再决定这段守卫能不能删 |
+
+一条注意（写在这里免得以后误读）：上表的「已加固」是**源码 + node 用例**级别，与 §8.3 的真机口径互不替代；仓库里那条幽灵路径要等**新桥的第一个 commit** 才消失（`docs/MODULES.md` §7.43 修法第 6 条），不是由某个修复 op 主动清扫。
