@@ -3673,3 +3673,77 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 **`unverified`（明确留白）**：屏上那句**字面文案**没抓到 —— `uitest dumpLayout` 成功（126,325 B，`device/after/layout.json`）但回的是**启动器**（用户已把另一个 App 提到前台，`com.itwill.schedule` 在 `#BACKGROUND`），再前台化会跑**第二个周期**（本任务禁止）。因此能证明的是持久化记录，而它恰是 `model/syncStatusLine.ts:14/81` 渲染的那份数据；「用户眼睛看到的那一句话」仍是 `unverified`。
 
 **证据与红线**：`.tmp/b57-sync/STATUS.md`、`.tmp/b57-sync/device/before/`、`.tmp/b57-sync/device/after/`、`.tmp/b57-sync/sign.out`、`.tmp/b57-gates/`、`.tmp/b57-review/REVIEW.md`；`schedule_settings` / `persistent_storage` 从未被读，任何令牌 / 口令都没有打印过（证据里也扫过 `token=` / `access_token` / `Bearer` / `AKIA`，零命中）。
+
+### 15.43 b58 验证：平板→PC→平板 聊天发送链路真机首证（2026-12-09；append-only）
+
+> 编号说明：§15.42 已是 b57 的小节，本批顺延为 **§15.43**（不覆盖、不改写 §15.1–§15.42）。**本批只验证、不修补**：没有改一行源码、没有改测试、没有改 `.tmp/**`、没有装新的 HAP 或插件 `dist`、没有 git 写。**`PASS` 只对下面六跳成立**，不覆盖本节登记的六个缺陷——链路通了不等于产品对了。复审：`.tmp/chat-loop/REVIEW.md`（独立只读评审，判定 **`PASS`，P0 0 / P1 1 / P2 2 / P3 6**）。
+
+**目标与授权、成本**：授权范围是「用产品自己的输入区发**一条**消息，走完平板→共享仓库→电脑 DSH 会话→回答→发布回平板」，一次发送、一个真实助手回合；打字与点击由执行者在设备上做（`uitest uiInput inputText` 在本机 `192.168.1.6` 属首用，见 `.tmp/chat-loop/UI-MAP.md` §3.1 的 `unverified` 边界）。实际消耗：**一次真实助手回合**，2 步、2 次工具调用（`dsh_dots` / `timeline_list`）；usage 逐字 `input 3028 / output 154`（`session.jsonl` `seq=15`）与 `input 604 / output 245 / cacheRead 2944`（`seq=22`）⇒ **非缓存输入 3632 + cacheRead 2944 + 输出 399**（提示侧合计 6576 token；这是对「3632 输入」旧写法的订正，复审 F8）。副作用（已授权）：这条消息与它的回答现在**是**用户同步仓库 `chats/tab-5c0b1f28a6de5fcc/session.jsonl` 的一部分——明文、进 git 历史、不可抹除。
+
+**环境与基线**：仓库 `C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite` @ `85bce47`（那次验证前后 `git status --porcelain` 均为空，验证过程只读，见 `.tmp/chat-loop/REVIEW.md` §5）；设备 `192.168.1.6:33023`、bundle `com.itwill.schedule`；会话 `tab-5c0b1f28a6de5fcc`（标题 `测试`，`agentPreset:"dots"`）；电脑侧活工作副本 `C:\Users\GWL\.dsh\dots\repos\83b24a6a05769119\git-repo`。
+
+| 观测 | 发前（19:56） | 发后（20:14） | 证据 |
+| --- | --- | --- | --- |
+| 平板 `refs/heads/main` = `refs/remotes/origin/main` | `de6cabbb…` | `ac977dd…` | `device/before/baseline.txt`、`device/after/status-after.txt`（20:10:14）、`device/after/pull2-cycle.txt`（20:12:43） |
+| PC 仓库 `HEAD` = `origin/main` | `de6cabbb…` | `ac977dd…` | `pc/baseline.txt`、`pc/final.txt`（`status=[]`、`lastSyncAt=2026-12-09T12:07:32.279Z`） |
+| 平板 `session.jsonl` 行数 | 6 | 26 | `device/before/baseline.txt`（`wc -l` 6）、`device/after/status-after.txt`（26） |
+| 平板 `meta.json` `messageCount` | 0 | 4 | `device/before/chats/tab-5c0b1f28a6de5fcc/meta.json`、`device/after/chats/tab-5c0b1f28a6de5fcc/meta.json` |
+| `chatPrompt` / 投递账本 | 空 / 不存在 | `null` / 一条 | `pc/baseline.txt`（`ledger presence` = `absent`）、`pc/hop56-poll.txt` |
+
+我另外独立复算了两个哈希（不引用别人的读数）：`sha256("sync self-check, ignore")` = `fca683c60ce115e0a4b9dea02f37d5a71e3cca7efc109121fa7871a3570a07c8`，与账本 `payloadSha256` 逐字相同；平板与 PC 两份 `chats/tab-5c0b1f28a6de5fcc/session.jsonl` 逐字节相同、`sha256` = `24cdcf8c38947107b8674251b7e82e4494927d8db6687b91596edcb1fe4eb242`，与 `meta.json.sha256` 相同。
+
+**这条消息的身份**：文本 `sync self-check, ignore`（23 字符、纯 ASCII）；prompt 文件名与 id 都是 `tp-d93a494567d8873e`；文件 141 B、五键逐字 `{"id":"tp-d93a494567d8873e","sessionId":"tab-5c0b1f28a6de5fcc","text":"sync self-check, ignore","createdAt":1796817427491,"origin":"tablet"}`（`device/after/prompt.json`、`device/after/sent-prompts.txt`）；`createdAt 1796817427491` = **2026-12-09 19:57:07.491 +08:00**；PC 账本 `atMs 1796817730674` = **20:02:10.674**（`pc/hop56-poll.txt`）。id 链闭合：`session.jsonl` `user/message seq=11` 的 `"rpcId":"tp-d93a494567d8873e"`。
+
+**逐跳（六跳）**
+
+| # | 跳 | 判定 | 证据（数字我都复算过） |
+| --- | --- | --- | --- |
+| 1 | 平板：类型 + 发送（产品输入区，唯一一次） | proven | `device/typed.json`（19:56:32，失败的第一次注入，字段仍空、`0/4000`）、`device/typed2.json`（19:56:50，TextArea 文本恰为 `sync self-check, ignore`、计数 `23/4000`）、`device/send.json`（19:57:02，点击前一帧）、`device/sent.json`（19:57:13，`本机写在共享仓库里、还在等同步带过去的消息：1 条`、composer `0/4000`）、`device/after/sent-prompts.txt`（`chat-prompts/tab-5c0b1f28a6de5fcc/` 下**只有** `tp-d93a494567d8873e.json`，141 B） |
+| 2 | 平板：prompt 文件落地共享仓库 | proven | 141 B、一行 + `\n`、五键（`device/after/prompt.json`）；提交 `5c54235` 只含这一个 blob（`+1` 行），父提交 `de6cabb` |
+| 3 | 平板：推送 + PC 拉到 | proven | `pc/hop56-poll.txt` 的 20:02:14 行：`pc_origin=5c542356af91b285c3305b6503c5e4e7e1033f52`、`lastSync=2026-12-09T11:57:30.048Z`（= 19:57:30，推送之前那次 tick）⇒ PC 的 `origin/main` 已指向平板那份，拉取是它自己的周期做的，没有手工 pull |
+| 4 | PC：投递进真实会话 | proven | 账本一条 `{"sessionId":"tab-5c0b1f28a6de5fcc","requestId":"tp-d93a494567d8873e","atMs":1796817730674,"payloadSha256":"fca683c60ce115e0a4b9dea02f37d5a71e3cca7efc109121fa7871a3570a07c8"}`（`pc/hop56-poll.txt`）；`state.json` 记 `lastSyncAt=2026-12-09T12:02:32.701Z`、`chatPrompt: null`、`chatAdopt: null`（`pc/hop7-commit.txt` 的 `== state ==`）；全程没有 `E_PROMPT_*` |
+| 5 | PC：回复导出并发布 | proven | `4d21109`（回合开始：`session.jsonl` +10 行、`messageCount 2`、`updatedAt 12:02:10.795Z`）→ `ac977dd`（回答：`session.jsonl` +10 行、`meta.json` 改 6 行、`messageCount 4`、`updatedAt 12:07:12.388Z`）；`pc/hop7-commit.txt` / `pc/hop7-reply.txt` 的 `git show --stat` 逐字；`pc/final.txt` `HEAD=origin/main=ac977dd…` |
+| 6 | 平板：拉取并渲染出回答 | proven | 见下一段（三份含正文的产物）；落盘结果 `session.jsonl` 26 行、`messageCount 4`、`sha256 24cdcf8c…` 与 PC 逐字节相同 |
+
+跳 6 的判定**只押在这三份产物**上（都含回答正文，命中数逐份复算）：`device/after/chat2.json`（20:08:49，`自检完成`=2 / `数据通道`=2 / `NBC800S`=2）、`device/after/transcript.jpeg`（20:10:03，截图）、`device/after/pull3/scrolled.json` + `scrolled.jpeg`（20:20:41 / 20:20:42）。**`device/after/pull2/chatdetail3.json` 不能当跳 6 的证据**：那是 20:14:44 的转录**顶部**视图（用户气泡 + `系统` 行），三个标记命中数都是 **0**，回答在折线以下；同批 `pull2/chatdetail2.json`（20:14:25）命中 2/2/2，与 `chat2.json` 同为底部视图。渲染里确实有回答正文，不是「助手块是空的」。
+
+**两条没有被证据支持的子叙述（登记，不修补）**：
+
+1. **`git_sync_status` 的 `synced 20:12` 不存在于任何产物。** 被声称的值是 `atMs 1796818365566`（= 20:12:45.566）；而 20:12:43 那次读到的仍是 `{"kind":"synced","at":"20:08","atMs":1796818088709}`（`device/after/pull2-cycle.txt` 的 `20:12:43 ref=ac977dd… status=…` 行与 `== AFTER cycle 20:12:43 ==` 段，refs 与 26 行都不变）。我在整个 `.tmp/chat-loop/**` 里搜 `1796818365566`，只命中 `STATUS.md` / `REVIEW.md` 两份叙述本身。20:12:37 的 `force-stop` + `aa start` 是真的（同文件 `== FORCE-STOP ==` / `== START 20:12:37 ==`），但它**没有改数据**，不能用来证明跳 6。
+2. **`19:57:09` 的「点发送」时刻没有产物。** 有证据的只有 prompt 生成时刻 `19:57:07.491`（`createdAt`）、19:57:02 的点击前帧（`device/send.json`）与 19:57:13 的点击后结果（`device/sent.json`）。`device/send-coords.txt` 的 `800 / 1328` 与 `send.json` 里发送按钮 `[57,1281][1543,1376]` 的中心一致（键盘弹起后的布局）：坐标有效、时刻无源。
+
+**六个缺陷（本批只登记，不修补；括号里是复审编号）**：
+
+| # | 等级 | 缺陷 | 落点（文件:行号） | 一句话修法（方向，不在本批实现） |
+| --- | --- | --- | --- | --- |
+| 1 | **P1** | 内部提示词与合成运行期上下文被发布进共享仓库，并渲染给用户（复审 F1） | 导出侧 `packages/dsh-dots/src/chats/exportChats.ts:328-351`（`out.push(JSON.stringify(scrubbed.value))` 逐事件原样发布，无类型过滤）；渲染侧 `apps/arkui-schedule/entry/src/main/ets/model/chatList.ts:879-887`（`system/message` → `system` 行） | 导出器加事件/块白名单，渲染器也过滤（两层） |
+| 2 | P2 | 助手 `reasoning` 块被当正文拼接渲染；markdown 原样显示（复审 F2） | `model/chatList.ts:349-372`（`contentText` 只判 `part.text` 是字符串，**从不读 `part.type`**）、`:374-387`、`:862-870`；模块注释 `:821-826` 写「只拼 `text` 段」，**文档与代码不一致** | 只拼 `type === "text"` 的段 |
+| 3 | P3 | 详情页不重读转录；列表行计数/日期一度陈旧（复审 F4） | `apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets:193-206`（`aboutToAppear` 里 `load()` 一次）与 `:219-221`（`onPageShow` 只刷「待发条数」）；行文本 `model/chatList.ts:949-961` | `onPageShow` 也重读转录；列表在周期 settle / 返回时失效重取 |
+| 4 | P3 | 没有正向投递信号：`chatPrompt: null` 既可能是「干净」也可能是「没跑过」（复审 F5） | `packages/dsh-dots/src/engine/settings.ts:302-308`（字段注释）、`:414-420`（`readChatPrompt`） | 写一条正向投递记录，或把账本最后一条 `requestId/atMs` 暴露到面板 |
+| 5 | 流程事故（**不是产品缺陷**） | 一次过宽的 `rm -f /data/local/tmp/*.json *.jpeg *.tar` 删掉了更早会话的 scratch 快照（复审 F3） | 披露见 `.tmp/chat-loop/STATUS.md` §Cleanup incident | 任务临时文件放任务自有目录、只删显式路径 |
+| 6 | — | 修法归属（一段话，不实现；见下） | — | — |
+
+**缺陷 1 的代价与证据**：`session.jsonl` `system/message seq=10` 的 `data.message.content` 是**单个 `text` 块、3035 字符**（`You are an AI agent powered by DeepSeek Harness.…`），`user/message seq=12` 是 `source.kind = "runtime-context"`（`sections[0].name = "working-directory:current"`）的合成记录；两条都被原样发布，并且在平板上都画出来（`system` 行 + 一个用户气泡），设备证据 `device/after/system-row.jpeg`、`device/after/pull2/chatdetail3.json`、`device/after/pull3/state.jpeg`。同一条合成记录也被计进 `messageCount`（`packages/dsh-dots/src/chats/readSessions.ts:347-356` 只按 `type` 数 `user/message`），所以 `meta.json` 的 `4` = 2 条 user（其中 1 条是合成）+ 2 条 assistant，**不是四个真人/助手回合**；`docs/CHAT-APP.md:209-210` 的「user + assistant 条数」口径本身没错，把「4 条消息」读成四个回合才错。
+
+**缺陷 2 的证据**：`assistant/message seq=15` 的 `content` 是 `[reasoning(449 字), tool-call, tool-call]`（**没有** `text` 块），`seq=22` 是 `[reasoning(127 字), text(371 字)]`；渲染出来的 `助手` 块以英文推理开头、之后才是 `自检完成…`（`device/after/pull3/scrolled.json` 的节点文本、`scrolled.jpeg`）。**渲染器「能画出回答」本身不是缺陷**（跳 6 因此成立）；缺陷是推理被当正文，以及 markdown 刻意不渲染（`**数据通道**`、反引号原样）——后者是**已知的「不做渲染器」边界，不是本批新缺陷**。
+
+**缺陷 3 的证据分两半，别混**：(a) **源码坐实**——转录只在 `aboutToAppear` 读一次（`ChatDetail.ets:196`），`onPageShow` 只刷待发条数（`:219-221`），所以「页面开着时到达的回答要退出重进才看得见」是代码事实；(b) **真机坐实的是列表行**——20:08:36 的 `device/after/list2.json` 那行仍是 `2026-12-08 20:21 · 0 条消息`，而同一时刻平板 `meta.json` 已是 `messageCount 4 / updatedAt 20:07`，到 20:14:07（`device/after/pull2/home2.json`）与 20:19:32（`device/after/pull3/list.json`）才显示 `2026-12-09 20:07 · 4 条消息`。**不把 20:14:44 那次「看起来空」当陈旧证据**：那次经复算只是滚动位置（见跳 6 末段）。「页面开着时到达」的真机对照**没有做** ⇒ 见「未验证」第 1 条。
+
+**缺陷 4 的证据**：`state.json chatPrompt` 在 19:56 → 20:14 的每次读数都是 `null`（`pc/baseline.txt`、`pc/hop56-poll.txt`、`pc/final.txt` 的 `chatPrompt=null`），全程没有 `E_PROMPT_*`。按源码，`null` = 最近一轮全干净**或从未跑过**，两者不可区分；这次「投递成功」只能由账本条目 + 已发布的回答来证明。
+
+**缺陷 5 的边界（写清以免被当成数据事故）**：`/data/local/tmp` 是共享 shell scratch，**不是** App 沙箱（`/data/app/el2/100/base/com.itwill.schedule/...`）、**不是**仓库、**不是**凭据路径；清理之后的证据显示 App 仓库完好（prompt 文件仍在、`session.jsonl` 26 行、refs `ac977dd`），PC 的 `credentials.json` 未被打开。损失是更早会话那些 scratch 快照不可恢复。规则：任务临时文件写在任务自有目录下，删前先列目录、只删显式路径，永不 glob 共享 scratch 目录。
+
+**缺陷 6（修法归属，一段话，不实现）**：主修**必须落在导出器**——`exportChats.ts:328-351` 的逐事件 `out.push` 就是「什么进入共享、durable、跨设备的产物与 git 历史」那道闸；停发 `content[].type === "reasoning"` 的块、停发 `system/message` 与 `source.kind === "runtime-context"` 的记录，才改得动「已经写进历史的东西从此刻起不再增加」。平板渲染器**也必须过滤**（只拼 `type === "text"`、不再产生 `system` 行）——这是纵深防御：对**已经发布过的**转录、对其它读者（第二台平板、任何 `git clone` 这个仓库的人）只能用渲染侧兜住。**只改显示不够**：推理与系统提示词会继续躺在仓库历史和每台设备的本地副本里，谁都能读到，而且每个读者都得各自记得过滤一次。
+
+**复审**：独立只读评审 `chat-loop-review`（`dsh-opencode-go/deepseek-v4.1-flash/high`，不参与实现），判定 **`PASS`（8 跳归并为本节六跳）+ P0 0 / P1 1 / P2 2 / P3 6**（`.tmp/chat-loop/REVIEW.md` §1/§3）。P2 两条 = 复审 F2（推理渲染）与复审 F3（清理事故：计入复审的 P2 计数，但按流程事故处理、不算产品缺陷）；P3 六条里 F4（列表陈旧）/ F5（无正向信号）已并入缺陷 3/4，其余四条在这里按订正口径写死：F6（`synced 20:12` 无产物）、F7（时刻归属）、F8（成本补 cacheRead）、F9（跳 6 证据指针改指 `chat2.json` / `transcript.jpeg` / `pull3/scrolled.*`）。
+
+**未验证（`unverified`）**：
+1. 「页面开着时回答到达 ⇒ 必须退出重进」的**真机对照**没做（源码确定、真机未复现）。
+2. 列表行陈旧那次的**根因**（页面 tick 未推进 / 索引重读早于快进落地 / 其它）没有做源码级定因，只有两次快照的先后关系。
+3. `19:57:09` 的点击时刻，以及 `git_sync_status synced 20:12`（`atMs 1796818365566`）——两条都无产物（见上）。
+4. 「全程没有手工 fetch / pull / reset 活工作副本」没有命令日志；时间线与自动 tick 一致，但「没有手工动作」不可由产物证明。
+5. 失败路径一次都没跑到：`E_PROMPT_*` 各码、deadline、宿主 `agent-busy`、重复 `requestId`、`accepted:true` 的真实形状——链路成功恰恰意味着它们仍未被走过。
+6. 真机上「没有往 App 沙箱手写」——产品自己按设计把 `chat-prompts/<tab>/<tp>.json` 写进 App 的 git-repo；「没有**人工**写入」没有独立日志。
+7. 平板上是否曾出现第二条 prompt 文件：所有观测面都只有一条，本地建过又删掉的第二条不会留痕。
+
+**证据索引**：`.tmp/chat-loop/STATUS.md`（执行记录，含上面已订正的两条子叙述）、`.tmp/chat-loop/REVIEW.md`（独立复审）、`.tmp/chat-loop/PC-MAP.md`（PC 半边的模块:行地图）、`.tmp/chat-loop/UI-MAP.md`（平板侧配方与渲染链）、`device/before/`、`device/after/`、`device/after/pull2/`、`device/after/pull3/`、`pc/baseline.txt`、`pc/hop56-poll.txt`、`pc/hop7-commit.txt`、`pc/hop7-reply.txt`、`pc/final.txt`。**写这一节的人没有改动被验证的仓库那份状态**：那次验证前后 `git status --porcelain` 均为空；本批（本节 + `docs/FEATURE-BACKLOG.md` §8 + `docs/FAILURE-MODES.md` §13 + 两处日期订正）只写文档，不碰源码、测试与 `.tmp/**`。另外，PC 数据仓库的提交链我是用只读 git 命令自己复算的（`git log` / `git show --stat` / `rev-parse` / `status`）：`5c54235`（父 `de6cabb`，一个文件 `+1`）→ `4d21109`（父 `5c54235`，`session.jsonl +10`、`meta.json` 11 行）→ `ac977dd`（父 `4d21109`，`session.jsonl +10`、`meta.json` 6 行），`HEAD == origin/main == ac977dd`、`status` 空。

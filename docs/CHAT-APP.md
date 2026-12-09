@@ -170,6 +170,13 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
 2. `content` 是**数组** `[{type:'text', text:'…'}, {type:'image', …}]`——只拼 `type==='text'` 的段
    （多段用 `\n` 连接），图片等非文本段跳过。
 
+> **2026-12-09 订正（真机首证，见 `docs/VERIFICATION.md` §15.43）**：上面第 2 条**不成立**。`contentText()`
+> 只判 `part.text` 是否为字符串、**从不读 `part.type`**（`model/chatList.ts:349-372`；同文件 `:823` 的注释
+> 「只拼 `text` 段」是同一处误述），所以 `{type:'reasoning', text:…}` 也被拼进正文、且排在回答**之前**：
+> 真机上 `assistant/message seq=22` 渲染成「127 字英文推理 + 371 字回答」（`device/after/pull3/scrolled.json`）。
+> 图片段之所以被跳过，只是因为图片块**没有 `text` 字段**，不是类型过滤的结果。缺陷登记：
+> `docs/FEATURE-BACKLOG.md` §8 第 15 条、`docs/FAILURE-MODES.md` §13。代码未修（本批只登记）。
+
 容错约定：**所有函数都不抛**。坏行只 `errors++` / `skipped++`；空行不算坏行；
 `messageCount` 非法回落 `0`；时间解析不到时摘要写「时间未知」，不会出现 `NaN` / `undefined`。
 
