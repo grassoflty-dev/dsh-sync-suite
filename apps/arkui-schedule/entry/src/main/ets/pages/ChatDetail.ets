@@ -36,8 +36,9 @@
  * 角色小字保留在 assistant / system / other 一侧（`我` 的身份由气泡位置表达，不再重复一行字）。
  *
  * 旋转/切页：`messages` / 标题都在 `@State`，旋转不重新读盘；**重新可见**（应用回前台、从别的页面
- * 返回）时 `onPageShow` 重读一次转录（无定时器、无轮询；首次 show 与 `aboutToAppear` 同帧，跳过
- * 那一次）。边界：连续可见期间本页不跑同步周期，重读只显示本机仓库此刻已有的内容。
+ * 返回）时 `onPageShow` 先重读一次转录（无定时器、无轮询；首次 show 与 `aboutToAppear` 同帧，跳过
+ * 那一次），b62 起再请求一次前台周期、完成后再重读。边界：连续可见期间没有定时器在跑周期，
+ * 不会自己拉取；拉取只挂在重新可见这一个时刻，且受冷启动守卫、配置与冷却约束（与首页同口径）。
  *
  * 三态（`docs/STATE-UI.md` §4）：`LoadingState`（可取消，只停止等待）/
  * `EmptyState`（没有可读消息 → 「返回列表」）/ `ErrorState`（三段式 + 诊断 + 重试 + 「返回列表」）。
@@ -83,6 +84,12 @@ import { normalizeRemoteUrl, routeToRemote } from '../model/remoteUrl';
 import type { RemoteUrlCheck } from '../model/remoteUrl';
 import { formatDiagnostics } from '../model/stateView';
 import type { DiagnosticsInput } from '../model/stateView';
+import { globalRefreshCoordinator } from '../model/homeGlobalRefresh';
+import type { RefreshCycleResult } from '../model/homeGlobalRefresh';
+import { shouldRunForegroundTrigger } from '../model/syncTriggerPolicy';
+import { homeStartupSync } from '../model/homeStartupSync';
+import { isRepoConfigured } from '../model/repoConfigured';
+import type { RepoConfigInput } from '../model/repoConfigured';
 import { chatStore } from '../services/chatStore';
 import type { ChatDetailResult, ChatListResult } from '../services/chatStore';
 import { chatPromptStore } from '../services/chatPromptStore';
@@ -90,6 +97,10 @@ import { instanceGrantStore } from '../services/instanceGrantStore';
 import { instanceStore } from '../services/instanceStore';
 import { describeError } from '../services/scheduleStore';
 import { settingsStore } from '../services/settingsStore';
+import type { ScheduleSettings } from '../services/settingsStore';
+import { bindBridgeRunner } from '../services/gitRunner';
+import { syncProtocolStore } from '../services/syncProtocolStore';
+import { syncStatusStore } from '../services/syncStatusStore';
 import { ActionButton } from '../components/ActionButton';
 import { ChatComposer } from '../components/ChatComposer';
 import { PageLayout } from '../components/PageLayout';
@@ -217,17 +228,20 @@ struct ChatDetail {
   }
 
   /**
-   * 页面重新可见时做两件事（评审 P3-5 + P3：重新可见不等于重新创建页面）。
+   * 页面重新可见时做三件事（评审 P3-5 + P3 + b62：重新可见不等于重新创建页面）。
    *
    * 1. 重读「还在等同步」的条数：后台周期会把已经进了共享仓库的记录剪掉，只读一次的话屏幕上那个 N
    *    会一直停在旧值；
    * 2. 重读一次转录（`refreshTranscript()`）：页面被遮住期间落进共享仓库的回复，只有重新读盘才看得见
-   *    ——`aboutToAppear` 那一次读下的快照会一直留在屏幕上，用户得退回列表再进来（重建页面）才行。
+   *    ——`aboutToAppear` 那一次读下的快照会一直留在屏幕上，用户得退回列表再进来（重建页面）才行；
+   * 3. 请求一次前台周期（`requestForegroundOnShow()`，b62）：保活页面被别的页面遮住期间，
+   *    电脑端新写的内容可能还没进本机仓库，只重读会一直停在旧快照——所以在立即重读之后再
+   *    请求拉取，周期完成后再重读一次。守卫、配置与冷却全部与首页前台触发同口径，见该方法。
    *
    * 只挂在可见事件上：不新增定时器、不轮询、不新增订阅。首次 show 与 `aboutToAppear` 同帧发生，
    * 所以用 `firstShow` 跳过**转录**的那一次（条数照旧重读），与 `pages/Settings.ets` 同一个写法。
-   * 诚实边界：页面连续可见期间本页不跑同步周期，重读只显示本机仓库此刻已经有的内容——
-   * `onPageShow` 是「重新可见」的触发点，不是「拉取」的触发点。
+   * 诚实边界不变：页面连续可见期间没有定时器在跑周期，不会自己拉取；拉取只发生在重新可见
+   * 这一个时刻，且要先过冷启动守卫、配置冷读与五分钟冷却（都走既有单例，不新造判据）。
    */
   onPageShow(): void {
     this.refreshPendingCount();
@@ -237,6 +251,7 @@ struct ChatDetail {
     }
     if (!this.disposed) {
       this.refreshTranscript();
+      void this.requestForegroundOnShow();
     }
   }
 
@@ -418,6 +433,81 @@ struct ChatDetail {
       // 刷新失败不改任何状态：屏幕上已有的内容继续留着，不伪造一个失败结论。
       return;
     }
+  }
+
+  /**
+   * b62：保活期间重新可见时，请求一次与首页同口径的前台周期（`pages/Home.ets` 的
+   * `maybeForegroundSync()` 同一顺序），并在周期完成后重读转录一次。
+   *
+   * 顺序与首页一致：页面状态 → 冷启动挂起守卫（进程单例 `homeStartupSync.snapshot()`）→
+   * 配置冷读（`settingsStore.load` + `isRepoConfigured`，三个字段与首页逐字同形）→
+   * 在途事实（协调器 `isRefreshing()`）→ 冷却判定（`shouldRunForegroundTrigger`，
+   * 最近一次尝试的时刻读协调器 `lastAttemptAt()`）。
+   * 两处与首页刻意不同：
+   * - 在途时不跳过：跟随同一次周期等它完成（协调器对跟随者共享同一结果），完成后再重读，
+   *   所以刚写下就切回来也能看见随同一次周期落盘的内容；冷却判定里仍按首页那样把
+   *   `inFlight` 写成 `false` 只为算是否到期，在途事实另行读，不互相顶替。
+   * - 发起时自带与列表页下拉同形的绑定与覆盖项（`bindBridgeRunner` +
+   *   `markSyncing` / `runCycle`）：首页钩子在时合并后照常继承其读回与状态落点；
+   *   首页钩子不在时也不裸奔。触发名复用既有的前台名，不新增触发名。
+   *
+   * 冷却未到且无在途周期就直接返回：`onPageShow` 已经做过立即重读，屏幕显示的是本机仓库
+   * 此刻已有的内容。周期完成后的那一次重读走 `refreshTranscript()` 自己内部的守卫（失败不擦屏、
+   * 零条不清空）。没有定时器、没有轮询：请求只挂在重新可见这一个事件上；协调器拒绝只发生在
+   * 未接线时，静默返回，不弹提示、不另写一份错误（状态行仍是唯一失败面）。
+   */
+  private async requestForegroundOnShow(): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+    const startup = homeStartupSync.snapshot();
+    if (startup.requested && !startup.attempted) {
+      return;
+    }
+    try {
+      const settings: ScheduleSettings =
+        await settingsStore.load(getContext(this) as common.UIAbilityContext);
+      const input: RepoConfigInput = {
+        repoUrl: settings.repoUrl,
+        token: settings.token,
+        authMode: settings.authMode
+      };
+      if (!isRepoConfigured(input)) {
+        return;
+      }
+    } catch {
+      return;
+    }
+    if (this.disposed) {
+      return;
+    }
+    const inFlight = globalRefreshCoordinator.isRefreshing();
+    const due: boolean = shouldRunForegroundTrigger({
+      configured: true,
+      inFlight: false,
+      nowMs: Date.now(),
+      lastAttemptMs: globalRefreshCoordinator.lastAttemptAt()
+    });
+    if (!due && !inFlight) {
+      return;
+    }
+    try {
+      bindBridgeRunner(getContext(this) as common.UIAbilityContext);
+      await globalRefreshCoordinator.runOnce({
+        markSyncing: (): void => {
+          syncStatusStore.setSyncing();
+        },
+        runCycle: async (): Promise<RefreshCycleResult | null> => {
+          return await syncProtocolStore.runConfiguredCycle();
+        }
+      }, 'foreground');
+    } catch {
+      return;
+    }
+    if (this.disposed) {
+      return;
+    }
+    await this.refreshTranscript();
   }
 
   /**
