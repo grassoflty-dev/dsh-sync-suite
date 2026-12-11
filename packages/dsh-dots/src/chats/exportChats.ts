@@ -17,7 +17,7 @@
  * | --- | --- | --- |
  * | `session`（首行 header，DSH 自己的身份行） | 原样（L2 脱敏后；**只发第一条**，重复的 `session` 行丢弃） | 平板 `sessionPresetOf` 要靠 `agentPreset` 做准入；没有 header 行，会话会从列表里消失 |
  * | `session/title` | 只留 `data.title` | 标题的展示镜像（`meta.title` 已有一份），其余字段没有读者 |
- * | `user/message` | `role` + 正文 `text` 块；**只有**两种形状发布：① `source` 缺失（`undefined` / `null` / 非对象）；② `source` 是**非数组对象**且 `kind` 是字符串、`trim()` 后逐字等于白名单名（`user`）。数组（含 `[]` / `[{kind:"user"}]`）、空对象、非字符串 `kind`、其它 kind 一律丢弃（fail-closed）。字符串正文 / 旧 `data.text` 都归一化成 text 块 | `source.kind` 是合成来源（`runtime-context` / `skill-catalog` / `agent-instructions` … 普查到 19 种），不是用户说的话；数组没有可判的 `kind`，不能当「没有标记」放行 |
+ * | `user/message` | `role` + 正文 `text` 块；**只有**两种形状发布：① `source` 缺失（`undefined` / `null` / 非对象）；② `source` 是**非数组对象**且 `kind` 是字符串、`trim()` 后逐字等于白名单名（`user`）。数组（含 `[]` / `[{kind:"user"}]`）、空对象、非字符串 `kind`、其它 kind 一律丢弃（fail-closed）。字符串正文 / 旧 `data.text` 都归一化成 text 块。另（b60）：门通过且源是 `{kind:"user", rpcId:<非空字符串>}` 时额外发布 `source:{kind:"user", rpcId:<逐字>}`（关联键，其余源字段不抄）；门通过但无可信 rpcId 时不带 `source` 键，与旧形状逐字节一致 | `source.kind` 是合成来源（`runtime-context` / `skill-catalog` / `agent-instructions` … 普查到 19 种），不是用户说的话；数组没有可判的 `kind`，不能当「没有标记」放行；`rpcId` 是宿主逐字抄入的投递 promptId，只作本地气泡退场关联，不含正文 |
  * | `assistant/message` | `data.message.content` 里的 `text` 块 | `reasoning` 块、`stream`、`source.replayState`、`usage` 是内部推理与实现细节 |
  * | `tool/call` | 只留 `data.name` | 参数与输出常含命令、绝对路径、大段文件内容；列表只渲染一行工具名 |
  * | `agent-preset/selected` | 只留 `data.agentPreset` | 平板 `sessionPresetOf` 用它覆盖创建时的 preset（切过 preset 的会话） |
@@ -311,6 +311,29 @@ export function isUserAuthoredSource(source: unknown): boolean {
   return USER_MESSAGE_SOURCE_ALLOW.includes(kind.trim())
 }
 
+/**
+ * b60：唯一允许随已发布 user 行带出去的 `source` 形状——只有这一份投影能出门。
+ *
+ * 宿主把平板投递的 promptId 原样写进 `data.source.rpcId`（`kind:"user"`），它是
+ * 「本地乐观气泡已在转录中落地」的关联键。发布条件（全部满足才发）：`source` 是非数组对象、
+ * `kind` trim 后命中 `USER_MESSAGE_SOURCE_ALLOW`、`rpcId` 是 trim 后非空的字符串。
+ * 发布形状恰为 `{ kind: "user", rpcId: <原文逐字> }`：`kind` 归一化成名字表里的成员，
+ * `rpcId` 不 trim、不改写；其余源字段（`principal` 等）一个不抄。其余任何形状
+ * （旧形状缺失 / 非对象 / 数组、缺 `rpcId`、非字符串或空白 `rpcId`、合成 kind）
+ * 一律返回 `undefined` ⇒ 已发布行不带 `source` 键，与今日逐字节一致。
+ * 注意与 `isUserAuthoredSource()` 的分工：后者判「整行能否发布」（旧形状放行），
+ * 本函数判「发布时能否额外携带关联键」（旧形状永不携带）。
+ */
+function publishableUserSourceOf(source: unknown): { kind: 'user'; rpcId: string } | undefined {
+  if (source === null || typeof source !== 'object' || Array.isArray(source)) return undefined
+  const record = source as Record<string, unknown>
+  const kind = record.kind
+  if (typeof kind !== 'string' || !USER_MESSAGE_SOURCE_ALLOW.includes(kind.trim())) return undefined
+  const rpcId = record.rpcId
+  if (typeof rpcId !== 'string' || rpcId.trim() === '') return undefined
+  return { kind: 'user', rpcId }
+}
+
 /** 取 `data`：必须是普通对象，其它形状（缺失 / 数组 / 标量）按空对象处理，不抛。 */
 function publishDataOf(event: Record<string, unknown>): Record<string, unknown> {
   const data = event.data
@@ -373,24 +396,26 @@ export function publishableEventOf(parsed: unknown): Record<string, unknown> | n
     // 这里不再写第二份内联比较：`runtime-context` 黑名单挡不住将来新增的合成 kind。
     if (!isUserAuthoredSource(data.source)) return null
     const role = typeof data.role === 'string' ? data.role : undefined
+    // b60：门通过后，若源是 `{kind:"user", rpcId}` 形状才额外带关联键；其余形状不带 `source` 键（逐字同今日）。
+    const publishedSource = publishableUserSourceOf(data.source)
     const content = data.content
     if (typeof content === 'string') {
       if (content === '') return null
       // 字符串正文与块数组归一化成同一种发布形状（平板两种都认，块数组才是合同形状）。
-      return { ...base, data: { role, content: [{ type: 'text', text: content }] } }
+      return { ...base, data: { role, content: [{ type: 'text', text: content }], ...(publishedSource ? { source: publishedSource } : {}) } }
     }
     if (content === undefined) {
       // 旧形状 / 平板自造事件：正文放在 `data.text` 而不是 `data.content`。
       // 只接受非空字符串并统一重建成 text 块（绝不发布 `text` 键）；这是常见夹具的唯一正文来源。
       const legacyText = data.text
       if (typeof legacyText === 'string' && legacyText !== '') {
-        return { ...base, data: { role, content: [{ type: 'text', text: legacyText }] } }
+        return { ...base, data: { role, content: [{ type: 'text', text: legacyText }], ...(publishedSource ? { source: publishedSource } : {}) } }
       }
       return null
     }
     const blocks = textBlocksOf(content)
     if (blocks.length === 0) return null
-    return { ...base, data: { role, content: blocks } }
+    return { ...base, data: { role, content: blocks, ...(publishedSource ? { source: publishedSource } : {}) } }
   }
   if (type === 'assistant/message') {
     // content 优先取 `data.message.content`，旧版本直接给 `data.content`。
