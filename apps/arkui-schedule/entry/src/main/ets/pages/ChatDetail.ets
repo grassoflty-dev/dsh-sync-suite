@@ -58,8 +58,8 @@ import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
-import { formatChatTime } from '../model/chatList';
-import type { ChatIndexEntry, ChatKind, ChatMessage } from '../model/chatList';
+import { formatChatTime, reconcileLocalTexts } from '../model/chatList';
+import type { ChatIndexEntry, ChatKind, ChatMessage, LocalTextEntry } from '../model/chatList';
 import {
   EMPTY_DETAIL_SENDABLE,
   EMPTY_TITLE_SENDABLE,
@@ -70,8 +70,7 @@ import {
 } from '../model/chatConversation';
 import {
   COMPOSER_JOURNAL_WARN,
-  COMPOSER_WRITE_FAILED_REASON,
-  LOCAL_BUBBLE_CAPTION
+  COMPOSER_WRITE_FAILED_REASON
 } from '../model/chatComposer';
 import { remoteGateStateOf } from '../model/remoteCapability';
 import type { RemoteGateInput, RemoteGateState } from '../model/remoteCapability';
@@ -182,10 +181,13 @@ struct ChatDetail {
   /** 本机日志里「已经写进共享仓库、还没被同步带过去」的条数（只来自 store，不是电脑的判决）。 */
   @State pendingCount: number = 0;
   /**
-   * 本机已经写成功的正文（乐观显示用）：与转录无关的一串本机事实，按写入顺序追加。
+   * 本机已经写成功的乐观条目（乐观显示用）：`id` 是 `send()` 返回的 tp-id（可能为空串，
+   * 空 id 条目由纯函数 `reconcileLocalTexts` 按文本回退对账），`text` 是真正写下去的那串正文。
+   * 按写入顺序追加；转录每次被替换时按 promptId 存在性退场已进转录的条目（见
+   * `load()`/`refreshTranscript()`），判据不读条数、也不读恢复记录状态。
    * 每次**换一个新数组**（`@State` 数组不原地 push：原地修改不会触发刷新）。
    */
-  @State localTexts: string[] = [];
+  @State localTexts: LocalTextEntry[] = [];
 
   /** 消息流滚动控制器：打开会话时停在最新一条（与 demo 的行为一致）。 */
   private listScroller: Scroller = new Scroller();
@@ -341,6 +343,8 @@ struct ChatDetail {
       this.setKind(result.preset === 'dots' ? 'dots' : 'cloud');
       this.applyMeta(result);
       this.messages = result.messages === undefined ? [] : result.messages;
+      // b60：转录刚被替换，按新转录的 promptId 退场已进转录的本地条目；还没进转录的原样保留。
+      this.localTexts = reconcileLocalTexts(this.localTexts, this.messages);
       this.scrollToLatest();
     } catch (error) {
       if (this.disposed) {
@@ -406,6 +410,8 @@ struct ChatDetail {
       const incomingCount: number = result.messages === undefined ? 0 : result.messages.length;
       if (incomingCount > 0 || this.messages.length === 0) {
         this.messages = result.messages === undefined ? [] : result.messages;
+        // b60：与转录替换同一道闸——按新转录退场本地条目；被闸挡下（0 条）或失败的刷新不碰本地条目。
+        this.localTexts = reconcileLocalTexts(this.localTexts, this.messages);
         this.scrollToLatest();
       }
     } catch {
@@ -548,7 +554,8 @@ struct ChatDetail {
   /**
    * 写入一条消息（单飞 + 失败原因原地常驻）。
    *
-   * 成功：把**真正写下去的那串正文**追加进本机气泡列表（**换一个新数组**，不原地 push）、清空输入区、
+   * 成功：把**真正写下去的那串正文与 send 返回的 tp-id**（`{id: outcome.id, text: sent}`）追加进
+   * 本机气泡列表（**换一个新数组**，不原地 push）、清空输入区、
    * 重读本机条数。**不弹 toast**——气泡与「本机写了 N 条还在等同步」那一行才是反馈；写成功也不等于
    * 电脑已经投递（平板没有回执，任何「已送达」状态都是伪造的）。
    * 失败：`sendFailure` 由输入区用危险色常驻显示，用户看得见「这条没写进去」。
@@ -572,11 +579,11 @@ struct ChatDetail {
         return;
       }
       if (outcome.ok) {
-        const next: string[] = [];
+        const next: LocalTextEntry[] = [];
         for (let index = 0; index < this.localTexts.length; index++) {
           next.push(this.localTexts[index]);
         }
-        next.push(sent);
+        next.push({ id: outcome.id, text: sent });
         this.localTexts = next;
         if (this.draft === sent) {
           this.draft = '';
@@ -969,51 +976,23 @@ struct ChatDetail {
   }
 
   /**
-   * 本机已经写成功的消息（b52 的乐观显示）：每条一颗右侧气泡 + 一行本机事实小字。
-   *
-   * 为什么和转录分开渲染：这些正文**还没被同步带过去**，电脑侧还没投递，转录里自然没有它们。
-   * 形状照抄 user 消息（靠右 + `brand_soft` + `RADIUS.md` + 宽度上限），让「我写的那几句」看起来
-   * 与转录里的提问同形；下面那行 `LOCAL_BUBBLE_CAPTION` 说明它只是本机事实——不写「已送达」，
-   * 也不把电脑写成审批者：平板收不到回执，不知道电脑收了没有。
-   *
-   * 列表按写入顺序（`localTexts` 只追加）；`@State` 数组每次换新，不原地修改。
+   * 本机已经写成功的消息（b52 的乐观显示，b60 起与转录用户消息同形）：
+   * 每条直接复用转录用户消息的渲染路径 `MessageRow('user', ...)`——靠右、`brand_soft`、
+   * `RADIUS.md`、宽度上限与正文字体全由那一条路径决定，不再自带第二套气泡样式，
+   * 也不再在每颗气泡下面挂一行小字：本地气泡与转录里的提问在屏幕上没有区别。
+   * 为什么还分开画：这些正文还没进转录的那一刻，转录里自然没有它们；一旦某条进了转录，
+   * `reconcileLocalTexts` 在转录替换时把它退场（见 `load()`/`refreshTranscript()`），
+   * 这里只画还没退场的那几条。列表按写入顺序；`@State` 数组每次换新，不原地修改。
    */
   @Builder
   LocalSentRows() {
-    Column({ space: SPACING.xs }) {
+    Column() {
       ForEach(
         this.localTexts,
-        (item: string, index: number) => {
-          Column({ space: SPACING.xs }) {
-            Row() {
-              Column() {
-                Text(item)
-                  .fontSize(FONT.body)
-                  .lineHeight(LINE_HEIGHT.body)
-                  .fontColor($r('app.color.text_primary'))
-                  .textAlign(TextAlign.Start)
-                  .copyOption(CopyOptions.LocalDevice)
-              }
-              .constraintSize({ maxWidth: USER_BUBBLE_MAX_WIDTH })
-              .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
-              .backgroundColor($r('app.color.brand_soft'))
-              .borderRadius(RADIUS.md)
-              .alignItems(HorizontalAlign.Start)
-            }
-            .width('100%')
-            .justifyContent(FlexAlign.End)
-
-            Text(LOCAL_BUBBLE_CAPTION)
-              .fontSize(FONT.caption)
-              .lineHeight(LINE_HEIGHT.caption)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
-              .textAlign(TextAlign.End)
-          }
-          .width('100%')
-          .padding({ top: SPACING.xs, bottom: SPACING.xs })
+        (item: LocalTextEntry, index: number) => {
+          this.MessageRow('user', item.text)
         },
-        (item: string, index: number) => `local-${index}-${item.length}`
+        (item: LocalTextEntry, index: number) => `local-${index}-${item.text.length}`
       )
     }
     .width('100%')

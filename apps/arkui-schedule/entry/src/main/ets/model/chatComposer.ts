@@ -14,8 +14,8 @@
  *
  * 文案纪律（本批最容易违反的一条）：**没有回执就不许有送达状态**。所以这里每一句都不含
  * 「已送达 / 发送成功 / 送达 / 审批 / 同意 / 等待电脑 / 正在生成 / 正在输入」，
- * `tools/test/chatComposer.test.mjs` 用一张禁用词表逐字钉住。本机那一句事实只说「本机写下，等同步带过去」，
- * 不承诺电脑收到了没有，也不给勾。
+ * `tools/test/chatComposer.test.mjs` 用一张禁用词表逐字钉住。本机条数那一句事实（`pendingFactLine`）
+ * 只报本机已写入的条数，不承诺电脑收到了没有，也不给勾；每颗本机气泡不再另挂小字句子（b60）。
  *
  * 上限数字只有一处：`PROMPT_MAX_TEXT` 与 `textProblem` 都在 `model/chatPrompt.ts`。
  * 本文件**不引用**那个常量，也不做第二套长度判断（`textProblem` 的四个原因键是唯一判据）；
@@ -63,9 +63,6 @@ export const COMPOSER_WRITE_FAILED_REASON: string = '消息没有写成功，本
  * `outcome.journal` 里的 typed 原因只作诊断，**绝不上屏**：页面上只有这一句冻结文案。
  */
 export const COMPOSER_JOURNAL_WARN: string = '消息已经写进本机仓库，但本机待恢复记录没写成：推送被拒或重启后可能丢这一条。';
-
-/** 发送成功后本机气泡下面的那一句事实（只说本机，不承诺送达）。 */
-export const LOCAL_BUBBLE_CAPTION: string = '本机写下，等同步带过去';
 
 // ---------------------------------------------------------------- 正文原因键 → 句子
 
