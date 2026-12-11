@@ -18,10 +18,15 @@
  *
  * 事件流的字段事实来自 `docs/RESEARCH-session-import.md` §3.2（workspace 根 docs/）：
  * `{type, seq, time(ms), data, ?surfaceOp, ?sourceEventSeqs}`；
- * - `user/message`        → `data.content`（string 或 `[{type:'text',text}]`）；
+ * - `user/message`        → `data.content`（string 或 `[{type:'text',text}]`；数组里**只认 `type:'text'` 的段**）；
+ *   **只展示 `data.source` 缺失或 `kind === 'user'` 的行**（白名单）：`time-context` / `schedule` /
+ *   `skill-catalog` / `runtime-context` 等来源（等等）都是 DSH 注入的上下文，不是用户打的字；
+ *   画成用户气泡会让用户以为自己在跟机器对话；
  * - `assistant/message`   → `data.message.content`（同上，部分版本直接给 `data.content`）；
+ *   `reasoning` 段是模型私有推理，和 `tool-call` / `image` / 未知段一样**不读其文本**；
  * - `tool/call`           → `data.name`（**只压成一行摘要，不渲染完整参数**：参数里常含绝对路径/命令输出）；
- * - `system/message` / 其它 `*​/message` → 也当消息展示（角色 `system` / `other`）；
+ * - `system/message`      → **不展示**：DSH 的系统提示词是内部指令，永不出现在用户可见转录里；
+ * - 其它以 `/message` 结尾的事件（如 `developer/message`）→ 当消息展示（角色 `other`）；
  * - `usage` / `status` / `tool/result` / `turn/*` / `step/*` 等 → 跳过（列表页/详情页都不展示）。
  *
  * mod-chat-declaration（b40）：列表还有**第二个来源** —— `chat-declarations/<tab-id>.json`
@@ -63,7 +68,15 @@ export interface ChatIndexEntry {
   title: string;
   /** 最后一次上传时间（ISO 8601 字符串，原样保留，格式化见 `formatChatTime`）。 */
   updatedAt: string;
-  /** 事件行数（不含 header）；非法/缺失回落 0。 */
+  /**
+   * 消息条数（**不是**「事件行数」）：由导出器写入，只数**已发布**的 `user/message` +
+   * `assistant/message` 行（`packages/dsh-dots/src/chats/exportChats.ts` 的
+   * `publishableEventOf()` 投影之后，非 `kind:"user"` 的合成 `user/message` 与纯推理步骤都不在里面）；
+   * 非法 / 缺失回落 0。
+   *
+   * 列表行的 `N 条消息` 读的就是它；口径完全在导出侧，本模块只如实展示这个数字，
+   * 不自己重数事件流（那会让「2 条消息」和详情页的气泡数出现第二套口径）。
+   */
   messageCount: number;
   /** 明文 `session.jsonl` 整文件的 sha256（P1 只展示不校验，校验属 `services/` 的活）。 */
   sha256: string;
@@ -148,7 +161,13 @@ export interface ChatMeta {
 
 // ---------------------------------------------------------------- 消息
 
-/** 消息角色。`other` 兜住 `developer/message` 这类非对话消息，不丢内容也不假装是助手。 */
+/**
+ * 消息角色。`other` 兜住 `developer/message` 这类非对话消息，不丢内容也不假装是助手。
+ *
+ * `system` 只为类型与 `roleLabel()` 的分支保留：`toMessages()` **不再产出** `system` 行
+ * （DSH 系统提示词是内部指令，读侧直接丢弃，见 `toMessages` 的文档）。变的是哪些事件能走到
+ * 渲染器，不是渲染器的词汇表。
+ */
 export type ChatRole = 'user' | 'assistant' | 'tool' | 'system' | 'other';
 
 /** 一条可读消息。 */
@@ -165,7 +184,7 @@ export interface ChatMessage {
 /** `toMessages` 的结果：跳过多少行一并给出（页面可用来提示「部分事件不展示」）。 */
 export interface ChatMessageParse {
   messages: ChatMessage[];
-  /** 被跳过的行数（坏 JSON + 不展示的事件类型 + 内容为空的消息）。 */
+  /** 被跳过的行数（坏 JSON + 不展示的事件类型 + 内容为空的消息 + 系统提示词 / 非真人来源的 `user/message`）。 */
   skipped: number;
 }
 
@@ -189,7 +208,12 @@ interface RawIndexLine {
 /** 隐藏行的 id 白名单（与 `chatStore.isSafeChatId` 同口径），坏 id 只让该行失效。 */
 const HIDE_ID_PATTERN: RegExp = /^[A-Za-z0-9._-]+$/;
 
-/** 消息内容数组里的一段（只有 `text` 段会被读，图片等其它段直接跳过）。 */
+/**
+ * 消息内容数组里的一段。
+ *
+ * **只有 `type === 'text'` 的段会被读**：`reasoning`（模型私有推理）、`tool-call`、`image`、未知段
+ * 一律跳过，且**连 `text` 字段都不读** —— `reasoning` 段恰好也带 `text`，读它就是本缺陷的成因。
+ */
 interface ChatPart {
   type?: string;
   text?: string;
@@ -201,6 +225,17 @@ interface ChatMessagePayload {
   content?: string | ChatPart[] | null;
 }
 
+/**
+ * 事件来源标记（`data.source`）。
+ *
+ * 只声明本模块读的 `kind`：真人输入是 `kind:"user"`；`runtime-context` / `time-context` / `schedule` /
+ * `skill-catalog` 等（等等）是 DSH 注入的上下文，不是用户说的话。其它 source 字段（`sections` / `id`
+ * 之类）一概不读。
+ */
+interface ChatEventSource {
+  kind?: string;
+}
+
 /** 事件行的 `data`（只声明本模块读的键）。 */
 interface ChatEventData {
   content?: string | ChatPart[] | null;
@@ -208,6 +243,8 @@ interface ChatEventData {
   name?: string;
   callId?: string;
   title?: string;
+  /** 事件来源（缺字段 / `null` 都当「没有合成标记」）；本模块只读其中的 `kind`。 */
+  source?: ChatEventSource | null;
 }
 
 /** 事件行（`{type,seq,time,data,...}`）。 */
@@ -345,7 +382,67 @@ function isoFromEpochMs(millis: number): string {
   return date.toISOString();
 }
 
-/** 内容字段 → 可读文本：**同时支持 string 与 `[{type:'text',text}]` 两种形态**。 */
+/**
+ * `user/message` 的**来源白名单**（导出侧与读侧共用同一条口径）。
+ *
+ * 只有真人打字产生的 origin 才该出现在这里。真实会话普查（2595 个会话）里 `data.source.kind`
+ * 有 19 种，其余 `time-context` / `schedule` / `skill-catalog` / `runtime-context` 等（等等）都是
+ * DSH 注入的上下文。**每加一个成员就等于让它变成用户可见的「我」的气泡**，所以加成员必须是
+ * 有意的决定，不能顺手加。
+ */
+export const USER_MESSAGE_SOURCE_ALLOW: string[] = ['user'];
+
+/**
+ * 来源标记里的 `kind`（只读这一个字段；缺字段 / 非字符串 → 空串，绝不抛）。
+ *
+ * 只给 `isUserAuthoredSource()` 用：成员判定只写在那个谓词里，这里不复制第二份。
+ */
+function sourceKindOf(source: ChatEventSource | null | undefined): string {
+  if (source === undefined || source === null) {
+    return '';
+  }
+  if (typeof source !== 'object') {
+    return '';
+  }
+  const kind: string | undefined = source.kind;
+  if (typeof kind !== 'string') {
+    return '';
+  }
+  return kind.trim();
+}
+
+/**
+ * 这条 `user/message` 的来源是否「真人写的」——**白名单**，fail-closed。
+ *
+ * 导出侧只发布「source 缺失」或白名单内的 kind；读侧用同一条白名单兜已发布/已提交的旧转录
+ * （黑名单只挡得住 `runtime-context` 一种，其余合成分录会被画成「我」的气泡）：
+ * - `source` 缺失 / `null` / 非对象 → **是**（旧版本转录根本不写 source，不能因此整段丢失）；
+ * - `source` 是对象但 `kind` 不是字符串（含缺字段）→ **不是**（来源不明就 fail-closed）；
+ * - `kind.trim()` 命中 `USER_MESSAGE_SOURCE_ALLOW` → 是；其余一律不是（大小写敏感）。
+ *
+ * 判断收口在这里：`toMessages` 只把 `data.source` 传进来，不自己拆形状；任何 JSON 形状都不抛。
+ */
+export function isUserAuthoredSource(source: ChatEventSource | null | undefined): boolean {
+  if (source === undefined || source === null) {
+    return true;
+  }
+  if (typeof source !== 'object') {
+    return true;
+  }
+  const kind: string = sourceKindOf(source);
+  if (kind.length === 0) {
+    return false;
+  }
+  return USER_MESSAGE_SOURCE_ALLOW.indexOf(kind) >= 0;
+}
+
+/**
+ * 内容字段 → 可读文本：**同时支持 string 与 `[{type:'text',text}]` 两种形态**。
+ *
+ * 数组形态**只拼 `type === 'text'` 的段**：`reasoning` 是模型私有推理，把它当正文就是本缺陷
+ * （真机 `seq=15` 的 `[reasoning, tool-call]` 被画成一条助手消息、`seq=22` 的推理排在正文之前）。
+ * 其它类型的段连 `text` 字段都不读，所以任何形态的输入都不会抛。
+ */
 function contentText(content: string | ChatPart[] | null | undefined): string {
   if (typeof content === 'string') {
     return normalizeText(content);
@@ -356,15 +453,18 @@ function contentText(content: string | ChatPart[] | null | undefined): string {
   if (Array.isArray(content)) {
     const parts: string[] = [];
     for (let index = 0; index < content.length; index++) {
-      const part: ChatPart | null = content[index];
-      if (part === null) {
+      const part: ChatPart | null | undefined = content[index];
+      if (part === null || part === undefined) {
         continue;
       }
-      const text: string = typeof part.text === 'string' ? part.text : '';
-      if (text.length === 0) {
+      // 先看类型、再看文本：非 text 段（reasoning / tool-call / image / 未知）直接跳过且不读 text。
+      if (part.type !== 'text') {
         continue;
       }
-      parts.push(text);
+      if (typeof part.text !== 'string' || part.text.length === 0) {
+        continue;
+      }
+      parts.push(part.text);
     }
     return normalizeText(parts.join('\n'));
   }
@@ -820,7 +920,16 @@ export function filterBySegment(
  *
  * 支持的内容形态（`docs/RESEARCH-session-import.md` §3.2 实测）：
  * 1. `content` 是 **string**（旧版本 / 单段文本）；
- * 2. `content` 是 **数组** `[{type:'text',text:'…'}, …]`（当前版本；只拼 `text` 段，图片段跳过）。
+ * 2. `content` 是 **数组** `[{type:'text',text:'…'}, …]`（当前版本；**只拼 `type === 'text'` 的段**：
+ *    `reasoning` 是模型私有推理，`tool-call` / `image` / 未知段也不是正文 —— 一律跳过且不读其 `text`）。
+ *
+ * 两类事件在这一层被丢弃（只 `skipped++`，不产出任何行）。导出侧已经在收紧，但**已经发布/提交的
+ * 转录里仍然带着**这些内容，读侧兜不住就等于永远兜不住：
+ * - `system/message`：DSH 的**系统提示词**是内部指令，详情页永远不给终端用户看（真机 3035 字符）；
+ * - `user/message` 且来源**不在白名单**（`isUserAuthoredSource()` 为假）：只有 `data.source` 缺失或
+ *   `kind:"user"` 才是用户自己打的字；`time-context` / `schedule` / `skill-catalog` / `runtime-context`
+ *   等（等等）是 DSH 注入的上下文（工作目录、系统提醒、技能目录…），画成用户气泡会让用户以为
+ *   自己在跟机器对话。
  *
  * 工具调用只留一行 `🔧 <name>`：参数与结果里常含绝对路径、命令输出、大段文件内容，
  * 列表/详情页把它们铺开会淹没对话本身（脱敏是上传侧的责任，见 `docs/CHAT-SYNC.md` §7）。
@@ -850,6 +959,13 @@ export function toMessages(jsonlText: string): ChatMessageParse {
     const at: string = isoAt(raw.time);
 
     if (type === 'user/message') {
+      // 合成来源不是用户说的话（真机 seq=12 被画成含 `<system-reminder>` 的用户气泡）：
+      // 已发布的转录里仍有 time-context / skill-catalog / runtime-context 等，读侧按白名单一律丢弃。
+      const source: ChatEventSource | null | undefined = data === null ? null : data.source;
+      if (!isUserAuthoredSource(source)) {
+        skipped++;
+        continue;
+      }
       const text: string = contentText(data === null ? null : data.content);
       if (text.length === 0) {
         skipped++;
@@ -877,12 +993,9 @@ export function toMessages(jsonlText: string): ChatMessageParse {
     }
 
     if (type === 'system/message') {
-      const text: string = messageText(data);
-      if (text.length === 0) {
-        skipped++;
-        continue;
-      }
-      messages.push({ role: 'system', text: text, at: at });
+      // DSH 的系统提示词是内部指令（真机 seq=10，3035 字符）：详情页永远不展示，一行都不产出。
+      // `ChatRole` 的 `system` 分支只为类型 / `roleLabel()` 保留，`toMessages()` 不再产生该角色。
+      skipped++;
       continue;
     }
 
