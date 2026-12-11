@@ -2280,3 +2280,25 @@ PC 侧加一句「已送达」也不行：它对发送方（平板）不可见�
 **明确没改的东西**：`syncProtocol.ts` 的 `assertWritable`、云端面板与 sheet、传输/lease 面、`chat-prompts` 线格式与投递账本均未动；没有回执、没有「已送达」状态，`onPageShow` 仍只是重读不拉取。
 
 **未验证 / 留待后续（登记，不宣称关闭）**：reconcile 键图硬化（建议 trim 判据 + 原型无关键图，评审 P3-1）；behind-after-recovery 专测（P3-2）；真机上「保留实例内退场」从未观察到（两条最终帧都是新实例，退场真机证据 = frame-1 小字 0 + 单元测试）；demo 渲染器对等（Markdown/KaTeX/Mermaid）仍开放，本批未做。
+
+## 7.46 b62 批次：保活 ChatDetail 重新可见时请求前台周期（Option A 到达）+ reconcile 键图硬化 + behind-after-recovery 专测（2026-12-11，工作树**未提交**，HEAD `a40eeda`）
+
+**动因**：b59 起保活的 ChatDetail 重新可见只重读本地已有字节——页面遮住期间 PC 落进共享仓库的回复必须等 Back→Home 触发拉取、再重进页面（重建实例）才可见；§7.45 的「`onPageShow` 仍只是重读不拉取」在保活返回场景下由此被本批更新（页面**连续可见**期间仍不拉取，无定时器）。侦察（`.tmp/b62-recon/REPORT.md`）确认协调器无订阅/完成回调 API，跟随者共享 leader 结果（`homeGlobalRefresh.ts:231-234`），且每个 leader 周期在开始时落 `lastAttemptAt`——Option A（页面自己请求 + 等自己的 `runOnce`）是最小面，不新建订阅、不新增触发名。
+
+**本批登记的三项能力（落到既有模块条目上增量登记，不新建平行模块行）**：
+
+| 既有模块（条目位置） | 本批增量 | 关键行 / 钉子 |
+| --- | --- | --- |
+| 会话页 `pages/ChatDetail.ets`（`mod-app-chat-composer`，§7.37/§7.45） | 新增私有方法 `requestForegroundOnShow()`：与首页 `maybeForegroundSync()` **同一顺序**——页面状态 → 冷启动挂起守卫（进程单例 `homeStartupSync.snapshot()`，`requested && !attempted` 返回，首周期归冷启动）→ 配置冷读（`settingsStore.load` + `isRepoConfigured`，三字段与首页逐字同形）→ 在途事实（`globalRefreshCoordinator.isRefreshing()`）→ 冷却判定（`shouldRunForegroundTrigger`，`lastAttemptMs` 读协调器 `lastAttemptAt()`，五分钟）→ 到期或在途才带 **Chats 形状的自有绑定+覆盖项**（`bindBridgeRunner` + `markSyncing`/`runCycle`）调 `runOnce(…, 'foreground')`（复用既有触发名闭集）→ 静默吞未接线拒绝（不弹 toast、状态行仍是唯一失败面）→ `disposed` 复检 → 完成后 `refreshTranscript()` 重读。两处刻意偏离首页：**在途不跳过、跟随同一次周期**（协调器跟随者共享 leader 结果；到期计算仍按首页传 `inFlight:false`，在途事实另行读）；**自带绑定/覆盖**而非 `undefined`（首页钩子在时合并继承其读回与状态落点，不在时也不裸奔）。`onPageShow()` 非首次 show 时先保留既有立即本地重读（b59），再 `void this.requestForegroundOnShow()`；首次 show 仍由 `firstShow` 跳过。无定时器、无轮询、无新增订阅、不新增触发名。完成路径不清点 pending（评审 R2-P3-1，随后登记） | `ChatDetail.ets:246-256`（`onPageShow` 三步）、`:459-511`（方法本体，触发 `:491-503`、完成重读 `:507-510`）;未改：`model/homeGlobalRefresh.ts`、`model/syncTriggerPolicy.ts`、`model/homeStartupSync.ts`、`pages/Home.ets`（全部逐字节未动）；钉子：`chatDemoAlign` CDA-14 新增（评审 Phase 1 登记其配置门/绑定范围/中间 `disposed` 复检为覆盖缺口 R-P3-1…3，仍为 P3） |
+| 平板读侧 `model/chatList.ts`（§7.44 chatList 行 / §7.45 对账行） | **P3-1 硬化**：`reconcileLocalTexts` 的两张键图由普通对象 `{}` 改 `Map<string, boolean>`（promptIds `:1091`、localIds `:1104`；读写 `:1098/:1111` set、`:1122/:1136` has），资格判据统一为 `trim().length > 0`（`:1097/:1110/:1134`，与 `promptIdOf` 同口径；键本身仍逐字原样，trim 只判空）——`"__proto__"` 不再被原型语义吞键，空白 id 不再冒充带 id 条目。对账语义本身（精确键/无 id 文本回退/blocked 不退）未变 | `chatList.ts:1091-1140`;用例：`chatList.test.mjs` 的 `__proto__` 精确键退出、空白 id 文本回退退出、空白 id 不匹配留存三例。评审登记：文本池侧的空白/`__proto__` 覆盖缺口仍为 P3（R-P3-4），本批收的是实现面 |
+| 同步周期 `model/syncCycle.ts`（`mod-v2-sync-wiring`，§7.43/§7.45 恢复行） | **P3-2 专测 b61-6**（纯测试增量，周期代码未动）：behind-after-recovery 场景 characterization——恢复 push 落地、rival 把 origin 再推一格、重 fetch 推导出 `behind` 走既有快进分支；断言恰好一次 push、零新提交、零 `resetHardOrigin`、恰好一次快进、搁浅 SHA 仍是新 origin 祖先。夹具以默认关的可选能力扩展（`parents` 祖先图 + `landingThenRivalPush` 包装器，原假件静态关系表达不了「落地后 rival 再推」） | `syncWiring.test.mjs:1361`（b61-6）、`:1213`（包装器）；先绿后钉（对已修复代码的 characterization，非红先行）；`ffFails` 变体为可选项，未建 |
+
+**取代关系（登记）**：§7.45「`onPageShow` 仍只是重读不拉取」与「保留实例内退场真机未观察」的未验证登记，在保活返回场景下由本节更新：重新可见可请求到期前台周期并在完成后重读；但连续可见期间仍无拉取，退场在真机的状态见下（载荷无键挡住，非本批代码问题）。
+
+**门与真机（数字与 `docs/VERIFICATION.md` §15.44 b62 追加一致；批准措辞与归因边界见该追加）**：App 全量 freeze2 PASS 3901/3901（clean re-run，单次运行）；更早的 integration OH3 时序失败（`overlayHygiene.test.mjs:263`）与 freeze1 GCA-04 失败→按名重定向 2→3 为执行方记录在案的历史（评审未从捕获复核，不得升级为评审事实）；validate 8/8、tsc exit 0、overlay 门前门后干净、bump 一行 1000017→1000018 其余字节不变。插件 b62 未动、全量未重跑（Lead 指示），定向 65/parity 24 沿用 chunk 1 记录（见追加）。独立评审 PASS-with-P3（P0/P1/P2 0，P3×8）。真机 vc1000018：一条消息 `b62-arrival-check`（`tp-c599dad260f077a4`）——FRAME-A 普通气泡小字 0（真机已证）、kick stamp K=1797000346740/`fbf3fb16`、PC splice seq39、turn `completed` seq59、导出 `0ac11e95`→`eb5fb88f`(mc9)；FINAL 前台 FRAME-B（陈旧本地帧 + origin 已 fetch 在途）→ stamp 前进 1797001090448 + 拉取 → FRAME-C 同一保活实例上回复可见、小字 0，**carrier 已证**（无 Back/重点击/重建；hilog 触发行未读，归因靠时序+代码路径）。同帧发现：导出载荷无 `source.rpcId`（原始行有、全部已发布快照皆无；磁盘 dist 逻辑正确；运行中 DSH 主进程族启动于 08:09:52、从未重启加载新 dist——**过期导出器推理强支持**），故 FRAME-C 同屏出现转录+本地两颗同文气泡，**真机退场未证**（单元测试已证；补证须 DSH 重启加载现 dist 后另发取证，未做、属 Lead/用户决定）。
+
+**回滚**：还原 `ChatDetail.ets` 的 `requestForegroundOnShow` 与 `onPageShow` 第三步、`chatList.ts` 的键图两处增量及对应测试（CDA-14、`chatList` 硬化三例、syncWiring b61-6 与夹具可选增量）即可；不涉及数据迁移。回滚后保活页面回到 b59「只重读、须 Back→Home 拉取」的旧行为，键图回到普通对象（`"__proto__"`/空白 id 边沿复现，仍为 fail-safe 方向）。
+
+**明确没改的东西**：协调器/策略/冷启动纯模型与 `Home.ets` 逐字节未动；不新增触发名（闭集五名不变）、不新增定时器/轮询/订阅；插件代码 b62 未动；`assertWritable` 与恢复分支语义未动；没有回执、没有「已送达」、没有跟随者静默跳过（跟随者等同一次周期）；`refreshTranscript()` 自身守卫（失败不擦屏、零条不清空、闸内对账）未动。
+
+**未验证 / 留待后续（登记，不宣称关闭）**：真机同实例退场（须过期导出器经重启换上带 `source.rpcId` 的载荷后另证；重启本身未授权未做——R2-P3-3）；完成路径不清点 pending 的陈旧计数行（R2-P3-1，`ChatDetail.ets:640-642` 一带只在 appear/show/发送时清点，FRAME-C 可见 ×1 而 journal 已空，下次 show 自愈，后续候选为周期 await 后补一次清点，本批未修）；负对照 skipped-timing（导出晚于 K+240，探针 fg 不到期数据点只是时序归因，不是缺口关闭——R2-P3-2）；CDA-14 配置门/绑定范围/中间 `disposed` 钉子缺口与池侧 `__proto__`/空白覆盖缺口、authored ancestry map（R-P3-1…5，测试质量 P3）；`[sync-trigger] foreground` hilog 行真机未读；demo 渲染器对等（Markdown/KaTeX/Mermaid）仍开放，本批未做。
