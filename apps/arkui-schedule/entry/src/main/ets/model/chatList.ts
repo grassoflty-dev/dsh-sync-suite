@@ -1054,7 +1054,8 @@ export function toMessages(jsonlText: string): ChatMessageParse {
 
 /**
  * 一条页面乐观本地气泡：`text` 是发送时截下的草稿原文，`id` 是发送时铸的 tp-id。
- * 没有 `id` 的旧条目（`id` 缺席 / 空串）只能按文本对账（见 `reconcileLocalTexts`）。
+ * 没有可用 `id` 的条目（`id` 缺席 / 空串 / 纯空白）只能按文本对账（见 `reconcileLocalTexts`）；
+ * 「可用」与 `promptIdOf` 同一判据：字符串且 `trim()` 非空。
  */
 export interface LocalTextEntry {
   id?: string;
@@ -1065,9 +1066,12 @@ export interface LocalTextEntry {
  * 本地乐观气泡退场对账（纯函数：不做 IO、不改入参、结果确定；返回新数组，条目仍是原对象）。
  *
  * 页面发送后先把 `{id, text}` 留在本地列表；转录重读后用本函数算「还剩哪些本地条目」：
- * 1. **精确键优先**：带非空 `id` 的条目，当且仅当某条转录消息的 `promptId === id` 时退场。
+ * 1. **精确键优先**：带可用 `id`（字符串且 `trim()` 非空；纯空白 / 空串 / 缺席都算无 `id`，
+ *    与 `promptIdOf` 对 `promptId` 的判据一致）的条目，当且仅当某条转录消息的 `promptId === id` 时退场。
+ *    相等比较逐字进行（`trim()` 只判空，不改键本身）。键图用 `Map` 而非普通对象，避免
+ *    `promptId === "__proto__"` 之类键的赋值被原型语义吞掉。
  *    被精确键命中的转录行先被消费，不再进入下一步的文本池（同一条转录行不会退场两条本地气泡）。
- * 2. **文本回退（只对无 `id` 条目）**：本地文本用与转录文本同一个 `normalizeText` 归一后，
+ * 2. **文本回退（只对无可用 `id` 的条目，含纯空白 `id`）**：本地文本用与转录文本同一个 `normalizeText` 归一后，
  *    按转录顺序消费 `role === 'user'` 的行，一次一条、一条一次（重复文本逐次退场，
  *    如本地 `[A, A]` 对转录 `[A]` 只退场第一条；`[A, B]` 对 `[B, A]` 两条都退场）。
  * 3. **带 `id` 的条目永不按文本退场。** 已知界限：已送达消息的已发布行若还没有 `rpcId`
@@ -1082,27 +1086,29 @@ export function reconcileLocalTexts(
   const localList: readonly LocalTextEntry[] = Array.isArray(locals) ? locals : [];
   const messageList: readonly ChatMessage[] = Array.isArray(messages) ? messages : [];
 
-  // 精确键集合：转录里出现过的全部 promptId（相等比较是逐字精确匹配）。
-  const promptIds: Record<string, boolean> = {};
+  // 精确键集合：转录里出现过的全部可用 promptId（trim 非空才算，与 promptIdOf 同判据；
+  // 键逐字保留）。键图用 Map：普通对象的 "__proto__" 等键赋值会被原型语义吞掉。
+  const promptIds: Map<string, boolean> = new Map<string, boolean>();
   for (let index = 0; index < messageList.length; index++) {
     const message: ChatMessage | null = messageList[index];
     if (message === null || message === undefined) {
       continue;
     }
-    if (typeof message.promptId === 'string' && message.promptId.length > 0) {
-      promptIds[message.promptId] = true;
+    if (typeof message.promptId === 'string' && message.promptId.trim().length > 0) {
+      promptIds.set(message.promptId, true);
     }
   }
 
-  // 带 id 的本地条目集合：用来让精确键先行消费——命中 promptId 的用户行不进文本池。
-  const localIds: Record<string, boolean> = {};
+  // 带可用 id 的本地条目集合：用来让精确键先行消费——命中 promptId 的用户行不进文本池。
+  // 纯空白 id 不入此图（按无 id 处理），其同文行因此仍可被文本回退消费。
+  const localIds: Map<string, boolean> = new Map<string, boolean>();
   for (let index = 0; index < localList.length; index++) {
     const local: LocalTextEntry | null = localList[index];
     if (local === null || local === undefined) {
       continue;
     }
-    if (typeof local.id === 'string' && local.id.length > 0) {
-      localIds[local.id] = true;
+    if (typeof local.id === 'string' && local.id.trim().length > 0) {
+      localIds.set(local.id, true);
     }
   }
 
@@ -1113,7 +1119,7 @@ export function reconcileLocalTexts(
     if (message === null || message === undefined || message.role !== 'user') {
       continue;
     }
-    if (typeof message.promptId === 'string' && localIds[message.promptId] === true) {
+    if (typeof message.promptId === 'string' && localIds.has(message.promptId)) {
       continue; // 精确键已认领这条转录行，不再按文本重复退场另一条本地气泡。
     }
     textPool.push(normalizeText(message.text));
@@ -1125,9 +1131,9 @@ export function reconcileLocalTexts(
     if (local === null || local === undefined) {
       continue;
     }
-    if (typeof local.id === 'string' && local.id.length > 0) {
-      // 带 id：只认精确键，绝不按文本回退。
-      if (promptIds[local.id] !== true) {
+    if (typeof local.id === 'string' && local.id.trim().length > 0) {
+      // 带可用 id：只认精确键（逐字匹配），绝不按文本回退。纯空白 id 到这里即按无 id 走文本回退。
+      if (!promptIds.has(local.id)) {
         remaining.push(local);
       }
       continue;
