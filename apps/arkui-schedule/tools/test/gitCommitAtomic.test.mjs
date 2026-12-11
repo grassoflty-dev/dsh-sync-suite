@@ -312,8 +312,34 @@ test('GCA-04 both writers take the same lock; buffer drain, subject and trailers
 
   assert.match(cycleSrc, /withWriteLock\?<T>\(task: \(\) => Promise<T>\): Promise<T>;/);
   assert.match(cycleSrc, /async function runGitWrite<T>\(port: GitPort, task: \(\) => Promise<T>\): Promise<T>/);
-  assert.equal((cycleSrc.match(/runGitWrite\(port, async/g) || []).length, 2,
-    'bootstrap 与普通周期两处写口都必须进闸');
+  // b61 retarget（旧钉 2 → 3）：第三处写口是 b61 搁浅 ahead 恢复推送——ahead 且门禁码
+  // E_NOT_SYNCED 时在同一把闸内只做既有 port.pushMain()（published stranded HEAD），
+  // 随后重新 fetch + 重新推导关系。本文件 src 不剥注释，故只认调用形状
+  // `runGitWrite(port, async`，注释里的字面量不计入。
+  assert.equal((cycleSrc.match(/runGitWrite\(port, async/g) || []).length, 3,
+    'bootstrap、普通周期与 b61 ahead 恢复三处写口都必须进闸');
+  // b61 恢复写口钉死（加强）：(a) 在 runGitWrite 闸内；(b) 只调 pushMain，不 add/commit、
+  // 不是本周期尾段推送；(c) 整条恢复分支绝不 resetHardOrigin（会丢弃搁浅提交）。
+  const recoveryAt = cycleSrc.indexOf("relation === 'ahead' && gate.code === 'E_NOT_SYNCED'");
+  assert.ok(recoveryAt >= 0, 'b61 ahead 恢复分支必须存在（ahead 且门禁码 E_NOT_SYNCED）');
+  const recoveryBody = cycleSrc.slice(recoveryAt);
+  const recoveryEnd = recoveryBody.indexOf('strandedRecovered = true;');
+  assert.ok(recoveryEnd > 0, 'b61 恢复分支必须以 strandedRecovered 收口');
+  const recoveryBranch = recoveryBody.slice(0, recoveryEnd);
+  assert.match(recoveryBranch, /runGitWrite\(port, async \(\)[^\n]*\n\s*await port\.pushMain\(\);/,
+    'b61 恢复推送必须在 runGitWrite 闸内只调 pushMain');
+  assert.equal((recoveryBranch.match(/await port\.pushMain\(\);/g) || []).length, 1,
+    'b61 恢复分支恰好一次 pushMain（不是尾段推送的副本）');
+  assert.doesNotMatch(recoveryBranch, /port\.commit\(|port\.addPaths\(|port\.resetHardOrigin\(/,
+    'b61 恢复分支绝不建新提交、绝不 resetHardOrigin');
+  assert.doesNotMatch(recoveryBranch, /resetHardOrigin\(/,
+    'b61 恢复分支零 resetHardOrigin 调用');
+  // (d) 既有两处写口形状不变的正向钉：bootstrap 仍 commit→push 进闸，
+  // 普通周期尾段仍在 commit(subject) 之后于同一闸内 pushMain。
+  assert.match(cycleSrc, /await port\.commit\(BOOTSTRAP_COMMIT_MESSAGE\);[\s\S]{0,120}await port\.pushMain\(\);/,
+    'bootstrap 写口形状不变（commit 后在闸内 pushMain）');
+  assert.match(cycleSrc, /await port\.commit\(`\$\{COMMIT_PREFIX\}\$\{touchedDays\} days`\);[\s\S]{0,400}await port\.pushMain\(\);/,
+    '普通周期写口形状不变（commit 后在闸内 pushMain）');
   assert.match(cycleSrc, /`\$\{COMMIT_PREFIX\}\$\{touchedDays\} days`/, 'subject 不能漂移');
 
   // runner 的缓冲仍存在，但只在 commit 里排空一次；桥参数与白名单保持原样。

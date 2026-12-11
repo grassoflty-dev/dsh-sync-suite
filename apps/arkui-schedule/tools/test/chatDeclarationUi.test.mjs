@@ -8,14 +8,17 @@
 // 本文件钉七件事：
 //  1. 弹层不再渲染「待建」块，也不再 import 任何请求 / 回执模块（CDU-01）；
 //  2. 弹层有了种类选择，**词与 `pages/Chats.ets` 顶部分段逐字相同**，默认 = 打开它的分段（CDU-02/03）；
-//  3. 每个面**恰好一个**新建入口（两段都渲染，但只一个按钮），入口只经 `chatDeclarationStore.declare`（CDU-04/05）；
+//     b60 起第三个装配点 `pages/panes/DotsPane.ets` 同样传入本面板分段（dots），云端面板仍传 cloud；
+//  3. 每个面**恰好一个**新建入口（Chats 页 / 云端面板各一个「新建云端对话」、dots 面板一个 dots 入口），
+//     入口只经 `chatDeclarationStore.declare`（CDU-04/05，CDU-12 钉 dots 入口的渲染树落点）；
 //  4. 声明行的现状句由模型的 `DECLARED_DETAIL` 经 `model/chatList.mergeDeclaredRows` 合并成行内 `detail`，
 //     页面渲染它、**不重写**那句（CDU-06）；
 //  5. `pages/ChatDetail.ets` 对「已声明、内容还没到」的行渲染诚实的未同步空态：不是错误、不说会话不存在，
 //     并且**没有输入框 / 发送入口**（没有 transcript，也没有任何一端在听）（CDU-07/08）；
 //  6. `tab-` 形状**不是**「内容待同步」的证据（评审 F-P3-2）：载荷读失败时还要向 store 复核声明真的可读，
 //     声明不在就落回原有的「会话文件不完整」错误态（CDU-09）；
-//  7. 四份 UI 文件的可执行代码里不再残留同意 / 请求 / 回执类措辞（CDU-10），种类换算只有一个出口（CDU-11）。
+//  7. 五份 UI 文件的可执行代码里不再残留同意 / 请求 / 回执类措辞（CDU-10），种类换算只有一个出口（CDU-11）；
+//     b60 新增 dots 面板入口的渲染树落点（CDU-12）。
 //
 // 只读源码，不跑 ArkUI：ArkTS 编译是设计者的活（`build-harmony.ps1`），本文件只保证「文案与结构不会漂」。
 import assert from 'node:assert/strict';
@@ -27,6 +30,7 @@ import { ETS_ROOT, matchBrace, readEts, stripComments } from './helpers/etsSourc
 const SHEET_REL = 'main/ets/components/ChatCreateSheet.ets';
 const CHATS_REL = 'main/ets/pages/Chats.ets';
 const PANE_REL = 'main/ets/pages/panes/CloudChatPane.ets';
+const DOTS_PANE_REL = 'main/ets/pages/panes/DotsPane.ets';
 const DETAIL_REL = 'main/ets/pages/ChatDetail.ets';
 const MODEL_REL = 'main/ets/model/chatDeclaration.ts';
 /** 视觉档位的唯一来源：`ActionButton` 的两张颜色表（选中态只读它，不抄任何色值）。 */
@@ -35,12 +39,14 @@ const ACTION_REL = 'main/ets/components/ActionButton.ets';
 const SHEET_RAW = readEts(SHEET_REL);
 const CHATS_RAW = readEts(CHATS_REL);
 const PANE_RAW = readEts(PANE_REL);
+const DOTS_PANE_RAW = readEts(DOTS_PANE_REL);
 const DETAIL_RAW = readEts(DETAIL_REL);
 const MODEL_RAW = readEts(MODEL_REL);
 
 const SHEET = stripComments(SHEET_RAW);
 const CHATS = stripComments(CHATS_RAW);
 const PANE = stripComments(PANE_RAW);
+const DOTS_PANE = stripComments(DOTS_PANE_RAW);
 const DETAIL = stripComments(DETAIL_RAW);
 const ACTION = stripComments(readEts(ACTION_REL));
 
@@ -220,10 +226,13 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
     assert.match(about,
       /this\.segment = this\.initialSegment === SEGMENT_DOTS \? SEGMENT_DOTS : SEGMENT_CLOUD;/,
       'aboutToAppear 必须把 @Prop 的打开分段同步到本地 @State');
-    // 两个装配点各自给出真实的「打开分段」。
+    // 三个装配点各自给出真实的「打开分段」。
     assert.match(CHATS, /initialSegment: this\.kind,/, 'Chats 页必须把当前分段作为默认种类');
     assert.match(PANE, /initialSegment: PANE_SEGMENT,/, '云端面板必须把本面板的分段（纯云端）作为默认种类');
     assert.match(PANE, /const PANE_SEGMENT: string = 'cloud';/, '面板的默认分段有唯一常量');
+    // b60（新增正向钉，云端两条原样不变）：dots 面板是第三个装配点，默认分段必须是 dots。
+    assert.match(DOTS_PANE, /initialSegment: PANE_SEGMENT,/, 'dots 面板必须把本面板的分段（dots）作为默认种类');
+    assert.match(DOTS_PANE, /const PANE_SEGMENT: string = 'dots';/, 'dots 面板的默认分段有唯一常量');
   });
 
   test('CDU-04 每个面恰好一个新建入口，两段都渲染（不再有「只在云端段」的分支）', () => {
@@ -235,14 +244,25 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
     // b35 的「只有云端段才有新建按钮」随 kind 选择一起作废：那段条件不在渲染树里了。
     assert.equal(/if \(this\.kind === 'cloud'\) \{/.test(CHATS), false,
       'Chats.ets 不得再用「只在云端段」的 if 包住新建入口');
-    // 也不许在 dots 段另造第二个入口（弹层里的选择就是 dots 的入口）。
-    assert.equal(/新建 dots|新建dots/.test(CHATS + PANE), false, '不得新造第二个新建按钮');
+    // 也不许在 Chats 页 / 云端面板另造第二个入口（弹层里的选择就是另一种类的入口）。
+    // b60 retarget（CDU-04 后半，old→new，范围收紧不放宽）：旧禁令的范围是 CHATS+PANE，
+    // 仍逐字保留在同一范围；dots 面板从此是第三个面、恰好一个 dots 入口（默认 dots），
+    // 且不得用云端标签（默认种类与标签不一致就是误导）。
+    assert.equal(/新建 dots|新建dots/.test(CHATS + PANE), false, 'Chats 页 / 云端面板不得新造第二个新建按钮');
+    assert.equal((DOTS_PANE.match(/label: '新建 dots 对话'/g) ?? []).length, 1,
+      'DotsPane 必须恰好一个新建入口（标签逐字为「新建 dots 对话」）');
+    assert.equal((DOTS_PANE.match(/label: '新建云端对话'/g) ?? []).length, 0,
+      'DotsPane 不得用「新建云端对话」标签（本面板默认种类是 dots）');
+    assert.equal(/ChatPendingList/.test(DOTS_PANE), false, 'DotsPane 不得再装配 ChatPendingList');
   });
 
-  test('CDU-05 两个视图都只经 chatDeclarationStore.declare(title, kind)，且没有 tick / 请求残留', () => {
+  // b60 retarget（CDU-05，old→new，收紧）：「两个视图」→「三个视图」，DotsPane 与云端面板
+  // 同款只经 declare(title, kind) 写声明；其余逐项断言对三视图同样成立（一条不删）。
+  test('CDU-05 三个视图都只经 chatDeclarationStore.declare(title, kind)，且没有 tick / 请求残留', () => {
     for (const [label, code, spec] of [
       ['pages/Chats.ets', CHATS, "'../services/chatDeclarationStore'"],
-      ['CloudChatPane.ets', PANE, "'../../services/chatDeclarationStore'"]
+      ['CloudChatPane.ets', PANE, "'../../services/chatDeclarationStore'"],
+      ['DotsPane.ets', DOTS_PANE, "'../../services/chatDeclarationStore'"]
     ]) {
       assert.equal((code.match(/chatDeclarationStore\.declare\(title, kind\)/g) ?? []).length, 1,
         `${label} 必须恰好一次 declare(title, kind)`);
@@ -260,21 +280,22 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
   test('CDU-06 声明行的现状句只在模型里：页面渲染行内 detail，不重写那句', () => {
     assert.equal(stringConst(MODEL_RAW, 'DECLARED_DETAIL'), DECLARED_SENTENCE,
       'model/chatDeclaration.DECLARED_DETAIL 必须逐字等于 b48 那一句');
-    for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE]]) {
+    // b60：DotsPane 同样经 summaryOf 渲染声明行现状句（否则本面板新建的 dots 声明行会误显「0 条消息」）。
+    for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE], ['DotsPane.ets', DOTS_PANE]]) {
       assert.match(code, /private summaryOf\(item: ChatIndexEntry\): string/, `${label} 必须有一个行摘要出口`);
       assert.match(code, /item\.declared === true/, `${label} 必须只在声明行上换现状句`);
       assert.match(code, /item\.detail === undefined \? '' : item\.detail/, `${label} 必须读模型给的 detail 字段`);
       assert.match(code, /return chatSummaryLine\(item\);/, `${label} 的导出条目仍走时间 + 条数`);
       assert.match(code, /this\.summaryOf\(item\)/, `${label} 的列表必须渲染普通行摘要出口`);
     }
-    // 那句只存在一份：四份 UI 文件里都不许再写一遍。
+    // 那句只存在一份：五份 UI 文件里都不许再写一遍。
     for (const [label, code] of [['ChatCreateSheet.ets', SHEET], ['pages/Chats.ets', CHATS],
-      ['CloudChatPane.ets', PANE], ['ChatDetail.ets', DETAIL]]) {
+      ['CloudChatPane.ets', PANE], ['DotsPane.ets', DOTS_PANE], ['ChatDetail.ets', DETAIL]]) {
       assert.equal(code.includes('已写进共享仓库'), false,
         `${label} 不得重写声明现状句（应 import DECLARED_DETAIL）`);
     }
-    // 成功 toast 也读同一份常量（两页各一次），不是各自拼的句子。
-    for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE]]) {
+    // 成功 toast 也读同一份常量（三个视图各一次），不是各自拼的句子。
+    for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE], ['DotsPane.ets', DOTS_PANE]]) {
       assert.match(code, /promptAction\.showToast\(\{ message: DECLARED_DETAIL \}\)/, `${label} 的 toast 读同一常量`);
       assert.ok(code.includes("from '../model/chatDeclaration'") || code.includes("from '../../model/chatDeclaration'"),
         `${label} 必须 import 模型的 DECLARED_DETAIL`);
@@ -363,13 +384,13 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
       '不允许「先结束加载再复核」的顺序');
   });
 
-  test('CDU-10 四份 UI 文件的可执行代码里没有同意 / 请求 / 回执类措辞', () => {
+  test('CDU-10 五份 UI 文件的可执行代码里没有同意 / 请求 / 回执类措辞', () => {
     const banned = [
       '待建会话', '待创建', '等待电脑', '等电脑处理', '电脑若已开始处理', '已请求',
       '请求已提交', '审批', '同意', 'chat-requests', 'chatRequest', 'expired', 'cancelled'
     ];
     for (const [label, code] of [['ChatCreateSheet.ets', SHEET], ['pages/Chats.ets', CHATS],
-      ['CloudChatPane.ets', PANE], ['ChatDetail.ets', DETAIL]]) {
+      ['CloudChatPane.ets', PANE], ['DotsPane.ets', DOTS_PANE], ['ChatDetail.ets', DETAIL]]) {
       for (const shape of banned) {
         assert.equal(code.includes(shape), false, `${label} 不得残留「${shape}」`);
       }
@@ -385,7 +406,7 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
       '弹层的提交回调必须把种类交给页面（页面不再自己猜）');
     assert.match(SHEET, /this\.onSubmit\(this\.title, this\.declaredKind\(\)\);/,
       '「创建」必须同时提交标题与选中的种类');
-    for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE]]) {
+    for (const [label, code] of [['pages/Chats.ets', CHATS], ['CloudChatPane.ets', PANE], ['DotsPane.ets', DOTS_PANE]]) {
       assert.match(code, /onSubmit: \(title: string, kind: DeclarationKind\): void => \{/,
         `${label} 必须原样接收种类（不重新推导）`);
       assert.match(code, /this\.submitCreate\(title, kind\);/, `${label} 必须把种类交给 submitCreate`);
@@ -393,7 +414,49 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
         `${label} 的 submitCreate 必须接收种类`);
     }
     // 种类只在这两个值之间：任何 `kind: 'cloud'` 之类把 UI 分段当声明种类传出去都算漂移。
-    assert.equal(/declare\(title, this\.kind\)/.test(CHATS + PANE), false,
+    assert.equal(/declare\(title, this\.kind\)/.test(CHATS + PANE + DOTS_PANE), false,
       '不得把 UI 分段（cloud / dots）直接当声明种类传给 store');
+  });
+
+  /**
+   * CDU-12（b60 新增）：dots 面板的新建入口必须真的在渲染树里、走与云端面板同一条弹层装配，
+   * 只把默认分段换成本面板的 dots。判据全部落在剥注释后的代码上（注释里写按钮不算数）：
+   * 入口按钮在 build() 内、四态条件之外（与云端入口同一位置：页头信息之后、状态块之前）；
+   * bindSheet 绑在本面板根 Scroll 上（Visible/Hidden 保活下 Hidden 时入口仍在树上、切回来仍可点）；
+   * CreateSheet() 把 busy/reason 与 initialSegment=本面板常量接进既有 ChatCreateSheet。
+   * 云端入口的常量与装配在本条里重钉一遍，证明 b60 没有顺手改变云端默认。
+   */
+  test('CDU-12 DotsPane 入口在渲染树里：全宽按钮 → bindSheet → ChatCreateSheet（默认 dots，云端仍 cloud）', () => {
+    assert.ok(DOTS_PANE.includes("import { ActionButton } from '../../components/ActionButton';"),
+      'DotsPane 必须 import ActionButton（与云端入口同一按钮组件）');
+    assert.ok(DOTS_PANE.includes("import { ChatCreateSheet } from '../../components/ChatCreateSheet';"),
+      'DotsPane 必须 import 既有 ChatCreateSheet（不得另造弹层）');
+    const sheetRegion = builderRegion(DOTS_PANE, 'CreateSheet');
+    assert.match(sheetRegion, /ChatCreateSheet\(\{/, 'CreateSheet() 必须装配 ChatCreateSheet');
+    assert.match(sheetRegion, /initialSegment: PANE_SEGMENT,/,
+      'dots 入口必须把本面板分段作为默认种类传给弹层');
+    assert.match(sheetRegion, /busy: this\.creating,/, '弹层 busy 必须接本面板 creating（三态之一）');
+    assert.match(sheetRegion, /reason: this\.createReason,/, '弹层 reason 必须接本面板 createReason（三态之一）');
+    const buildRegion = builderRegion(DOTS_PANE, 'build');
+    assert.equal((buildRegion.match(/label: '新建 dots 对话'/g) ?? []).length, 1,
+      'build() 里必须恰好一个「新建 dots 对话」入口（渲染树内，不是注释 / 死代码）');
+    assert.match(buildRegion, /variant: 'primary',/, '入口必须是主操作档（与云端入口同一档位）');
+    assert.match(buildRegion, /block: true,/, '入口必须全宽（与云端入口同一布局）');
+    assert.match(buildRegion, /this\.createReason = '';/, '打开入口必须先清上次失败原因');
+    assert.match(buildRegion, /this\.showCreateSheet = true;/, '入口点击必须置位 showCreateSheet 打开弹层');
+    assert.ok(buildRegion.indexOf("label: '新建 dots 对话'") > 0 &&
+      buildRegion.indexOf("label: '新建 dots 对话'") < buildRegion.indexOf('if (this.errorText.length > 0)'),
+      '入口必须在四态条件之前无条件渲染（空态 / 加载 / 错误时同样可达，与云端入口同一相对位置）');
+    assert.match(buildRegion, /\.bindSheet\(this\.showCreateSheet, this\.CreateSheet\(\),/,
+      '弹层必须经 bindSheet 绑在根 Scroll 上（保活面板 Hidden 不卸载，切回仍可达）');
+    assert.match(buildRegion, /height: SheetSize\.MEDIUM,/, '弹层高度必须与云端入口同一档（MEDIUM）');
+    // 云端入口未被 b60 改动：默认分段仍是 cloud、装配仍走 PANE_SEGMENT。
+    assert.match(PANE, /const PANE_SEGMENT: string = 'cloud';/, '云端面板默认分段必须仍是 cloud（未被 b60 改动）');
+    assert.match(PANE, /initialSegment: PANE_SEGMENT,/, '云端面板仍把本面板分段传给弹层');
+    assert.equal((PANE.match(/label: '新建云端对话'/g) ?? []).length, 1,
+      '云端入口标签必须仍恰好一个「新建云端对话」');
+    // 弹层本身仍接受两种分段（CDU-02/03 已钉词与映射，这里只重钉 dots 分支存在，防被单默认化）。
+    assert.match(SHEET, /this\.segment = this\.initialSegment === SEGMENT_DOTS \? SEGMENT_DOTS : SEGMENT_CLOUD;/,
+      '弹层仍把打开分段 dots 映射为选中 dots、其余为 cloud');
   });
 });

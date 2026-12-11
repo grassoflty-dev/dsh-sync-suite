@@ -298,7 +298,9 @@ describe('DPT. dots 目标 / 命令事实 model/dotsTargetFacts', () => {
     assert.equal(docRow.includes(OLD_TARGET_SENTENCE), false, '文档不得再留旧指令句');
   });
 
-  test('DPT-11 面板源码：一个 factsOf() 喂两条事实，无跨实例聚合，零新增 @State', () => {
+  // b60 retarget（DPT-11，old→new，收紧）：旧钉「零新增 @State」恰好五态；dots 面板新增与云端面板
+  // 同款的新建弹层三态（creating / createReason / showCreateSheet）后改为恰好八态，其余形状约束不变。
+  test('DPT-11 面板源码：一个 factsOf() 喂两条事实，无跨实例聚合，@State 恰好八个（b60 新建弹层三态）', () => {
     assert.deepEqual(paneViolations(DOTS_CODE), [], '面板源码必须满足 b53 的五条形状约束');
     assert.deepEqual(paneViolations(DOTS_PANE), [], '注释剥离前后同一份真值（守卫看代码不看注释）');
   });
@@ -350,9 +352,9 @@ function paneViolations(code) {
     violations.push('canonical view 顺序只在纯模型里（面板不得引用 VIEW_TOOLS）');
   }
   const stateFields = [...code.matchAll(/@State\s+([A-Za-z_]\w*)\s*:/g)].map((item) => item[1]).sort();
-  const pinned = ['chats', 'errorText', 'grantLine', 'loading', 'refusalReason'];
+  const pinned = ['chats', 'createReason', 'creating', 'errorText', 'grantLine', 'loading', 'refusalReason', 'showCreateSheet'];
   if (JSON.stringify(stateFields) !== JSON.stringify(pinned)) {
-    violations.push(`@State 必须恰好是钉住的五个，实际 ${stateFields.join(',')}`);
+    violations.push(`@State 必须恰好是钉住的八个，实际 ${stateFields.join(',')}`);
   }
   if (!code.includes('aboutToAppear(') || !code.includes('aboutToDisappear()')) {
     violations.push('面板必须有 aboutToAppear 与 aboutToDisappear（异步补读回来不再写状态）');

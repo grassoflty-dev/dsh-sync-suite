@@ -30,6 +30,7 @@ registerHooks({
   }
 });
 
+const composerModule = await import('../.build/model/chatComposer.js');
 const {
   COMPOSER_BUSY_REASON,
   COMPOSER_JOURNAL_WARN,
@@ -41,12 +42,11 @@ const {
   COMPOSER_TEXT_TOO_LONG_REASON,
   COMPOSER_TEXT_UNKNOWN_REASON,
   COMPOSER_WRITE_FAILED_REASON,
-  LOCAL_BUBBLE_CAPTION,
   composerViewOf,
   pendingFactLine,
   sendFailureText,
   textReasonOf
-} = await import('../.build/model/chatComposer.js');
+} = composerModule;
 const { PROMPT_MAX_TEXT, textProblem } = await import('../.build/model/chatPrompt.js');
 
 // ---------------------------------------------------------------- 夹具
@@ -60,7 +60,7 @@ function factLine(count) {
 }
 
 describe('冻结文案（逐字节是契约）', () => {
-  test('CC-01 十句话逐字相等：别处不许再写第二份', () => {
+  test('CC-01 九句话逐字相等（b60 起每气泡小字常量已删除，缺席另钉）：别处不许再写第二份', () => {
     assert.equal(COMPOSER_PLACEHOLDER, '写一条消息…');
     assert.equal(COMPOSER_SEND_LABEL, '发送');
     assert.equal(COMPOSER_BUSY_REASON, '上一条消息还在写，稍等一下再发');
@@ -70,15 +70,21 @@ describe('冻结文案（逐字节是契约）', () => {
     assert.equal(COMPOSER_TEXT_UNKNOWN_REASON, '这条消息不能发送，删掉重写一条');
     assert.equal(COMPOSER_NOT_TAB_REASON, '这条会话不是在平板上创建的，本页不能发消息');
     assert.equal(COMPOSER_WRITE_FAILED_REASON, '消息没有写成功，本机没有留下任何东西');
-    assert.equal(LOCAL_BUBBLE_CAPTION, '本机写下，等同步带过去');
+    // b60 retarget（点名）：旧 CC-01 曾逐字钉 LOCAL_BUBBLE_CAPTION === '本机写下，等同步带过去'；
+    // b60 删除每气泡小字渲染且常量一并删除，旧断言对象不存在。替换为缺席断言（更严：导出表里没有这个名字）。
+    assert.equal('LOCAL_BUBBLE_CAPTION' in composerModule, false,
+      'b60：LOCAL_BUBBLE_CAPTION 已删除，不得再从 chatComposer 导出（页面不再渲染每气泡小字）');
+    assert.equal(composerModule.LOCAL_BUBBLE_CAPTION, undefined,
+      '缺席的值必须是 undefined，不能换个值继续供小字');
   });
 
   test('CC-02 每句都是非空字符串，且互不相同（没有复制粘贴撞车）', () => {
+    // b60 retarget（点名）：旧 CC-02 的 copy 表含已删除的 LOCAL_BUBBLE_CAPTION（第十句）；
+    // 删除该句后表里恰好九句，并由下面的长度钉显式守住（不许静默再多 / 再少一句）。
     const copy = [
       COMPOSER_PLACEHOLDER, COMPOSER_SEND_LABEL, COMPOSER_BUSY_REASON,
       COMPOSER_TEXT_EMPTY_REASON, COMPOSER_TEXT_TOO_LONG_REASON, COMPOSER_TEXT_NUL_REASON,
-      COMPOSER_TEXT_UNKNOWN_REASON, COMPOSER_NOT_TAB_REASON, COMPOSER_WRITE_FAILED_REASON,
-      LOCAL_BUBBLE_CAPTION
+      COMPOSER_TEXT_UNKNOWN_REASON, COMPOSER_NOT_TAB_REASON, COMPOSER_WRITE_FAILED_REASON
     ];
     for (const sentence of copy) {
       assert.equal(typeof sentence, 'string', `必须是字符串：${String(sentence)}`);
@@ -88,7 +94,8 @@ describe('冻结文案（逐字节是契约）', () => {
     assert.equal(COMPOSER_PLACEHOLDER.endsWith('…'), true, '占位提示以省略号收尾');
     assert.equal(COMPOSER_SEND_LABEL.length, 2, '两字按钮');
     assert.equal(COMPOSER_PLACEHOLDER.length > COMPOSER_SEND_LABEL.length, true);
-    assert.equal(new Set(copy).size, copy.length, '十句话两两不同');
+    assert.equal(copy.length, 9, '冻结表恰好九句（b60 删除小字常量后不多不少）');
+    assert.equal(new Set(copy).size, copy.length, '九句话两两不同');
   });
 
   test('CC-03 超长句里的上限与 PROMPT_MAX_TEXT 同值（两处必须一起改）', () => {
@@ -302,13 +309,14 @@ describe('pendingFactLine：本机那一句事实', () => {
 });
 
 describe('禁用词表：整片文案里没有送达 / 审批 / 生成中的承诺', () => {
-  test('CC-40 十一句冻结文案 + 动态句子里一个禁用词都没有', () => {
+  // b60 retarget（点名）：旧 CC-40 扫描集含已删除的 LOCAL_BUBBLE_CAPTION（冻结文案第十一句）；
+  // 常量删除后扫描集恰好十句冻结文案，计数由标题与 CC-02 的长度钉共同守住，不静默缩水。
+  test('CC-40 十句冻结文案 + 动态句子里一个禁用词都没有', () => {
     const banned = ['已送达', '发送成功', '送达', '审批', '同意', '等待电脑', '正在生成', '正在输入'];
     const sentences = [
       COMPOSER_PLACEHOLDER, COMPOSER_SEND_LABEL, COMPOSER_BUSY_REASON,
       COMPOSER_TEXT_EMPTY_REASON, COMPOSER_TEXT_TOO_LONG_REASON, COMPOSER_TEXT_NUL_REASON,
       COMPOSER_TEXT_UNKNOWN_REASON, COMPOSER_NOT_TAB_REASON, COMPOSER_WRITE_FAILED_REASON,
-      LOCAL_BUBBLE_CAPTION,
       // 评审 P3-2 那一句警告也必须过同一张表：它说的是「可能丢」，不是「已经送到」。
       COMPOSER_JOURNAL_WARN,
       textReasonOf('empty'), textReasonOf('too-long'), textReasonOf('nul'), textReasonOf('not-string'),
@@ -330,8 +338,16 @@ describe('禁用词表：整片文案里没有送达 / 审批 / 生成中的承�
     assert.equal(sentence.includes('本机写在共享仓库里'), true);
     assert.equal(sentence.includes('等同步带过去'), true);
     assert.equal(sentence.includes('电脑'), false, '一个字都不提电脑的判决');
-    assert.equal(LOCAL_BUBBLE_CAPTION.includes('本机写下'), true);
-    assert.equal(LOCAL_BUBBLE_CAPTION.includes('送达'), false);
+    // b60 retarget（点名）：旧 CC-41 曾钉 LOCAL_BUBBLE_CAPTION 含「本机写下」且不含「送达」，
+    // 守的是「小字只说本机」；小字渲染与常量已按设计删除，旧断言对象不存在。
+    // 替换为缺席钉（更严）：任何导出字符串都不得是旧小字本体，旧常量名不得再导出。
+    assert.equal(
+      Object.values(composerModule).filter((value) => typeof value === 'string')
+        .includes('本机写下，等同步带过去'),
+      false,
+      '任何导出字符串都不得是旧小字本体（删除常量不许靠改名续命）');
+    assert.equal('LOCAL_BUBBLE_CAPTION' in composerModule, false,
+      '旧小字常量名不得再导出（与 CC-01 同钉，分守不同语境）');
     assert.equal(sentence.includes('：3 条'), true, '数字是唯一变量');
   });
 });

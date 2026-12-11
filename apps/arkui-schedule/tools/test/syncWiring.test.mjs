@@ -1166,3 +1166,158 @@ test('68 static: bridge probes with listServerRefs before any clone; no adopt/re
     }
   }
 });
+
+// ---------------------------------------------------------------- b61：ahead 恢复（搁浅提交回收推送）
+// 语义（Lead 批准 / b61-diag 建议形态）：fetch 后关系为 ahead 时，先用既有 pushMain
+// 把 HEAD 已提交的搁浅提交快进推上远端，再重新 fetch + 重新推导关系；equal 则继续
+// 正常周期，仍 ahead 则 typed 失败且搁浅提交原样保留（绝不 resetHardOrigin），
+// diverged 则维持既有 E_NOT_SYNCED 拒绝。恢复路径绝不新建提交、绝不 reset。
+// FakeGit.headRelation 经 relationOverride 静态返回，故「落地」的假 push 必须同时
+// 把 origin 对齐到 head 并清除 override，重新推导才会如实算出 equal。
+
+/** 搁浅态假端口：HEAD=stranded（默认 SHA），origin 为其父（b×40），关系 ahead。 */
+function strandedFake() {
+  return new FakeGit({ relation: 'ahead', origin: 'b'.repeat(40) });
+}
+
+/** 包一层假 push：落地后 origin==HEAD、清除静态 relationOverride（重新推导得 equal）。 */
+function landingPush(fake) {
+  const basePush = fake.pushMain.bind(fake);
+  fake.pushMain = async () => {
+    await basePush();
+    fake.relationOverride = null;
+  };
+}
+
+test('b61-1 ahead-recovers: stranded HEAD pushed once, re-fetch equal, cycle completes synced, no reset, no new commit', async () => {
+  const fake = strandedFake();
+  const strandedHead = fake.head;
+  landingPush(fake);
+  const result = await run(fake, [], []);
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'ok');
+  assert.deepEqual(result.days, []);
+  assert.equal(fake.pushCount, 1, '恢复推送恰好一次（周期尾不重复推已落地的 HEAD）');
+  assert.equal(fake.commitCount, 0, '恢复路径绝不新建提交');
+  assert.equal(fake.resetCount, 0, '恢复路径绝不 resetHardOrigin（那会丢弃搁浅提交）');
+  assert.equal(fake.head, strandedHead, '搁浅 HEAD 原样保留');
+  assert.equal(fake.origin, strandedHead, '远端已收到搁浅提交');
+  assert.equal(fake.fetchCount, 2, '首次 fetch + 恢复后重新 fetch');
+});
+
+test('b61-2 ahead-push-timeout-landed: push throws but re-fetch shows origin==HEAD → synced, no second push, no reset', async () => {
+  const fake = strandedFake();
+  const strandedHead = fake.head;
+  fake.pushMain = async () => {
+    fake.trace.push('push');
+    fake.pushCount += 1;
+    fake.origin = fake.head;
+    fake.relationOverride = null;
+    throw new Error('E_BRIDGE_CALL_TIMEOUT: bridge call timed out');
+  };
+  const result = await run(fake, [], []);
+  assert.equal(result.ok, true, '超时已落地时重新 fetch 对账后周期照常完成');
+  assert.equal(result.code, 'ok');
+  assert.equal(fake.pushCount, 1, '已证明远端==HEAD，绝不二次推送');
+  assert.equal(fake.commitCount, 0);
+  assert.equal(fake.resetCount, 0);
+  assert.equal(fake.head, strandedHead);
+  assert.equal(fake.origin, strandedHead);
+  assert.equal(fake.fetchCount, 2);
+});
+
+test('b61-3 ahead-push-timeout-not-landed: typed E_NOT_SYNCED failure, HEAD intact, no reset; next cycle recovers', async () => {
+  const fake = strandedFake();
+  const strandedHead = fake.head;
+  const originBefore = fake.origin;
+  const basePush = fake.pushMain.bind(fake);
+  let mode = 'timeout';
+  fake.pushMain = async () => {
+    if (mode === 'timeout') {
+      fake.trace.push('push');
+      fake.pushCount += 1;
+      throw new Error('E_BRIDGE_CALL_TIMEOUT: bridge call timed out');
+    }
+    await basePush();
+    fake.relationOverride = null;
+  };
+  const first = await run(fake, [], []);
+  assert.equal(first.ok, false);
+  assert.equal(first.code, 'E_NOT_SYNCED');
+  assert.match(first.message, /恢复推送未落地/, '失败文案须如实说明恢复推送未落地');
+  assert.match(first.message, /E_BRIDGE_CALL_TIMEOUT/, '原始超时原因须保真进文案');
+  assert.equal(fake.head, strandedHead, '搁浅提交一字不动');
+  assert.equal(fake.origin, originBefore, '远端未收到任何东西');
+  assert.equal(fake.resetCount, 0, '恢复失败绝不 resetHardOrigin');
+  assert.equal(fake.commitCount, 0);
+  assert.equal(fake.pushCount, 1);
+  assert.equal(fake.fetchCount, 2, '失败也要重新 fetch 对账后才下结论');
+  mode = 'land';
+  const second = await run(fake, [], []);
+  assert.equal(second.ok, true, '下一周期重新走恢复并成功');
+  assert.equal(second.code, 'ok');
+  assert.equal(fake.head, strandedHead);
+  assert.equal(fake.origin, strandedHead);
+  assert.equal(fake.resetCount, 0);
+  assert.equal(fake.pushCount, 2, '每周期恢复推送至多一次');
+});
+
+test('b61-4 ahead+dirty upload-exception: recovery push precedes any commit; dirty path committed later in the same cycle', async () => {
+  const fake = strandedFake();
+  const strandedHead = fake.head;
+  landingPush(fake);
+  // FakeGit.addPaths 的 timeline/** 断言早于上传例外三路径；本例只改记录口径，路径原样落 added。
+  fake.addPaths = async (paths) => {
+    fake.trace.push('add');
+    fake.added.push(paths.slice());
+  };
+  const promptPath = 'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json';
+  const result = await runCyclePure(
+    fake, [DAY], readDayOf(fake), [], NOW, writeOf(fake), undefined,
+    async () => [promptPath]);
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'ok');
+  const firstPushAt = fake.trace.indexOf('push');
+  const firstCommitAt = fake.trace.indexOf('commit');
+  assert.ok(firstPushAt >= 0 && firstCommitAt > firstPushAt,
+    `恢复推送必须在任何新提交之前：${fake.trace.join('→')}`);
+  assert.equal(fake.commitCount, 1, '脏例外路径在本周期后段被正常提交（既有语义：同周期落盘）');
+  assert.ok(fake.added.flat().includes(promptPath), '脏路径进入本周期提交集合，未被丢弃');
+  assert.notEqual(fake.head, strandedHead, '新提交叠在搁浅提交之上');
+  assert.equal(fake.origin, fake.head, '尾段推送把新提交一并送达');
+  assert.equal(fake.pushCount, 2, '恢复推送一次 + 新提交推送一次');
+  assert.equal(fake.resetCount, 0);
+});
+
+test('b61-5 diverged-refuses: pushMain never called, E_NOT_SYNCED, no reset, HEAD untouched', async () => {
+  const fake = new FakeGit({ relation: 'diverged', origin: 'b'.repeat(40) });
+  const headBefore = fake.head;
+  const result = await run(fake, [upsertIntent()]);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'E_NOT_SYNCED');
+  assert.equal(fake.pushCount, 0, 'diverged 绝不尝试恢复推送');
+  assert.equal(fake.resetCount, 0);
+  assert.equal(fake.head, headBefore);
+  assert.equal(fake.writes, 0);
+});
+
+test('b61-5b ahead→diverged during recovery: re-fetch refusal via gate, no reset, HEAD intact', async () => {
+  const fake = strandedFake();
+  const strandedHead = fake.head;
+  fake.pushMain = async () => {
+    fake.trace.push('push');
+    fake.pushCount += 1;
+    // 恢复推送期间 rival 先行：origin 移动到与 HEAD 无祖先关系的新尖端。
+    fake.origin = 'c'.repeat(40);
+    fake.relationOverride = 'diverged';
+    throw new Error('E_BRIDGE_CALL_TIMEOUT: bridge call timed out');
+  };
+  const result = await run(fake, [], []);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'E_NOT_SYNCED');
+  assert.equal(result.message, '本地 HEAD 与 origin/main 不一致，请先同步',
+    'diverged 须走既有门禁逐字文案，不带恢复推送的措辞');
+  assert.equal(fake.pushCount, 1, '只尝试过那一次恢复推送');
+  assert.equal(fake.resetCount, 0);
+  assert.equal(fake.head, strandedHead);
+});

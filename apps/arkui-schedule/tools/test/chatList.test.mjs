@@ -40,6 +40,7 @@ const {
   parseChatIndex,
   parseDeclarationTexts,
   parseDeclarations,
+  reconcileLocalTexts,
   sortChats,
   toMessages
 } = await import('../.build/model/chatList.js');
@@ -463,6 +464,66 @@ describe('toMessages', () => {
     assert.equal(toMessages('').messages.length, 0);
     assert.equal(toMessages('42\n"str"').messages.length, 0);
     assert.equal(toMessages('42\n"str"').skipped, 2);
+  });
+
+  // b60：已完成投递的行携带 `data.source.rpcId`（= 平板发送时铸的 tp-id，是 host 原生
+  // 「乐观消息 ↔ 落盘消息」的对账键）；解析器只在白名单通过且 rpcId 是非空字符串时把它
+  // 原样带成 `promptId`，其余一切形状都不带这个字段。白名单口径本身不变（parity 测试另钉）。
+  test('b60 promptId：source={kind:"user",rpcId} → promptId 原样带出（逐字，不 trim）', () => {
+    const parsed = toMessages(
+      eventLine('user/message', {
+        content: '已送达的话',
+        source: { kind: 'user', rpcId: 'tp-0123456789abcdef' }
+      })
+    );
+    assert.equal(parsed.messages.length, 1);
+    assert.equal(parsed.messages[0].promptId, 'tp-0123456789abcdef');
+    assert.equal(parsed.messages[0].text, '已送达的话');
+    assert.equal(parsed.skipped, 0);
+    const padded = toMessages(
+      eventLine('user/message', {
+        content: '带空格的键',
+        source: { kind: 'user', rpcId: ' tp-0123456789abcdef ' }
+      })
+    );
+    assert.equal(padded.messages[0].promptId, ' tp-0123456789abcdef ', 'trim 只用于判空，值逐字保留');
+  });
+
+  test('b60 promptId：无 rpcId / 非字符串 / 空 / 纯空白 / 非对象 source → promptId 缺席（仍渲染）', () => {
+    const cases = [
+      { kind: 'user' },
+      { kind: 'user', rpcId: 42 },
+      { kind: 'user', rpcId: null },
+      { kind: 'user', rpcId: ['tp-0123456789abcdef'] },
+      { kind: 'user', rpcId: '' },
+      { kind: 'user', rpcId: '   ' },
+      'user'
+    ];
+    for (const source of cases) {
+      const parsed = toMessages(eventLine('user/message', { content: '照常显示', source }));
+      assert.equal(parsed.messages.length, 1, `source=${JSON.stringify(source)} 仍应渲染`);
+      assert.equal(parsed.messages[0].promptId, undefined, `source=${JSON.stringify(source)} 不得带 promptId`);
+      assert.ok(!('promptId' in parsed.messages[0]), '字段应缺席，而不是写成 undefined');
+    }
+  });
+
+  test('b60 promptId：合成来源 kind 带 rpcId → 整行按白名单丢弃，不泄漏 promptId', () => {
+    const parsed = toMessages(
+      eventLine('user/message', {
+        content: '合成上下文',
+        source: { kind: 'runtime-context', rpcId: 'tp-0123456789abcdef' }
+      })
+    );
+    assert.equal(parsed.messages.length, 0, '白名单之外的来源不因带 rpcId 而放行');
+    assert.equal(parsed.skipped, 1);
+  });
+
+  test('b60 promptId：无 source 的旧行 → 照常渲染、promptId 缺席', () => {
+    const parsed = toMessages(eventLine('user/message', { content: '旧转录的话' }));
+    assert.equal(parsed.messages.length, 1);
+    assert.equal(parsed.messages[0].text, '旧转录的话');
+    assert.equal(parsed.messages[0].promptId, undefined);
+    assert.ok(!('promptId' in parsed.messages[0]), '旧行不带 promptId 字段');
   });
 });
 
@@ -910,5 +971,114 @@ describe('filterChatPreset（声明行的准入）', () => {
     const sorted = sortChats(kept, 'updated').map((row) => row.id);
     assert.equal(sorted[0], DECL_ID, '声明时间（2026-12）比导出行（2026-11）新，排最前');
     assert.equal(sorted.length, 3, '排序不丢行');
+  });
+});
+
+// ---------------------------------------------------------------- 本地气泡对账（b60）
+
+/** 转录里的用户行（promptId 缺席形态与解析器产出一致：键不存在，而非 undefined）。 */
+function userRow(text, promptId) {
+  const row = { role: 'user', text, at: '' };
+  if (promptId !== undefined) {
+    row.promptId = promptId;
+  }
+  return row;
+}
+
+describe('reconcileLocalTexts（本地乐观气泡的退场对账）', () => {
+  test('b60 (e) pending→delivered：promptId 命中 → 本地条目退场', () => {
+    const locals = [{ id: 'tp-1111111111111111', text: '你好' }];
+    const messages = [userRow('你好', 'tp-1111111111111111')];
+    assert.deepEqual(reconcileLocalTexts(locals, messages), []);
+  });
+
+  test('b60 (f) 尚未进转录：promptId 不在转录里 → 本地条目保留', () => {
+    const locals = [{ id: 'tp-1111111111111111', text: '你好' }];
+    const messages = [userRow('别的内容', 'tp-9999999999999999')];
+    const remaining = reconcileLocalTexts(locals, messages);
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].id, 'tp-1111111111111111');
+  });
+
+  test('b60 (g) 被 host 拒收的 tp 永不进转录 → 保留（与「还没到」不可区分，但绝不误退场）', () => {
+    const locals = [{ id: 'tp-blocked00000000', text: 'b59-refresh-check' }];
+    const messages = [
+      userRow('上一句', 'tp-1111111111111111'),
+      { role: 'assistant', text: '上一句的回复', at: '' }
+    ];
+    const remaining = reconcileLocalTexts(locals, messages);
+    assert.equal(remaining.length, 1, '转录里没有这个 tp（blocked 从不 append user/message），本地条目必须留下');
+    assert.equal(remaining[0].id, 'tp-blocked00000000');
+  });
+
+  test('b60 (h) 同文不同 id：按 promptId 各自退场，不按文本连带', () => {
+    const locals = [
+      { id: 'tp-1111111111111111', text: 'hi' },
+      { id: 'tp-2222222222222222', text: 'hi' }
+    ];
+    const onlySecond = reconcileLocalTexts(locals, [userRow('hi', 'tp-2222222222222222')]);
+    assert.deepEqual(onlySecond.map((local) => local.id), ['tp-1111111111111111'], '只有 tp2 进了转录，tp1 留下');
+    const both = reconcileLocalTexts(locals, [
+      userRow('hi', 'tp-1111111111111111'),
+      userRow('hi', 'tp-2222222222222222')
+    ]);
+    assert.deepEqual(both, [], '两条都进了转录则都退场');
+  });
+
+  test('b60 (i) 无 id 本地重复文本：按出现次序消费，剩下的必须是第二条', () => {
+    const locals = [{ text: 'hi' }, { text: 'hi' }];
+    const remaining = reconcileLocalTexts(locals, [userRow('hi')]);
+    assert.equal(remaining.length, 1, '转录里只有一次 hi，只能退场一条');
+    assert.equal(remaining[0], locals[1], '先写先被消费，留下的是第二条');
+    const swapped = reconcileLocalTexts([{ text: 'A' }, { text: 'B' }], [userRow('B'), userRow('A')]);
+    assert.deepEqual(swapped, [], '顺序不要求一致：A、B 各消费一次');
+    const padded = reconcileLocalTexts([{ text: '  hi\r\nthere  ' }], [userRow('hi\nthere')]);
+    assert.deepEqual(padded, [], '本地文本按与转录相同的 normalizeText 归一后匹配');
+    const assistantOnly = reconcileLocalTexts([{ text: 'hi' }], [{ role: 'assistant', text: 'hi', at: '' }]);
+    assert.equal(assistantOnly.length, 1, '只有 role=user 的转录行能被文本消费');
+  });
+
+  test('b60 (j) 带 id 的本地条目绝不按文本退场（无 promptId 的同文用户行不算）', () => {
+    const locals = [{ id: 'tp-1111111111111111', text: 'hi' }];
+    const remaining = reconcileLocalTexts(locals, [userRow('hi')]);
+    assert.equal(remaining.length, 1, '同文但无 promptId：带 id 条目保留');
+    assert.equal(remaining[0].id, 'tp-1111111111111111');
+    const mixed = reconcileLocalTexts(
+      [{ id: 'tp-1111111111111111', text: 'hi' }, { text: 'hi' }],
+      [userRow('hi'), userRow('hi')]
+    );
+    assert.deepEqual(mixed.map((local) => local.id), ['tp-1111111111111111'],
+      '混合列表：无 id 条目按文本退场，带 id 条目仍只认 promptId');
+  });
+
+  test('b60 (k) 空转录 → 本地条目原样返回（且是新数组）', () => {
+    const locals = [{ id: 'tp-1111111111111111', text: 'hi' }, { text: 'ho' }];
+    const remaining = reconcileLocalTexts(locals, []);
+    assert.deepEqual(remaining, locals, '没有任何匹配时内容不变');
+    assert.notEqual(remaining, locals, '返回新数组，入参不被复用');
+  });
+
+  test('b60 (l) 纯函数：入参（数组与条目）不被修改', () => {
+    const locals = [{ id: 'tp-1111111111111111', text: 'hi' }, { text: 'hi' }];
+    const messages = [userRow('hi', 'tp-1111111111111111'), userRow('hi')];
+    const localsBefore = JSON.parse(JSON.stringify(locals));
+    const messagesBefore = JSON.parse(JSON.stringify(messages));
+    for (const entry of [...locals, ...messages]) {
+      Object.freeze(entry);
+    }
+    Object.freeze(locals);
+    Object.freeze(messages);
+    const remaining = reconcileLocalTexts(locals, messages);
+    assert.deepEqual(remaining, []);
+    assert.deepEqual(locals, localsBefore, 'locals 入参不变（含冻结后不抛）');
+    assert.deepEqual(messages, messagesBefore, 'messages 入参不变');
+  });
+
+  test('b60 精确键优先：同一条转录行先满足 promptId，不再被无 id 条目按文本连带消费', () => {
+    const locals = [{ id: 'tp-1111111111111111', text: 'hi' }, { text: 'hi' }];
+    const remaining = reconcileLocalTexts(locals, [userRow('hi', 'tp-1111111111111111')]);
+    assert.equal(remaining.length, 1, '唯一一条转录行给了带 id 条目，无 id 条目留下');
+    assert.equal(remaining[0], locals[1]);
+    assert.equal(remaining[0].id, undefined);
   });
 });

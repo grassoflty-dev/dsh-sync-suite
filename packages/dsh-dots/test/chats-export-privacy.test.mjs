@@ -510,3 +510,130 @@ test('fail-closed 不变：坏 JSON 行 / 空正文 / 保留行里的路径泄�
     (error) => error instanceof ChatExportError && error.code === 'path-leak',
   )
 })
+
+/* -------------------------------------------------------------------------- */
+/* 5. b60：user/message 携带 rpcId 发布（本地气泡退场键，Lead 合同）            */
+/* -------------------------------------------------------------------------- */
+
+test('b60 rpcId：kind:"user" 且 rpcId 非空字符串 → 发布 source={kind,rpcId}，正文与计数不变', () => {
+  const built = build(sessionFrom([
+    HEADER,
+    user('RPCID-KEPT-TEXT', 1, { source: { kind: 'user', rpcId: 'tp-0123456789abcdef', principal: 'DROP-ME-PRINCIPAL' } }),
+  ]))
+  const users = rowsOf(built).filter((row) => row.type === 'user/message')
+  assert.equal(users.length, 1)
+  assert.deepEqual(users[0].data.source, { kind: 'user', rpcId: 'tp-0123456789abcdef' })
+  assert.deepEqual(Object.keys(users[0].data.source), ['kind', 'rpcId'], 'source 只发 kind 与 rpcId，其余源字段不得泄漏')
+  assert.equal(built.jsonl.includes('DROP-ME-PRINCIPAL'), false)
+  assert.deepEqual(users[0].data.content, [{ type: 'text', text: 'RPCID-KEPT-TEXT' }])
+  assert.equal(built.meta.messageCount, 1)
+  assertAllowListed(built)
+})
+
+test('b60 rpcId：source 缺 rpcId → 不发布 source 字段（旧形状逐字节同今日）', () => {
+  const built = build(sessionFrom([
+    HEADER,
+    user('NO-RPCID-TEXT', 1, { source: { kind: 'user' } }),
+  ]))
+  const users = rowsOf(built).filter((row) => row.type === 'user/message')
+  assert.equal(users.length, 1)
+  assert.equal('source' in users[0].data, false)
+  assert.deepEqual(Object.keys(users[0].data), ['role', 'content'])
+  assert.equal(built.meta.messageCount, 1)
+  assertAllowListed(built)
+})
+
+test('b60 rpcId：rpcId 非字符串或空白 → 不发布 source 字段', () => {
+  const built = build(sessionFrom([
+    HEADER,
+    user('RPCID-NUMBER', 1, { source: { kind: 'user', rpcId: 42 } }),
+    user('RPCID-OBJECT', 2, { source: { kind: 'user', rpcId: { id: 'tp-object' } } }),
+    user('RPCID-NULL', 3, { source: { kind: 'user', rpcId: null } }),
+    user('RPCID-EMPTY', 4, { source: { kind: 'user', rpcId: '' } }),
+    user('RPCID-BLANK', 5, { source: { kind: 'user', rpcId: '   ' } }),
+  ]))
+  const users = rowsOf(built).filter((row) => row.type === 'user/message')
+  assert.equal(users.length, 5, '行本身仍发布，只是没有可信的退场键')
+  for (const row of users) assert.equal('source' in row.data, false, '无效 rpcId 不得发布 source')
+  assert.equal(built.jsonl.includes('tp-object'), false)
+  assert.equal(built.meta.messageCount, 5)
+  assertAllowListed(built)
+})
+
+test('b60 rpcId：合成 kind 携带 rpcId → 整行丢弃，rpcId 不得泄漏', () => {
+  const built = build(sessionFrom([
+    HEADER,
+    user('SYNTH-RUNTIME-TEXT', 1, { source: { kind: 'runtime-context', rpcId: 'tp-synthruntime1' } }),
+    user('SYNTH-SKILL-TEXT', 2, { source: { kind: 'skill-catalog', rpcId: 'tp-synthskill001' } }),
+    user('REAL-USER-TEXT', 3),
+  ]))
+  const users = rowsOf(built).filter((row) => row.type === 'user/message')
+  assert.equal(users.length, 1)
+  assert.deepEqual(users[0].data.content, [{ type: 'text', text: 'REAL-USER-TEXT' }])
+  assert.equal(built.jsonl.includes('SYNTH-RUNTIME-TEXT'), false)
+  assert.equal(built.jsonl.includes('SYNTH-SKILL-TEXT'), false)
+  assert.equal(built.jsonl.includes('tp-synthruntime1'), false, '合成行的 rpcId 不得泄漏')
+  assert.equal(built.jsonl.includes('tp-synthskill001'), false, '合成行的 rpcId 不得泄漏')
+  assert.equal(built.meta.messageCount, 1)
+  assertAllowListed(built)
+})
+
+test('b60 rpcId：source 完全缺失 → 按今日发布，无 source 字段', () => {
+  const built = build(sessionFrom([
+    HEADER,
+    user('NO-SOURCE-AT-ALL', 1),
+  ]))
+  const users = rowsOf(built).filter((row) => row.type === 'user/message')
+  assert.equal(users.length, 1)
+  assert.equal('source' in users[0].data, false)
+  assert.deepEqual(users[0].data, { role: 'user', content: [{ type: 'text', text: 'NO-SOURCE-AT-ALL' }] })
+  assert.equal(built.meta.messageCount, 1)
+  assertAllowListed(built)
+})
+
+test('b60 rpcId：kind 带空白 trim 通过 → 发布 source.kind 归一化为 "user" 并保留 rpcId', () => {
+  const built = build(sessionFrom([
+    HEADER,
+    user('TRIMMED-KIND-RPCID', 1, { source: { kind: ' user ', rpcId: 'tp-trimmedkind01' } }),
+  ]))
+  const users = rowsOf(built).filter((row) => row.type === 'user/message')
+  assert.equal(users.length, 1)
+  assert.deepEqual(users[0].data.source, { kind: 'user', rpcId: 'tp-trimmedkind01' })
+  assert.equal(built.meta.messageCount, 1)
+  assertAllowListed(built)
+})
+
+test('b60 rpcId：含 rpcId 行的流 sha256 仍等于 sha256(已发布 jsonl) 不变量', () => {
+  const built = build(sessionFrom([
+    HEADER,
+    user('SHA-WITH-RPCID', 1, { source: { kind: 'user', rpcId: 'tp-sha-invariant1' } }),
+    assistant([{ type: 'text', text: 'ack' }], 2),
+  ]))
+  assert.equal(built.meta.sha256, sha256Of(built.jsonl))
+  assert.equal(built.jsonl.includes('tp-sha-invariant1'), true, '该行确实带 rpcId 才有意义')
+  assert.equal(built.meta.messageCount, 2)
+  assertAllowListed(built)
+})
+
+test('b60 rpcId：被拦投递（只有 spliced/turn 等被丢弃类型、无 user/message）不发布该行且不计数，tp 不得出现', () => {
+  // 真机事实（b60 recon Q1）：blocked 投递只出现在 agent/inbox/spliced，宿主从不 append user/message，
+  // 因此退场键永远不会因被拦消息提前出现。夹具含被丢弃事件里的 tp 串，断言它在产物里彻底消失。
+  const BLOCKED_TP = 'tp-blocked00000001'
+  const built = build(sessionFrom([
+    HEADER,
+    {
+      type: 'agent/inbox/spliced', seq: 5, time: T + 5,
+      data: { inserted: [{ content: [{ type: 'text', text: 'BLOCKED-TEXT' }], source: { kind: 'user', rpcId: BLOCKED_TP }, role: 'user' }] },
+    },
+    { type: 'turn/start', seq: 6, time: T + 6, data: {} },
+    { type: 'turn/end', seq: 7, time: T + 7, data: { kind: 'blocked' } },
+    user('OTHER-REAL-TEXT', 8),
+  ]))
+  const users = rowsOf(built).filter((row) => row.type === 'user/message')
+  assert.equal(users.length, 1, '被拦投递没有 user/message 行')
+  assert.deepEqual(users[0].data.content, [{ type: 'text', text: 'OTHER-REAL-TEXT' }])
+  assert.equal(built.jsonl.includes(BLOCKED_TP), false, '被拦 tp 不得出现在任何已发布字节里')
+  assert.equal(built.jsonl.includes('BLOCKED-TEXT'), false)
+  assert.equal(built.meta.messageCount, 1, '被拦投递不计数')
+  assertAllowListed(built)
+})

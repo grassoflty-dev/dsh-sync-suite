@@ -55,7 +55,7 @@ const NEW_DECLARED_DETAIL = '已在本机创建；内容会随后台同步到达
 const NEW_CLOUD_EMPTY =
   '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
-/** dots 分段空态（本面板没有新建按钮，所以不写「本页新建」，只说弹层里的选项）。 */
+/** dots 分段空态（b60 起本面板有了默认 dots 的新建入口；本句逐字保留——它说的「在新建弹层里选「dots 对话」创建」对该入口仍为真，不在本批改文案）。 */
 const NEW_DOTS_PANE_EMPTY =
   '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
@@ -242,12 +242,15 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
     }
   });
 
-  test('CCP-04 两处成功 toast 各自恰好一次，且逐字用模型那一句', () => {
+  // b60 retarget（CCP-04，old→new，收紧）：「两处」→「三处」——DotsPane 自 b60 起是第三个
+  // 新建面（弹层默认 dots），其成功 toast 同样必须逐字读模型那一句且恰好一次。
+  test('CCP-04 三处成功 toast 各自恰好一次，且逐字用模型那一句', () => {
     // 逐字节写死形状：多一个空格、换成双引号、自己拼同义句都不算。
     const toast = 'promptAction.showToast({ message: DECLARED_DETAIL })';
     const cases = [
       ['pages/Chats.ets', PAGE_CHATS],
-      ['pages/panes/CloudChatPane.ets', PANE_CLOUD]
+      ['pages/panes/CloudChatPane.ets', PANE_CLOUD],
+      ['pages/panes/DotsPane.ets', PANE_DOTS]
     ];
     for (const [label, rel] of cases) {
       const code = stripComments(sourceOf(rel));
@@ -270,7 +273,7 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
     assert.equal(paneCloudEmpty, NEW_CLOUD_EMPTY, `CloudChatPane.EMPTY_CLOUD_DETAIL 必须逐字等于批准句，实测「${paneCloudEmpty}」`);
     assert.equal(chatsCloudEmpty, NEW_CLOUD_EMPTY, `Chats.EMPTY_CLOUD_DETAIL 必须逐字等于批准句，实测「${chatsCloudEmpty}」`);
     assert.equal(paneCloudEmpty, chatsCloudEmpty, '云端空态两处必须逐字节相同（含全角标点与空格）');
-    // dots 两句各自逐字等于批准句（本面板没有新建按钮，所以两句本来就不同）。
+    // dots 两句各自逐字等于批准句（b60 不改本句：面板句说弹层路径、Chats 句说本页路径，两句仍各自逐字钉住）。
     assert.equal(paneDotsEmpty, NEW_DOTS_PANE_EMPTY, `DotsPane.EMPTY_DOTS_DETAIL 必须逐字等于批准句，实测「${paneDotsEmpty}」`);
     assert.equal(chatsDotsEmpty, NEW_CHATS_DOTS_EMPTY, `Chats.EMPTY_DOTS_DETAIL 必须逐字等于批准句，实测「${chatsDotsEmpty}」`);
 

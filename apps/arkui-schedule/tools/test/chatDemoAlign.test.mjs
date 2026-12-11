@@ -280,13 +280,17 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
       /import \{\s*EMPTY_DETAIL_SENDABLE,\s*EMPTY_TITLE_SENDABLE,\s*NOTICE_READ_ONLY,\s*NOTICE_SENDABLE,\s*READ_ONLY_SLOT_NOTE,\s*subtitleOf\s*\} from '\.\.\/model\/chatConversation';/,
       '页面必须引用纯模型的句子（顶部两句 / 空态一对 / 底部那句 / 副标题），不得在页面里另写一份'
     );
-    // retarget（b52 修复，**加强**，不是放宽）：导入表里必须同时有这三条名字——b52 评审 P3-2 起
+    // retarget（b52 修复，**加强**，不是放宽）：导入表里必须同时有这两条名字——b52 评审 P3-2 起
     // 页面还要拿到那句非致命警告，少写一条都会让「上屏的句子只来自模型」这条纪律出现缺口。
+    // b60 retarget（点名）：旧断言要求导入表含 LOCAL_BUBBLE_CAPTION，因为旧设计在每颗本机气泡下面渲染那句事实；
+    // b60 删除该渲染后旧断言失效。替换为：导入正则逐字只许这两条 + 全页缺席钉（更严，不是放宽）。
     assert.match(
       DETAIL,
-      /import \{\s*COMPOSER_JOURNAL_WARN,\s*COMPOSER_WRITE_FAILED_REASON,\s*LOCAL_BUBBLE_CAPTION\s*\} from '\.\.\/model\/chatComposer';/,
-      '本机气泡下面那句事实、意外写失败句与「记录没写成」的警告都必须来自输入区模型'
+      /import \{\s*COMPOSER_JOURNAL_WARN,\s*COMPOSER_WRITE_FAILED_REASON\s*\} from '\.\.\/model\/chatComposer';/,
+      '意外写失败句与「记录没写成」的警告都必须来自输入区模型；b60 起本机气泡不再有事实小字，该常量不得再被页面导入'
     );
+    assert.equal(DETAIL.includes('LOCAL_BUBBLE_CAPTION'), false,
+      'b60：ChatDetail.ets 全文不得再引用已删除的本机气泡小字常量（包括注释）');
     assert.match(
       DETAIL,
       /import \{ remoteGateStateOf \} from '\.\.\/model\/remoteCapability';/,
@@ -547,7 +551,13 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
       '空态标题必须按同一道闸选模型常量');
     assert.match(DETAIL_CODE, /detail: this\.isSendableSession\(\) \? EMPTY_DETAIL_SENDABLE : EMPTY_DETAIL,/,
       '空态正文必须按同一道闸选模型常量');
-    assert.match(DETAIL_CODE, /Text\(LOCAL_BUBBLE_CAPTION\)/, '本机气泡下面那句事实必须来自模型');
+    // b60 retarget（点名）：旧断言 `Text(LOCAL_BUBBLE_CAPTION)` 钉住「每颗本机气泡下渲染一句事实」；
+    // b60 删除该小字（本地气泡与转录用户气泡同形，只留输入区上方的条数事实行），旧断言对象不存在。
+    // 替换为缺席断言（更严）：可执行代码里不得再有该常量，全文不得再有「本机写下」字面量。
+    assert.equal(DETAIL_CODE.includes('LOCAL_BUBBLE_CAPTION'), false,
+      '页面代码不得渲染已删除的本机气泡小字（b60：本地气泡与转录用户气泡同形）');
+    assert.equal(DETAIL.includes('本机写下'), false,
+      'ChatDetail.ets 全文不得出现旧小字字面量（包括注释；输入区条数事实行不在此列）');
     assert.match(COMPOSER_CODE, /placeholder: COMPOSER_PLACEHOLDER/, '占位提示只能来自模型');
     assert.match(COMPOSER_CODE, /label: COMPOSER_SEND_LABEL,/, '发送键的字面量只能来自模型');
     // 输入区组件**没有自己的文案**：剥掉注释后一个中文字符都不该剩下（每句话都来自模型常量）。
@@ -582,7 +592,12 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
       '写之前必须按值捕获正文（await 之后再读 this.draft 会把等待期间新打的字当成气泡正文）');
     assert.match(sendNow, /chatPromptStore\.send\(this\.chatId, sent\)/,
       '真正写下去的那串字节必须是捕获到的那一串');
-    assert.match(sendNow, /next\.push\(sent\);/, '气泡正文必须是捕获到的那一串');
+    // b60 retarget（点名）：旧断言 `next.push(sent)` 钉住「只追加裸正文」；b60 起本地条目是 {id,text}，
+    // 必须带上 send() 返回的 tp-id 才能按 promptId 对账退场，旧断言失效。替换为逐字形状断言（更严）。
+    assert.match(sendNow, /next\.push\(\{ id: outcome\.id, text: sent \}\);/,
+      '气泡条目必须是 {id: outcome.id, text: sent}：正文是真正写下去的那一串，id 是 send 返回的 tp-id（空 id 由纯函数按无 id 条目对账）');
+    assert.equal(sendNow.includes('next.push(sent)'), false,
+      '不得再只追加裸正文（旧 string 形态无键可认，正文退场无从对账）');
     assert.equal(sendNow.includes('.push(this.draft)'), false,
       '绝不许把 await 之后重新读到的 this.draft 推进气泡（评审 P2-1 的缺陷形态）');
 
@@ -663,8 +678,16 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.equal(refresh.replace(replaceGuard, '').includes('this.applyMeta(result)'), true,
       '0 条成功仍要落标题 / 副标题（闸只守消息与位置，不守 meta）');
     // 确切的闸语义：页面已有内容（this.messages.length > 0）且这次 0 条时，两个落状态的写都不执行。
-    assert.match(replaceGuard, /^\{\s*this\.messages = result\.messages[\s\S]*this\.scrollToLatest\(\);\s*\}$/,
-      '闸内只有「替换消息 + 滚到最新」这两步，没有别的落状态写（种类 / 标题已在闸外定完）');
+    // b60 retarget（点名）：旧断言钉「闸内恰好两步（替换消息 + 滚到最新）」；b60 起转录替换路径必须同闸
+    // 按新转录退场本地条目，所以闸内恰好三步。旧断言因新增的合法一步失效，替换为仍逐字钉死全部内容与顺序的断言（等强）。
+    assert.match(replaceGuard, /^\{\s*this\.messages = result\.messages[\s\S]*this\.localTexts = reconcileLocalTexts\(this\.localTexts, this\.messages\);\s*this\.scrollToLatest\(\);\s*\}$/,
+      '闸内恰好三步且顺序固定：替换转录 → 按新转录对账本地条目 → 滚到最新（没有第四个落状态写）');
+    assert.match(replaceGuard, /this\.localTexts = reconcileLocalTexts\(this\.localTexts, this\.messages\);/,
+      '本地条目退场必须在替换闸内、用新转录对账（闸外对账会让失败 / 0 条刷新误退场）');
+    assert.equal(refresh.replace(replaceGuard, '').includes('this.localTexts'), false,
+      '闸外不得碰 localTexts（ok:false / 抛错 / 0 条被挡的刷新绝不许让本地气泡消失）');
+    assert.equal(/this\.localTexts = \[\]/.test(refresh), false,
+      '刷新路径不得把本地条目清空（失败重读不是退场对账）');
     assert.equal(/this\.messages = \[\]/.test(refresh), false,
       '刷新失败 / 抛错不许把已渲染的转录清空（空屏）');
     assert.equal(/this\.loading = true/.test(refresh), false,
@@ -698,6 +721,70 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.equal(/两者都不需要网络/.test(SYNC_PROTOCOL_STORE), false,
       '周期入口的注释同样不许再写「不需要网络」');
     assert.match(SYNC_PROTOCOL_STORE, /一次远端读都不发/, '桥不可用时周期的行为要写清（一条都不剪）');
+  });
+
+  // CDA-13（b60）：本地乐观气泡携带 tp-id、按转录存在性退场、渲染与转录用户气泡同形且无小字。
+  // 点名废弃的旧形态：localTexts 是 string[]、sendNow 丢弃 outcome.id、条目从不退场、
+  // LocalSentRows 自成一套气泡并挂一行小字。本测试逐项钉新形态。
+  // ArkTS 编译不在 Node 门禁内（未验证，待构建轮），这里只钉源码事实。
+  test('CDA-13 b60 本地条目 {id,text}：sendNow 带 outcome.id，load 与 refresh 同闸对账，渲染复用 MessageRow 且无小字', () => {
+    // (1) 状态与导入：条目类型与对账纯函数都来自 model/chatList，页面不自己定义对账规则。
+    assert.match(DETAIL, /@State localTexts: LocalTextEntry\[\] = \[\];/,
+      'localTexts 状态必须是 LocalTextEntry[]（每条带 send 返回的 tp-id 与正文）');
+    assert.match(DETAIL, /import \{ formatChatTime, reconcileLocalTexts \} from '\.\.\/model\/chatList';/,
+      '对账函数 reconcileLocalTexts 必须从纯模型 chatList 导入（页面不自写退场规则）');
+    assert.match(DETAIL, /import type \{ ChatIndexEntry, ChatKind, ChatMessage, LocalTextEntry \} from '\.\.\/model\/chatList';/,
+      'LocalTextEntry 类型必须从纯模型导入（与 ChatMessage 同一来源）');
+    assert.equal(/@State localTexts: string\[\]/.test(DETAIL), false,
+      '旧 string[] 形态必须绝迹（裸正文条目无 tp-id 可认，退场无从对账）');
+
+    // (2) sendNow 条目构造：新数组类型逐字钉住，outcome.id 只在此取一次。
+    const sendNow = blockOf(DETAIL_CODE, 'private async sendNow(): Promise<void> {');
+    assert.match(sendNow, /const next: LocalTextEntry\[\] = \[\];/,
+      'sendNow 的新数组必须是 LocalTextEntry[]（与 @State 同类型）');
+    assert.equal((sendNow.match(/outcome\.id/g) ?? []).length, 1,
+      'outcome.id 必须在条目构造处被取用恰好一次（旧形态直接丢弃它）');
+
+    // (3) load() 成功路径：先落新转录再对账恰好一次；该方法内不得有第二处写 localTexts，
+    // 也不得拿条数 / journal 当退场判据（判据唯一是转录 promptId 存在性，纯函数内部实现）。
+    const loadBlock = blockOf(DETAIL_CODE, 'private async load(): Promise<void> {');
+    assert.equal((loadBlock.match(/reconcileLocalTexts\(this\.localTexts, this\.messages\)/g) ?? []).length, 1,
+      'load() 成功路径必须恰好对账一次（在转录替换之后）');
+    assert.ok(loadBlock.indexOf('this.messages = result.messages') >= 0 &&
+      loadBlock.indexOf('this.localTexts = reconcileLocalTexts') > loadBlock.indexOf('this.messages = result.messages'),
+      '必须先落新转录、再按新转录对账（顺序反了等于拿旧转录退场）');
+    assert.equal((loadBlock.match(/this\.localTexts =/g) ?? []).length, 1,
+      'load() 内只有成功路径这一处写 localTexts（失败 / 声明在途路径不碰本地条目）');
+    assert.equal(/pendingCount|journal/i.test(loadBlock), false,
+      'load() 的退场不得读条数或 journal（退场键是转录存在性，不是出队剪枝）');
+
+    // (4) refreshTranscript()：恰好对账一次（闸内由 CDA-12 (e2-b) 钉死位置），同样不读条数 / journal。
+    const refresh = blockOf(DETAIL_CODE, 'private async refreshTranscript(): Promise<void> {');
+    assert.equal((refresh.match(/reconcileLocalTexts\(this\.localTexts, this\.messages\)/g) ?? []).length, 1,
+      'refreshTranscript() 必须恰好对账一次（且只能在替换闸内，见 CDA-12）');
+    assert.equal(/pendingCount|journal/i.test(refresh), false,
+      'refreshTranscript() 的退场不得读条数或 journal（失败重读绝不退场）');
+
+    // (5) 全页对账调用点恰好两个：load 成功路径 + refresh 替换闸内（不多加一个旁路退场点）。
+    assert.equal((DETAIL_CODE.match(/reconcileLocalTexts\(this\.localTexts, this\.messages\)/g) ?? []).length, 2,
+      '对账调用点全文恰好两个（load 成功路径 + refresh 替换闸内），不得靠定时器 / 订阅另开退场路径');
+
+    // (6) 渲染：复用转录 user 气泡的 MessageRow（同形由同一条路径保证），不自成一套气泡，
+    // 无每气泡小字，无任何送达承诺词。
+    const localBlock = blockOf(DETAIL_CODE, 'LocalSentRows() {');
+    assert.match(localBlock, /this\.MessageRow\('user', item\.text\)/,
+      '本地条目必须复用转录用户气泡渲染 this.MessageRow(\'user\', item.text)（同形靠同一条路径，不靠抄一份样式）');
+    assert.equal(localBlock.includes('brand_soft'), false,
+      'LocalSentRows 不得自带气泡底色（自带一份就是两套形状，必然漂移；同形只能来自 MessageRow 复用）');
+    assert.equal(localBlock.includes('LOCAL_BUBBLE_CAPTION'), false,
+      'LocalSentRows 不得渲染已删除的每气泡小字常量');
+    assert.equal(localBlock.includes('本机写下'), false,
+      'LocalSentRows 不得出现旧小字字面量');
+    for (const claim of ['已送达', '发送成功', '送达']) {
+      assert.equal(localBlock.includes(claim), false, `本地气泡不得出现「${claim}」（没有回执就不许有送达状态）`);
+    }
+    assert.match(localBlock, /\(item: LocalTextEntry, index: number\)/,
+      'LocalSentRows 的 ForEach 条目类型必须是 LocalTextEntry（渲染读 item.text）');
   });
 });
 

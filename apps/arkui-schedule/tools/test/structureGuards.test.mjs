@@ -444,19 +444,23 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
   // 落真后五个 @State 必须在渲染树里真被读到（chats→ForEach、errorText→条件+ErrorState.why、
   // loading→条件、grantLine→授权 Text、refusalReason→发指令 Text），对外契约一字未改。
   // D2 retarget：旧断言钉四个字段；新增的 refusalReason 必须同样有真渲染落点（不放宽）。
-  test('SG-S7 dots 面板落真 + 只读授权行：五个 @State 都有渲染落点，props / 保活 / 单一 aboutToAppear 不变', () => {
+  // b60 retarget（SG-S7，old→new，收紧）：dots 面板新增与云端面板同款的新建弹层三态
+  // （creating→按钮/sheet 的 busy、createReason→sheet 的 reason、showCreateSheet→bindSheet 开关），
+  // 恰好五态改为恰好八态；三态新增同样必须有渲染落点（不放宽），其余五态断言原样保留。
+  test('SG-S7 dots 面板落真 + 只读授权行：八个 @State 都有渲染落点，props / 保活 / 单一 aboutToAppear 不变', () => {
     const file = PANE_FILES.find((path) => path.endsWith('DotsPane.ets'));
     const code = stripComments(readFileSync(file, 'utf8'));
     const fields = collectStateFields(componentFiles()).filter((item) =>
       item.file.endsWith('pages/panes/DotsPane.ets'));
     assert.deepEqual(fields.map((item) => item.field).sort(),
-      ['chats', 'errorText', 'grantLine', 'loading', 'refusalReason'],
-      'dots 面板必须恰好声明这五个 @State（不多不少）');
-    for (const field of ['chats', 'errorText', 'grantLine', 'loading', 'refusalReason']) {
+      ['chats', 'createReason', 'creating', 'errorText', 'grantLine', 'loading', 'refusalReason', 'showCreateSheet'],
+      'dots 面板必须恰好声明这八个 @State（不多不少）');
+    for (const field of ['chats', 'createReason', 'creating', 'errorText', 'grantLine', 'loading', 'refusalReason', 'showCreateSheet']) {
       assert.ok(fieldUsage(code, field).reads > 0, `@State ${field} 必须被渲染树读到（不是死状态）`);
     }
     // chats / errorText / grantLine / refusalReason 还必须是「作为值」的真落点；loading 是纯分支标志。
-    for (const field of ['chats', 'errorText', 'grantLine', 'refusalReason']) {
+    // b60 新增三态同样作「作为值」落点要求：creating（busy:）、createReason（reason:）、showCreateSheet（bindSheet 第一参）。
+    for (const field of ['chats', 'createReason', 'creating', 'errorText', 'grantLine', 'refusalReason', 'showCreateSheet']) {
       assert.equal(hasRenderSite(code, field), true, `@State ${field} 必须在 build()/@Builder 里有值落点`);
     }
     assert.match(code, /@Prop deepLinkId: string = '';/, '深链 prop 原样保留');
