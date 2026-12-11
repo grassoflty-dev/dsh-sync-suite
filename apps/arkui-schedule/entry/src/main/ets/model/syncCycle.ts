@@ -710,12 +710,59 @@ export async function runCyclePure(
     await persistOutbox(write, outbox);
     return pullFailureOutcome(text, outbox);
   }
+  let relation: string = await port.headRelation();
   let gate: WriteGateResult = await gateOf(port);
+  // b61 ahead 恢复（搁浅提交回收）：上周期已 commit 但 push 未落地（典型为桥超时后进程
+  // 被冻结、reset 又没跑成）会留下「HEAD 领先origin、`assertWritable` 拒绝」死局——每个触发
+  // 点都撞同一道门禁，搁浅提交永远推不上去。此处在门禁拒绝之前先对账：用既有 pushMain
+  // 把 HEAD 已提交的内容快进推上远端（脏工作区路径不入此推、绝不新建提交、绝不 force），
+  // 再重新 fetch + 重新推导关系；落地（equal / behind 由下方快进处理）则继续正常周期，
+  // 仍 ahead 则 typed 失败且搁浅提交原样保留、等下一周期重试。
+  // 不对称说明：本分支推的是**上周期已提交**的搁浅提交，只 push、绝不 resetHardOrigin
+  //（reset 会把搁浅提交从 HEAD 上丢掉）；而下方步骤 5 的拒推 catch 对**本周期新建**的提交
+  // 仍 resetHardOrigin 后重放（其内容在仓库外 outbox，reset 不丢数据）。两条路径不可互换。
+  // 触发条件钉死为「关系 ahead 且门禁码正是 E_NOT_SYNCED」——schema / 分支失败、diverged
+  // 一律不进此分支，前者不推，后者维持既有拒绝（零 push 尝试）。
+  let strandedRecovered: boolean = false;
+  if (!gate.ok && relation === 'ahead' && gate.code === 'E_NOT_SYNCED') {
+    let recoveryError: string = '';
+    try {
+      await runGitWrite(port, async (): Promise<void> => {
+        await port.pushMain();
+      });
+    } catch (error) {
+      recoveryError = error instanceof Error ? error.message : String(error);
+    }
+    // 无论成败都重新 fetch + 重新推导：桥超时不等于被拒——提交可能已经落地，
+    // 远端状态只能以 fresh origin 为准（此处绝不凭异常文本猜远端）。
+    try {
+      await port.fetchMain();
+    } catch (error) {
+      const text: string = error instanceof Error ? error.message : String(error);
+      await persistOutbox(write, outbox);
+      return pullFailureOutcome(text, outbox);
+    }
+    const relationAfter: string = await port.headRelation();
+    const gateAfter: WriteGateResult = await gateOf(port);
+    if (relationAfter === 'ahead') {
+      const detail: string = recoveryError.length > 0 ? recoveryError : 'push 未生效';
+      return gateFailure({
+        ok: false, code: 'E_NOT_SYNCED',
+        message: `E_NOT_SYNCED: 本地提交领先 origin/main，恢复推送未落地（${detail}）；搁浅提交原样保留，下周期自动重试`
+      }, outbox);
+    }
+    if (!gateAfter.ok) {
+      // diverged（恢复期间 origin 已非快进移动）或 schema / 分支变化：维持既有门禁拒绝。
+      return gateFailure(gateAfter, outbox);
+    }
+    relation = relationAfter;
+    gate = gateAfter;
+    strandedRecovered = true;
+  }
   if (!gate.ok) {
     return gateFailure(gate, outbox);
   }
   // 步骤 3：behind（HEAD 是 origin/main 的祖先）→ 快进；失败在端口层抛错，此处 typed 返回。
-  const relation: string = await port.headRelation();
   // b39 / D-1（主修）：快进必须同时把 index / 工作树对齐到新 HEAD，否则平板下一次 commit
   // 用旧 index 造树，会把快进带进来的文件（电脑导出的 chats/**、别的设备写的声明）从远端删掉。
   // protect = 本轮「git 实测的脏路径」——与状态行「本地改动 N 处」、待上传诊断同一份事实，
@@ -758,7 +805,8 @@ export async function runCyclePure(
       return gateFailure({ ok: false, code: 'E_NOT_SYNCED', message: message }, outbox);
     }
   }
-  // ahead / diverged 已在 gateOf 里被 assertWritable 拒绝（E_NOT_SYNCED）。
+  // diverged 已在 gateOf 里被 assertWritable 拒绝（E_NOT_SYNCED）；ahead 已在上方
+  // b61 恢复分支处理（落地则 relation 已重新对齐，未落地已 typed 返回），不到这里。
 
   let current: OutboxEntry[] = outbox.slice();
   let attempts: number = 0;
@@ -882,7 +930,13 @@ export async function runCyclePure(
           await port.commit(`${COMMIT_PREFIX}${touchedDays} days`);
         }
         stage = 'push';
-        await port.pushMain();
+        // b61：恢复分支已重新 fetch 证明 origin==HEAD 且本周期没有新提交时，不重复推送
+        // 同一 HEAD（已送达的字节再 push 一次无新内容，只多一次桥超时风险）；
+        // 本周期新建了提交则照常推（stagePaths 非空）。上方拒推 catch 的 resetHardOrigin
+        // 只服务于后者，与恢复路径的零 reset 不对称，见恢复分支注释。
+        if (!(strandedRecovered && stagePaths.length === 0)) {
+          await port.pushMain();
+        }
       });
       pushUnique(allApplied, attemptApplied);
       daysCommitted = days.slice();
