@@ -163,13 +163,24 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
   `E_PROMPT_INVALID` / `E_PROMPT_SESSION_NOT_READY` / `E_PROMPT_SESSION_UNKNOWN` /
   `E_PROMPT_SESSION_NOT_ALLOWED` / `E_PROMPT_AGENT_BUSY` / `E_PROMPT_DELIVERY_FAILED` /
   `E_PROMPT_LEDGER_FAILED`。**host 的错误文本、路径、token 一律不进这一行**（与采纳同一套门禁）。
-- **平板侧**（看不见投递失败，只能看见自己的事实）：b52 起会话页上的**本机事实恰好两种**，都不含送达状态——
-  1. **每条消息一句**：本机气泡下面那行 `本机写下，等同步带过去`（`model/chatComposer.LOCAL_BUBBLE_CAPTION`），
-     说的是「这条消息已经作为文件写进本机的共享工作副本」，不承诺电脑收到没有；
+- **平板侧**（看不见投递失败，只能看见自己的事实）：b60 起会话页上**本机事实只剩一种**（计数行），不含送达状态——
+  1. **本机气泡就是普通用户气泡，不另挂小字**：`sendNow()` 成功后把 `{id: outcome.id, text: sent}` 追加进 `localTexts`
+     （`pages/ChatDetail.ets:586`），`LocalSentRows()` 逐条走转录用户消息同一条渲染路径 `MessageRow('user', item.text)`
+     （`:993`）：右侧、`brand_soft`、宽度上限与正文字体全由那一条路径决定，本地气泡与转录里的提问在屏幕上没有区别，
+     不承诺电脑收到没有。旧设计在每颗气泡下面挂的那句小字（旧常量 `LOCAL_BUBBLE_CAPTION`）已在 b60 **删除**，
+     不得重新引入。转录到达后由纯函数 `reconcileLocalTexts`（`model/chatList.ts:1078`）退场：在 `load()` 成功路径
+     （`ChatDetail.ets:347`）与 `refreshTranscript()` 的替换闸内（`:411-415`，与转录替换同一道闸）各对一次账——
+     带 tp-id 的条目**只认**转录用户行里 `promptId === id` 的精确键命中（`promptId` 来自导出侧发布到
+     `data.source.rpcId` 的关联键、经平板解析带成 `ChatMessage.promptId`，见 `docs/MODULES.md` §7.45），
+     带 id 的条目**永不**按文本退场；无 id 的旧条目才按文本 + 出现顺序回退对账（两边都过 `normalizeText`
+     归一化，一条转录行只消费一次——这是已登记的回退上限：PC 上手敲的相同文本可能误消费一条本地记录，
+     精确键不存在时无法区分）。**blocked 的 prompt 从不进转录，故其本地条目永不退场**（页面实例内一直留着，
+     实例重建即随 `@State` 一起消失）；退场只改页面 `@State`，不写存储。失败路径、`ok:false` 与被替换闸
+     挡下的 0 条刷新都不碰本地条目。
   2. **一行计数**：「本机写在共享仓库里、还在等同步带过去的消息：N 条」（`pendingFactLine(N)`），
      **N = 这条会话在 `<filesDir>/chat-prompts-pending.json` 里的条目数**（`pendingCountFor()`，取本机记录，
-     不是电脑的判决）；`N <= 0` 时这一行**根本不画**，也不画「0 条」或负数。
-  这两句之外**没有第三种状态**：没有「已送达」勾、没有「电脑已收到」、没有排队位置、没有审批词——没有回执就不许有这些状态。
+     不是电脑的判决）；只有 `N > 0` 时这一行才画，`N <= 0` 时**根本不画**，也不画「0 条」或负数。
+  计数行之外**没有第三种状态**、气泡本身也不多一句状态：没有「已送达」勾、没有「电脑已收到」、没有排队位置、没有审批词——没有回执就不许有这些状态。
   **失败与警告各一处（2026-12-06 b52 订正：旧句「失败只有一处」已过期）**：
   1. **写盘失败**：输入区用危险色（`app.color.danger`）常驻一行原因（不是 toast），用户看得见「这条没写进去」；
   2. **记录没写成**（消息已经写下去、只有仓库之外的待恢复记录写失败，评审 P3-2）：**警告色**（`app.color.warning`）**另起一行**，

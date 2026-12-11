@@ -3848,3 +3848,41 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 **可见性机制与判定**：发送前实例探针已量到后台→前台保留同一实例（草稿与 pid 32748 不变）。Return #1（前台 13:41:30）与 Return #2（前台 13:56:09，距上次 stamp 超过 15 分钟）在同一实例上都只重读到陈旧的 167 B 本地字节（回复标记 0 命中、本地气泡与待同步提示仍在，polls 显示可见与后台窗口均无 pull；保留实例期间其他触发器 pull 为 `unverified`）；直到 Back→Home 后 pull 完成（13:58:34、refs `9601b272`、内部触发器名 `unverified`）再点行，回复才在**新建**的 ChatDetail 实例中经 `aboutToAppear` 渲染。因此本次 (b) = UNPROVEN-recreated：端到端到达与可见已证，同一实例的 `onPageShow` 重读新鲜字节从未在保留期间触达（代码路径未被证伪）。
 
 **代价、保全与证据指针**：新建会话 1 个留置（id `tab-be6eb64e5cf28ced`、标题 `b59复测`，`chats/tab-be6eb64e5cf28ced/` 在两个仓库的最终 refs `9601b272` 均已发布）；declaration 在历史中（`80757ac`）但最终检查时两个工作树均不在（产品提交 `b848b717` 删除，原因 `unverified`）；消耗 1 个真实助手 turn；消息与回复已永久进入同步仓库；timeline manifest 复测后与基线 19 = 19、逐文件 sha256 相同（diffs 0）；未重试、未发第二条、未建第二个会话、未改 host 状态。证据：`.tmp/b59-fresh-session2/REPORT.md`。
+
+**追加（2026-12-11，b60 本地气泡退场 + b61 搁浅提交回收）**：本追加记录 b60/b61 两批的代码事实、门、独立评审与真机结果；上文 b59 的各条判定不变。本批工作树未提交（HEAD `5202bfc`，开工时 18 个 dirty 路径，收尾时以 `git diff --numstat` 为准）。
+
+**b60 缺陷与修复**：此前已发送的消息在转录到达后仍永久显示气泡下方的小字「本机写下，等同步带过去」，且转录行到达后同一句话再出现一遍——本地条目 `localTexts` 只追加、从不与转录对账。关联键的侦察结论（`.tmp/b60-recon/REPORT.md`）：已完成投递的原始 `user/message` 行里 `data.source.rpcId` 与平板铸的 tp-id **逐字相等**（`tp-79c961359598ca5d`、`tp-d93a494567d8873e` 两例 verbatim；blocked 的两例无任何 `user/message` 行，该键只在 splice 里出现）；键在两个边界被丢弃——导出侧白名单通过后重建成 `role`+正文（不抄 `source`），平板解析侧不读 `source` 其它字段。修复是把这把现成的键接通三处，不发明新键：① 导出器 `publishableUserSourceOf`（`packages/dsh-dots/src/chats/exportChats.ts:327`）：仅当来源白名单通过（`:397` 门禁之后）且 `source.rpcId` trim 后非空字符串时，才发布 `data.source:{kind:"user",rpcId}`（值逐字原样，其它 `source` 字段如 `principal` 永不抄；不满足则已发布行根本没有 `source` 键）。② 平板解析侧新增 `ChatMessage.promptId`（`model/chatList.ts:187`）与纯形状拆分 `promptIdOf`（`:455`，调用在白名单门之后 `:1002-1006`，缺席不写字段），以及纯函数 `reconcileLocalTexts`（`:1078`）：带非空 id 的本地条目**只按精确键退场**（某条转录用户行的 `promptId === id`），永不按文本退场；无 id 的旧条目按文本 + 出现顺序回退（两边都过 `normalizeText` 归一化、一条转录行只消费一次，这是已登记的回退上限）；已被带 id 条目精确命中的转录行不进文本池；blocked 的 tp 从不在转录里出现，故其本地条目永不退场。③ 页面侧 `ChatDetail`：本地条目从裸字符串改成 `{id: outcome.id, text}`（`:586`，`outcome.id` 即 `send()` 返回的 tp-id），`LocalSentRows()` 逐条走转录用户消息同一条渲染路径 `MessageRow('user', item.text)`（`:988-993`）——普通用户气泡，无第二套样式、无小字；旧常量 `LOCAL_BUBBLE_CAPTION` 已删除。对账只在两处发生：`load()` 成功路径（`:347`）与 `refreshTranscript()` 的替换闸内（`:411-415`，与 b59 P3-4 同一道闸）；失败路径与被闸挡下的 0 条刷新都不碰本地条目。待同步计数行沿用 `pendingFactLine(N)`（`model/chatComposer.ts:109`）：只有 `N > 0` 才画，`N <= 0` 不画、也不画「0 条」；全文没有「已送达」一类送达声明。`onPageShow` 的诚实边界不变：它只是重读本地已有字节，不是拉取（真正的 pull 由 Home 侧既有周期触发，见本追加 b61 真机序列）。
+
+**取代声明（Lead 要求登记，近逐字）**：此前「气泡下方一句小字是诚实的本机事实」这一设计，已被用户的产品要求取代——平板是运行在共享转录之上的完整聊天客户端（像 Codex / DeepSeek 这类应用：当前设备渲染并处理一切，对话存在云端/共享仓库里），不是一个只发送、向用户显示本地气泡的队列。**不得重新引入该小字**，本地气泡与转录气泡同形、按关联键退场就是现在的契约。
+
+**b60 附带修**：DotsPane 新增「新建 dots 对话」入口（`pages/panes/DotsPane.ets:503`）：点开同一张 `ChatCreateSheet`，`initialSegment` 传本面板分段 `'dots'`（`:448-451`），弹层内仍可改选云端；云端入口不变（默认 `cloud`，sheet 切换逻辑未动）。这是两个入口、两个默认，不是把两条创建路径合并。
+
+**b61 楔住与诊断**：b60 真机发送时，send 的 kickCycle 在应用退到后台期间被冻结（桥 60 秒无回应），回到前台解冻后先在本地落了提交、随后 push 以 `E_BRIDGE_CALL_TIMEOUT` 失败；该本地提交 `1bf7bbbb`（父提交即 origin `0a15f2f5`，0 behind / 1 ahead，只领先未分叉）此后被**每一个**产品周期在 §11 写闸前拒绝（`E_NOT_SYNCED`，`model/syncProtocol.ts` 的 `assertWritable`，所有周期都在 push 之前撞这道门）——没有任何产品路径能把一个只领先的搁浅提交推上去。只读诊断（`.tmp/b61-diag/REPORT.md`）纠正了 b60 设备报告的一处漏述：搁浅提交 `1bf7bbbb` 含**两**项变更——prompt 文件 `chat-prompts/tab-be6eb64e5cf28ced/tp-1aa5538d728d74c4.json`（文本 `b60-local-retire-dots`），以及 `chat-declarations/tab-60513c7c2d23b5b8.json` 的删除。后者是既定设计（该云端会话已导出存在后、声明 journal 出队时删声明文件），**不是数据丢失**：会话 `tab-60513c7c2d23b5b8` 本身在两端都存在，只是它的声明文件被剪掉；评审 P3-4 因此关闭。
+
+**b61 修复**：`model/syncCycle.ts:runCyclePure` 在 fetch（`:707`）与门禁拒绝（`:762-764`）之间新增「ahead 恢复」分支（`:715-761`）：触发条件钉死为关系 `ahead` 且门禁码正是 `E_NOT_SYNCED`（schema/分支失败、diverged 不进此分支）；先用既有写锁 `runGitWrite` 包住 `pushMain` 把 HEAD 已提交内容快进推上远端（只 push，不 add/commit、不新建提交）；无论 push 成败都**重新 fetch + 重新推导关系与门禁**（`:738-746`）——超时落地（push 抛错但提交已上远端）按对账成功继续正常周期；仍 ahead 则 typed 返回 `E_NOT_SYNCED` 并带上原始错误文本（`:747-752`），搁浅提交原样保留、下周期重试；恢复期间 origin 已非快进移动（diverged）则维持原门禁拒绝（`:754-756`）。恢复分支全程**不调 `resetHardOrigin`**——那会把搁浅提交从 HEAD 上丢掉；`assertWritable` 本身一字未改，为各写者保留。尾推跳过只在恢复证明了 `origin == HEAD` 且本周期没有新提交（`stagePaths` 为空）时（`:937`）。配套地，`gitCommitAtomic` 的 GCA-04 写者计数钉子按名重定向 2→3：恢复 push 是同一把写锁内的第三个写者（名字三写者并列登记 + 恢复分支形状四条新钉），不是放宽。
+
+**门（同一棵工作树、真实数字，不取整）**：
+
+| 门 | 结果 |
+| --- | --- |
+| `node tools/build.mjs --check`（仓库根 `node tools/build.mjs --check`） | PASS（exit 0） |
+| 定向（`chats-export*.test.mjs` 含 privacy；`chatSourceAllowlistParity` 单独，下行） | targeted 65 / 65 pass / 0 fail |
+| `chatSourceAllowlistParity.test.mjs` 单独 | 24 / 24 / 0 |
+| 插件全量（freeze 时点） | tests 1355 / pass 1353 / skipped 2 / fail 0 |
+| App 全量（integration 运行） | **FAIL 1**：OH3 `overlayHygiene` 时序失败（`overlayHygiene.test.mjs:263`，`delay=20ms` 时 restore 计数 4 !== 0）；该文件单独诊断跑 7/7 pass |
+| App 全量（freeze1 运行） | **FAIL 1**：GCA-04 写者计数钉子过期（b61 的第三个写者使实际计数 3 ≠ 旧钉子预期的 2，actual 3 / expected 2）；OH3 在该次运行通过 |
+| App 全量（freeze2，干净重跑） | **PASS 3896/3896**；批准措辞逐字记为：`app suite passed on clean re-run (freeze2), one earlier OH3 timing failure at overlayHygiene.test.mjs:263 recorded (integration run), GCA-04 pin retargeted by name` |
+
+**独立只读评审（`.tmp/b60-review/REVIEW.md`）**：PASS，P0 0 / P1 0 / P2 0 / P3×5（均不阻断冻结）。P3 清单：① reconcile 键图边沿（普通对象键图 + id 判据用长度而非 trim 非空：空白 id 串 `"  "` 会按「带 id」留存、`"__proto__"` 键赋值被吞而精确退场不发生；两个方向都是 fail-safe 的「不误退场」，真实 id 恒为 `tp-<16hex>` 不可达）；② behind-after-recovery 无专测+尾推跳过的并发窗口（恢复后 origin 再前进时走既有快进分支，代码读通但无专测；窗口内「已同步」字面不精确，无数据丢失）；③ `promptJournal.ts:9` 注释仍引用已删除的小字（本轮 M7 已顺手改写，见下登记）；④ b60 设备报告对搁浅提交的漏述（已由 b61 诊断纠正，本追加同步登记）；⑤ 评审亲跑插件全量时环境 flake 一例（`gui-proxy-fence` 以 ETIMEDOUT 失败，同文件单独重跑 20/20 通过；freeze 捕获为 1355/1353/2/0）——与本批改动面无关。评审的断言台账结论：删除的 `assert.` 行全仓逐条有替代、净增（chatList +37、privacy +36、syncWiring +54、chatDemoAlign +25，均见 REVIEW §G），`weakened 0 / deleted 0` 之外的唯一删除类是评审认可的按名重定向（caption 缺席钉、GCA-04 计数 2→3）。
+
+**真机（2026-12-11，平板 `192.168.1.6:33023`，绝缘于上文 b59 证据）**：
+
+- **vc1000016（M5，b60 构建）**：Rule 9 构建 `CompileArkTS` EXECUTED×1、ERROR 0、**零 ArkTS 修复**（b60 的 `ChatDetail`/`DotsPane` 改动首次编译即过）；`install -r` 已验证 versionCode 1000016。dots 发送（既有会话 `tab-be6eb64e5cf28ced`「b59复测」，文本 `b60-local-retire-dots`，单次点发送）第一帧（发送实例本身）：普通用户气泡×1，`本机写下` 小字计数 **0**（frame-1 caption-0 已真机证明）；随后 push 楔住（即 b61 诊断的那次，提交只落本地、push 60 秒桥超时，此后每个周期 `E_NOT_SYNCED`），未送达、未重发。cloud 在该趟**未尝试发送**：同一仓库已楔住，无授权恢复路径时不拿唯一一条云端消息去赌（既有会话 `tab-60513c7c2d23b5b8`「测试」已核验可复用、未新建）。
+- **vc1000017（b61 修楔构建）**：版本号 +1、Rule 9 构建 `CompileArkTS` EXECUTED×1、ERROR 0、零 ArkTS 修复（构建外壳有一处已记录偏差：devecocli 在 BUILD SUCCESSFUL 后挂住未退出，外壳被杀后按既定流程手工跑 overlay restore + 单独跑 HAP 验收，产物字节不受影响）；`install -r` 已验证 versionCode 1000017。**解楔 PASS-landed**：装后第一次前台启动（16:18:08）即走 b61 恢复分支把 `1bf7bbbb` 快进推送落地（stamp `synced 16:18`，干净落地不是超时后对账；PC 于 16:20:55 自行周期推进到 `1bf7bbbb`，prompt 在、声明文件不在——预期形状）。Dots 搁浅 prompt 随之送达：PC splice seq24、turn `completed` seq38、导出 `2cc4748`(mc4)→`2747d7f`(mc6)；最终帧（一颗普通用户气泡、小字 0、回复可见）是在**装后首次打开的新实例**里截到的（M5 的发送实例已随重装死亡），因此**真机退场未由该帧宣称**——退场证据 = 单元测试 + M5 frame-1 小字 0 证明。Cloud 随后复用既有「测试」会话发送恰好一条（`tp-4dc2e6d6e8038fdd`）：frame-1（保留的发送实例）普通气泡×1、小字 0、待同步计数行×1；其 kickCycle 提交在解冻时再次 push 超时楔住（`E_BRIDGE_CALL_TIMEOUT`），随后被 **b61 恢复分支本身**在 Back→Home 的 Home-show 周期发布（stamp `synced 16:41`）——这是修复的第二次真机活证；PC splice seq17、turn `completed` seq24、导出 `9855b83`(mc3)→`9697efd`(mc4)；最终帧（一颗气泡、小字 0、回复可见）在 Back 已销毁发送实例后**新建的实例**里，因此云端最终帧的退场同样只到单元测试证据，保留实例帧只证明 pending 渲染（小字 0）。
+- **日程保全**：两趟 timeline 全量 manifest 均为 19 = 19、逐文件 sha256 相同、0 diff（b60 与 b61 各一份 before/after 对照）。
+
+**代价**：b61 车道 0 新建会话（cloud 复用既有 `tab-60513c7c2d23b5b8`，dots 沿用 M5 发送的搁浅 prompt、0 条新 dots 消息）；真实消耗 = 1 条 cloud 消息 + 其 1 个完成 turn、dots 1 个完成 turn（消费的是 M5 那条搁浅 prompt）、vc1000016 与 vc1000017 两次 `install -r`。两条 turn 的 token 用量均 `unverified`（未读、未宣称）。
+
+**剩余缺口（登记，不宣称关闭）**：demo 渲染器对等（Markdown / KaTeX / Mermaid——vendored demo 渲染器与 ArkUI 纯文本渲染的差距）仍开放，不在本批范围；user 右侧气泡 / assistant 整行 / 无分隔线的形状是此前已与 demo 对齐过的部分，本批未动。
+
+**证据指针**：`.tmp/b60-recon/REPORT.md`、`.tmp/b61-diag/REPORT.md`、`.tmp/b60-device/REPORT.md`、`.tmp/b61-device/REPORT.md`、`.tmp/b60-review/REVIEW.md`（`.tmp` 为 git-ignored 的证据目录，指针风格与既有追加一致）。本轮 M7 的文档订正（本文追加、`docs/CHAT-SEND-PATH.md` §5、`docs/CHAT-APP.md` §5/§9.2、`docs/MODULES.md` §7.45、`model/promptJournal.ts:9` 一处注释）只改文档与一处注释，零行为变化；评审 P3-3、P3-4 至此关闭，P3-1/P3-2/P3-5 按上登记留待后续批次。

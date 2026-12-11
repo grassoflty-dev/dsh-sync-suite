@@ -33,9 +33,9 @@
 | `services/chatDeclarationStore.ets` | b40 平板的**唯一**声明写口：`declare(title, kind)`（单飞 + 提交锁 + tmp/回读/rename/终态回读）、待恢复记录、触发既有周期 |
 | `components/ChatCreateSheet.ets` | 「新建云端对话」弹层正文：标题输入 + 种类选择（`纯云端对话` / `dots 对话`） |
 | `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；云端分段含新建入口 |
-| `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
+| `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡；b60 起气泡与转录用户气泡同形、无小字，转录到达后按关联键退场），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
 | `components/ChatComposer.ets` | b52 输入区（薄渲染层）：`TextArea`（写入期间 `.enabled(!this.busy)` 锁住）+ 计数 + 原因行 + 失败危险行 + **记录没写成的警告行**（`app.color.warning`，排在失败行与发送键之间）+ 发送键；**自己一句文案都不写**（全部来自 `model/chatComposer.ts`），无 toast / 定时器 / 动画 |
-| `model/chatComposer.ts` | b52 输入区的闸门与全部文案（**11 句**冻结，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**没有送达词汇** |
+| `model/chatComposer.ts` | b52 输入区的闸门与全部文案（冻结文案，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`；b60 删除 `LOCAL_BUBBLE_CAPTION` 后每颗本机气泡不再另挂小字）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**没有送达词汇** |
 | `tools/test/chatList.test.mjs` | 纯逻辑单测（52 个用例 / 109 条断言，b40 另有声明合并用例；**b59 起数字已变**——新增推理 / `runtime-context` / 混合内容用例，见 §7 的订正与 `docs/VERIFICATION.md` §15.44） |
 
 数据来源（与 `docs/CHAT-SYNC.md` §2 一致）：
@@ -63,7 +63,7 @@
 先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。
 ```
 
-dots 分段同构（`pages/panes/DotsPane.ets` 的 `EMPTY_DOTS_TITLE` / `EMPTY_DOTS_DETAIL`；该面板**没有**新建按钮，所以不写「本页新建」）：
+dots 分段同构（`pages/panes/DotsPane.ets` 的 `EMPTY_DOTS_TITLE` / `EMPTY_DOTS_DETAIL`；b60 起该面板也有「新建 dots 对话」入口——弹层默认打开在 dots 分段，弹层里仍可改选种类——但空态这两句始终只陈述事实、仍不渲染按钮，见 §9.2）：
 
 ```
 还没有 dots 对话。
@@ -131,15 +131,15 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
   只读会话 = 「这是从 Git 同步来的只读会话，不能在这里继续对话」（`model/chatConversation.NOTICE_READ_ONLY`，
   原先是页面里的字面量，b52 逐字搬进模型）；`tab-` 会话 = 「本页显示从共享仓库同步过来的记录；这里写下的消息会先进共享仓库，
   再由电脑上的 DSH 投递进这条会话。」（`NOTICE_SENDABLE`）。
-- **底部**：`tab-` 会话是**真输入区**（b52）——本机已写气泡（右侧 `brand_soft`，下面一行 `本机写下，等同步带过去`）+ `ChatComposer`
+- **底部**：`tab-` 会话是**真输入区**（b52）——本机已写气泡（b60 起本地条目 `{id: outcome.id, text}` 逐条走转录用户消息同一条渲染路径 `MessageRow('user', ...)`：右侧 `brand_soft`、宽度上限全同形，气泡下方**不再挂小字**，与转录里的提问在屏幕上没有区别）+ `ChatComposer`
   （`TextArea`、`N/4000` 计数、常驻原因行、发送键）。判据只有一条 `composerViewOf()`：会话 id 是 `tab-` 命名空间**且**转录就绪才出现，
   忙 / 空 / 超长 / NUL 时发送键变灰并给原因；写失败时危险色常驻一行，不弹 toast。**写盘期间 `TextArea` 被锁住**（`.enabled(!this.busy)`），
   而且气泡显示的是**在 `await` 之前就捕获的那串字节**（`const sent = this.draft`，只有 `draft === sent` 才清空）——写入期间打进来的字不会被静默吞掉，
   也不会出现「气泡有、文件没有」的一串（评审 P2-1，由 CDA-12(a)(b)(c) 钉住）。**两类失败分开画**：写盘失败 = `danger` 一行；
   记录没写成（消息已进本机仓库、只有仓库外的待恢复记录失败）= `warning` 另一行（`COMPOSER_JOURNAL_WARN`），两者绝不并成一句。
   **回车不发送**（按钮发送；理由与一行改法见
-  `docs/CHAT-SEND-PATH.md` §6 第 4 项）。**没有回执就没有送达状态**：界面上只有「本机写下」与「还在等同步带过去的消息：N 条」
-  （N 取本机记录，`N <= 0` 时那一行不画；`aboutToAppear` 与 **`onPageShow`** 各读一次，页面开着也会跟上出队）。**其余会话（电脑上人建的）仍然没有输入框、没有发送入口**，底部那一块
+  `docs/CHAT-SEND-PATH.md` §6 第 4 项）。**没有回执就没有送达状态**：气泡本身不带任何状态句，界面上只有「还在等同步带过去的消息：N 条」
+  （N 取本机记录，只有 `N > 0` 时那一行才画，`N <= 0` 时不画、也不画「0 条」；`aboutToAppear` 与 **`onPageShow`** 各读一次，页面开着也会跟上出队）。转录到达后本地条目按纯函数 `reconcileLocalTexts`（`model/chatList.ts:1078`）退场：带 tp-id 只认转录行 `promptId === id` 的精确键（`promptId` 来自导出侧 `data.source.rpcId`，见 `docs/MODULES.md` §7.45），无 id 才按文本 + 出现顺序回退；**blocked 的 prompt 永不进转录、永不退场**；退场只发生在 `load()` 成功路径与 `refreshTranscript()` 的替换闸内（§5 末条），失败与 0 条刷新不碰本地条目。**其余会话（电脑上人建的）仍然没有输入框、没有发送入口**，底部那一块
   按**有没有归一化后的远程目标**二选一（b48C 起；b47 曾按会话种类二选一，已被用户纠正）：有目标 → 「在电脑上继续」（远程控制页，`ChatDetail.ets:1005` 的 `converse.visible`），**云端会话与 dots 会话一样都有**——判据是纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，只与目标有关、与种类无关；没有目标 → 一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。dots 相对云端多出来的**不是对话入口**，而是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要 `kind === 'dots'`、有目标实例、且该实例的授权表里显式列出 `session.prompt`）。本页只消费 `converse`：平板解析不到「这个地址属于实例表里的哪个实例」（`instanceGrantStore.grantedTools()` 要一个 `targetInstanceId`），所以 `ChatDetail.ets:822` 的 `remoteGate()` 显式传空授权表；`dotsTool` 由**纯模型 `model/dotsTargetFacts.ts`** 消费（b53 起：它把设置里的地址、实例表投影与**目标实例**的授权组合成 dots 面板要展示的两个事实，面板 `pages/panes/DotsPane.ets` 只渲染结果），本页仍只消费 `converse`。种类（页头副标题用）只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：不渲染禁用样式的假入口。）
 - 排版：**对齐 demo 的形状——user 右侧气泡 + assistant 左侧整行**。只有 user 侧上气泡
   （宽度上限 `USER_BUBBLE_MAX_WIDTH`，提问通常很短，不会挤掉行宽），`我` 的身份由位置表达、
@@ -154,8 +154,12 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
   `firstShow` 跳过**转录**那一次（`:195-196`，与 `pages/Settings.ets` 同一写法；条数照旧每次都读）。
   没有新增定时器 / 轮询 / 订阅。失败（`ok:false` 或抛错）**什么都不改**——不清空已渲染的 `messages`、
   不写 `errorText`、不点亮全屏 `loading`（`:387`）；成功则落种类 / 标题 / 消息并停在最新一条。
+  **b60 起同闸退场**：转录真正替换的那一刻（`incomingCount > 0 || messages.length === 0`，b59 P3-4 同一道闸）、
+  以及 `load()` 的成功路径，都在同一位置调 `reconcileLocalTexts(localTexts, messages)` 把已进转录的本地气泡退场；
+  被闸挡下的 0 条刷新与失败路径**不碰**本地条目（`ChatDetail.ets:347`、`:411-415`）。
   **诚实边界**：`onPageShow` 是「重新可见」的触发点，不是「拉取」的触发点——页面连续可见期间本页不跑同步周期，
-  重读只显示本机仓库此刻已有的内容。真机表现 `unverified`（见 `docs/VERIFICATION.md` §15.44）。
+  重读只显示本机仓库此刻已有的内容；真正的 pull 由 Home 的启动 / 前台每 5 分钟冷却 / 下拉刷新 / 网络恢复 / 保存触发等既有周期触发
+  （见 `docs/VERIFICATION.md` §15.44 的 b61 追加）。真机表现 `unverified`（见 `docs/VERIFICATION.md` §15.44）。
 
 ## 6. 消息提取口径（`toMessages`）
 
@@ -284,6 +288,9 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
 
 1. 云端对话面板 / `pages/Chats` 的云端分段 → 弹层 `components/ChatCreateSheet.ets`（标题输入 + **种类选择**：
    `纯云端对话` / `dots 对话`，词与分段逐字相同、默认 = 打开弹层时所处的分段）。输入框只住在这个组件里。
+   b60 起 dots 面板（`pages/panes/DotsPane.ets`）也有自己的入口「新建 dots 对话」：同一张弹层、同一套回调，
+   打开时默认 `initialSegment = 'dots'`（面板常量 `PANE_SEGMENT`）；云端入口不变（默认 `cloud`）。
+   两个入口两个默认、分工不合并——用户在弹层里仍可改选另一种类，sheet 的切换逻辑两边共用、未动（见 `docs/MODULES.md` §7.45）。
 2. `services/chatDeclarationStore.declare(title, kind)` 是**唯一**写口：单飞（双击不铸两个 id）→ 校验标题与 kind →
    取**与 `hideChat` 同一把**提交锁（`bridgeGitRunner.withWriteLock`）→ 铸不撞名的 `tab-<16hex>`（最多 3 次）→
    写 `<id>.json.tmp-<ts>` → 回读 → rename → **终态回读**。`ok:true` 只在磁盘上的字节与这条声明逐字一致之后成立；
