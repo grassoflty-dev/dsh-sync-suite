@@ -1081,4 +1081,24 @@ describe('reconcileLocalTexts（本地乐观气泡的退场对账）', () => {
     assert.equal(remaining[0], locals[1]);
     assert.equal(remaining[0].id, undefined);
   });
+
+  test('b62 P3-1 promptId 为 "__proto__"：仍按精确键退场（键图须原型安全）', () => {
+    const locals = [{ id: '__proto__', text: 'hi' }];
+    // 正文故意不同：退场只能来自精确键命中，不能来自文本回退。
+    assert.deepEqual(reconcileLocalTexts(locals, [userRow('别的正文', '__proto__')]), [],
+      '普通对象键图会吞掉 "__proto__" 赋值致精确退场失效，Map 键图须命中');
+  });
+
+  test('b62 P3-1 纯空白 id 按无 id 处理：有同文用户行时按文本退场', () => {
+    const locals = [{ id: '   ', text: 'hi' }];
+    assert.deepEqual(reconcileLocalTexts(locals, [userRow('hi')]), [],
+      'id 仅空白 → 与 promptIdOf 的 trim 判据一致，不算带 id 条目，走文本回退');
+  });
+
+  test('b62 P3-1 纯空白 id 无同文用户行时保留', () => {
+    const locals = [{ id: '   ', text: 'hi' }];
+    const remaining = reconcileLocalTexts(locals, [userRow('别的正文')]);
+    assert.equal(remaining.length, 1, '纯空白 id 走文本回退但无匹配 → 留下，不误退场');
+    assert.equal(remaining[0], locals[0]);
+  });
 });

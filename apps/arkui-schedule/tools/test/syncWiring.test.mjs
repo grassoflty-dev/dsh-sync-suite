@@ -179,6 +179,11 @@ class FakeGit {
     this.schema = opts.schema === undefined ? 2 : opts.schema;
     this.branch = opts.branch === undefined ? 'main' : opts.branch;
     this.relationOverride = opts.relation === undefined ? null : opts.relation;
+    // b62/P3-2 harness extension (additive, default off): optional child→parent
+    // SHA map so a test can state ancestry explicitly — FakeGit otherwise only
+    // models SHA equality plus a static relationOverride. Cases that pass no
+    // `parents` are unaffected (isAncestorOf then only reports equality).
+    this.parents = opts.parents === undefined ? null : opts.parents;
     this.pushFailures = opts.pushFailures === undefined ? 0 : opts.pushFailures;
     this.ffFails = opts.ffFails === true;
     this.head = SHA;
@@ -220,6 +225,17 @@ class FakeGit {
   async headRelation() {
     if (this.relationOverride !== null) { return this.relationOverride; }
     return this.head === this.origin ? 'equal' : 'diverged';
+  }
+  /** b62/P3-2：沿 parents 链自 descendant 回溯（含端点相等），判 ancestor 是否在链上。 */
+  isAncestorOf(ancestor, descendant) {
+    const seen = new Set();
+    let cur = descendant;
+    while (cur !== undefined && cur !== null && !seen.has(cur)) {
+      if (cur === ancestor) { return true; }
+      seen.add(cur);
+      cur = this.parents === null ? undefined : this.parents.get(cur);
+    }
+    return false;
   }
   async addPaths(paths) {
     this.trace.push('add');
@@ -1189,6 +1205,22 @@ function landingPush(fake) {
   };
 }
 
+/**
+ * b62/P3-2 harness extension：恢复推送先真实落地（origin==HEAD，记入 landedOrigin），
+ * 随后模拟另一写入者已在该搁浅提交之上再推一笔——origin 换到 rivalHead、关系改判
+ * 'behind'，afterLanding 可再改写远端文件。重新 fetch 后只能推导出 behind。
+ */
+function landingThenRivalPush(fake, rivalHead, afterLanding) {
+  const basePush = fake.pushMain.bind(fake);
+  fake.pushMain = async () => {
+    await basePush();
+    fake.landedOrigin = fake.origin;
+    fake.origin = rivalHead;
+    fake.relationOverride = 'behind';
+    if (afterLanding !== undefined) { afterLanding(); }
+  };
+}
+
 test('b61-1 ahead-recovers: stranded HEAD pushed once, re-fetch equal, cycle completes synced, no reset, no new commit', async () => {
   const fake = strandedFake();
   const strandedHead = fake.head;
@@ -1320,4 +1352,48 @@ test('b61-5b ahead→diverged during recovery: re-fetch refusal via gate, no res
   assert.equal(fake.pushCount, 1, '只尝试过那一次恢复推送');
   assert.equal(fake.resetCount, 0);
   assert.equal(fake.head, strandedHead);
+});
+
+// b62/P3-2（b60-review 观察项）：behind-after-recovery 专测。恢复推送落地后 origin
+// 已被另一写入者再推一笔（建在搁浅提交之上），重新 fetch 推导为 behind → 既有 FF
+// 分支（syncCycle.ts:784）快进到新 origin；搁浅提交须仍为最终 HEAD 的祖先（不丢失、
+// 不改写），恢复路径 pushMain 恰一次、resetHardOrigin 零调用。
+test('b61-6 behind-after-recovery: recovery push lands, rival advances origin on top, re-fetch behind → FF to new origin, stranded stays ancestor, no reset, exactly one push', async () => {
+  const parentOrigin = 'b'.repeat(40);
+  const rivalHead = 'd'.repeat(40);
+  const strandedRecord = rec({ id: 'stranded-1', ts: T0930 });
+  const rivalRecord = rec({ id: 'other-1', ts: T1100 });
+  const fake = new FakeGit({
+    relation: 'ahead',
+    origin: parentOrigin,
+    parents: new Map([
+      // child→parent：rival 提交建在搁浅提交之上，搁浅提交建在 parentOrigin 之上。
+      [rivalHead, SHA],
+      [SHA, parentOrigin]
+    ])
+  });
+  const strandedHead = fake.head;
+  assert.equal(strandedHead, SHA, 'setup pin: FakeGit default HEAD is the stranded commit');
+  fake.setLocalDay(DAY, [strandedRecord]);
+  landingThenRivalPush(fake, rivalHead, () => {
+    // rival 在搁浅提交已落地之后才推进：在其远端内容之上叠自己的记录。
+    fake.setRemoteDay(DAY, [strandedRecord, rivalRecord]);
+  });
+  const result = await run(fake, [], []);
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 'ok');
+  assert.equal(fake.landedOrigin, strandedHead, '恢复推送先把搁浅提交送达 origin');
+  assert.equal(fake.fetchCount, 2, '首次 fetch + 恢复后重新 fetch');
+  assert.equal(fake.pushCount, 1, '恢复推送恰好一次；周期尾因 strandedRecovered 且无新提交跳过（syncCycle.ts:937）');
+  assert.equal(fake.commitCount, 0, '恢复与 FF 路径都不新建提交');
+  assert.equal(fake.resetCount, 0, '恢复路径绝不 resetHardOrigin（那会丢弃搁浅提交）');
+  assert.equal(fake.ffCount, 1, '重新推导为 behind → 走既有 FF 分支（syncCycle.ts:784）');
+  assert.equal(fake.writes, 0);
+  assert.equal(fake.head, rivalHead, '快进到 rival 的新 origin（未经改写的新造提交）');
+  assert.equal(fake.origin, rivalHead, '周期结束 HEAD==新 origin，已同步');
+  assert.equal(fake.isAncestorOf(strandedHead, fake.head), true, '搁浅提交仍是最终 HEAD 的祖先，未丢失/未改写');
+  assert.equal(fake.isAncestorOf(parentOrigin, fake.head), true, '父链完整：final ← rival ← stranded ← parentOrigin');
+  const localDay = parseTimelineDay(fake.local.get(`timeline/${DAY}/records.json`), DAY);
+  assert.deepEqual(localDay.day.allRecords.map((r) => r.id).sort(), ['other-1', 'stranded-1'],
+    'FF 把 rival 内容带入工作副本，且搁浅记录仍在');
 });

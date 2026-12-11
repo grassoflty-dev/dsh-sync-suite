@@ -786,6 +786,112 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.match(localBlock, /\(item: LocalTextEntry, index: number\)/,
       'LocalSentRows 的 ForEach 条目类型必须是 LocalTextEntry（渲染读 item.text）');
   });
+
+  // CDA-14（b62）：保活的详情页重新可见时，除了立即重读转录，还要（在守卫与冷却允许时）
+  // 请求一次前台周期并在完成后重读——与 Home.onPageShow 同一触发名、同一 5 分钟冷却、
+  // 同一协调器单飞入口；不新增定时器 / 轮询 / 触发名，周期完成后的重读仍走 refreshTranscript。
+  test('CDA-14 b62 保活详情页 show 时请求前台周期：守卫/配置/冷却/单飞全过后 runOnce(foreground)，完成后重读转录', () => {
+    // (1) 方法定义与唯一调用点：onPageShow 里在立即重读之后才 fire-and-forget 发起。
+    assert.match(DETAIL, /private async requestForegroundOnShow\(\): Promise<void> \{/,
+      '保活详情页必须有私有的 requestForegroundOnShow 方法（show 的请求入口，不另开公开面）');
+    const pageShow = blockOf(DETAIL_CODE, 'onPageShow(): void {');
+    assert.equal((pageShow.match(/void this\.requestForegroundOnShow\(\);/g) ?? []).length, 1,
+      'onPageShow 必须恰好发起一次前台周期请求');
+    assert.equal((DETAIL_CODE.match(/this\.requestForegroundOnShow\(\)/g) ?? []).length, 1,
+      'requestForegroundOnShow 全页只能有一个调用点（onPageShow），不得在别处另开请求入口');
+    assert.ok(pageShow.indexOf('if (this.firstShow)') < pageShow.indexOf('this.refreshTranscript();'),
+      '首次 show 必须先跳过（与 aboutToAppear 同帧已读过），请求同样不得在首次 show 发起');
+    assert.ok(pageShow.indexOf('this.refreshTranscript();') < pageShow.indexOf('void this.requestForegroundOnShow();'),
+      '立即重读（本机已有内容）必须在请求周期之前（顺序：先显示已有、再请求拉取）');
+    assert.match(pageShow, /if \(!this\.disposed\) \{[\s\S]*this\.refreshTranscript\(\);[\s\S]*void this\.requestForegroundOnShow\(\);[\s\S]*\}/,
+      '请求必须在 disposed 守卫内（页面已销毁不得再发起周期）');
+
+    const fg = blockOf(DETAIL_CODE, 'private async requestForegroundOnShow(): Promise<void> {');
+
+    // (2) 入口守卫顺序与 Home.maybeForegroundSync 一致：disposed → 冷启动挂起 → 配置。
+    assert.match(fg, /^\{\s*if \(this\.disposed\) \{\s*return;/,
+      '方法必须先判 disposed（页面已销毁直接返回，不读配置、不发请求）');
+    assert.match(fg, /const startup = homeStartupSync\.snapshot\(\);/,
+      '必须先读冷启动快照（与 Home 同一个进程单例）');
+    assert.match(fg, /if \(startup\.requested && !startup\.attempted\) \{\s*return;/,
+      '冷启动请求还挂着时绝不在详情页插一脚（与 Home 同一条守卫，避免双周期）');
+    assert.ok(fg.indexOf('homeStartupSync.snapshot()') < fg.indexOf('settingsStore.load('),
+      '冷启动守卫必须在配置冷读之前（挂起时连配置都不读）');
+    assert.ok(fg.indexOf('settingsStore.load(') < fg.indexOf('globalRefreshCoordinator.runOnce('),
+      '配置判据必须在发起周期之前（未配置零周期）');
+    assert.match(fg, /settingsStore\.load\(getContext\(this\) as common\.UIAbilityContext\)/,
+      '配置必须冷读 settingsStore（与本页 loadRemoteTarget 同一个读口）');
+    assert.match(fg, /repoUrl: settings\.repoUrl,[\s\S]*token: settings\.token,[\s\S]*authMode: settings\.authMode/,
+      '配置判据的三个字段必须与 Home.isSyncConfigured 逐字同形');
+    assert.match(fg, /isRepoConfigured\(input\)/,
+      '已配置判据必须复用 model/repoConfigured 的唯一谓词（不自写第二份）');
+    assert.match(fg, /catch \{\s*return;/,
+      '配置冷读抛错按未配置静默返回（零周期、零状态写入、不弹第二个错误面）');
+
+    // (3) 冷却与单飞：一切镜像 Home，但 liveness 不跳过——在途时跟随同一周期等完成。
+    assert.match(fg, /const inFlight = globalRefreshCoordinator\.isRefreshing\(\);/,
+      '必须先读协调器在途事实（决定等完成还是直接返回）');
+    assert.match(fg, /shouldRunForegroundTrigger\(\{[\s\S]*configured: true,[\s\S]*inFlight: false,[\s\S]*nowMs: Date\.now\(\),[\s\S]*lastAttemptMs: globalRefreshCoordinator\.lastAttemptAt\(\)/,
+      '冷却判定必须与 Home 逐字同形（inFlight 硬编码 false 只为算 due，liveness 另行读）');
+    assert.match(fg, /if \(!due && !inFlight\) \{\s*return;/,
+      '冷却未到且无在途周期才返回（立即重读已完成；冷却对请求同样生效）');
+    assert.ok(fg.indexOf('const due') > fg.indexOf('const inFlight'),
+      'due 的计算在 liveness 读取之后（顺序与构造的 inFlight:false 判据一致）');
+
+    // (4) 发起：复刻 Chats 下拉的 bind + overrides 形态，触发名复用 foreground。
+    assert.match(fg, /bindBridgeRunner\(getContext\(this\) as common\.UIAbilityContext\);/,
+      '发起前必须 bindBridgeRunner（与 Chats 下拉同一前置，Home 未配钩子时也不裸奔）');
+    assert.match(fg, /markSyncing: \(\): void => \{\s*syncStatusStore\.setSyncing\(\);\s*\}/,
+      'overrides.markSyncing 必须与 Chats 同形（状态行仍由 syncStatusStore 唯一落点）');
+    assert.match(fg, /runCycle: async \(\): Promise<RefreshCycleResult \| null> => \{\s*return await syncProtocolStore\.runConfiguredCycle\(\);\s*\}/,
+      'overrides.runCycle 必须与 Chats 同形（唯一周期入口仍是 runConfiguredCycle）');
+    assert.equal((DETAIL_CODE.match(/globalRefreshCoordinator\.runOnce\(/g) ?? []).length, 1,
+      '全页只能有一个 runOnce 调用点（单飞协调器唯一入口，不另开第二个周期）');
+    assert.equal((DETAIL_CODE.match(/'foreground'/g) ?? []).length, 1,
+      '触发名只能复用既有的 foreground 字面量恰好一次（不新增触发名）');
+    assert.match(fg, /try \{[\s\S]*await globalRefreshCoordinator\.runOnce\(\{[\s\S]*\}, 'foreground'\);/,
+      'runOnce 必须在 try 内并带 foreground 触发名（拒绝只发生在未接线时，由 catch 静默收尾）');
+
+    // (5) 完成后重读：await 之后先判 disposed，再走既有 refreshTranscript（闸在那方法内部）。
+    const afterRun = fg.slice(fg.indexOf("'foreground'"));
+    assert.equal((afterRun.match(/catch \{\s*return;/g) ?? []).length, 1,
+      'runOnce 的拒绝必须恰好由一个静默 catch 收尾（不弹提示、不写第二份错误）');
+    assert.match(afterRun, /if \(this\.disposed\) \{/,
+      '周期完成后必须再判 disposed（等待期间页面可能已销毁）');
+    assert.ok(afterRun.indexOf('if (this.disposed)') < afterRun.indexOf('await this.refreshTranscript();'),
+      'disposed 复核必须在完成重读之前（已销毁就不再触碰页面状态）');
+    assert.equal((fg.match(/await this\.refreshTranscript\(\);/g) ?? []).length, 1,
+      '方法内必须恰好完成重读一次（且是 await，跟随/领导周期落盘后才读）');
+    assert.equal((fg.match(/reconcileLocalTexts/g) ?? []).length, 0,
+      '完成重读不得直接调对账（必须走 refreshTranscript 既有的替换闸）');
+
+    // (6) 纪律：无定时器 / 轮询、无新触发名、新代码与注释里没有被禁的字面量。
+    assert.equal(/setInterval\(/.test(fg), false, '请求只能挂在 onPageShow 上：不得引入定时器');
+    assert.equal(/setTimeout\(/.test(fg), false, '请求不得新增延时重试（滚动的那两处既有延时不在本方法内）');
+    assert.equal((DETAIL_CODE.match(/reconcileLocalTexts\(this\.localTexts, this\.messages\)/g) ?? []).length, 2,
+      '全页对账调用点仍恰好两个（CDA-13 不变：本方法不新增旁路退场点）');
+    const rawAt = DETAIL.lastIndexOf('private async requestForegroundOnShow');
+    assert.ok(rawAt >= 0, '源码里必须能找到 requestForegroundOnShow 定义（原始文本）');
+    const docAt = DETAIL.lastIndexOf('/**', rawAt);
+    const nextAt = DETAIL.indexOf('\n  private ', rawAt + 10);
+    const rawSeg = DETAIL.slice(docAt, nextAt > rawAt ? nextAt : DETAIL.length);
+    assert.equal(rawSeg.includes('发送'), false,
+      '新方法与其注释不得出现被禁的字面量（见 bBatch/chatDeclarationUi 的原始禁令）');
+    assert.equal(rawSeg.includes('[sync-trigger]'), false,
+      '新代码不得写触发日志字面量（日志由协调器统一打）');
+
+    // (7) 导入：全部来自既有单例 / 纯模型，没有新建面。
+    assert.match(DETAIL, /import \{ globalRefreshCoordinator \} from '\.\.\/model\/homeGlobalRefresh';/);
+    assert.match(DETAIL, /import type \{ RefreshCycleResult \} from '\.\.\/model\/homeGlobalRefresh';/);
+    assert.match(DETAIL, /import \{ shouldRunForegroundTrigger \} from '\.\.\/model\/syncTriggerPolicy';/);
+    assert.match(DETAIL, /import \{ homeStartupSync \} from '\.\.\/model\/homeStartupSync';/);
+    assert.match(DETAIL, /import \{ isRepoConfigured \} from '\.\.\/model\/repoConfigured';/);
+    assert.match(DETAIL, /import type \{ RepoConfigInput \} from '\.\.\/model\/repoConfigured';/);
+    assert.match(DETAIL, /import \{ bindBridgeRunner \} from '\.\.\/services\/gitRunner';/);
+    assert.match(DETAIL, /import \{ syncProtocolStore \} from '\.\.\/services\/syncProtocolStore';/);
+    assert.match(DETAIL, /import \{ syncStatusStore \} from '\.\.\/services\/syncStatusStore';/);
+    assert.match(DETAIL, /import type \{ ScheduleSettings \} from '\.\.\/services\/settingsStore';/);
+  });
 });
 
 describe('C. 消息流与打开位置：对齐 demo 的形状，不伪造流式', () => {
