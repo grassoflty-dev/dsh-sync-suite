@@ -1,5 +1,5 @@
 /**
- * dots 分段：真实只读会话列表 + 只读授权视图（mod-shell-dots-pane / mod-dots-readonly）。
+ * dots 分段：真实只读会话列表 + 新建入口（b60，默认 dots）+ 只读授权视图（mod-shell-dots-pane / mod-dots-readonly）。
  *
  * 对外契约（Home 装配，一字未改）：
  *   - `@Prop deepLinkId`：深链携带的会话 id，预留给「按 id 打开指定 dots 会话」，当前不消费；
@@ -22,8 +22,9 @@
  * 禁用的 Text 上（渲染文案，不是日志），且逐字来自冻结闸门 `COMMAND_WORDING`（经纯函数
  * `placeholderRefusalReason`），没有手写拒绝文案。没有 grant UI / 没有 RPC / 没有配置面。
  * 加载 / 空 / 错误+重试 / 列表四态齐全，不渲染任何假行。
- * 空态经 `components/state/EmptyState` 显式 `showAction: false`：没有可点的东西时只给一句事实，
- * 不渲染同步 / 导出形状的按钮（旧「下一步 + 刷新按钮」口径已作废）。
+ * 空态经 `components/state/EmptyState` 显式 `showAction: false`：空态块本身只给一句事实，
+ * 不渲染同步 / 导出形状的按钮（旧「下一步 + 刷新按钮」口径已作废）；b60 的新建入口与云端面板同位
+ * （页头信息之后、四态之上，见 build()），空态时同样可达，空态块本身仍不带按钮。
  * 事实句前两句说明配置仓库前提与 dots 会话的两个来源（b40 起平板可以在新建弹层里选「dots 对话」
  * 创建一个 dots 会话，内容随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来），
  * 第三句按触发那一刻的本地索引说真话「本页显示上次读取到的同步结果」，不承诺结果时效性；
@@ -41,11 +42,15 @@ import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { loadingText } from '../../common/copy';
 import { DIVIDER, FONT, LINE_HEIGHT, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { ActionButton } from '../../components/ActionButton';
+import { ChatCreateSheet } from '../../components/ChatCreateSheet';
 import { EmptyState } from '../../components/state/EmptyState';
 import { ErrorState } from '../../components/state/ErrorState';
 import { LoadingState } from '../../components/state/LoadingState';
 import { chatSummaryLine, filterBySegment, sortChats } from '../../model/chatList';
 import type { ChatIndexEntry, ChatKind } from '../../model/chatList';
+import { DECLARED_DETAIL } from '../../model/chatDeclaration';
+import type { DeclarationKind } from '../../model/chatDeclaration';
 import { dotsTargetFacts } from '../../model/dotsTargetFacts';
 import type { DotsTargetFacts, DotsTargetFactsInput } from '../../model/dotsTargetFacts';
 import { problemText, TOOL_SESSION_PROMPT } from '../../model/instanceGrant';
@@ -53,6 +58,7 @@ import type { GrantProblem, RedactedGrant } from '../../model/instanceGrant';
 import { targetRowsOf } from '../../model/instanceTarget';
 import type { TargetRow } from '../../model/instanceTarget';
 import { placeholderRefusalReason, remoteChannelVerified } from '../../model/remoteCommandDraft';
+import { chatDeclarationStore } from '../../services/chatDeclarationStore';
 import { chatStore } from '../../services/chatStore';
 import type { ChatListResult } from '../../services/chatStore';
 import { instanceGrantStore } from '../../services/instanceGrantStore';
@@ -62,6 +68,9 @@ import { describeError } from '../../services/scheduleStore';
 
 /** 本分段只看 dots 会话；云端会话不在这里展示（分段切换只由 ShellRail 负责）。 */
 const PANE_KIND: ChatKind = 'dots';
+
+/** 打开弹层时默认选中的分段：本面板只列 dots 会话，所以默认就是它（与云端面板的 'cloud' 对偶）。 */
+const PANE_SEGMENT: string = 'dots';
 
 /** 新副标题：取代过度承诺的旧句，只陈述今天真做到的事（只读查看 + 发指令暂不可用）。 */
 const DOTS_SUBTITLE: string = 'dots 只读查看会话，暂不能发指令。';
@@ -79,10 +88,13 @@ const GRANT_LINE_NO_TARGET: string = '没有可控制的目标实例';
 const GRANT_LINE_TARGET_VIEWS: string = '目标实例已授权查看';
 const GRANT_LINE_NO_VIEWS: string = '该目标实例未授权查看';
 
-/** 空态文案（b40 old→new / b46 再改）：第一句与第三句逐字不变（配置仓库前提 / 只读现状）；第二句旧值把内部词「声明」当成用户动作（读起来像要用户办一道手续），既没交代内容怎么到，又把电脑写成建造方；新句只陈述两件真事——用户做过什么（在新建弹层里选「dots 对话」并创建）与后台同步的事实（内容随后台同步到达），电脑端 Dots 预设保留为第二个来源（电脑上以 Dots 模式新建的会话也会同步过来）。新建弹层在云端分段 / `pages/Chats.ets`，本面板**没有**新建按钮，所以不写「本页新建」。第三句只说「本页显示上次读取到的同步结果」而不说「最近一次」——重读来自 aboutToAppear、@Watch 的 tick 变化（周期 settle 与每次回到首页 Home.onPageShow() 两处推进）与错误态重试，只读本地会话索引；回首页虽会重读，但 Chats 页在途 pull 未落地时仍可能是上次结果（详见文件头），故不承诺时效性。 */
+/** 空态文案（b40 old→new / b46 再改）：第一句与第三句逐字不变（配置仓库前提 / 只读现状）；第二句旧值把内部词「声明」当成用户动作（读起来像要用户办一道手续），既没交代内容怎么到，又把电脑写成建造方；新句只陈述两件真事——用户做过什么（在新建弹层里选「dots 对话」并创建）与后台同步的事实（内容随后台同步到达），电脑端 Dots 预设保留为第二个来源（电脑上以 Dots 模式新建的会话也会同步过来）。b60 起本面板有了新建按钮（默认选「dots 对话」的弹层，见 build() 入口），本句仍逐字保留不改——它陈述的弹层路径对该入口同样为真，改文案不在本批范围。第三句只说「本页显示上次读取到的同步结果」而不说「最近一次」——重读来自 aboutToAppear、@Watch 的 tick 变化（周期 settle 与每次回到首页 Home.onPageShow() 两处推进）与错误态重试，只读本地会话索引；回首页虽会重读，但 Chats 页在途 pull 未落地时仍可能是上次结果（详见文件头），故不承诺时效性。 */
 const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';
 const EMPTY_DOTS_DETAIL: string =
   '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+
+/** 兜底失败句（与 store 的 typed 写失败文案同一句；store 对页面永不抛，这里只是 belt）。 */
+const WRITE_FAILED: string = '声明没有写成功，没有创建任何东西';
 
 /** 错误态：为什么由 `errorText` 给，这里只给一句可执行的排查方向。 */
 const ERROR_WHAT: string = '读取 dots 会话失败';
@@ -116,9 +128,17 @@ export struct DotsPane {
   /** 发指令禁用原因：逐字来自 COMMAND_WORDING，经纯函数派生；常量与面板都不写第二份中文。 */
   @State refusalReason: string = '';
 
+  // ---- b60：新建声明（标题输入与种类选择在 `components/ChatCreateSheet`，这里只持有状态与回调，与云端面板同款） ----
+  /** 声明写入进行中（重复点击不产生第二次写；弹层按钮同时转忙碌）。 */
+  @State creating: boolean = false;
+  /** 失败原因（模型的 typed 中文句；空串 = 不显示，弹层保持打开）。 */
+  @State createReason: string = '';
+  /** 新建弹层开关（与 `bindSheet` 唯一绑定）。 */
+  @State showCreateSheet: boolean = false;
+
   /**
    * 设置缓存是否已补读过（b53）。**普通字段**，不是 `@State`：它不参与渲染，
-   * 而本面板的 `@State` 恰好五个是守卫钉住的契约（structureGuards SG-S7）。
+   * 而本面板的 `@State` 恰好八个是守卫钉住的契约（structureGuards SG-S7，b60 起含新建弹层三态）。
    */
   private settingsLoaded: boolean = false;
   /** 组件是否已销毁（b53）：异步补读设置回来后不再写 `@State`（普通字段同上）。 */
@@ -136,6 +156,37 @@ export struct DotsPane {
 
   aboutToDisappear(): void {
     this.disposed = true;
+  }
+
+  /**
+   * 提交一次声明：与云端面板 submitCreate 同款，只把种类原样交给 store——
+   * 成功后关弹层、重读列表（声明行由 `chatStore.listChats()` 的合并直接出现，不必等一次 pull），
+   * 失败则把模型的 typed 原因留在弹层里（不关、不 toast：用户还在输入，原因要能看见）。
+   * 种类由弹层选定的 segment 换算（`components/ChatCreateSheet.declaredKind()`），本面板不重新推导；
+   * 打开弹层时默认 dots（`PANE_SEGMENT`），用户仍可在弹层里改选。
+   */
+  private async submitCreate(title: string, kind: DeclarationKind): Promise<void> {
+    if (this.creating) {
+      return;
+    }
+    this.creating = true;
+    this.createReason = '';
+    try {
+      const outcome = await chatDeclarationStore.declare(title, kind);
+      if (outcome.ok) {
+        this.showCreateSheet = false;
+        // 成功提示与列表行的现状句逐字同一份（`DECLARED_DETAIL`）：两者说的是同一件事，不允许各自漂移。
+        promptAction.showToast({ message: DECLARED_DETAIL });
+        this.creating = false;
+        this.reload();
+        return;
+      }
+      this.createReason = outcome.reason;
+    } catch (error) {
+      // store 对页面永不抛；兜底也只给同一句 typed 失败文案，不带原始错误。
+      this.createReason = WRITE_FAILED;
+    }
+    this.creating = false;
   }
 
   /** 外壳全局刷新信号有两源：一次周期 settle，以及从其他页面返回首页这一页级事件 Home.onPageShow()（页内切段不推进 tick）；这里只从 chatStore 重读本地会话索引、并从本地缓存重算两条目标/命令事实，不跑同步 / 网络 / 定时器；Chats 页在途 pull 未落地时仍是上次结果（见文件头）。 */
@@ -310,6 +361,19 @@ export struct DotsPane {
     })
   }
 
+  /**
+   * 行第二行：声明行渲染模型合并进来的现状句（`entry.detail`，逐字 `DECLARED_DETAIL`），
+   * 导出条目渲染「时间 · 条数」。与云端面板同款出口，本面板不重写那句话——
+   * 否则本面板新建的 dots 声明行会误显「0 条消息」。
+   */
+  private summaryOf(item: ChatIndexEntry): string {
+    const detail: string = item.detail === undefined ? '' : item.detail;
+    if (item.declared === true && detail.length > 0) {
+      return detail;
+    }
+    return chatSummaryLine(item);
+  }
+
   /** 会话列表：行间 1vp 细线；滚动交给面板根 Scroll（竖屏 / 横屏都只有一层滚动容器）。 */
   @Builder
   ChatList() {
@@ -318,7 +382,7 @@ export struct DotsPane {
         this.chats,
         (item: ChatIndexEntry) => {
           Column() {
-            this.ChatRow(item.id, item.title, chatSummaryLine(item))
+            this.ChatRow(item.id, item.title, this.summaryOf(item))
             Divider()
               .strokeWidth(DIVIDER)
               .color($r('app.color.divider'))
@@ -331,7 +395,7 @@ export struct DotsPane {
     .width('100%')
   }
 
-  /** 空态（没有投影为 dots 的会话）：只讲事实，显式不渲染按钮（没有可点的东西时出路靠 detail）。 */
+  /** 空态（没有投影为 dots 的会话）：只讲事实；新建入口在 build() 四态之上（与云端面板同位），空态块本身显式不渲染按钮。 */
   @Builder
   EmptyChats() {
     EmptyState({
@@ -373,6 +437,27 @@ export struct DotsPane {
     .alignItems(HorizontalAlign.Start)
   }
 
+  /**
+   * 新建弹层正文：标题输入 + 种类选择 + 失败原因 + 「取消 / 创建」全在组件里，与云端面板同款装配。
+   *
+   * 本面板只把状态与两个回调接进去，提交仍走 `submitCreate()`（先写声明文件，成功才关弹层）。
+   * 默认种类 = 本面板的分段（dots 对话），用户仍可在弹层里改选纯云端对话。
+   */
+  @Builder
+  CreateSheet() {
+    ChatCreateSheet({
+      busy: this.creating,
+      reason: this.createReason,
+      initialSegment: PANE_SEGMENT,
+      onSubmit: (title: string, kind: DeclarationKind): void => {
+        this.submitCreate(title, kind);
+      },
+      onClose: (): void => {
+        this.showCreateSheet = false;
+      }
+    })
+  }
+
   build() {
     Scroll() {
       Column({ space: SPACING.md }) {
@@ -411,6 +496,23 @@ export struct DotsPane {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
+        // b60：页头信息与三态之间只有一个新建入口——全宽主操作，与云端面板同一相对位置；
+        // 标签取本分段名「dots 对话」加「新建」前缀（不借用云端字样）；种类在弹层里可改选，
+        // 打开时默认本面板分段 dots（PANE_SEGMENT）。入口无条件渲染：空态同样可达。
+        ActionButton({
+          label: '新建 dots 对话',
+          actionEnabled: true,
+          disabledReason: '',
+          busy: this.creating,
+          variant: 'primary',
+          block: true,
+          onTap: (): void => {
+            this.createReason = '';
+            this.showCreateSheet = true;
+          },
+          onBlockedTap: null
+        })
+
         if (this.errorText.length > 0) {
           this.ErrorBlock()
         } else if (this.loading && this.chats.length === 0) {
@@ -427,5 +529,13 @@ export struct DotsPane {
     .width('100%')
     .height('100%')
     .visibility(this.active ? Visibility.Visible : Visibility.Hidden)
+    .bindSheet(this.showCreateSheet, this.CreateSheet(), {
+      height: SheetSize.MEDIUM,
+      dragBar: true,
+      showClose: true,
+      onDisappear: (): void => {
+        this.showCreateSheet = false;
+      }
+    })
   }
 }
