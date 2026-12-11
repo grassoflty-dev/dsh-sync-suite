@@ -35,7 +35,9 @@
  * 长段落，仍整行铺满（窄屏竖屏平板 673vp、手机 360–430vp 下不丢 20–30% 行宽）。
  * 角色小字保留在 assistant / system / other 一侧（`我` 的身份由气泡位置表达，不再重复一行字）。
  *
- * 旋转/切页：`messages` / 标题都在 `@State`，`aboutToAppear` 读一次即可（旋转不重新读盘）。
+ * 旋转/切页：`messages` / 标题都在 `@State`，旋转不重新读盘；**重新可见**（应用回前台、从别的页面
+ * 返回）时 `onPageShow` 重读一次转录（无定时器、无轮询；首次 show 与 `aboutToAppear` 同帧，跳过
+ * 那一次）。边界：连续可见期间本页不跑同步周期，重读只显示本机仓库此刻已有的内容。
  *
  * 三态（`docs/STATE-UI.md` §4）：`LoadingState`（可取消，只停止等待）/
  * `EmptyState`（没有可读消息 → 「返回列表」）/ `ErrorState`（三段式 + 诊断 + 重试 + 「返回列表」）。
@@ -190,6 +192,9 @@ struct ChatDetail {
 
   private disposed: boolean = false;
 
+  /** 首次 `onPageShow` 与 `aboutToAppear` 同帧发生（那一次刚读过转录）：跳过以免重复读盘。 */
+  private firstShow: boolean = true;
+
   aboutToAppear(): void {
     this.chatId = this.readParamId();
     chatStore.prepare(getContext(this) as common.UIAbilityContext);
@@ -210,14 +215,27 @@ struct ChatDetail {
   }
 
   /**
-   * 页面重新可见时重读「还在等同步」的条数（评审 P3-5）。
+   * 页面重新可见时做两件事（评审 P3-5 + P3：重新可见不等于重新创建页面）。
    *
-   * 后台周期会把已经进了共享仓库的记录剪掉；如果只在本页第一次打开时读一次，屏幕上那个 N 就会一直
-   * 停在旧值，等于在用户面前说一个已经不成立的数字。回到本页（含从别的页面返回）就重读一次，
-   * 与 `pages/Index.ets` 的 `onPageShow` 同一个模式：不新增定时器、不订阅周期事件。
+   * 1. 重读「还在等同步」的条数：后台周期会把已经进了共享仓库的记录剪掉，只读一次的话屏幕上那个 N
+   *    会一直停在旧值；
+   * 2. 重读一次转录（`refreshTranscript()`）：页面被遮住期间落进共享仓库的回复，只有重新读盘才看得见
+   *    ——`aboutToAppear` 那一次读下的快照会一直留在屏幕上，用户得退回列表再进来（重建页面）才行。
+   *
+   * 只挂在可见事件上：不新增定时器、不轮询、不新增订阅。首次 show 与 `aboutToAppear` 同帧发生，
+   * 所以用 `firstShow` 跳过**转录**的那一次（条数照旧重读），与 `pages/Settings.ets` 同一个写法。
+   * 诚实边界：页面连续可见期间本页不跑同步周期，重读只显示本机仓库此刻已经有的内容——
+   * `onPageShow` 是「重新可见」的触发点，不是「拉取」的触发点。
    */
   onPageShow(): void {
     this.refreshPendingCount();
+    if (this.firstShow) {
+      this.firstShow = false;
+      return;
+    }
+    if (!this.disposed) {
+      this.refreshTranscript();
+    }
   }
 
   // ------------------------------------------------------------------ 数据
@@ -342,6 +360,58 @@ struct ChatDetail {
       this.errorText = `读取会话失败：${describeError(error)}`;
     }
     this.loading = false;
+  }
+
+  /**
+   * 重新可见时重读一次转录（P3：页面被遮住期间落进共享仓库的回复，回到本页就该看得见）。
+   *
+   * 与首次 `load()` 走**同一份** store 读取、落**同一套**状态（种类 / 标题 / 消息 / 停在最新一条），
+   * 区别只在三处，都是为了不把已经渲染好的页面弄坏：
+   * - 失败（`ok:false`）或抛错：**什么都不改**——不写 `errorText`、不动 `loading`、不清空已渲染的
+   *   `messages` / 标题 / 副标题。转录已经显示在屏幕上时，一次刷新撞上半写的文件不该把它变成错误屏
+   *   （首次读取的失败路径仍由 `load()` 负责，那里才允许清空并报错）。刷新失败就是「这次没刷新」。
+   * - 不点亮全屏 `loading`：`loading` 只归 `load()` 所有，重新可见不该闪一次加载。
+   * - 成功但读出 **0 条**（评审 P3-4）：**不动** `messages`、也不滚到最新一条。`loadChat` 只要求
+   *   `meta.json` 能 parse、两个文件在；`session.jsonl` 的半截行由 `toMessages` 整行跳过（只加
+   *   `skipped`），所以快进把 `session.jsonl` 重写到一半时，重读拿到的正是 `ok:true` + 0 条——
+   *   照抄就地把 `messages` 换成空数组，用户正在读的转录会在**没有任何报错**的情况下变成空态。
+   *   规则：一段写着写着（瞬态、半写）的文件，绝不许擦掉屏幕上已经渲染的转录；空态的判决只归
+   *   首次 `load()`（或第一次进来就真的是空文件），不归一次重读。零条成功仍然是一次成功的读：
+   *   清 `errorText` / `declaredPending`、落种类、落标题 / 副标题 / 更新时间（这些都来自同一份
+   *   `meta.json`，对屏幕无害）；位置（滚动）与消息一起视为「已渲染状态」，同样不动。
+   *
+   * 成功时清掉 `errorText` / `declaredPending`：这两句说的是「读不到 / 内容还没到」，而这一次刚读到了，
+   * 留着会让屏幕继续顶着旧结论（错误态与「内容还没同步过来」都排在消息列表之前）。
+   * 本方法**不拉取**：页面不跑同步周期，重读只显示本机仓库此刻已经有的内容。
+   */
+  private async refreshTranscript(): Promise<void> {
+    // 首次读取还在进行 / 页面已销毁 / 没有 id：都不做第二次读（结论由 load() 落）。
+    if (this.chatId.length === 0 || this.loading || this.disposed) {
+      return;
+    }
+    try {
+      const result: ChatDetailResult = await chatStore.loadChat(this.chatId);
+      if (this.disposed) {
+        return;
+      }
+      if (!result.ok) {
+        return;
+      }
+      this.errorText = '';
+      this.declaredPending = false;
+      this.setKind(result.preset === 'dots' ? 'dots' : 'cloud');
+      this.applyMeta(result);
+      // P3-4：`ok:true` 只证明「这两个文件读到了」，不证明「屏幕该变空」。只有这次真读到消息、
+      // 或者页面本来就是空的，才替换转录；否则（半写文件 → 0 条）保留屏幕上已有的那一份。
+      const incomingCount: number = result.messages === undefined ? 0 : result.messages.length;
+      if (incomingCount > 0 || this.messages.length === 0) {
+        this.messages = result.messages === undefined ? [] : result.messages;
+        this.scrollToLatest();
+      }
+    } catch {
+      // 刷新失败不改任何状态：屏幕上已有的内容继续留着，不伪造一个失败结论。
+      return;
+    }
   }
 
   /**
