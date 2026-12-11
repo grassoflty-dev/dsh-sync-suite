@@ -179,6 +179,12 @@ export interface ChatMessage {
   at: string;
   /** 仅 `role === 'tool'` 时有值：工具名（页面据此做等宽灰字，不再解析参数）。 */
   toolName?: string;
+  /**
+   * 仅 `role === 'user'` 且已发布行带 `data.source.rpcId` 时有值：平板发送时铸的 tp-id
+   * （host 原生「乐观消息 ↔ 落盘消息」的对账键）。页面据它退场本地乐观气泡
+   * （见 `reconcileLocalTexts`）；旧行 / 无此字段的行没有它（键缺席，不写 `undefined`）。
+   */
+  promptId?: string;
 }
 
 /** `toMessages` 的结果：跳过多少行一并给出（页面可用来提示「部分事件不展示」）。 */
@@ -228,12 +234,14 @@ interface ChatMessagePayload {
 /**
  * 事件来源标记（`data.source`）。
  *
- * 只声明本模块读的 `kind`：真人输入是 `kind:"user"`；`runtime-context` / `time-context` / `schedule` /
- * `skill-catalog` 等（等等）是 DSH 注入的上下文，不是用户说的话。其它 source 字段（`sections` / `id`
- * 之类）一概不读。
+ * 只声明本模块读的两个字段：`kind` 决定白名单（真人输入是 `kind:"user"`；`runtime-context` /
+ * `time-context` / `schedule` / `skill-catalog` 等（等等）是 DSH 注入的上下文，不是用户说的话）；
+ * `rpcId` 是平板发送时铸的 tp-id，只在白名单通过后原样带成 `ChatMessage.promptId`，供本地气泡
+ * 对账。其它 source 字段（`sections` / `principal` / `clientTimeZone` 之类）一概不读、不转发。
  */
 interface ChatEventSource {
   kind?: string;
+  rpcId?: string;
 }
 
 /** 事件行的 `data`（只声明本模块读的键）。 */
@@ -243,7 +251,7 @@ interface ChatEventData {
   name?: string;
   callId?: string;
   title?: string;
-  /** 事件来源（缺字段 / `null` 都当「没有合成标记」）；本模块只读其中的 `kind`。 */
+  /** 事件来源（缺字段 / `null` 都当「没有合成标记」）；本模块只读其中的 `kind` 与 `rpcId`。 */
   source?: ChatEventSource | null;
 }
 
@@ -434,6 +442,25 @@ export function isUserAuthoredSource(source: ChatEventSource | null | undefined)
     return false;
   }
   return USER_MESSAGE_SOURCE_ALLOW.indexOf(kind) >= 0;
+}
+
+/**
+ * `data.source.rpcId` → `ChatMessage.promptId`（已完成投递的对账键；纯形状拆分，不做白名单判断）。
+ *
+ * 调用方（`toMessages`）必须先用 `isUserAuthoredSource()` 把关；这里只回答「形状里有没有可用的键」：
+ * `source` 是非数组对象、且 `rpcId` 是字符串、且 `trim()` 非空 —— 三条全满足才返回值，
+ * **逐字保留**（trim 只用于判空，与键的相等比较是精确匹配）。其余一切形状返回 `undefined`，
+ * 调用方据此不写 `promptId` 字段。任何 JSON 形状都不抛。
+ */
+function promptIdOf(source: ChatEventSource | null | undefined): string | undefined {
+  if (source === undefined || source === null || typeof source !== 'object' || Array.isArray(source)) {
+    return undefined;
+  }
+  const rpcId: string | undefined = source.rpcId;
+  if (typeof rpcId !== 'string' || rpcId.trim().length === 0) {
+    return undefined;
+  }
+  return rpcId;
 }
 
 /**
@@ -971,7 +998,14 @@ export function toMessages(jsonlText: string): ChatMessageParse {
         skipped++;
         continue;
       }
-      messages.push({ role: 'user', text: text, at: at });
+      const message: ChatMessage = { role: 'user', text: text, at: at };
+      // 白名单已在上面通过；rpcId 形状合格（非数组对象 / 非空字符串）才原样带成 promptId，
+      // 供页面按 tp-id 退场本地乐观气泡。旧行没有 source/rpcId 时字段缺席，行为与以前一致。
+      const promptId: string | undefined = promptIdOf(source);
+      if (promptId !== undefined) {
+        message.promptId = promptId;
+      }
+      messages.push(message);
       continue;
     }
 
@@ -1014,6 +1048,105 @@ export function toMessages(jsonlText: string): ChatMessageParse {
     skipped++;
   }
   return { messages: messages, skipped: skipped };
+}
+
+// ---------------------------------------------------------------- 本地乐观气泡对账（b60）
+
+/**
+ * 一条页面乐观本地气泡：`text` 是发送时截下的草稿原文，`id` 是发送时铸的 tp-id。
+ * 没有 `id` 的旧条目（`id` 缺席 / 空串）只能按文本对账（见 `reconcileLocalTexts`）。
+ */
+export interface LocalTextEntry {
+  id?: string;
+  text: string;
+}
+
+/**
+ * 本地乐观气泡退场对账（纯函数：不做 IO、不改入参、结果确定；返回新数组，条目仍是原对象）。
+ *
+ * 页面发送后先把 `{id, text}` 留在本地列表；转录重读后用本函数算「还剩哪些本地条目」：
+ * 1. **精确键优先**：带非空 `id` 的条目，当且仅当某条转录消息的 `promptId === id` 时退场。
+ *    被精确键命中的转录行先被消费，不再进入下一步的文本池（同一条转录行不会退场两条本地气泡）。
+ * 2. **文本回退（只对无 `id` 条目）**：本地文本用与转录文本同一个 `normalizeText` 归一后，
+ *    按转录顺序消费 `role === 'user'` 的行，一次一条、一条一次（重复文本逐次退场，
+ *    如本地 `[A, A]` 对转录 `[A]` 只退场第一条；`[A, B]` 对 `[B, A]` 两条都退场）。
+ * 3. **带 `id` 的条目永不按文本退场。** 已知界限：已送达消息的已发布行若还没有 `rpcId`
+ *    （重新导出带上该字段之前），带 `id` 的本地条目不会被同文行误退场，要等重导出后才退场；
+ *    被 host 拒收（blocked）的 tp 从不 append 成转录行，同样永不退场——与「还没到」在本地不可区分，
+ *    但绝不会误判为已送达。转录为空 / 无任何匹配时本地条目原样保留（重读失败的兜底安全）。
+ */
+export function reconcileLocalTexts(
+  locals: readonly LocalTextEntry[],
+  messages: readonly ChatMessage[]
+): LocalTextEntry[] {
+  const localList: readonly LocalTextEntry[] = Array.isArray(locals) ? locals : [];
+  const messageList: readonly ChatMessage[] = Array.isArray(messages) ? messages : [];
+
+  // 精确键集合：转录里出现过的全部 promptId（相等比较是逐字精确匹配）。
+  const promptIds: Record<string, boolean> = {};
+  for (let index = 0; index < messageList.length; index++) {
+    const message: ChatMessage | null = messageList[index];
+    if (message === null || message === undefined) {
+      continue;
+    }
+    if (typeof message.promptId === 'string' && message.promptId.length > 0) {
+      promptIds[message.promptId] = true;
+    }
+  }
+
+  // 带 id 的本地条目集合：用来让精确键先行消费——命中 promptId 的用户行不进文本池。
+  const localIds: Record<string, boolean> = {};
+  for (let index = 0; index < localList.length; index++) {
+    const local: LocalTextEntry | null = localList[index];
+    if (local === null || local === undefined) {
+      continue;
+    }
+    if (typeof local.id === 'string' && local.id.length > 0) {
+      localIds[local.id] = true;
+    }
+  }
+
+  // 文本池：可供无 id 条目按文本消费的用户行（已归一），保持转录顺序。
+  const textPool: string[] = [];
+  for (let index = 0; index < messageList.length; index++) {
+    const message: ChatMessage | null = messageList[index];
+    if (message === null || message === undefined || message.role !== 'user') {
+      continue;
+    }
+    if (typeof message.promptId === 'string' && localIds[message.promptId] === true) {
+      continue; // 精确键已认领这条转录行，不再按文本重复退场另一条本地气泡。
+    }
+    textPool.push(normalizeText(message.text));
+  }
+
+  const remaining: LocalTextEntry[] = [];
+  for (let index = 0; index < localList.length; index++) {
+    const local: LocalTextEntry | null = localList[index];
+    if (local === null || local === undefined) {
+      continue;
+    }
+    if (typeof local.id === 'string' && local.id.length > 0) {
+      // 带 id：只认精确键，绝不按文本回退。
+      if (promptIds[local.id] !== true) {
+        remaining.push(local);
+      }
+      continue;
+    }
+    const wanted: string = normalizeText(local.text);
+    let consumed = -1;
+    for (let poolIndex = 0; poolIndex < textPool.length; poolIndex++) {
+      if (textPool[poolIndex] === wanted) {
+        consumed = poolIndex;
+        break;
+      }
+    }
+    if (consumed >= 0) {
+      textPool.splice(consumed, 1);
+    } else {
+      remaining.push(local);
+    }
+  }
+  return remaining;
 }
 
 // ---------------------------------------------------------------- 展示文案
