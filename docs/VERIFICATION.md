@@ -3820,3 +3820,13 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 **过程事故（已完全修复，仅文档）**：本批回填行号时，一次 PowerShell 脚本错误地把 .NET 文件 API 的仓库相对路径按进程工作目录（`C:\Users\GWL\Desktop\itwillclaude`）解析，先在仓库外 `docs\` 生成 7 个 0 字节同名文件（已按显式路径删除，该目录 5 个既有文件未动），随后一次数组展开缺陷把 8 份文档中 30 行的 `:` 误替换成数字（如 `:425-437`→`9425-437`）；全部逐 token 复原并复查无残留，未提交任何内容，代码/测试/dist 未受影响。
 
 **证据索引**：本小节捕获集在 `.tmp/b59-device/`：`b59-report-evidence.md`、`HANDOFF-designer-11.md`、`before/`、`after/`、`b59-detail-*.json` / `b59-detail-*.jpeg`、`b59-list-1.jpeg`、`b59-launch.json`，以及 build / sign / install 控制台日志（`build-console.out`、`sign-console.out`、`sign-console2.out`、`install.out`）。未在本小节列出的真机结论一律 `unverified`。
+
+**追加（2026-12-11，(b) 复测与 `blocked` 诊断）**：本追加记录 (b) 的一次复测与随后对两次 `blocked` 的只读诊断；上文 (b) 的 FAILED（环境）判定不变，本追加不改写其措辞。
+
+**复测记录**：恰好一条消息 `b59-refresh-retest` 经产品 composer 发送（prompt `tp-4466fa36693b8f11`，createdAt 1796964192482 = 2026-12-11 12:43:12 +08）；平板 kickCycle 将其推送（refs `dec3d6ff → fdf2aa46`，故该 prompt 已永久进入同步仓库）；PC 于 12:45:49.494 splice seq30，turn seq33 以原文 `{"type":"turn/end","seq":33,"time":1796964349519,"data":{"turn":3,"reason":{"kind":"blocked"}}}` 结束（+25 ms）；无助手回答、无回答导出、未重试、未发第二条。探针量到：Back 返回重建 ChatDetail、app 后台→前台保留同一实例（pid 不变）——但无回复可供重读，(b) 仍为 FAILED（环境）/ 设备未证。
+
+**诊断结论（标注推断层级）**：证据最支持的成因是会话在 host 内被归档：`~/.dsh/storages/workspace.json` 的 `global.archivedSessionIds`（共 40 个 id）含 `tab-5c0b1f28a6de5fcc`（为最后一个/最近条目），文件 mtime 2026-12-11 08:31:28 +08——在 b58 成功（2026-12-09）之后、两次 blocked splice 之前，此后未变；host 的 `blocked` 只由 `agent/pre-step` 在 `step/start` 之前 reject 产生（`dsh-agent-loop/src/agent.ts:354-356`），与归档会话门 `dsh-api-session-controller/src/archived-session-gate.ts:29-32` 的行为吻合（诊断报告逐项引文件）。据此推断：两次投递均被已加载的归档门 reject；busy-latch、prompt-mode、preset guard、model-route 四个假设均被记录反驳。归档的确切时刻/操作者与运行时直接加载确认仍为 `unverified`。
+
+**未来复测前置条件**：任何未来复测须在单独授权下，先核验该会话确已取消归档（不在 `archivedSessionIds` 中且内存集合与磁盘一致），并另发一条新 prompt——两个既往 tp id 均已入账本并被消耗，不得复用。
+
+**证据指针**：`.tmp/b59-retest-b/REPORT.md`、`.tmp/b59-blocked-diagnosis/REPORT.md`。
