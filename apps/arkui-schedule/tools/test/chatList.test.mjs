@@ -29,11 +29,13 @@ registerHooks({
 });
 
 const {
+  USER_MESSAGE_SOURCE_ALLOW,
   chatSummaryLine,
   filterBySegment,
   filterChatPreset,
   filterChats,
   formatChatTime,
+  isUserAuthoredSource,
   mergeDeclaredRows,
   parseChatIndex,
   parseDeclarationTexts,
@@ -291,10 +293,142 @@ describe('toMessages', () => {
     assert.equal(parsed.skipped, 1);
   });
 
-  test('system/message → role system', () => {
+  // b59 RETARGET（唯一允许改的既有断言）：原来这条钉的是缺陷行为 —— `system/message` 被映射成
+  // `role:"system"` 一行并在详情页渲染，等于把 DSH 的完整系统提示词给终端用户看（真机 seq=10，3035 字符）。
+  // 新规则：`system/message` 是内部指令，读侧一行都不产出，只 `skipped++`。
+  test('system/message → 不进用户可见转录（内部提示词）', () => {
     const parsed = toMessages(eventLine('system/message', { content: '系统提醒' }));
-    assert.equal(parsed.messages[0].role, 'system');
-    assert.equal(parsed.messages[0].text, '系统提醒');
+    assert.equal(parsed.messages.length, 0, 'system/message 不产出任何行（更不产出 role:"system"）');
+    assert.equal(parsed.skipped, 1, '丢弃计入 skipped');
+  });
+
+  // b59 纵深防御：导出侧正在加固，但**已经发布/提交**的转录里仍然带推理块与合成记录，
+  // 所以读侧必须自己拒绝渲染（下面这些断言在修复前是红的）。
+  test('assistant/message：[reasoning, text] → 只渲染 text 段，推理不出现在行文本里', () => {
+    const parsed = toMessages(
+      eventLine('assistant/message', {
+        message: {
+          role: 'assistant',
+          content: [{ type: 'reasoning', text: 'R' }, { type: 'text', text: 'A' }]
+        }
+      })
+    );
+    assert.equal(parsed.messages.length, 1, '只产出一条助手行');
+    assert.equal(parsed.messages[0].role, 'assistant');
+    assert.equal(parsed.messages[0].text, 'A', '正文等于 text 段，推理不前置');
+    assert.ok(!parsed.messages[0].text.includes('R'), '推理文字不得出现在正文里');
+  });
+
+  test('assistant/message：只有 reasoning + tool-call（无 text 段）→ 不产出助手行，计 skipped', () => {
+    const parsed = toMessages(
+      eventLine('assistant/message', {
+        message: {
+          role: 'assistant',
+          content: [{ type: 'reasoning', text: 'R' }, { type: 'tool-call', name: 'read' }]
+        }
+      })
+    );
+    assert.equal(parsed.messages.length, 0, '没有 text 段就不产出助手行（真机 seq=15 的形态）');
+    assert.equal(parsed.skipped, 1);
+  });
+
+  test('user/message：data.source.kind = runtime-context → 不进转录（合成运行期上下文）', () => {
+    const parsed = toMessages(
+      eventLine('user/message', {
+        content: [{ type: 'text', text: '<system-reminder>…Current working directory…' }],
+        source: { kind: 'runtime-context' }
+      })
+    );
+    assert.equal(parsed.messages.length, 0, '合成记录不是用户说的话，不画用户气泡');
+    assert.equal(parsed.skipped, 1);
+  });
+
+  test('user/message：data.source.kind = user → 照常渲染', () => {
+    const parsed = toMessages(
+      eventLine('user/message', { content: '真人说的话', source: { kind: 'user' } })
+    );
+    assert.equal(parsed.messages.length, 1, '白名单内的 user 来源不受影响');
+    assert.equal(parsed.messages[0].role, 'user');
+    assert.equal(parsed.messages[0].text, '真人说的话');
+    assert.equal(parsed.skipped, 0);
+  });
+
+  // b59 P2-2：黑名单只挡 runtime-context 一种；真实会话普查到的其余合成 kind 也必须挡掉
+  // （skill-catalog / time-context / schedule / agent-instructions …），只有 user 能变成「我」的气泡。
+  test('user/message：data.source.kind = skill-catalog → 不进转录（技能目录是注入上下文）', () => {
+    const parsed = toMessages(
+      eventLine('user/message', {
+        content: '技能目录正文',
+        source: { kind: 'skill-catalog' }
+      })
+    );
+    assert.equal(parsed.messages.length, 0, '技能目录不是用户说的话，不画用户气泡');
+    assert.equal(parsed.skipped, 1);
+  });
+
+  test('user/message：source:{}（对象但没有 kind）→ 不进转录（来源不明 fail-closed）', () => {
+    const parsed = toMessages(
+      eventLine('user/message', { content: '来源不明的正文', source: {} })
+    );
+    assert.equal(parsed.messages.length, 0, '缺 kind 的对象来源按白名单丢弃');
+    assert.equal(parsed.skipped, 1);
+  });
+
+  test('user/message：data.source.kind = " user "（带空格）→ 照常渲染（trim 后命中白名单）', () => {
+    const parsed = toMessages(
+      eventLine('user/message', { content: '真人说的话', source: { kind: ' user ' } })
+    );
+    assert.equal(parsed.messages.length, 1);
+    assert.equal(parsed.messages[0].text, '真人说的话');
+    assert.equal(parsed.skipped, 0);
+  });
+
+  test('user/message：未知合成 kind（future-synthetic-kind）→ 不进转录', () => {
+    const parsed = toMessages(
+      eventLine('user/message', {
+        content: '未来的合成上下文',
+        source: { kind: 'future-synthetic-kind' }
+      })
+    );
+    assert.equal(parsed.messages.length, 0, '未知来源默认不可见：要可见必须显式改白名单');
+    assert.equal(parsed.skipped, 1);
+  });
+
+  test('user/message：kind = "USER"（大小写不同）→ 不进转录（白名单大小写敏感）', () => {
+    const parsed = toMessages(
+      eventLine('user/message', { content: '大小写陷阱', source: { kind: 'USER' } })
+    );
+    assert.equal(parsed.messages.length, 0);
+    assert.equal(parsed.skipped, 1);
+  });
+
+  test('assistant/message：data.content 回落路径同样只拼 text 段（无 data.message）', () => {
+    const parsed = toMessages(
+      eventLine('assistant/message', {
+        content: [{ type: 'reasoning', text: 'R' }, { type: 'text', text: 'A' }]
+      })
+    );
+    assert.equal(parsed.messages.length, 1);
+    assert.equal(parsed.messages[0].text, 'A');
+    assert.ok(!parsed.messages[0].text.includes('R'));
+  });
+
+  test('[text, image] 混合数组：只拼 text 段（图片段不参与）', () => {
+    const parsed = toMessages(
+      eventLine('user/message', {
+        content: [{ type: 'text', text: '看这张图' }, { type: 'image', mediaType: 'image/png' }]
+      })
+    );
+    assert.equal(parsed.messages.length, 1);
+    assert.equal(parsed.messages[0].text, '看这张图');
+  });
+
+  test('string content 仍然原样渲染（新规则不影响旧形态）', () => {
+    const parsed = toMessages(
+      eventLine('assistant/message', { content: '直接给正文', source: { kind: 'assistant' } })
+    );
+    assert.equal(parsed.messages.length, 1);
+    assert.equal(parsed.messages[0].text, '直接给正文');
   });
 
   test('developer/message 等其它 *​/message → role other（不丢内容、不假装助手）', () => {
@@ -329,6 +463,38 @@ describe('toMessages', () => {
     assert.equal(toMessages('').messages.length, 0);
     assert.equal(toMessages('42\n"str"').messages.length, 0);
     assert.equal(toMessages('42\n"str"').skipped, 2);
+  });
+});
+
+// ---------------------------------------------------------------- user/message 来源白名单
+
+// b59 P2-2：导出侧与读侧必须共用**同一条**命名白名单（另一条车道会加跨树一致性测试，
+// 这里只锁读侧谓词本身的语义：只有 `user` 是真人打的字）。
+describe('isUserAuthoredSource（user/message 来源白名单）', () => {
+  test('白名单只有 user 一个字面量（加成员必须是显式决定）', () => {
+    assert.deepEqual(USER_MESSAGE_SOURCE_ALLOW, ['user']);
+  });
+
+  test('source 缺失 / null / 非对象 → true（旧转录不写 source，不能整段丢）', () => {
+    assert.equal(isUserAuthoredSource(undefined), true);
+    assert.equal(isUserAuthoredSource(null), true);
+    assert.equal(isUserAuthoredSource('runtime-context'), true, '非对象不是合成标记形状，按无标记处理');
+  });
+
+  test('对象但 kind 不是字符串（含缺字段）→ false（fail-closed）', () => {
+    assert.equal(isUserAuthoredSource({}), false);
+    assert.equal(isUserAuthoredSource({ kind: null }), false);
+    assert.equal(isUserAuthoredSource({ kind: 42 }), false);
+    assert.equal(isUserAuthoredSource({ kind: ['user'] }), false, '数组 kind 不是字符串');
+  });
+
+  test('kind = user / " user " → true；其他大小写与未知 kind → false', () => {
+    assert.equal(isUserAuthoredSource({ kind: 'user' }), true);
+    assert.equal(isUserAuthoredSource({ kind: ' user ' }), true);
+    assert.equal(isUserAuthoredSource({ kind: 'USER' }), false);
+    assert.equal(isUserAuthoredSource({ kind: 'runtime-context' }), false);
+    assert.equal(isUserAuthoredSource({ kind: 'skill-catalog' }), false);
+    assert.equal(isUserAuthoredSource({ kind: 'future-synthetic-kind' }), false);
   });
 });
 

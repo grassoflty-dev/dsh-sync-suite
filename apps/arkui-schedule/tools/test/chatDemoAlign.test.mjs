@@ -622,6 +622,59 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.match(pageShow, /this\.refreshPendingCount\(\);/, 'onPageShow 必须重读条数');
     assert.equal((DETAIL.match(/onPageShow\(\): void/g) ?? []).length, 1, '只能有一个 onPageShow');
 
+    // (e2) P3（b59）：重新可见时**也**重读转录——被遮住期间落进仓库的回复，不必等用户退回列表再进来
+    // （重建页面）才看得见。只许「重读一次」：不许定时器 / 轮询；失败不许把已经渲染的转录变成错误屏，
+    // 这条规则由源码钉住（不靠信任）。
+    assert.match(pageShow, /this\.refreshTranscript\(\);/,
+      'onPageShow 必须调用转录重读方法（否则重新可见仍是旧快照）');
+    assert.match(pageShow, /if \(this\.firstShow\) \{/,
+      '首次 show 与 aboutToAppear 同帧：必须用 firstShow 跳过一次（Settings.ets 的既有写法）');
+    assert.match(pageShow, /this\.refreshPendingCount\(\);\s*\n\s*if \(this\.firstShow\) \{/,
+      '条数照旧每次都重读；被跳过的只能是转录那一次（两件事不能一起跳过）');
+    assert.match(DETAIL_CODE, /private firstShow: boolean = true;/,
+      'firstShow 必须是页面自己的私有标志（初值 true = 首次 show 跳过转录重读）');
+    assert.equal(/setInterval\(/.test(DETAIL), false,
+      '转录重读只挂在 onPageShow 上：不得引入定时器 / 轮询');
+    assert.match(DETAIL, /private async refreshTranscript\(\): Promise<void> \{/,
+      '重读要是一个独立的小方法（onPageShow 里不抄第二套落状态的代码）');
+    const refresh = blockOf(DETAIL_CODE, 'private async refreshTranscript(): Promise<void> {');
+    assert.match(refresh, /chatStore\.loadChat\(this\.chatId\)/,
+      '重读必须走同一个 store 读取（不自己拼路径、不另造判据）');
+    assert.match(refresh, /if \(this\.disposed\) \{/, 'await 之后必须尊重 disposed');
+    assert.match(refresh, /this\.setKind\(/, '成功后要落种类（与首次读取同一套状态）');
+    assert.match(refresh, /this\.applyMeta\(result\)/, '成功后要落标题 / 副标题');
+    assert.match(refresh, /this\.messages = result\.messages/, '成功后要落消息');
+    assert.match(refresh, /this\.scrollToLatest\(\);/, '成功后仍停在最新一条（重新可见 = 重新进入）');
+
+    // (e2-b) P3-4：`ok:true` 不等于「屏幕该变空」。快进把 `session.jsonl` 重写到一半时，`loadChat`
+    // 仍然是成功（`meta.json` 能 parse、两个文件在），而 `toMessages` 把半截行整行跳过 —— 重读拿到的
+    // 就是 `ok:true` + 0 条。替换转录必须**在闸内**发生：这次读到 ≥1 条 || 页面本来是空的。
+    // 非空洞证明：删掉这道闸（把赋值提回无条件执行）时，下面的 blockOf 找不到锚点、断言即失败。
+    assert.match(refresh,
+      /const incomingCount: number = result\.messages === undefined \? 0 : result\.messages\.length;/,
+      '重读必须先数一次这次读到几条（ok:true 也可能读出 0 条）');
+    const replaceGuard = blockOf(refresh, 'if (incomingCount > 0 || this.messages.length === 0) {');
+    assert.match(replaceGuard, /this\.messages = result\.messages/,
+      '替换转录必须在「读到 ≥1 条 || 页面本来为空」这道闸里面（0 条成功不许清空屏幕上正在读的转录）');
+    assert.match(replaceGuard, /this\.scrollToLatest\(\);/, '滚到最新一条也归这道闸（0 条重读不许把屏幕跳走）');
+    assert.equal(refresh.replace(replaceGuard, '').includes('this.messages = result.messages'), false,
+      '闸外不许再有第二个无条件的消息赋值（否则整道闸被绕过）');
+    // 零条成功仍然是一次成功的读：标题 / 副标题照常更新（在闸外），只有消息与滚动位置不动。
+    assert.equal(refresh.replace(replaceGuard, '').includes('this.applyMeta(result)'), true,
+      '0 条成功仍要落标题 / 副标题（闸只守消息与位置，不守 meta）');
+    // 确切的闸语义：页面已有内容（this.messages.length > 0）且这次 0 条时，两个落状态的写都不执行。
+    assert.match(replaceGuard, /^\{\s*this\.messages = result\.messages[\s\S]*this\.scrollToLatest\(\);\s*\}$/,
+      '闸内只有「替换消息 + 滚到最新」这两步，没有别的落状态写（种类 / 标题已在闸外定完）');
+    assert.equal(/this\.messages = \[\]/.test(refresh), false,
+      '刷新失败 / 抛错不许把已渲染的转录清空（空屏）');
+    assert.equal(/this\.loading = true/.test(refresh), false,
+      '刷新不许点亮全屏 loading（loading 只归 load() 所有）');
+    assert.equal(/this\.errorText = `/.test(refresh), false,
+      '刷新失败不许写错误原因（错误态只归 load()，那条失败路径不许被复制一份）');
+    const loadBlock = blockOf(DETAIL_CODE, 'private async load(): Promise<void> {');
+    assert.match(loadBlock, /this\.messages = \[\];/,
+      '首次读取原有的失败清空路径必须保留（清空是 load() 的职责，不是刷新的）');
+
     // (f) P3-1：出队证明的真实成本 + 桥不可用时的 fail-safe（连 reader 都不建）。
     const reconcile = between(
       PROMPT_STORE,

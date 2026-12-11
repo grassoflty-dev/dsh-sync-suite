@@ -369,11 +369,13 @@ test('buildChatExport：缺 header / 空会话 / 不安全 id 都 fail-closed', 
 })
 
 test('buildChatExport：L2 拦不住的路径（藏在 JSON key 里）由 L3 静态扫描 fail-closed', () => {
-  // scrubAbsolutePathsDeep 只处理 **string 值**，key 不处理；
-  // 于是 `C:\Users\gw` 作为 key 会原样进文本，必须由写盘前的 L3 扫描拒绝。
+  // scrubAbsolutePathsDeep 只处理 **string 值**，key 不处理；于是 `C:\Users\gw` 作为 key 会原样进文本。
+  // 发布白名单会把未知事件类型整行丢掉（`{type:'weird'}` 这类载体再也到不了 L3），
+  // 所以泄漏必须挂在**一定会发布**的行上：header（`type:"session"`）按规则原样保留。
+  // 唯一能挡住 key 里路径的就是写盘前的 L3 静态扫描 —— 命中即 fail-closed 整会话拒绝。
   const info = infoOf('sess-1', '/tmp/x/s.v4.jsonl.zstd')
-  const weird = JSON.stringify({ type: 'weird', seq: 9, data: { 'C:\\Users\\gw': 1 } })
-  const session = { header: HEADER, events: [JSON.parse(weird)], rawJsonl: `${headerLine()}\n${weird}\n` }
+  const header = JSON.stringify({ ...HEADER, 'C:\\Users\\gw': 1 })
+  const session = { header: HEADER, events: [], rawJsonl: `${header}\n` }
   assert.throws(
     () => buildChatExport(info, session, { deviceId: 'pc-a' }),
     (error) => error instanceof ChatExportError && error.code === 'path-leak',
