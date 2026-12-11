@@ -10,10 +10,32 @@
  *      不删已写文件（`docs/CHAT-SYNC.md` §4：本地文件原样保留，下次可重试）；
  *   3. `readChatIndex`：只读 `chats/index.jsonl`，给 `chatExportStatus` 用。
  *
+ * **发布出去的是只读视图的投影，不是原始事件流**（`session.jsonl` 是给只读客户端看的视图，不是会话本身）。
+ * 每条事件按字段级 allow-list 重建（`publishableEventOf()`，见下面的表），客户端读不到的东西一律不发：
+ *
+ * | 事件类型 | 发什么 | 为什么丢弃其余字段 |
+ * | --- | --- | --- |
+ * | `session`（首行 header，DSH 自己的身份行） | 原样（L2 脱敏后；**只发第一条**，重复的 `session` 行丢弃） | 平板 `sessionPresetOf` 要靠 `agentPreset` 做准入；没有 header 行，会话会从列表里消失 |
+ * | `session/title` | 只留 `data.title` | 标题的展示镜像（`meta.title` 已有一份），其余字段没有读者 |
+ * | `user/message` | `role` + 正文 `text` 块；**只有**两种形状发布：① `source` 缺失（`undefined` / `null` / 非对象）；② `source` 是**非数组对象**且 `kind` 是字符串、`trim()` 后逐字等于白名单名（`user`）。数组（含 `[]` / `[{kind:"user"}]`）、空对象、非字符串 `kind`、其它 kind 一律丢弃（fail-closed）。字符串正文 / 旧 `data.text` 都归一化成 text 块 | `source.kind` 是合成来源（`runtime-context` / `skill-catalog` / `agent-instructions` … 普查到 19 种），不是用户说的话；数组没有可判的 `kind`，不能当「没有标记」放行 |
+ * | `assistant/message` | `data.message.content` 里的 `text` 块 | `reasoning` 块、`stream`、`source.replayState`、`usage` 是内部推理与实现细节 |
+ * | `tool/call` | 只留 `data.name` | 参数与输出常含命令、绝对路径、大段文件内容；列表只渲染一行工具名 |
+ * | `agent-preset/selected` | 只留 `data.agentPreset` | 平板 `sessionPresetOf` 用它覆盖创建时的 preset（切过 preset 的会话） |
+ * | 其它全部：`system/message`、`developer/message`、`request/header`（7.5 KB 内部工具 JSON schema）、`request/context`、`tool/result`、`usage`、`turn/*`、`step/*`、`permission/*`、`sandbox/*`、`approval/*`、`agent/inbox/spliced`、`session/end-seed` … | 不发 | 完整系统提示词、内部工具定义、运行期上下文、私有推理都不属于「用户能看到的对话」 |
+ *
+ * header 行是 DSH 自己的身份行：按解析结果**原样发布**（不做字段白名单），但**只发第一条**——
+ * 平板 `sessionPresetOf` 是逐行后者覆盖前者，第二个 header 能把 dots 会话改出列表。
+ *
+ * 这改变的是**从现在起**写进仓库的字节：已经发布出去的旧行仍然留在 Git 历史里，删不掉
+ * （下面「正文入仓」的诚实告知因此照样成立，一个字都不能软化）。`meta.messageCount` 只数
+ * 已发布的 `user/message` + `assistant/message` 行，`meta.sha256` 是最终过滤后文本的哈希。
+ *
  * 隐私（`docs/CHAT-SYNC.md` §7 三处调用点，这里是插件侧的三层）：
  *   L1 `redactSecrets()`：`sk-…` / `Bearer …` / `Basic …` / `token=` / `ghp_…` 打码成 `sk-***`；
  *   L2 `scrubAbsolutePathsDeep()`：递归只处理 **string 值**，把 `C:\…`、`/Users/…`、`/home/…`、
  *      `\\server\share`、`file://…` 整段换成 `<redacted-path>`，并计数（`meta.redactions`）；
+ *      allow-list 投影在 L2 之前完成，所以 L2 只作用在**即将发布**的字段上（被丢弃的行不产生计数，
+ *      也不参与 `sha256`）；
  *   L3 `scanForLeaks()`：写盘前对最终 JSONL 文本做静态扫描，命中即 fail-closed 整会话跳过。
  *
  * 注意：`redactSecrets` 在本包里**没有** engine 侧实现（`src/engine/secrets.ts` 只有结构化的
@@ -34,9 +56,10 @@ import type {
   ChatSessionSource,
   ChatUploadResult,
   LocalSessionInfo,
+  SessionEvent,
   SessionHeader,
 } from './types.js'
-import { countMessages, firstUserTextOf, latestTitleOf, modelOf } from './readSessions.js'
+import { firstUserTextOf, latestTitleOf, modelOf } from './readSessions.js'
 import { foldChatIndex } from './foldChatIndex.js'
 
 /** 共享命名空间（不是 `devices/<id>/`，见 `docs/CHAT-SYNC.md` §2）。 */
@@ -233,6 +256,168 @@ export function scanForLeaks(text: string): string[] {
 }
 
 /* -------------------------------------------------------------------------- */
+/* 发布白名单：事件流 → 只读视图的投影                                          */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 唯一允许出现在 `chats/<id>/session.jsonl` 里的事件类型（新增类型必须先接住再放行）。
+ *
+ * 只读客户端只有两个读者：`sessionPresetOf()` 读 `session` / `agent-preset/selected`，
+ * `toMessages()` 读 `user/message` / `assistant/message` / `tool/call`；
+ * `session/title` 只是标题镜像。没有登记的类型默认不可见，这是 fail-closed 的默认值。
+ */
+export const PUBLISHABLE_EVENT_TYPES: readonly string[] = Object.freeze([
+  'session',
+  'session/title',
+  'user/message',
+  'assistant/message',
+  'tool/call',
+  'agent-preset/selected',
+] as string[])
+
+/**
+ * 唯一登记「真人写的 user 消息」的 `source.kind` 名字表。
+ *
+ * 真实数据普查（本机 2595 个会话）里 `user/message.source.kind` 有 19 种：
+ * `user` / `time-context` / `schedule` / `subagent-settled` / `agent-message` /
+ * `agent-instructions` / `skill-catalog` / `plugin` / `runtime-context` / …，只有 `user`
+ * 是人打的字。**增加成员是刻意行为**：每个新成员都会变成可发布、平板可见的「我」的气泡，
+ * 必须先确认它不是合成记录。
+ * 与 `PUBLISHABLE_PRESET_IDS` 同一写法：冻结数组 + `includes`（`Set` 冻结后仍可 `add`）。
+ */
+export const USER_MESSAGE_SOURCE_ALLOW: readonly string[] = Object.freeze(['user'] as string[])
+
+/**
+ * 唯一的 user 消息来源谓词：`true` = 真人写的，可以发布。
+ *
+ * 合同（**导出侧与平板读侧逐字一致**：`apps/arkui-schedule/entry/src/main/ets/model/chatList.ts`
+ * 的同名函数必须对同一输入给出同一答案，跨树对拍见
+ * `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs`）：
+ *   - `source` 缺失：`undefined` / `null` / **非对象**（字符串、数字、布尔…）⇒ `true`
+ *     （旧形状没有来源标记，没有 `kind` 可判）；
+ *   - **数组**（裸 `[]`、`[{kind:"user"}]`）⇒ `false`：数组不是「没有来源标记」，它没有任何可判的
+ *     `kind`，fail-closed 丢弃（`Array.isArray` 曾在这里留过一个发布口子，已删除）；
+ *   - 非数组对象但 `kind` 不是字符串（空对象 / `kind:null` / `kind:42` / `kind:['user']`）⇒ `false`；
+ *   - `kind` trim 后必须**逐字**命中 `USER_MESSAGE_SOURCE_ALLOW`（大小写敏感，不做折叠）。
+ *
+ * 纯函数、不抛；成员判断只在这张表里做，别处不得再抄一份内联比较。
+ */
+export function isUserAuthoredSource(source: unknown): boolean {
+  if (source === null || source === undefined) return true
+  if (typeof source !== 'object') return true
+  // 数组没有可判的 `kind`：不单独放行，落到下面「没有字符串 kind ⇒ false」的 fail-closed 分支。
+  const kind = (source as Record<string, unknown>).kind
+  if (typeof kind !== 'string') return false
+  return USER_MESSAGE_SOURCE_ALLOW.includes(kind.trim())
+}
+
+/** 取 `data`：必须是普通对象，其它形状（缺失 / 数组 / 标量）按空对象处理，不抛。 */
+function publishDataOf(event: Record<string, unknown>): Record<string, unknown> {
+  const data = event.data
+  return data !== null && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {}
+}
+
+/**
+ * 只挑**非空** `{ type:"text", text }` 块。重建时**不复制**任何其它块键，
+ * 于是推理 / 图片 / 工具块自然消失，不会因为顺手 spread 又漏出去。
+ *
+ * 空串 text 也算「没有正文」：平板 `contentText` 不渲染它，发布了只会白白计入 `messageCount`。
+ */
+function textBlocksOf(content: unknown): Array<{ type: 'text'; text: string }> {
+  const blocks: Array<{ type: 'text'; text: string }> = []
+  if (!Array.isArray(content)) return blocks
+  for (const block of content) {
+    if (block === null || typeof block !== 'object' || Array.isArray(block)) continue
+    const record = block as Record<string, unknown>
+    if (record.type !== 'text' || typeof record.text !== 'string' || record.text === '') continue
+    blocks.push({ type: 'text', text: record.text })
+  }
+  return blocks
+}
+
+/**
+ * 把一条已解析的事件投影成「只读视图能消费的形状」；`null` = 整行不发布。
+ *
+ * 纯函数、不抛：未知/未登记类型静默丢弃（不是坏行，不算错误），所以将来新增的事件类型
+ * 默认进不了共享仓库，直到有人显式改这张 allow-list 并在平板侧接住。
+ * 被丢弃的内容包括：完整系统提示词、合成 user 记录（`source.kind` 不在 `USER_MESSAGE_SOURCE_ALLOW`）、
+ * 私有推理（含 `stream` 里的 `reasoning-chunks` 与 `replayState.blocks`）、工具 JSON schema、
+ * `tool/result` 正文、`usage`、`turn/*` / `step/*` / `agent/inbox/spliced` / `permission/*` 等内部记录。
+ */
+export function publishableEventOf(parsed: unknown): Record<string, unknown> | null {
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const event = parsed as Record<string, unknown>
+  const type = typeof event.type === 'string' ? event.type : ''
+  // 未登记类型在这里就退出：新增事件类型默认不可见（fail-closed），不靠下面的分支兜底。
+  if (!PUBLISHABLE_EVENT_TYPES.includes(type)) return null
+  const data = publishDataOf(event)
+  // header 是 DSH 自己的身份行：按解析结果原样发布（平板 `sessionPresetOf` 读 agentPreset），
+  // 这里**不做字段白名单**——L3 的 key-borne 路径检测依赖 header 原样进最终文本；重复 header
+  // 由 `buildChatExport` 的循环只放行第一条。
+  if (type === 'session') return event
+  // 其余五种只重建白名单字段：`seq` / `time` 保留（平板据此排时间），其它键一个不抄。
+  const base: Record<string, unknown> = { type, seq: event.seq, time: event.time }
+  if (type === 'session/title') {
+    const title = data.title
+    if (typeof title !== 'string' || title === '') return null
+    return { ...base, data: { title } }
+  }
+  if (type === 'agent-preset/selected') {
+    const preset = data.agentPreset
+    if (typeof preset !== 'string') return null
+    return { ...base, data: { agentPreset: preset } }
+  }
+  if (type === 'user/message') {
+    // 合成记录不是用户说的话：整行丢弃 ⇒ 标题降级也绝不会挑到它。
+    // 判定走唯一谓词 + 名字表（`isUserAuthoredSource` / `USER_MESSAGE_SOURCE_ALLOW`），
+    // 这里不再写第二份内联比较：`runtime-context` 黑名单挡不住将来新增的合成 kind。
+    if (!isUserAuthoredSource(data.source)) return null
+    const role = typeof data.role === 'string' ? data.role : undefined
+    const content = data.content
+    if (typeof content === 'string') {
+      if (content === '') return null
+      // 字符串正文与块数组归一化成同一种发布形状（平板两种都认，块数组才是合同形状）。
+      return { ...base, data: { role, content: [{ type: 'text', text: content }] } }
+    }
+    if (content === undefined) {
+      // 旧形状 / 平板自造事件：正文放在 `data.text` 而不是 `data.content`。
+      // 只接受非空字符串并统一重建成 text 块（绝不发布 `text` 键）；这是常见夹具的唯一正文来源。
+      const legacyText = data.text
+      if (typeof legacyText === 'string' && legacyText !== '') {
+        return { ...base, data: { role, content: [{ type: 'text', text: legacyText }] } }
+      }
+      return null
+    }
+    const blocks = textBlocksOf(content)
+    if (blocks.length === 0) return null
+    return { ...base, data: { role, content: blocks } }
+  }
+  if (type === 'assistant/message') {
+    // content 优先取 `data.message.content`，旧版本直接给 `data.content`。
+    const message = data.message
+    const content =
+      message !== null && typeof message === 'object' && !Array.isArray(message) && 'content' in message
+        ? (message as Record<string, unknown>).content
+        : data.content
+    // 字符串正文（平板 `contentText` 的 string 分支认）同样归一化成 text 块，不再整行丢弃；
+    // 空串仍然没有可渲染正文 ⇒ 整行丢弃。
+    if (typeof content === 'string') {
+      if (content === '') return null
+      return { ...base, data: { message: { role: 'assistant', content: [{ type: 'text', text: content }] } } }
+    }
+    const blocks = textBlocksOf(content)
+    // 只有推理 / 工具调用的步骤没有可渲染正文：整行丢弃（不占 messageCount，也不进 L3）。
+    if (blocks.length === 0) return null
+    return { ...base, data: { message: { role: 'assistant', content: blocks } } }
+  }
+  if (type === 'tool/call') {
+    const name = data.name
+    return { ...base, data: typeof name === 'string' ? { name } : {} }
+  }
+  return null
+}
+
+/* -------------------------------------------------------------------------- */
 /* 小工具                                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -283,15 +468,22 @@ export interface BuildChatExportOptions {
 /**
  * 构造一次导出的内存结果：`{ dir, id, meta, jsonl }`。
  *
+ * 产物是**只读视图的投影**（`publishableEventOf()` 的字段级 allow-list），不是原样事件流：
+ * 完整系统提示词、合成 user 记录（`source.kind` 不在 `USER_MESSAGE_SOURCE_ALLOW`）、私有推理、
+ * 工具 JSON schema / 参数 / 输出、
+ * `usage`、`turn/*`、`step/*` 等一律不发（逐类原因见文件头那张表）。
+ *
  * fail-closed 清单（任何一条命中都**抛** `ChatExportError`，调用方据此跳过整会话并记原因）：
  *   - 明文为空（空会话）；
  *   - 有坏行（`session.badLines > 0`）；
  *   - 帧被截断 / 尾撕裂（`session.truncated`，`docs/CHAT-SYNC.md` §2.3「半行拒绝上传」）；
  *   - 没有 header（`type:"session"` 缺失）；
- *   - 脱敏后仍扫描出绝对路径/凭据（L3 兜底）。
+ *   - 脱敏后仍扫描出绝对路径/凭据（L3 兜底，扫的是最终要写盘的文本）。
  *
- * 输出约束：`jsonl` 每行是 `JSON.stringify` 后的紧凑单行（键序不变），LF 结尾——
- * 这是唯一与"原样搬运"不同的地方：为了做递归路径替换必须 parse 一次再序列化。
+ * 输出约束：`jsonl` 每行是投影对象的 `JSON.stringify` 紧凑单行（键序固定），LF 结尾。
+ * `meta.messageCount` = 已发布的 `user/message` + `assistant/message` 行数（合成记录与
+ * 纯推理步骤都不数）；`meta.sha256` = 最终过滤后文本的 sha256（被丢弃的行不参与哈希）。
+ * 已经发布过旧版原样转录的仓库：本函数只改**今后**写入的字节，历史里的旧行不会被删除。
  */
 export function buildChatExport(
   info: LocalSessionInfo,
@@ -325,14 +517,18 @@ export function buildChatExport(
   const fileMtime = toIso(info.mtime)
   const createdAt = headerCreatedAt !== '' ? headerCreatedAt : fileMtime !== '' ? fileMtime : updatedAt
 
-  const events = Array.isArray(session.events) ? session.events : []
-  const counts = countMessages(events)
+  const rawEvents = Array.isArray(session.events) ? session.events : []
+  /* 已发布的事件（投影后的形状）：标题降级只认这份，合成记录永远进不了标题。 */
+  const publishedEvents: SessionEvent[] = []
 
-  /* L1 + 逐行 JSON.parse 校验 + L2，一次遍历完成。 */
+  /* L1 + 逐行 JSON.parse 校验 + allow-list 投影 + L2，一次遍历完成。 */
   const redacted = redactSecrets(session.rawJsonl)
   const rawLines = redacted.split('\n')
   const out: string[] = []
   let redactions = 0
+  let messageCount = 0
+  /* header 是 DSH 自己的身份行：只发第一条（平板 `sessionPresetOf` 按行序后者覆盖前者）。 */
+  let headerPublished = false
   for (let index = 0; index < rawLines.length; index += 1) {
     const line = rawLines[index]!
     if (line.trim() === '') continue
@@ -346,9 +542,23 @@ export function buildChatExport(
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new ChatExportError('bad-jsonl', `脱敏后第 ${index + 1} 行不是 JSON 对象，整会话跳过`)
     }
-    const scrubbed = scrubAbsolutePathsDeep(parsed)
+    // 先按白名单投影，再对「即将发布的值」做 L2：被丢弃的行不产生脱敏计数，也不进 L3 文本。
+    const projected = publishableEventOf(parsed)
+    if (projected === null) continue
+    // `session` header 只发布第一条：平板 `sessionPresetOf` 逐行后者覆盖前者，第二个 header
+    // 能把 dots 会话改成别的 preset、从列表里消失。重复行整行丢弃（不进 L2 / L3 / 哈希）。
+    if (projected.type === 'session') {
+      if (headerPublished) continue
+      headerPublished = true
+    }
+    const scrubbed = scrubAbsolutePathsDeep(projected)
     redactions += scrubbed.count
-    out.push(JSON.stringify(scrubbed.value))
+    const published = scrubbed.value as SessionEvent
+    publishedEvents.push(published)
+    const publishedType = typeof published.type === 'string' ? published.type : ''
+    // 每个已发布 assistant 行按构造至少有一个 text 块，所以行数就是「用户看得到的回合数」。
+    if (publishedType === 'user/message' || publishedType === 'assistant/message') messageCount += 1
+    out.push(JSON.stringify(published))
   }
   if (out.length === 0) throw new ChatExportError('empty-session', '会话明文没有非空行，整会话跳过')
 
@@ -358,13 +568,13 @@ export function buildChatExport(
     throw new ChatExportError('path-leak', `脱敏后仍命中静态扫描规则（${leaks.join(',')}），整会话跳过`)
   }
 
-  /* 标题降级：显式覆盖 → header.title → 最后一条 session/title → 首条 user 前 40 字 → id。 */
+  /* 标题降级：显式覆盖 → header.title → 最后一条 session/title → 首条**已发布** user 前 40 字 → id。 */
   const headerTitle = typeof header.title === 'string' ? header.title : ''
-  const fallbackUser = firstUserTextOf(events).slice(0, TITLE_FALLBACK_CHARS)
+  const fallbackUser = firstUserTextOf(publishedEvents).slice(0, TITLE_FALLBACK_CHARS)
   const rawTitle =
     (typeof options.title === 'string' && options.title.trim() !== '' ? options.title : '') ||
     headerTitle ||
-    latestTitleOf(events) ||
+    latestTitleOf(rawEvents) ||
     fallbackUser ||
     sessionId
   const title = cleanTitle(rawTitle) || sessionId
@@ -375,14 +585,14 @@ export function buildChatExport(
     title,
     createdAt,
     updatedAt,
-    messageCount: counts.user + counts.assistant,
+    messageCount,
     sha256: createHash('sha256').update(jsonl, 'utf8').digest('hex'),
     deviceId: options.deviceId,
     workspaceName: workspaceNameOf(header.cwd),
     redactions,
     lease: null,
   }
-  const model = modelOf(events)
+  const model = modelOf(rawEvents)
   if (model !== '') meta.model = model
 
   return { dir: `${CHATS_DIR}/${sessionId}`, id: sessionId, meta, jsonl }
