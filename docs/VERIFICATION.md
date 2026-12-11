@@ -3838,3 +3838,13 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 **重试前置与创建流侦察（只读）**：重试须由用户先将平板解锁至 launcher/app（执行方不得唤醒）；报告侦察的创建入口为 `CloudChatPane` 内的 `新建云端对话`（不是 `DotsPane`），在 sheet 内切 kind 到 `dots 对话`，标题须在 dump 中核验后再点创建（中文注入不可核验时回退 ASCII `b59-retest`）。
 
 **(b) 判定不变与证据指针**：(b) 仍为 FAILED（环境）/ 设备未证，本次尝试未产生新证据。证据：`.tmp/b59-fresh-session/REPORT.md`。
+
+**追加（2026-12-11，fresh-session 复测：回复可见但经重建，(b) 仍未证）**：本追加记录在新会话上的一次 (b) 复测；旧会话两次尝试的 FAILED（环境）措辞不变。
+
+**基线与创建**：唤醒证明通过（13:26:48 解锁后 launcher dump）；基线 timeline manifest 19 个文件，refs `fdf2aa46`。经产品路径恰好新建一个会话：标题输入后在 dump 中核验为恰好 `b59复测`（中文 inputText 生效，ASCII 回退未用），单次点 `创建` 于 13:29:19.916；declaration id `tab-be6eb64e5cf28ced`（标题 `b59复测`、kind dots），平板 kickCycle 推送 `80757ac`；PC 采纳、host 会话于 13:30:50 创建，导出 `65f3afe`。磁盘核验 `workspace.json` 的 `archivedSessionIds` 共 40 个、含新 id 为 False、含旧 `tab-5c0b1f28a6de5fcc` 为 True、mtime 仍为 08:31:28（内存中的门集合与磁盘是否一致为 `unverified`——运行时 turn 结果为判别器）。
+
+**发送与完成**：恰好一条消息 `b59-refresh-fresh`（`tp-79c961359598ca5d`，createdAt 1796967302126）经 composer 发送（输入后核验 `17/4000`、单次点 `发送`）；平板 kickCycle 提交 `b848b717`；PC 于 13:35:50.754 splice seq5 并入账；turn 完成，原文为 `{"type":"turn/end","seq":23,"time":1796967356865,"data":{"turn":1,"reason":{"kind":"completed"}}}`（助手文本 52 + 414 字符；raw 记录 provider `dsh-opencode-go`、model `muse-ember-1.1-free/max`）——无 `blocked`，此为对旧会话归档门诊断的旁证（非独立证明）；PC 导出 `9601b272`（messageCount 3）。
+
+**可见性机制与判定**：发送前实例探针已量到后台→前台保留同一实例（草稿与 pid 32748 不变）。Return #1（前台 13:41:30）与 Return #2（前台 13:56:09，距上次 stamp 超过 15 分钟）在同一实例上都只重读到陈旧的 167 B 本地字节（回复标记 0 命中、本地气泡与待同步提示仍在，polls 显示可见与后台窗口均无 pull；保留实例期间其他触发器 pull 为 `unverified`）；直到 Back→Home 后 pull 完成（13:58:34、refs `9601b272`、内部触发器名 `unverified`）再点行，回复才在**新建**的 ChatDetail 实例中经 `aboutToAppear` 渲染。因此本次 (b) = UNPROVEN-recreated：端到端到达与可见已证，同一实例的 `onPageShow` 重读新鲜字节从未在保留期间触达（代码路径未被证伪）。
+
+**代价、保全与证据指针**：新建会话 1 个留置（id `tab-be6eb64e5cf28ced`、标题 `b59复测`，`chats/tab-be6eb64e5cf28ced/` 在两个仓库的最终 refs `9601b272` 均已发布）；declaration 在历史中（`80757ac`）但最终检查时两个工作树均不在（产品提交 `b848b717` 删除，原因 `unverified`）；消耗 1 个真实助手 turn；消息与回复已永久进入同步仓库；timeline manifest 复测后与基线 19 = 19、逐文件 sha256 相同（diffs 0）；未重试、未发第二条、未建第二个会话、未改 host 状态。证据：`.tmp/b59-fresh-session2/REPORT.md`。
