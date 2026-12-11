@@ -61,6 +61,10 @@
     index.jsonl               # 只追加的列表页索引
 ```
 
+> **2026-12-10 订正（b59）**：上面 `session.jsonl` 那行的「只追加、行序即事件序」**只对保留下来的行**成立。
+> 从 b59 起这份文件是导出器按字段级 allow-list 重写出来的**只读视图投影**，不是原样事件流；
+> 逐类取舍表见 `packages/dsh-dots/src/chats/exportChats.ts:13-28`，语义与旧文的差异见 §2.3 的订正块。
+
 - **为什么共享命名空间**：会话要能被另一台设备**续接**，写者身份会变；放 `devices/<deviceId>/`
   等于把「谁写的」钉死进路径，接管就得跨目录搬文件（历史随之断）。`devices/` 的语义是
   「一台设备只写自己的目录」（`docs/DATA-CONTRACT.md:28`），与接管制冲突。
@@ -78,7 +82,7 @@
 | `createdAt` | string(ISO) | 首次上传时间，此后不变 | 创建者 |
 | `updatedAt` | string(ISO) | 最后一次成功上传时间 | 持有者 |
 | `model` | string | 最后使用的 `provider/model` 串，仅用于列表展示 | 持有者 |
-| `messageCount` | int | 事件行数（不含 header），列表页排序/摘要用 | 持有者 |
+| `messageCount` | int | 事件行数（不含 header），列表页排序/摘要用（**2026-12-10 订正**：实际口径 = **已发布**的 `user/message` + `assistant/message` 行数，既不是事件行数、也不是「真人回合数」；见 §2.3） | 持有者 |
 | `sha256` | string | **明文 `session.jsonl` 整文件字节的 sha256**（乐观锁与完整性锚点） | 持有者 |
 | `deviceId` | string | 最后写者，匹配 `^[a-z0-9][a-z0-9-]{0,31}$`（同 `docs/DATA-CONTRACT.md:30`） | 持有者 |
 | `workspaceName` | string | workspace 的**末段名**（如 `itwillclaude`），**只允许名字** | 创建者 |
@@ -110,6 +114,42 @@
 - 明文、**只追加**、行序即事件序；首行是 DSH 的 header（`type:"session"`、`version:4`，RSI §3.1）。
 - 写入方不得重排、去重、格式化、补 `seq`；每行以 `\n` 结尾，**最后一行必须完整**（半行即视为尾撕裂，拒绝上传）。
 - 追加后立刻重算整文件 `sha256`，与 `messageCount` 一起写入 `meta.json` 与 `index.jsonl`。
+
+> **2026-12-10 订正（b59，工作树未提交，HEAD `aa9085a`）**：上面三行是 P1 的设计原文，**从 b59 起不再是这份文件的事实**。
+> `chats/<id>/session.jsonl` 现在是对每行事件做**字段级 allow-list 投影**之后的产物——只读视图，不是原始事件流。
+> 代码：白名单表 `packages/dsh-dots/src/chats/exportChats.ts:269`（`PUBLISHABLE_EVENT_TYPES`）、
+> 纯函数 `:347`（`publishableEventOf()`）、逐类理由表 `:13-28`、正文块提取 `:326`（`textBlocksOf()`）。
+>
+> 1. **只发布六类事件**：`session`（header 原样保留、仍过 L2 脱敏，含 `agentPreset`——平板的 `sessionPresetOf` 靠它做准入）、
+>    `session/title`（只留 `data.title`）、`user/message`（`role` + 只有 `{type:"text",text}` 的正文块；
+>    user 行只放行**来源白名单**里的（`USER_MESSAGE_SOURCE_ALLOW` 表 `:288`、唯一谓词 `isUserAuthoredSource()` `:305-312`、丢弃点 `:367`）：`data.source` 缺失 / 非对象旧形状照发，非数组对象且 `kind.trim()` 逐字等于 `user` 才发；裸数组、`{}`、非字符串 `kind`、`"USER"` 与其它合成 kind **整行丢弃**（两端同一张表，逐行对拍见 `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs`）；旧形状 `data.text` 归一化成 `content`，`:382`）、
+>    `assistant/message`（只留 text 块并重建成 `data.message = {role:"assistant",content}`；`usage` / `stream` / `message.source` /
+>    `replayState` 一个都不抄；**没有 text 块的 step**——只有 reasoning + tool-call——**整行丢弃**，`:353-364`）、
+>    `tool/call`（只留 `data.name`，`arguments` 不发布，`:365-368`）、`agent-preset/selected`（只留 `data.agentPreset`，`:322-326`）。
+>    其余全部不发：`system/message`、`developer/message`、`request/header`、`request/context`、`tool/result`、`usage`、
+>    `turn/*`、`step/*`、`permission/*`、`sandbox/*`、`approval/*`、`agent/inbox/spliced`、`session/end-seed`；
+>    未登记类型默认不可见（fail-closed，`:311`），新增事件类型必须先在这张表里接住再放行。
+> 2. **保留下来的行保留原 `seq` 与原行序**（`:359` 只重建 `type` / `seq` / `time` / `data` 的白名单字段），
+>    所以「行序即事件序」只在**子序列**意义上成立：不重排、不重新编号，但也不再是全量。
+> 3. **写入方式改成整文件重写**：每次导出 `writeFile` 覆盖整份 `session.jsonl`（`:855`；旧上传路径同 `:759`），
+>    不再原地追加。旧文「只追加」从此只保留一条语义——**行序与 `seq` 永不被重排/重编号**；
+>    文件本身的更新是全量替换，「追加」不再描述写入行为。
+> 4. **`sha256` / `messageCount` 都算在发布后的字节上**：`:589` 对过滤后文本取 sha256；`:588` 只数已发布的
+>    `user/message` + `assistant/message` 行（合成 `runtime-context` 与纯推理 step 都不数）。allow-list 在 L2 之前
+>    （`:494-499`），所以被丢弃的行既不计入 `meta.redactions`，也不进 L3 扫描文本。
+>
+> **用户可见后果（预期，不是回归）**：每一份**已经发布过**的载荷，`chats/index.jsonl` 里记录的老 sha256 都不等于新投影的
+> sha256，因此跑新构建的进程下一次导出会重写该会话整份 `session.jsonl` 并追加一条新索引行
+> （`shouldExportChat` → `sha256-changed`，`:627-628`）。对唯一一条真实已发布会话 `chats/tab-5c0b1f28a6de5fcc`：
+> 老载荷 26 行、`meta.messageCount` = 4（2 条 `user/message` 含一条 `runtime-context` 合成记录 + 2 条 `assistant/message`
+> 含一条只有 reasoning+tool-call 的 step），新投影保留 1 条真实 user（`seq=11`）+ 1 条 assistant（`seq=22`，只留 text 块）
+> ⇒ 平板上 `4 条消息` 变成 `2 条消息`，且**要等下一次导出 + 一次拉取**才看得见。本条是**算术结论**，
+> 依据是本机那份设备副本（`.tmp/chat-loop/device/after/pull2/chats/tab-5c0b1f28a6de5fcc/session.jsonl` 26 行、
+> 同目录 `meta.json` 的 `messageCount 4`）；真机屏幕上的变化由 `docs/VERIFICATION.md` §15.44 记录，本文不代替它。
+>
+> **「清理」≠「抹除」（这段不许软化）**：投影只改变**今后**写进仓库的字节。已经发布出去的旧行仍在 Git 历史里，
+> 也在任何**没有快进过**的 clone 里；`git clone` 这个仓库的人照样能读到那些系统提示词与推理。
+> §9 第 4 条「明文字节入仓、历史永留存」的披露因此一个字都不改。
 
 ### 2.4 `index.jsonl`
 
@@ -260,6 +300,11 @@ typed 失败（时间线一起停）。共享追加文件保护与不保护都�
   （与 RSI §6.2 的取舍一致）；命令输出保留，但同样过 `redactSecrets`。
 - `meta.json` **不得**含 `cwd`：`workspaceName` 只允许末段名，避免把 `C:\Users\<用户名>` 带进公开仓库。
 
+> **2026-12-10 补（b59，只补一句、不改上面三条调用点）**：三处调用点现在**只作用在 allow-list 保留下来的行上**——
+> `exportChats.ts:494-499` 先投影、再对「即将发布的值」做 L2，L3 扫的是最终写盘的文本（`:508-512`）。
+> 因此「脱敏计数」与「L3 命中」都不再覆盖被丢弃的事件：一份只剩下 2 行正文的投影，`meta.redactions` 也只数这 2 行的替换。
+> 这不降低隐私门槛（被丢弃的行根本不进仓库），但**改变了 §7 表格里「每条事件都过一遍」的读法**：现在是「每条留下来的都过一遍」。
+
 ## 8. P1 / P2 / P3 分期与验收
 
 | 期 | 范围 | 依赖 | 可观测验收现象 |
@@ -270,6 +315,16 @@ typed 失败（时间线一起停）。共享追加文件保护与不保护都�
 
 分期边界：P1 只**上传 + 读**，不碰 `~/.dsh`；P2 才写 `~/.dsh/sessions/`（且必须 DSH 未打开该会话，
 RSI §5.3）；P3 只改 preset，不动存储格式。
+
+> **2026-12-10 订正（b59）**：上表 P1 的验收项 **①「上传后 `chats/<id>/session.jsonl` 行数 = 本地事件数」作废**——
+> b59 起产物是投影，行数只会**小于**本地事件数（`system/message`、合成 `runtime-context`、只有推理的 step
+> 整行丢弃，见 §2.3 订正块）。**不删旧行**（它是 P1 的历史判据），取代它的是两条：
+> （a）allow-list 行数判据：产物的事件类型集合是 `PUBLISHABLE_EVENT_TYPES` 的子集，且 `user/message` +
+> `assistant/message` 的行数恰等于 `meta.messageCount`；（b）隐私用例：新增
+> `packages/dsh-dots/test/chats-export-privacy.test.mjs`（逐类 allow-list + kitchen-sink 子集断言 + `fail-closed` 不变）
+> 与 `packages/dsh-dots/test/chats-export.test.mjs:371`（L3 对藏在 JSON key 里的路径仍整会话拒绝）。
+> ②（`meta.sha256` 与 `sha256sum` 一致）**不变**，只是它的对象现在是投影后的字节。③④⑤ 不变。
+> 本批的套件结果与真机结果见 `docs/VERIFICATION.md` §15.44（本文不代抄）。
 
 ## 9. 待评审的安全边界
 
@@ -465,6 +520,12 @@ b55 把 `deny` 装到**视图求值必然经过**的那一层：chat preset 自�
 | 状态 | `chatExportStatus` 只扫本机目录 + 读工作副本 `chats/index.jsonl`；未配置仓库时 `exported=0 / lastExportAt=''`，**不报错** |
 | 日志/错误 | 逐会话原因只用码：`bad-jsonl` / `truncated-session` / `missing-header` / `empty-session` / `bad-session-id` / `path-leak` / `not-found` / `write-failed: …` / `push-failed: …`；跨层的 `sanitizeChatReason()` 统一打码 + 路径替换 + 截断 200 字，**永不出现正文** |
 
+> **2026-12-10 订正（b59）**：上表第一行「与『字节级原样搬运』的**唯一**差异是 parse + 路径递归替换」**不再成立**。
+> 现在有两层差异（`packages/dsh-dots/src/chats/exportChats.ts`）：① 字段级 allow-list 投影——大部分事件类型整行不发、
+> 发出去的每一行只保留白名单字段（`:269`、`:347`）；② 保留下来的值还要过 L1/L2 脱敏（`:476-499`）。
+> 行序与 `seq` 仍是原值，`JSON.stringify` 紧凑单行 + LF 的行形状也没变；变的是**发什么**，不只是**怎么编码**。
+> 同一张表另外两行没有变：`meta.json` 与 `index.jsonl` 的写法逐字如旧（`index.jsonl` 仍是真追加、从不重写）。
+
 ### 3. 已知限制（P1 明确的取舍，不是 bug）
 
 1. **整会话跳过，不做"截掉坏尾巴再传"**：§4 表格对"尾行撕裂"的处置是"丢弃未完整行后重试"，P1 选择更保守的
@@ -477,6 +538,9 @@ b55 把 `deny` 装到**视图求值必然经过**的那一层：chat preset 自�
    文件内容（含 `sha256`）不变，但 `git revert` 要按 commit message 而不是 sha 定位。
 4. **`meta.messageCount` 按本轮规格是 user+assistant 计数**，与 §2.1 表格写的"事件行数（不含 header）"**不一致**。
    当前实现 = `countMessages()`（user+assistant）。若坚持 §2.1 的定义，改成 `事件行数` 即可，但列表页摘要语义会变。
+   （**2026-12-10 订正，b59**：`meta.messageCount` 现在**不经过** `countMessages()`——`countMessages` 仍从 `readSessions.ts:348`
+   导出、但已不参与 meta 计算；口径改成在投影循环里就地数**已发布**的 `user/message` + `assistant/message` 行
+   （`exportChats.ts:588`）。见 §2.3 订正块。）
 5. **只认 `session.v4.jsonl.zstd`**：旧版 `session.jsonl.zstd` / `session.v3.jsonl.zstd` 不会被扫到（P1 不做历史格式迁移）。
 6. **没有 UI**：本轮只交付 RPC；App 侧列表/详情并行开发中。`chats/` 的租约/乐观锁/只读浏览标记全部未实现。
 7. **`chatExportStatus` 的 `pending` 用目录名比 id**：本机会话 id 取自目录名，与 header 的 `id` 在合法文件上相等；

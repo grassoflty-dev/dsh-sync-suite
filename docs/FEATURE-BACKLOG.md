@@ -476,36 +476,121 @@
 
 > 来源：`docs/VERIFICATION.md` **§15.43**——一次真实消息走完「平板输入区 → 共享仓库 → 电脑 DSH 会话 → 回答 → 发布回平板」六跳的首证（`PASS`）。**六跳成立不等于产品对**：那次真机把下面四条缺陷一起照出来了。本节**四条全部未修复（本批只验证，不修补）**：只登记、只给一句话修法方向与可写的验收判据，不含实现、不改测试。编号接 §2 主表（13 之后）以示顺序，但它们**是缺陷、不进主表排序**；行号对工作树 `85bce47` 负责。
 
+> **2026-12-10 订正（b59，工作树未提交，HEAD `aa9085a`）**：上一段「四条全部未修复」**只对 b58 那一刻成立**。
+> 本批（b59）修掉了 **14 / 15**，以及 **16 的详情页重读那一半**；**16 的列表行陈旧那一半仍未修**，
+> **17 是「决定不改（文档化）」，不是缺陷修复**。下表的状态列已就地更新；每条下面的正文保留 b58 的记录原样
+> （证据与当时的判据仍有历史价值，不删），修后口径以每条末尾的「b59 修后」块为准。
+> 逐条代码 / allow-list 表 / `messageCount` 与 `sha256` 的后果 / 重定向的用例 / 明确没改的东西：`docs/MODULES.md` §7.44；
+> 套件与真机结果由 `docs/VERIFICATION.md` §15.44 记录（本文不代抄，也不写任何没跑过的门数）。
+
 | # | 缺陷 | 为什么重要 | 落点（文件:行号） | 一句话修法 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| 14 | **P1** 内部提示词与合成运行期上下文被发布进共享仓库并渲染给用户 | 会话明文是共享、durable、跨设备的产物：DSH 的完整系统提示词（3035 字符）与 `runtime-context` 合成分录进入 `chats/<id>/session.jsonl` 与 git 历史，平板还把它画成 `系统` 行 + 用户气泡。同一个合成分录被计进 `messageCount`（`4 条消息` ≠ 四个真人/助手回合） | 导出侧 `packages/dsh-dots/src/chats/exportChats.ts:328-351`；渲染侧 `apps/arkui-schedule/entry/src/main/ets/model/chatList.ts:879-887`；计数 `packages/dsh-dots/src/chats/readSessions.ts:347-356` | 导出器停发 `system/message` 与 `source.kind="runtime-context"`（及 `reasoning` 块），渲染器再过滤一层 | **未修复（本批只验证，不修补）** |
-| 15 | P2 助手 `reasoning` 块被当正文拼接渲染；markdown 原样显示 | 用户把模型的私有推理当回答读：`seq=15` 的 `content` 只有 `[reasoning, tool-call, tool-call]`（**没有** `text` 块），渲染出的 `助手` 块是一段英文推理；`seq=22` 的 127 字推理排在 371 字正文之前。模块注释写着「只拼 `text` 段」，代码从不读 `part.type` | `apps/arkui-schedule/entry/src/main/ets/model/chatList.ts:349-372`（`contentText`）、`:374-387`（`messageText`）、`:862-870`（assistant 分支）；注释 `:821-826` | 只拼 `content[].type === "text"` 的段（markdown 渲染是另一件事，属已知的「不做渲染器」边界） | **未修复（本批只验证，不修补）** |
-| 16 | P3 详情页不重读转录；列表行计数/日期一度陈旧 | 回答在页面开着时到达 ⇒ 不退出重进就看不见（代码事实）；列表行在 20:08:36 仍显示 `2026-12-08 20:21 · 0 条消息`，而同一时刻 `meta.json` 已是 `messageCount 4 / updatedAt 20:07`，用户会把「拉取成功」读成失败 | `apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets:193-206`（`aboutToAppear` → `load()` 一次）、`:219-221`（`onPageShow` 只刷待发条数）；行文本 `model/chatList.ts:949-961` | `onPageShow` 也重读转录；列表在周期 settle / 返回时失效重取 | **未修复（本批只验证，不修补）** |
-| 17 | P3 没有正向投递信号 | `state.json` 的 `chatPrompt: null` 按源码等于「最近一轮全干净**或**从未跑过」，两者不可区分 ⇒ 电脑侧无法说「已送达」；这次成功只能靠账本 `prompt-ledger.json` + 已发布的回答来反证 | `packages/dsh-dots/src/engine/settings.ts:302-308`（字段注释 = `null` 语义）、`:414-420`（`readChatPrompt`） | 写一条正向投递记录，或把账本最后一条 `requestId/atMs` 暴露给面板 | **未修复（本批只验证，不修补）** |
+| 14 | **P1** 内部提示词与合成运行期上下文被发布进共享仓库并渲染给用户 | 会话明文是共享、durable、跨设备的产物：DSH 的完整系统提示词（3035 字符）与 `runtime-context` 合成分录进入 `chats/<id>/session.jsonl` 与 git 历史，平板还把它画成 `系统` 行 + 用户气泡。同一个合成分录被计进 `messageCount`（`4 条消息` ≠ 四个真人/助手回合） | 导出侧 `packages/dsh-dots/src/chats/exportChats.ts:328-351`（b58 行号；b59 修后见 `:269`、`:347`）；渲染侧 `apps/arkui-schedule/entry/src/main/ets/model/chatList.ts:879-887`（b59 修后 `:995`、`:965`）；计数 `packages/dsh-dots/src/chats/readSessions.ts:347-356` | 导出器停发 `system/message` 与 `source.kind="runtime-context"`（及 `reasoning` 块），渲染器再过滤一层 | **已修复（b59）**：导出侧字段级 allow-list 投影 + `messageCount` 只数已发布行；详见 §14 末块与 `docs/MODULES.md` §7.44 |
+| 15 | P2 助手 `reasoning` 块被当正文拼接渲染；markdown 原样显示 | 用户把模型的私有推理当回答读：`seq=15` 的 `content` 只有 `[reasoning, tool-call, tool-call]`（**没有** `text` 块），渲染出的 `助手` 块是一段英文推理；`seq=22` 的 127 字推理排在 371 字正文之前。模块注释写着「只拼 `text` 段」，代码从不读 `part.type` | `apps/arkui-schedule/entry/src/main/ets/model/chatList.ts:349-372`（`contentText`）、`:374-387`（`messageText`）、`:862-870`（assistant 分支）；注释 `:821-826` | 只拼 `content[].type === "text"` 的段（markdown 渲染是另一件事，属已知的「不做渲染器」边界） | **已修复（b59）**：`contentText()` 先读 `part.type`（`chatList.ts:446`）；**markdown 渲染仍不做**（那条边界没动） |
+| 16 | P3 详情页不重读转录；列表行计数/日期一度陈旧 | 回答在页面开着时到达 ⇒ 不退出重进就看不见（代码事实）；列表行在 20308336 仍显示 `2026-12-08 20:21 · 0 条消息`，而同一时刻 `meta.json` 已是 `messageCount 4 / updatedAt 20307`，用户会把「拉取成功」读成失败 | `apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets:193-206`（`aboutToAppear` → `load()` 一次）、`:219-221`（`onPageShow` 只刷待发条数）；行文本 `model/chatList.ts:949-961` | `onPageShow` 也重读转录；列表在周期 settle / 返回时失效重取 | **详情页那一半已修复（b59）**：`onPageShow` 增 `refreshTranscript()`（`ChatDetail.ets:230-239`、`:387`）；**列表行陈旧那一半仍未修复**（根因仍 `unverified`） |
+| 17 | P3 没有正向投递信号 | `state.json` 的 `chatPrompt: null` 按源码等于「最近一轮全干净**或**从未跑过」，两者不可区分 ⇒ 电脑侧无法说「已送达」；这次成功只能靠账本 `prompt-ledger.json` + 已发布的回答来反证 | `packages/dsh-dots/src/engine/settings.ts:302-308`（字段注释 = `null` 语义）、`:414-420`（`readChatPrompt`） | 写一条正向投递记录，或把账本最后一条 `requestId/atMs` 暴露给面板 | **决定不改（文档化，b59）**：`chatPrompt` 保持 last-failure 槽，不假装它有正向含义；理由与将来诚实信号的落点见 §17 末块 |
 
-### 14. 导出器原样发布内部记录（P1）—— 未修复（本批只验证，不修补）
+### 14. 导出器原样发布内部记录（P1）—— ~~未修复（本批只验证，不修补）~~ **已修复（b59）**
 
 - **证据（真机，不是推断）**：`chats/tab-5c0b1f28a6de5fcc/session.jsonl` 的 `system/message seq=10` 是单个 `text` 块、**3035 字符**（`You are an AI agent powered by DeepSeek Harness.…`）；`user/message seq=12` 是 `source.kind="runtime-context"`、`sections[0].name="working-directory:current"` 的合成记录。平板上：`系统` 行（`device/after/system-row.jpeg`）与一个含 `<system-reminder>…Current working directory…` 的用户气泡（`device/after/pull2/chatdetail3.json`，节点 `[525,908][1543,1193]`）。
 - **为什么是导出侧**：`exportChats.ts:328-351` 逐行 `out.push(JSON.stringify(scrubbed.value))`，只做脱敏（密钥/绝对路径），**没有事件类型或内容块类型的过滤**——脱敏挡不住「这是内部提示词」这件事。
 - **验收判据（建议，node 可测）**：给导出器喂一个含 `system/message` + `runtime-context` + `reasoning` 块的假会话，断言产出的 `session.jsonl` 里三者**都不出现**、`messageCount` 只数真人 `user/message`；再给渲染器喂同一份事件流，断言 `toMessages()` 不产出 `role:"system"` 行、assistant 行里没有推理文字。
 
-### 15. 推理块当正文 / markdown 原样（P2）—— 未修复（本批只验证，不修补）
+**b59 修后（2026-12-10，工作树未提交，HEAD `aa9085a`）**：
+
+- **根因这一侧的代码已经换了**：`packages/dsh-dots/src/chats/exportChats.ts` 新增
+  `PUBLISHABLE_EVENT_TYPES`（`:269`，六类：`session` / `session/title` / `user/message` / `assistant/message` /
+  `tool/call` / `agent-preset/selected`）与纯函数 `publishableEventOf()`（`:347`）。逐行流程：L1 打码 → `JSON.parse` →
+  **allow-list 投影**（`:495`）→ 对发布值做 L2（`:497`）→ 收行；被丢弃的行**不产生** `redactions` 计数、不进 L3 扫描（`:508-512`）。
+- **丢掉的东西**（逐类理由在文件头 `:13-28`）：`system/message`（完整系统提示词）、`developer/message`、
+  `request/header`（7.5 KB 内部工具 JSON schema）、`request/context`、`tool/result`、`usage`、`turn/*`、`step/*`、
+  `permission/*`、`sandbox/*`、`approval/*`、`agent/inbox/spliced`、`session/end-seed`；`user/message` 里
+  user 行只放行**来源白名单**里的（`isUserAuthoredSource()` `exportChats.ts:305-312` + 名字表 `USER_MESSAGE_SOURCE_ALLOW` `:288`：`data.source` 缺失 / 非对象旧形状照发，非数组对象且 `kind.trim()` 逐字等于 `user` 才发；裸数组 / `{}` / 非字符串 `kind` / 其它所有合成 kind **整行丢弃**——白名单 fail-closed，不是黑名单点名；两端同一张表，逐行对拍 `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs`）；`assistant/message` 只留 `text` 块、
+  `usage`/`stream`/`message.source`/`replayState` 一个都不抄，**没有 text 块的 step 整行丢弃**（`:353-364`）；`tool/call` 只留 `name`（`:365-368`）。
+- **`messageCount` / `sha256` 的口径**：`:588` 只数已发布 `user/message` + `assistant/message`；`:589` 是过滤后文本的 sha256。
+  于是**每一份已发布载荷的老 sha 都不再匹配**，新构建的进程下次导出会重写该会话整份 `session.jsonl` 并追加一条新索引行
+  （`shouldExportChat` → `sha256-changed`，`:627-628`）。对 `chats/tab-5c0b1f28a6de5fcc`：老 `4 条消息` → 新 `2 条消息`
+  （1 条真实 user `seq=11` + 1 条 assistant `seq=22` 的 text 块），平板上要**下一次导出 + 拉取**之后才看见。
+- **「清理」≠「抹除」**：已经发布出去的旧字节仍在 git 历史里、也在任何没有快进过的 clone 里，系统提示词与推理照样可读。
+  这条诚实披露一个字都没软化（`docs/CHAT-SYNC.md` §2.3 订正块与 §9 第 4 条）。
+- **用例**：`packages/dsh-dots/test/chats-export-privacy.test.mjs`（新文件，16 个 `test()`：逐类 allow-list、
+  `messageCount` 只数已发布行、`sha256` 等于过滤后文本、kitchen-sink 产物类型集合是白名单子集、坏行/空正文/路径泄漏仍 fail-closed）；
+  `packages/dsh-dots/test/chats-export.test.mjs:371` 的原 L3 key-borne 路径用例**按同一断言重定向**——路径键挂到
+  `type:"session"` 的 header 上（不发布的白名单外事件 `weird` 再也到不了 L3），`path-leak` 拒传断言不变。
+
+### 15. 推理块当正文 / markdown 原样（P2）—— ~~未修复（本批只验证，不修补）~~ **已修复（b59；markdown 仍不做）**
 
 - **证据**：`assistant/message seq=15` 的 `content` 为 `[{type:"reasoning",text:449 字},{type:"tool-call"},{type:"tool-call"}]`；`seq=22` 为 `[{type:"reasoning",text:127 字},{type:"text",text:371 字}]`。平板 `助手` 块以 `Read-only check done. Report briefly.…` 开头、之后才是 `自检完成（只读，未写入任何内容，符合“ignore”）：`（`device/after/pull3/scrolled.json`、`scrolled.jpeg`）。`**数据通道**` 与反引号原样显示。
 - **文档与代码不一致（本批已订正文档，未改代码）**：`model/chatList.ts:823` 的注释与 `docs/CHAT-APP.md:170-171`、`docs/CHAT-DEMO-INTEGRATION.md:195` 都写「只拼 `text` 段」——两句在 2026-12-09 加了日期指针（见 `docs/VERIFICATION.md` §15.43 缺陷 2）。**代码仍未修**。
 - **验收判据（建议）**：`toMessages()` 喂 `[reasoning, text]`，断言输出行文本**等于** `text` 块内容、不含 reasoning 文本；再喂 `[reasoning, tool-call]`（无 `text`），断言这一行按现有约定被跳过或只留工具行——**不要**再把推理当正文。
 
-### 16. 详情页不重读 / 列表陈旧（P3）—— 未修复（本批只验证，不修补）
+**b59 修后（2026-12-10，工作树未提交）**：
+
+- **渲染侧**（`apps/arkui-schedule/entry/src/main/ets/model/chatList.ts`）：`contentText()` 先读 `part.type`、只拼
+  `type === 'text'` 的段，其它段**连 `text` 字段都不读**（`:446`，类型判定 `:460`）；`toMessages()` 丢弃
+  `system/message`（`:995`）与 user 行里**来源不在白名单**的（`isUserAuthoredSource()` `:425-437`、名字表 `USER_MESSAGE_SOURCE_ALLOW` `:393`、丢弃点 `:965`：放行 `data.source` 缺失 / 非对象旧形状，以及非数组对象且 `kind.trim()` 逐字等于 `user`；裸数组 / `{}` / 非字符串 `kind` / 其它所有 kind 一律丢；与导出侧同一张表，逐行对拍 `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs`）；`developer/message` 仍是 `other`（`:1002`）；
+  `tool/call` 不变。`ChatRole` 的 `'system'` 只留给类型与 `roleLabel()`，`toMessages()` 不再产出它（`:163-170`）。
+- **为什么两端都要修**：只修导出侧，**已经发布/提交**的转录里仍然带着系统提示词与推理块；读侧不认就等于永远兜不住。
+  只修读侧，仓库历史里仍然留着那些字节。b59 两端同批修，导出侧优先。
+- **markdown 原样显示**仍是**不修**：本仓不引入 Markdown 渲染器，这条属已知边界（`docs/CHAT-DEMO-INTEGRATION.md` §9.2 第 5 行）。
+- **重定向的既有断言**（唯一一处）：`apps/arkui-schedule/tools/test/chatList.test.mjs:297` 的 `'system/message → role system'`
+  改成 `'system/message → 不进用户可见转录（内部提示词）'`（`messages.length === 0`、`skipped === 1`）——旧断言钉的是缺陷行为。
+  新增推理 / `runtime-context` / `[text,image]` / string 正文 / 无 text 段等用例（同文件 `:305`、`:320`、`:333`、`:344` 起）。
+  其它既有断言没有削弱或删除。
+
+### 16. 详情页不重读 / 列表陈旧（P3）—— ~~未修复（本批只验证，不修补）~~ **详情页一半已修复（b59）；列表行一半仍未修复**
 
 - **源码坐实**：`ChatDetail.ets:196` 在 `aboutToAppear` 里 `load()` 一次；`onPageShow`（`:219-221`）只 `refreshPendingCount()`。所以「页面开着时回答到达」不会上屏，必须 `Back` 再进。
 - **真机坐实的是列表行**：`device/after/list2.json`（20:08:36）`2026-12-08 20:21 · 0 条消息` vs 同时刻 `meta.json` `messageCount 4`；到 `device/after/pull2/home2.json`（20:14:07）与 `device/after/pull3/list.json`（20:19:32）才变成 `2026-12-09 20:07 · 4 条消息`。行文本来自 `chatSummaryLine`（`chatList.ts:949-961`），读的是页面持有的索引条目。
 - **`unverified`**：那次陈旧的**根因**（tick 没推进 / 索引重读早于快进落地 / 其它）没有源码级定因；「页面开着时到达」也没做真机对照实验（只有源码结论）。
 - **验收判据（建议）**：结构断言 `ChatDetail.onPageShow` 里出现一次转录重读（不只是 `refreshPendingCount`）；`chatSummaryLine` 的输入改为能反映最新 `meta.messageCount` 的那一份。
 
-### 17. `chatPrompt:null` 无正向信号（P3）—— 未修复（本批只验证，不修补）
+**b59 修后（2026-12-10，工作树未提交）——只修了详情页那一半**：
+
+- **改了**：`apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets` 的 `onPageShow()`（`:230-239`）现在先
+  `refreshPendingCount()`（P3-5，原有），再 `refreshTranscript()`；首次 show 与 `aboutToAppear` 同帧，
+  用 `firstShow` 跳过一次**转录**重读（`:195-196`，与 `pages/Settings.ets` 同一写法；条数照旧每次读）。
+  没有新增定时器 / 轮询 / 订阅。
+- **不把已渲染页面弄坏的规则**（`refreshTranscript()`，`:387`）：`ok:false` 或抛错时**什么都不改**
+  （不写 `errorText`、不动 `loading`、不清空 `messages`/标题/副标题）；不点亮全屏 `loading`（只归 `load()`）；
+  成功才清 `errorText` / `declaredPending` 并落种类 / 标题 / 消息 / 停在最新一条。
+- **诚实边界**：`onPageShow` 是「重新可见」的触发点，**不是「拉取」的触发点**——页面连续可见期间本页不跑
+  同步周期，重读只显示本机仓库此刻已有的内容。回答在页面「一直可见」期间到达，仍然要等一次可见性变化或拉取后才上屏。
+- **列表行陈旧那一半**：**没有修**。`chatSummaryLine(entry)`（`chatList.ts`）仍用页面持有的索引条目，不与
+  `meta.json` 对账；2026-12-09 记下的**根因仍未定**（页面 tick 未推进 / 索引重读早于快进落地都可能）⇒ **`unverified` 保留**，
+  不声称已被修复，也不把 4→2 的 `messageCount` 变化混进这条。
+- **用例**：`apps/arkui-schedule/tools/test/chatDemoAlign.test.mjs` 新增 (e2) 块（`:625-657`）：`onPageShow` 必须调用
+  `refreshTranscript()`、必须用 `firstShow` 跳过一次且**条数照旧每次都读**、`setInterval` 计数为 0、
+  `refreshTranscript()` 里不得 `this.messages = []` / `this.loading = true` / 写 `errorText`，而 `load()` 原有的清空路径必须保留。
+  真机表现 `unverified`（见 `docs/VERIFICATION.md` §15.44）。
+
+### 17. `chatPrompt:null` 无正向信号（P3）—— ~~未修复（本批只验证，不修补）~~ **决定不改（文档化，b59）**
 
 - **证据**：19:56 → 20:14 每次读 `state.json` 都是 `"chatPrompt": null`（`pc/baseline.txt`、`pc/hop56-poll.txt`、`pc/final.txt`），全程没有 `E_PROMPT_*`；投递成功由账本 `{"requestId":"tp-d93a494567d8873e","atMs":1796817730674,"payloadSha256":"fca683c6…"}` 反证。
 - **为什么重要**：面板想显示「已送达」时它**没有东西可显示**；`null` 的两种含义（干净 / 没跑过）在真机上无法区分，用户只能靠「回答有没有回来」自己猜。
 - **验收判据（建议）**：纯函数级——`readChatPrompt()` 对「有成功投递记录」的 state 返回一个正向对象（例如 `{delivered:1, at, requestId}`），对「从未跑过」返回另一种可区分值；面板两种值各一行。**不要**把 `null` 重新解释成成功。
 
+**b59 决定：不改代码，只把「为什么没有」写成真话（2026-12-10）**：
+
+1. **`chatPrompt` 是 last-failure 槽，不是状态位**：`LocalStateStore` 的字段类型就是
+   `{code, at, codes} | null`（`packages/dsh-dots/src/engine/settings.ts:308`；读取 `:418-419`、写入 `:422`），
+   `null` = **最近一轮全干净** *或* **从未跑过**——两种含义在字节上不可区分。把它解释成「已送达」就是拿一个
+   不确定的东西当回执，产品口径不允许（平板不能在没有回执的情况下声称送达）。
+2. **唯一诚实的正向证据是回答本身**：投递成功之后，assistant 回复会作为已发布转录的一部分回到平板——
+   b59 修完导出与渲染两端之后，**它才真的看得见**（`chatList.ts:446`、`:995`）。所以这一条的正确表述是：
+   没有独立的正向信号，但「回答出现」是产品可接受的那一条证据，前提是它可见（本批已修好的部分）。
+3. **不做 PC 侧「已送达」行的理由**：一句话打在 PC 面板上，对**发送方**（平板）仍然不可见，反而新增一个
+   用户看不到、又容易被引用成「已经告诉用户了」的假回执。宁可没有，也不加半句。
+4. **将来若要加，诚实信号的落点已经写在这里（今天不存在，不要假装它存在）**：`LocalStateStore.chatPrompt` 旁边
+   新增一个**独立**正向字段（例如 `chatDelivered: {requestId, atMs}`），或在面板上读
+   `<dots 根>/prompt-ledger.json` 里该会话最后一条 `requestId` / `atMs`（账本形状见 `remote/promptLedger.ts:15-16`、
+   `:98` 的白名单键，路径见 `remote/sessionPrompt.ts:66` 与 `sync/bootstrap.ts:482-488`）。
+   两条都**必须先有真机/用例证据**才能写进 UI，且不得把 `chatPrompt` 的 `null` 顺手重定义。
+5. **这条不是「待修缺陷」**：它是**有意的产品决定**——没有回执就不声称送达。以后有人想「顺手加一行已送达」，
+   先读本节第 1、3 条。
+
 > 未做（本批明确不在范围）：不实现上面任何一条；不改 `.ets` / `.ts` / 测试；不动 `.tmp/**`；不写 git。四条缺陷的修复各自成批、各自评审。
+
+> **2026-12-10 订正（b59）**：上一行是 **b58** 的范围声明，只对那一批成立。b59 按新批次处理了 14 / 15 / 16 的详情页那一半，
+> 并对 17 做了**决定不改（文档化）**；「各自成批」这条纪律本身没变（b59 就是一个独立批次，见 `docs/MODULES.md` §7.44）。
+> 仍然没做的：列表行陈旧（16 的另一半）、任何 Markdown 渲染器、任何「已送达」字样。

@@ -192,7 +192,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 | 不做 | 依据 |
 | --- | --- |
 | **不做流式**：没有 push 通道；桥只返回「当前已导出的文本」。UI 必须显示「等待桌面回答」，**绝不伪造打字机效果** | `docs/HANDOFF-2026-11-28.md:131,152`；`docs/CHAT-SYNC.md:8-13` |
-| **不做附件上传**：只读展示；上传仍发生在本机桌面 | `docs/HANDOFF-2026-11-28.md:133`；`model/chatList.ts:598-602`（只拼 `text` 段，图片段跳过；**2026-12-09 订正**：这句不成立——`contentText` 不读 `part.type`，`reasoning` 块也会被拼进正文，真正的实现是 `model/chatList.ts:349-372`；而 `:598-602` 现在是 `sortChats` 的注释，原指针已失效。见 `docs/VERIFICATION.md` §15.43） |
+| **不做附件上传**：只读展示；上传仍发生在本机桌面 | `docs/HANDOFF-2026-11-28.md:133`；`model/chatList.ts:598-602`（只拼 `text` 段，图片段跳过；**2026-12-09 订正**：这句不成立——`contentText` 不读 `part.type`，`reasoning` 块也会被拼进正文，真正的实现是 `model/chatList.ts:349-372`；而 `:598-602` 现在是 `sortChats` 的注释，原指针已失效。见 `docs/VERIFICATION.md` §15.43）。**2026-12-10 订正（b59）：已修，上面的订正因此也过期**——`contentText()` 现在先读 `part.type`、只拼 `type === 'text'` 的段（`model/chatList.ts:446`），导出侧同时改成 allow-list 投影（`packages/dsh-dots/src/chats/exportChats.ts:269` / `:347`）。附件仍不上传（这条「不做」不变）。真机 `unverified`，见 `docs/VERIFICATION.md` §15.44 |
 | **不做多设备冲突解决**：同一会话同一时刻只有一个写者；禁 rebase/merge/force | `docs/CHAT-SYNC.md:8-13,36-51` |
 | **不做每设备 chat 身份**：`chats/` 是跨设备共享命名空间，不是 `devices/<id>/` | `docs/CHAT-SYNC.md:53-66` |
 | 不做 API key 界面 / 直连 API / IndexedDB 持久化 / ZIP 写盘 | `docs/HANDOFF-2026-11-28.md:136` |

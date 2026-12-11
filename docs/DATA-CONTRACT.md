@@ -343,9 +343,16 @@ devices/phone-a/
   chats/                      # 跨设备共享命名空间（不是 devices/<deviceId>/）
     <sessionId>/
       meta.json               # 元信息 + 租约（小、常变，不值得塞进 JSONL）
-      session.jsonl           # 明文 JSONL，只追加，行序即事件序
+      session.jsonl           # 明文 JSONL，只追加，行序即事件序（**2026-12-10 订正**：见下条）
     index.jsonl               # 只追加的列表页投影
 ```
+
+- **2026-12-10 订正（b59）**：上一行注释里「只追加、行序即事件序」**只对保留下来的行**成立。b59 起
+  `chats/<id>/session.jsonl` 是导出器按字段级 allow-list 重写出来的**只读视图投影**（六类事件：`session` /
+  `session/title` / `user/message` / `assistant/message` / `tool/call` / `agent-preset/selected`；
+  `packages/dsh-dots/src/chats/exportChats.ts:269`、`:347`），**不是原始事件流**，也不是本地事件数的镜像。
+  保留下来的行保持原 `seq` 与原行序，文件本身每次导出整份重写；`meta.sha256` / `meta.messageCount` 都算在发布后的字节上。
+  语义与后果（含 `4 条消息` → `2 条消息`）见 `docs/CHAT-SYNC.md` §2.3 订正块；本节只钉数据形状，不重复那份记录。
 
 - **为什么共享命名空间**：会话要能被另一台设备**续接**，写者身份会变；放 `devices/<id>/` 等于把
   「谁写的」钉进路径，接管就得跨目录搬文件、历史随之断。`devices/` 的语义是「一机一目录、只写自己」

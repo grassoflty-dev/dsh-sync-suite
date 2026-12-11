@@ -2165,3 +2165,96 @@ Rule 9：**ArkTS 条款对本模块不适用**（不碰 `.ets`），因此本节
 - **证据与红线**：`.tmp/b57-sync/STATUS.md`、`device/before/`、`device/after/`、`sign.out`、`.tmp/b57-gates/`、`.tmp/b57-review/REVIEW.md`；`schedule_settings` / `persistent_storage` 从未被读，任何令牌 / 口令都没有打印过。
 
 
+## 7.44 b59 批次：把「只读视图」的两端都收紧（导出白名单投影 + 渲染过滤 + 详情页重读；2026-12-10，工作树**未提交**，HEAD `aa9085a`）
+
+**动因**：b58 的真机首证（`docs/VERIFICATION.md` §15.43）把四条产品面缺陷一起照出来（`docs/FEATURE-BACKLOG.md` §8 第 14–17 条、
+`docs/FAILURE-MODES.md` §13 五行）。其中第 14、15 条是**同一件事的两端**：导出侧把 DSH 的完整系统提示词（3035 字符）、
+合成 `runtime-context` user 记录、模型私有推理一起发布进共享仓库并进入 git 历史；渲染侧把 `reasoning` 块当正文拼、
+把 `system/message` 画进详情页。b59 的取舍是：**两端同批修，导出侧优先；已经发布出去的旧字节不假装能回收**。
+
+**改了什么（四处，源码为准；所有行号对当前工作树）**：
+
+| 文件 | 改动 | 关键行 |
+| --- | --- | --- |
+| `packages/dsh-dots/src/chats/exportChats.ts` | 新增 `PUBLISHABLE_EVENT_TYPES`（六类事件白名单）与纯函数 `publishableEventOf()`；`buildChatExport` 的逐行循环改成「L1 → parse → allow-list 投影 → L2 → 收行」；`messageCount` 改成就地数**已发布**的 `user/message` + `assistant/message` | `:269`、`:326`、`:347`、`:481-505`（投影 `:495`、计数 `:588`）、`:508-512`（L3）、`:589`（sha256） |
+| `apps/arkui-schedule/entry/src/main/ets/model/chatList.ts` | `contentText()` 先读 `part.type`、只拼 `type === 'text'`；`toMessages()` 丢弃 `system/message` 与 user 行里**来源不在白名单**的（`isUserAuthoredSource()`：放行 `data.source` 缺失 / 非对象旧形状，以及非数组对象且 `kind.trim()` 逐字等于 `user`；裸数组 / `{}` / 非字符串 `kind` / 其它所有 kind 一律丢）；`developer/message` 仍 `other`；`tool/call` 不变 | `contentText` `:446`、谓词 `:425-437`、名字表 `:393`、`toMessages` `:937`、user 丢弃 `:965`、`system/message` `:995`、`developer/message` `:1003-1011`；与导出侧同一张表，逐行对拍 `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs` |
+| `apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets` | `onPageShow()` 增 `refreshTranscript()`（首次 show 用 `firstShow` 跳过一次，条数照旧每次读）；失败什么都不改 | `:195-196`、`:230-239`、`:387` |
+| 测试 | 新增 `packages/dsh-dots/test/chats-export-privacy.test.mjs`；`chats-export.test.mjs:371` 重定向；`chatList.test.mjs:297` 改名；`chatDemoAlign.test.mjs:625-657` 新增 (e2) | 见下「重定向的断言」 |
+
+**发布白名单（唯一事实表；读代码时先读它，`exportChats.ts:13-28` 的注释是同一张表）**：
+
+| 事件类型 | 发什么 | 丢掉什么 / 为什么 |
+| --- | --- | --- |
+| `session`（首行 header） | **原样**（L2 之后） | 平板的 `sessionPresetOf()` 靠 `agentPreset` 做准入；缺这行会话会从列表消失 |
+| `session/title` | 只留 `data.title` | 标题是 `meta.title` 的镜像，其余字段没有读者 |
+| `user/message` | `role` + 只有 `{type:"text",text}` 的正文块（空 text 也丢，P3-2）；旧形状 `data.text` 归一化成 `content`（P3-3） | **来源白名单**（`isUserAuthoredSource()` `:305-312` + 名字表 `USER_MESSAGE_SOURCE_ALLOW` `:288`，当前只有 `user`）：`data.source` 缺失 / 非对象旧形状照发，非数组对象且 `kind.trim()` 逐字等于 `user` 才发；裸数组、`{}`、非字符串 `kind`、`"USER"`、其它所有合成 kind（`runtime-context`、`time-context`、`skill-catalog`、`agent-instructions` …）**整行丢弃**——白名单 fail-closed，不是黑名单点名，新合成 kind 默认进不来；没有 text 块也丢。两端同一张表由 `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs` 逐行钉住（24 个 `test()`） |
+| `assistant/message` | 只留 text 块并重建成 `{message:{role:"assistant",content}}` | `reasoning` 块（含 `stream` 里的 `reasoning-chunks`、`replayState.blocks`）、`usage`、`message.source` 一个都不抄；**没有 text 块的 step 整行丢弃** |
+| `tool/call` | 只留 `data.name` | `arguments` 常含命令、绝对路径、大段文件内容；列表只渲染一行工具名 |
+| `agent-preset/selected` | 只留 `data.agentPreset` | 平板 `sessionPresetOf` 的第二个来源（切过 preset 的会话） |
+| 其它全部 | **不发** | `system/message`、`developer/message`、`request/header`（7.5 KB 内部工具 JSON schema）、`request/context`、`tool/result`、`usage`、`turn/*`、`step/*`、`permission/*`、`sandbox/*`、`approval/*`、`agent/inbox/spliced`、`session/end-seed` |
+
+未登记类型默认**静默丢弃**（`exportChats.ts:311` 的 fail-closed 默认值，不抛错、不算坏行）：新增事件类型必须先在这张表里接住再放行。
+这是留给下一批的硬约束——**不扩白名单就发布不出去，而且两端都不会报错**。
+
+**`messageCount` / `sha256` 的口径与后果（用户可见，预期）**：`meta.messageCount` 只数已发布 `user/message` + `assistant/message`
+（`:588`），`meta.sha256` 是过滤后文本的哈希（`:589`）；被丢弃的行既不产生 `redactions` 计数也不进 L3 扫描（`:494-499`）。
+于是**每一份已发布载荷记录的老 sha 都不再匹配**，跑新构建的进程下一次导出会重写该会话整份 `session.jsonl` 并追加一条新索引行
+（`shouldExportChat` → `sha256-changed`，`:627-628`）。对唯一一条真实已发布会话 `chats/tab-5c0b1f28a6de5fcc`：
+
+- 旧载荷 26 行、`meta.messageCount` = 4（2 条 `user/message`：`seq=11` 真实用户 + `seq=12` `runtime-context` 合成记录；
+  2 条 `assistant/message`：`seq=15` 只有 reasoning+tool-call、`seq=22` reasoning+text）。
+- 新投影保留 `seq=11`（user）+ `seq=22` 的 text 块（assistant）⇒ **`4 条消息` → `2 条消息`**，平板上要**下一次导出 + 一次拉取**之后才看见。
+- 依据是本机那份设备副本（`.tmp/chat-loop/device/after/pull2/chats/tab-5c0b1f28a6de5fcc/session.jsonl` 26 行、同目录
+  `meta.json` 的 `messageCount 4`），是**算术结论**；真机屏幕上的变化由 `docs/VERIFICATION.md` §15.44 记录。
+
+**「清理」≠「抹除」（这段不许软化）**：投影只改变**今后**写入的字节。已经发布出去的旧行仍在 git 历史里、也在任何
+没有快进过的 clone 里；`git clone` 这个仓库的人照样读得到那些系统提示词与推理。`docs/CHAT-SYNC.md` §9 第 4 条
+「明文字节入仓、历史永留存」的披露一个字都没改。
+
+**P3-4 决定：不追求「正向投递信号」（决定不改，不是修好的缺陷）**：`state.json` 的 `chatPrompt` 是 **last-failure 槽**
+（`{code, at, codes}`，类型在 `packages/dsh-dots/src/engine/settings.ts:308`，读 `:418-419`、写 `:422`）；`null` = 最近一轮全干净
+**或**从未跑过，两者字节上不可区分。所以「已送达」不能从它派生：那是拿一个不确定的东西当回执，而产品禁止平板在没有回执时
+声称送达。唯一的诚实正向证据是**assistant 回答本身出现在已发布转录里**——b59 之后它在平板上才真的可见（这也正是 14/15 必须一起修的原因）。
+PC 侧加一句「已送达」也不行：它对发送方（平板）不可见，只是新增一个用户看不到、又容易被引用成「已经告诉用户了」的假回执。
+将来若要加，落点是**独立**的正向字段（`LocalStateStore.chatPrompt` 旁边）或面板读 `<dots 根>/prompt-ledger.json` 里该会话最后一条
+`requestId` / `atMs`（形状 `remote/promptLedger.ts:15-16`、`:98` 的白名单键；路径 `remote/sessionPrompt.ts:66`、`sync/bootstrap.ts:482-488`）
+——**今天不存在**，文档与代码都不得假装它存在，也不得把 `null` 重新解释成成功。
+
+**重定向的断言（全仓仅这两处；「削弱 / 删除既有断言」= 0）**：
+
+1. `packages/dsh-dots/test/chats-export.test.mjs:371`（`L2 拦不住的路径…由 L3 静态扫描 fail-closed`）：泄漏载体从
+   `{type:'weird'}` 改成 **`type:"session"` 的 header**（`{...HEADER, 'C:\\Users\\gw':1}`）。原因是白名单之外的 `weird`
+   整行已被丢弃、再也到不了 L3，而 header 按规则原样保留——`path-leak` 拒传断言**逐字不变**（同一个 `error.code`、同一个 fail-closed）。
+2. `apps/arkui-schedule/tools/test/chatList.test.mjs:297`：`'system/message → role system'` → `'system/message → 不进用户可见转录（内部提示词）'`
+   （`messages.length === 0`、`skipped === 1`）。旧断言钉的正是缺陷行为（把内部提示词画进详情页），按名改写成新契约。
+
+新增用例：`packages/dsh-dots/test/chats-export-privacy.test.mjs`（16 个 `test()`：逐类 allow-list、`messageCount` 只数已发布行、
+`sha256` 等于过滤后文本、kitchen-sink 产物类型集合是白名单子集、坏行 / 空正文 / 路径泄漏仍 fail-closed）；
+`chatList.test.mjs:305`/`:320`/`:333`/`:344` 起（推理只拼 text 段、无 text 段不产出行、`runtime-context` 丢弃、`source.kind="user"` 照常）；
+`chatDemoAlign.test.mjs:625-657` 的 (e2) 块（`onPageShow` 必须调 `refreshTranscript()`、`firstShow` 只跳转录那一次、`setInterval` 为 0、
+刷新里不得清空 `messages` / 点亮 `loading` / 写 `errorText`，`load()` 的清空路径保留）。
+
+**明确没改的东西（别把「本批修了」读成「后面这些也修了」）**：
+
+1. **传输层**：`chats/` 的 lease / `expectedPrevSha` / ff-only 纪律、`uploadChats` 与 `writeChatExportPayloads` 的落盘顺序
+   （`session.jsonl` → `meta.json` → `index.jsonl` 追加一行）**一行没动**；`index.jsonl` 仍是真追加、从不重写。
+2. **`chat-prompts` 的线格式**：平板写下的 prompt 文件形状、`tp-` / `tab-` 命名空间、投递账本与幂等窗口**都没动**。
+3. **profile / preset / 工具隔离**：`chatPreset/**`、`cordis.patch.yml`、`PUBLISHABLE_PRESET_IDS`（`chat` / `dots`）**没动**；
+   §7.42 的部署台账与 §7.43 的桥修复也不受影响。
+4. **列表行陈旧**（`FEATURE-BACKLOG` §8 第 16 条的**另一半**）：`chatSummaryLine` 仍吃页面持有的索引条目，不与 `meta.json` 对账；
+   根因仍 `unverified`，本批不碰。
+5. **Markdown 渲染器**：仍然不做（`chatList.test` 与 `chatDemoAlign` 里的「纯文本」边界不变）。
+
+**回滚**：还原全部 6 处改动（3 个产品文件 `exportChats.ts` / `chatList.ts` / `ChatDetail.ets`；3 个测试
+`chats-export.test.mjs` / `chatList.test.mjs` / `chatDemoAlign.test.mjs`）+ 删除新增的 `chats-export-privacy.test.mjs` 即可，
+不涉及数据迁移。注意：**已经按新投影重写过的 `session.jsonl` 不会自己变回旧格式**——
+回滚代码只让之后的导出重新走旧路径，历史字节仍按新旧两套形状混在 git 里（这本来也是「清理 ≠ 抹除」的一部分）。
+`chats/index.jsonl` 里那几行新 sha 也不会被删除（只追加文件）。
+
+**未验证（本批只做源码与纯逻辑层，真机一律 `unverified`）**：
+
+- 真机观感：`系统` 行消失、推理不再前置、`4 条消息` 变 `2 条消息`（需要装机 + 一次导出 + 一次拉取 + 截图）。
+- `refreshTranscript()` 在真机上的时序（重新可见时是否闪、是否与滚动位置冲突、应用回前台的表现）。
+- ArkTS 侧只做过源码级结构断言（`chatDemoAlign` (e2)）；没有设备证据。
+- 本批的门（tsc / `node --test` 套件 / validate / 构建）**没有在本 doc lane 里跑**，也不在本文写任何门数：
+  数字以 `docs/VERIFICATION.md` §15.44 记录的那次为准。

@@ -3747,3 +3747,76 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 7. 平板上是否曾出现第二条 prompt 文件：所有观测面都只有一条，本地建过又删掉的第二条不会留痕。
 
 **证据索引**：`.tmp/chat-loop/STATUS.md`（执行记录，含上面已订正的两条子叙述）、`.tmp/chat-loop/REVIEW.md`（独立复审）、`.tmp/chat-loop/PC-MAP.md`（PC 半边的模块:行地图）、`.tmp/chat-loop/UI-MAP.md`（平板侧配方与渲染链）、`device/before/`、`device/after/`、`device/after/pull2/`、`device/after/pull3/`、`pc/baseline.txt`、`pc/hop56-poll.txt`、`pc/hop7-commit.txt`、`pc/hop7-reply.txt`、`pc/final.txt`。**写这一节的人没有改动被验证的仓库那份状态**：那次验证前后 `git status --porcelain` 均为空；本批（本节 + `docs/FEATURE-BACKLOG.md` §8 + `docs/FAILURE-MODES.md` §13 + 两处日期订正）只写文档，不碰源码、测试与 `.tmp/**`。另外，PC 数据仓库的提交链我是用只读 git 命令自己复算的（`git log` / `git show --stat` / `rev-parse` / `status`）：`5c54235`（父 `de6cabb`，一个文件 `+1`）→ `4d21109`（父 `5c54235`，`session.jsonl +10`、`meta.json` 11 行）→ `ac977dd`（父 `4d21109`，`session.jsonl +10`、`meta.json` 6 行），`HEAD == origin/main == ac977dd`、`status` 空。
+
+### 15.44 b59 批次：聊天导出器改成字段级 allow-list + 来源白名单两端对齐（2026-12-10；append-only）
+
+> 编号说明：§15.43 已是 b58 的小节，b59 这一批顺延为 **§15.44**（不覆盖、不改写 §15.1–§15.43）。本节只写**已经落在工作树里**的代码事实与**同一棵树上跑过的门**：不重跑套件、不改代码、不改测试；工作树刻意保持未提交（HEAD `aa9085a`）。本节分两部分：前半是 chunk 1/2 落盘时的代码事实与同一棵树上跑过的门；真机证据在末尾小节回填（2026-12-11），除该小节亲自捕获并注明证据文件者外，全文其余各处一律 `unverified`。
+
+**这一节取代哪份数字（先读这段）**：独立只读评审 `.tmp/b59-review/REVIEW.md`（19:47 定稿）评的是 **19:38 那一刻的树**；此后树在 **19:53–20:00** 又动过——两侧的来源白名单落地（导出侧 + 平板读侧）、P3-1…P3-5 全部修掉、`ChatDetail` 的重读补了 `firstShow` 守卫。所以 REVIEW 里的门数（**49 targeted / 1339 plugin / 3842 app**）是**快照数字，已作废**，不得当作本批的数字引用；本节下面「门」那张表才是同一棵树上的数字。REVIEW 的问题清单（P0 0 / P1 0 / P2 2 / P3 5）与随后的修复逐条对得上，作废的只是它的门数。
+
+**发布内容改变了什么**：导出器不再逐行发布原始会话事件，而是把每条事件投影到一张**字段级 allow-list**（`PUBLISHABLE_EVENT_TYPES`，`packages/dsh-dots/src/chats/exportChats.ts:269`；`publishableEventOf()`，`:347`）：
+
+| 事件 | 发布什么 |
+| --- | --- |
+| `session`（header） | **只发第一条、原样**（重复 header 整行丢弃，P3-1；`:550-553`） |
+| `session/title` | 只留 `data.title` |
+| `user/message` | `role` + 只有 `{type:"text",text}` 的正文块（空 text 丢且不计数，P3-2；字符串正文归一化成块数组，P3-3） |
+| `assistant/message` | `data.message.content` 里的 text 块（没有 text 块整行丢） |
+| `tool/call` | 只留 `data.name` |
+| `agent-preset/selected` | 只留 `data.agentPreset` |
+
+其余一律不发：`system/message`（真机载荷副本上是 3035 字符的系统提示词）、`developer/message`、`request/header`（7.5 KB 内部工具 JSON schema）、`request/context`、`tool/result`、`usage`、`turn/*`、`step/*`、`permission/*`、`sandbox/*`、`approval/*`、`agent/inbox/spliced`、`session/end-seed`、重复 `session` header；在被保留的类型里，`reasoning` 块 / `stream`（reasoning-chunks）/ `message.source.replayState` / `usage` 也一个都不抄。
+
+**来源白名单合同（两端同一个谓词、同一张表）**：合成 `user/message` 不是用户说的话，按**白名单**丢弃——不是黑名单点名 `runtime-context`：
+
+- 放行：`source` 缺失（`undefined` / `null` / 非对象旧形状）；或非数组对象且 `source.kind.trim()` **逐字**等于 `user`。
+- 丢弃（fail-closed）：裸数组（`[]`、`[{kind:"user"}]`）、`{}`、非字符串 `kind`、`"USER"`（大小写不折叠），以及其它所有 kind——2595 个会话的普查见过 19 种（`time-context`、`schedule`、`skill-catalog`、`agent-instructions`、`runtime-context`…）。
+- 两侧各**只有一个**具名谓词 `isUserAuthoredSource()` 与一张同名名字表 `USER_MESSAGE_SOURCE_ALLOW`（当前都只有 `['user']`）：导出侧 `exportChats.ts:288` 表 / `:305-312` 谓词，平板读侧 `model/chatList.ts:393` 表 / `:425-437` 谓词。
+- **漂移守卫**是逐行对拍：`apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs`（24 个 `test()`，一张共享输入表，含 `source: []` → 两侧都 `false`）。它是全仓**唯一**同时 import 两侧的文件；其它测试不重复跨侧期望。改任一侧而不改另一侧，这个文件先红。
+
+**计数与哈希的口径**：`meta.messageCount` 只数**已发布**的 `user/message` + `assistant/message` 行（`exportChats.ts:588`，累加在 `:560`）；`meta.sha256` 是**过滤后**文本的哈希（`:589`）。
+
+**门（同一棵树、真实数字，不取整）**：
+
+| 门 | 结果 |
+| --- | --- |
+| `node tools/build.mjs --check` | PASS |
+| `node --test "packages/dsh-dots/test/chats-export*.test.mjs"`（仓库根） | tests 57 / pass 57 / fail 0 |
+| 对拍文件单独跑（`chatSourceAllowlistParity.test.mjs`） | tests 24 / pass 24 / fail 0 |
+| 插件全量（`cd packages/dsh-dots && node --test "test/*.test.mjs"`） | tests 1347 / pass 1345 / skipped 2 / fail 0 |
+| `node apps/arkui-schedule/tools/overlay.mjs status` | applied=false，orphans=0 |
+| App 全量 | tests 3875 / suites 552 / pass 3875 / fail 0 |
+| `node apps/arkui-schedule/tools/validate-app.mjs` | 8/8（JSON/JSON5 70 文件、相对 import 720、main 静态 import 996、页面 12、rawfile/git 2） |
+| `node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json` | exit 0 |
+
+**断言台账（HEAD `aa9085a` → 工作树）**：插件 **106 → 107** 个文件、**7,774 → 7,890** 条 `assert.`；App **188 → 189** 个文件、**16,965 → 17,051** 条。`git diff -U0 -- "*.test.mjs"` 删掉的 `assert.` 行**恰好 2 条**，都来自评审认可的那一次重定向：`chatList.test.mjs` 里旧的 `system/message` 用例（原来断 `messages[0].role === 'system'` + `text === '系统提醒'`，现在断 `messages.length === 0` + `skipped === 1`）。**weakened 0 / deleted 0**。
+
+**用户可见后果与算术（说清楚，不四舍五入）**：真机载荷副本 `chats/tab-5c0b1f28a6de5fcc/session.jsonl` 上，旧 `meta.messageCount` 是 **4** = 2 条 `user/message`（`seq 11` 真实 + `seq 12` `runtime-context` 合成）+ 2 条 `assistant/message`（`seq 15` = reasoning + tool-calls、**没有** text 块；`seq 22` = reasoning 127 字 + text 371 字）。新导出器下 `seq 12` 因来源白名单被丢、`seq 15` 因没有 text 块被丢 ⇒ 1 user + 1 assistant = **2**。于是列表行从「4 条消息」变成「2 条消息」，转录里少掉 `系统` 行与推理前缀。这**不是追溯改写**：它只在一个会话**下一次导出**时发生；仓库里其它会话在重新导出之前仍是旧计数、旧字节。
+
+**每类被丢事件的读者损失（直说）**：完整 DSH 系统提示词；内部工具 JSON schema 与 provider 请求头；developer 指令；runtime context（工作目录、系统提醒）；模型的私有推理（三种重复编码）；工具结果 / 输出与工具参数；token usage；turn / step / permission / sandbox / approval 记账。留下的恰好是「人读聊天气泡」需要的：谁说了什么、标题、工具名、preset。
+
+**旧字节抹不掉（这段不许软化）**：旧的已发布字节仍在 Git 历史里、在每个 clone 里（包括任何还没快进过这些提交的设备）、在平板本地那份旧 `session.jsonl` 里。收紧导出器只改变**今后**写出的内容；保护用户不被**已经发布**的转录伤到的，是读侧过滤（`contentText()` `model/chatList.ts:446`、`toMessages()` `:937`、`system/message` `:995`）。**聊天正文明文同步、进 Git 历史**这条标准披露一字不改。
+
+**P3 项只到 node 级**：P3-1（只发第一条 `session` header）、P3-2（空 text 块不发也不计数）、P3-3（字符串 `content` 归一化成 `[{type:'text',text}]`）、P3-5（标题兜底只读已发布事件），以及 P3-4 的页面守卫——`onPageShow()`（`pages/ChatDetail.ets:230`）现在也调 `refreshTranscript()`（`:387`），`firstShow` 只跳过一次转录重读，失败与 `ok:true`-0 条都不动已渲染转录，无 timer、无轮询。**这些全部只有源码级 + node 用例级证据**，真机 `unverified`。
+
+**诚实的过程发现（流程教训，不是已发布的缺陷）**：chunk 1 开工时 `packages/dsh-dots/dist/chats/exportChats.js` 是**陈旧**的——里面还留着 `Array.isArray(source)`，会把裸数组发布出去；`dist` 与 `src` 直到重建才一致。也就是说那段时间工作树里带着一个与源码矛盾的构建产物。这是流程教训（构建产物必须在断言 / 套件之前重建），没有提交、没有发布，不构成已发布缺陷。
+
+**真机证据（2026-12-11，平板 192.168.1.6:33023）**：设备 bundle 为 `com.itwill.schedule`。构建欠账属实——HAP 为 2026-12-08、新源码为 2026-12-10，遂按 Rule 9 重编（`apps/arkui-schedule/.build-logs/build-20261211-083118.log`）：`CompileArkTS` EXECUTED ×1（2m42s）、UP-TO-DATE `CompileArkTS` 0、ERROR 0、BUILD SUCCESSFUL（42 tasks）。签名走 v1 legacy key，警告原文含义为 `using LEAKED v1 signing key … reproduce-only, never ship or publish`（`sign-console.out` / `sign-console2.out`）；`signing/pass.txt` 与 `itwill-debug.p12` 口令不符是已文档化的已知问题（`signing/README.md`），首签因此报「密码无法打开 keystore」，随后只重试一次、运行时解析口令，未打印任何口令值。只做 `install -r`，结果 `install bundle successfully`（`install.out`）；`versionCode` 不变（1000015），`updateTime` 1796949726264 = 2026-12-11 08:42:06 +08（`after/bm-dump-after.txt`），`installTime` / `firstInstallTime` 未变。已装机 `modules.abc` 哈希为 `unverified`：设备侧文件 Permission denied（`b59-report-evidence.md`），无法与本机 `hap/ets-modules.abc` 比对。
+
+**（c）PASS——自己的消息与回答在同一屏可见**：`b59-detail-projection.jpeg` / `b59-detail-projection.json`（08:51）一屏同时显示用户气泡 `sync self-check, ignore`、工具行 `dsh_dots` 与 `timeline_list`、`助手` 标签，以及完整的 371 字助手回答。这是用户可见的渲染证明。
+
+**（a）NOT DISCRIMINATING → `unverified`**：冷启动同步在详情页首帧之前已把平板本地载荷换成 post-b59 的 6 行投影（1,421 B，sha256 `7f463b5a756b36cdd75abaff19b286bbf1f762e290af2b3aa08f2547a95d852d`），替换时点 08:42:32.899、约早 20 秒，见 `HANDOFF-designer-11.md`（详情页首帧捕获 `b59-detail-1.json` / `b59-detail-1.jpeg` 为 08:42:52–53）。因此平板读侧过滤器从未对旧字节在真机上行使，屏上零 `系统` / prompt / reasoning 命中无判别力，「无 `系统` 行 / 无推理文字上屏」对渲染器仍为 `unverified`，不得由已发布载荷反推屏上行。精确拆分：导出侧已由已发布载荷本身证明——`after/chats/tab-5c0b1f28a6de5fcc/session.jsonl`（6 行）无 `system/message`、无 `reasoning` 块、无 `runtime-context` user 行，repo 载荷 `messageCount` 为 2；渲染侧过滤在真机上仍只有单测证据 ⇒ `unverified`。
+
+**（b）FAILED（环境）→ 可见再现的模型边界**：唯一一条获授权自测消息 `b59-refresh-check`（prompt id `tp-a51a871a17fac0d9`，`after/chat-prompts/tab-5c0b1f28a6de5fcc/tp-a51a871a17fac0d9.json` 的 `createdAt` 1796949806749 = 08:43:26 +08）由 PC 于 08:45:49.235 投递，21 ms 后 turn 以 `turn/end reason {"kind":"blocked"}` 结束、无助手回答产生（投递时点与 blocked 结论见 `HANDOFF-designer-11.md`）——不存在可到达的回答，未重试、未发第二条。量到的边界是：`ChatDetail` 在顶层时不跑同步周期（前台触发归 `Home`），故 `onPageShow` 只能重读本地字节；「可见即重读」模型有代码级证明，其 live 到达的真机测因环境失败，不得宣称 live pull。本次花费已记录在案：一条获授权消息 / 一次被 blocked 的 PC turn，该 prompt 内容现已永久进入同步仓库。
+
+**`messageCount`——两个数字都要认**：平板列表行字面仍显示 `4 条消息`（`b59-list-1.jpeg` / `b59-launch.json`，08:42；那是拉取前渲染的陈旧 index 行——此因果解释据 `.tmp/b59-device/HANDOFF-designer-11.md`，两个数字本身已分别对上述捕获与 `after/chats/index.jsonl` 核验）。仓库 after 捕获为 **2**：`after/chats/index.jsonl` 最后一行 `messageCount` 2、sha256 `7f463b5a756b36cdd75abaff19b286bbf1f762e290af2b3aa08f2547a95d852d`、`updatedAt` `2026-12-10T11:46:23.662Z`（与 `after/chats/tab-5c0b1f28a6de5fcc/meta.json` 一致）。精确因果：「4 条消息」→「2 条消息」由 post-b59 导出器对 `tab-5c0b1f28a6de5fcc` 的重新导出产生（`seq 12` 合成来源与 `seq 15` 无 text 块被丢弃 ⇒ 1 user + 1 assistant = 2，本节上方算术），在平板拉到的 repo 载荷中真实成立，但本趟未在列表行上可见，不得写成屏幕已变为 2。平板 repo refs 由 `ac977dd` 迁至 `dec3d6ff`（main = origin/main），`git_sync_status` 为 `synced 08:49`。
+
+**部署同一性与活进程边界**：`~/.dsh/profiles/desktop/node_modules/dsh-dots` 是指向本仓 `packages/dsh-dots` 的 junction；已部署 `dist/chats/exportChats.js` 与 b59 工作树 dist 逐字节相同（sha256 `cba45c7201056552071eef4192ffaa3c8265b0d2559479719cce2656dd15d6de`，mtime 2026-12-11 08:12:11），内含 `USER_MESSAGE_SOURCE_ALLOW`（`Object.freeze(['user'])`）与 `publishableEventOf`。运行中的 PC 进程在那次导出时刻加载的是 b59 前还是 b59 后 JS 仍为 `unverified`：干净载荷只能证明导出器在某时点跑了 post-b59 代码（产出 `dec3d6ff` 载荷的是 repo 事实），活进程已加载字节的时点不能由 junction / dist 同一性单独证明。
+
+**数据保全**：`timeline/**` before 19 个文件 = after 19 个文件、0 changed（逐文件 sha256 相同，比对 `before/manifest.tsv` 与 `after/manifest.tsv`）；本批只做 `install -r`，未卸载、未清数据、未写 app 沙箱；据本批操作清单（`HANDOFF-designer-11.md`），三份数据备份未被本批触碰，但备份本体不在 before/after manifests 的证据范围内，该点为 `unverified`。
+
+**门 flake 记录（不要把 0 fail 读成无条件）**：2026-12-11 单独干净重跑插件全量恰好复现 chunk 1 的数字（tests 1347 / pass 1345 / skipped 2 / fail 0；证据 `.tmp/b59-gates/plugin-alone-flake-check.out`，运行窗 08:54:23–08:55:29 +08）。更早一次运行报 fail 2，`notStrictEqual` 戳断言 actual == expected == `2026-11-01T00:00:00.000Z`（细节见 `HANDOFF-designer-11.md`），失败测试名未被捕获，根因 `unverified`；因此不得把「0 fail」当作无条件结论，已作废的快照数字不得当作本批的数字引用。
+
+**过程事故（已完全修复，仅文档）**：本批回填行号时，一次 PowerShell 脚本错误地把 .NET 文件 API 的仓库相对路径按进程工作目录（`C:\Users\GWL\Desktop\itwillclaude`）解析，先在仓库外 `docs\` 生成 7 个 0 字节同名文件（已按显式路径删除，该目录 5 个既有文件未动），随后一次数组展开缺陷把 8 份文档中 30 行的 `:` 误替换成数字（如 `:425-437`→`9425-437`）；全部逐 token 复原并复查无残留，未提交任何内容，代码/测试/dist 未受影响。
+
+**证据索引**：本小节捕获集在 `.tmp/b59-device/`：`b59-report-evidence.md`、`HANDOFF-designer-11.md`、`before/`、`after/`、`b59-detail-*.json` / `b59-detail-*.jpeg`、`b59-list-1.jpeg`、`b59-launch.json`，以及 build / sign / install 控制台日志（`build-console.out`、`sign-console.out`、`sign-console2.out`、`install.out`）。未在本小节列出的真机结论一律 `unverified`。

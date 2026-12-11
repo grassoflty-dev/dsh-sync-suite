@@ -36,14 +36,14 @@
 | `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
 | `components/ChatComposer.ets` | b52 输入区（薄渲染层）：`TextArea`（写入期间 `.enabled(!this.busy)` 锁住）+ 计数 + 原因行 + 失败危险行 + **记录没写成的警告行**（`app.color.warning`，排在失败行与发送键之间）+ 发送键；**自己一句文案都不写**（全部来自 `model/chatComposer.ts`），无 toast / 定时器 / 动画 |
 | `model/chatComposer.ts` | b52 输入区的闸门与全部文案（**11 句**冻结，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**没有送达词汇** |
-| `tools/test/chatList.test.mjs` | 纯逻辑单测（52 个用例 / 109 条断言，b40 另有声明合并用例） |
+| `tools/test/chatList.test.mjs` | 纯逻辑单测（52 个用例 / 109 条断言，b40 另有声明合并用例；**b59 起数字已变**——新增推理 / `runtime-context` / 混合内容用例，见 §7 的订正与 `docs/VERIFICATION.md` §15.44） |
 
 数据来源（与 `docs/CHAT-SYNC.md` §2 一致）：
 
 ```
 <filesDir>/git-repo/chats/index.jsonl          ← 列表页只读这个（只追加，同 id 取最后一行）
 <filesDir>/git-repo/chats/<id>/meta.json       ← 标题 / updatedAt / messageCount
-<filesDir>/git-repo/chats/<id>/session.jsonl   ← 明文事件流（行序即事件序，绝不折叠）
+<filesDir>/git-repo/chats/<id>/session.jsonl   ← 只读转录：**b59 起是导出器的投影**（保序、保 `seq`、只含六类事件；见 `docs/CHAT-SYNC.md` §2.3 订正），不是原始事件流；读侧仍按「不折叠、不重排」消费它
 <filesDir>/git-repo/chat-declarations/<id>.json ← b40：平板写下的声明（还没有导出的会话载荷）
 ```
 
@@ -149,6 +149,13 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
   （参数里常含绝对路径/命令输出；脱敏是上传侧责任，见 `docs/CHAT-SYNC.md` §7）。
   工程里没有自带等宽字体文件，`fontFamily('monospace')` 走系统通用族名：认得就等宽，
   不认得回落默认字体（不崩，仍靠灰字 + 辅助字号与正文区分）。
+- **重新可见时重读转录（b59）**：`onPageShow()` 现在做两件事——先 `refreshPendingCount()`（P3-5，原有），
+  再 `refreshTranscript()`（`pages/ChatDetail.ets:230-239`）；首次 show 与 `aboutToAppear` 同帧，用
+  `firstShow` 跳过**转录**那一次（`:195-196`，与 `pages/Settings.ets` 同一写法；条数照旧每次都读）。
+  没有新增定时器 / 轮询 / 订阅。失败（`ok:false` 或抛错）**什么都不改**——不清空已渲染的 `messages`、
+  不写 `errorText`、不点亮全屏 `loading`（`:387`）；成功则落种类 / 标题 / 消息并停在最新一条。
+  **诚实边界**：`onPageShow` 是「重新可见」的触发点，不是「拉取」的触发点——页面连续可见期间本页不跑同步周期，
+  重读只显示本机仓库此刻已有的内容。真机表现 `unverified`（见 `docs/VERIFICATION.md` §15.44）。
 
 ## 6. 消息提取口径（`toMessages`）
 
@@ -157,25 +164,47 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
 
 | 事件 `type` | 处理 |
 | --- | --- |
-| `user/message` | `data.content` → 角色 `user` |
-| `assistant/message` | `data.message.content`（没有就回落 `data.content`）→ 角色 `assistant` |
+| `user/message` | `data.content` → 角色 `user`；**只有来源命中白名单才展示**（`isUserAuthoredSource()`，`model/chatList.ts:425-437`）：`data.source` 缺失（`undefined` / `null` / 非对象旧形状），或非数组对象且 `source.kind.trim()` **逐字**等于 `user`；**裸数组、`{}`、非字符串 `kind`、`"USER"` 以及其它所有 kind（`runtime-context`、`time-context`、`skill-catalog`、`agent-instructions` 等）一律不展示**（丢掉，计 `skipped`）。导出侧同一张名字表 `USER_MESSAGE_SOURCE_ALLOW` / 同一个谓词（`exportChats.ts:288`、`:305-312`）；两端逐行对拍由 `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs` 钉住 |
+| `assistant/message` | `data.message.content`（没有就回落 `data.content`）→ 角色 `assistant`；内容数组里只取 `type === 'text'` 的段，**没有 text 段就整行不展示** |
 | `tool/call` | 压成一行 `🔧 <name>`（缺 name → `🔧 未知工具`）→ 角色 `tool`，带 `toolName` |
-| `system/message` | 角色 `system` |
+| `system/message` | **不展示**（DSH 系统提示词是内部指令，一行都不产出，只计 `skipped`） |
 | 其它 `*/message`（如 `developer/message`） | 角色 `other`（不丢内容，也不假装是助手） |
 | `tool/result`、`usage`、`header(type:"session")`、`turn/*`、`step/*`、坏 JSON | **跳过**，计入 `skipped` |
 
 **内容两种形态都支持**（同一份事件流里会混着出现）：
 
 1. `content` 是 **string**（旧版本 / 单段文本）；
-2. `content` 是**数组** `[{type:'text', text:'…'}, {type:'image', …}]`——只拼 `type==='text'` 的段
-   （多段用 `\n` 连接），图片等非文本段跳过。
+2. `content` 是**数组** `[{type:'text', text:'…'}, {type:'image', …}]`——**只拼 `type==='text'` 的段**
+   （多段用 `\n` 连接），`reasoning` / `tool-call` / `image` / 未知段一律跳过且**连 `text` 字段都不读**。
 
-> **2026-12-09 订正（真机首证，见 `docs/VERIFICATION.md` §15.43）**：上面第 2 条**不成立**。`contentText()`
+> **2026-12-09 订正（真机首证，见 `docs/VERIFICATION.md` §15.43）**：上面第 2 条的**当日写法**不成立。`contentText()`
 > 只判 `part.text` 是否为字符串、**从不读 `part.type`**（`model/chatList.ts:349-372`；同文件 `:823` 的注释
 > 「只拼 `text` 段」是同一处误述），所以 `{type:'reasoning', text:…}` 也被拼进正文、且排在回答**之前**：
 > 真机上 `assistant/message seq=22` 渲染成「127 字英文推理 + 371 字回答」（`device/after/pull3/scrolled.json`）。
 > 图片段之所以被跳过，只是因为图片块**没有 `text` 字段**，不是类型过滤的结果。缺陷登记：
 > `docs/FEATURE-BACKLOG.md` §8 第 15 条、`docs/FAILURE-MODES.md` §13。代码未修（本批只登记）。
+
+> **2026-12-10 订正（b59：两端都已修，工作树未提交，HEAD `aa9085a`）**：上面那条 2026-12-09 的缺陷**已在本批修复**，
+> 而且是**两端一起修**的（只修一端都不够：仓库里已经提交的转录仍然带着旧内容）。
+>
+> - **导出侧（P1，先修的那端）**：`packages/dsh-dots/src/chats/exportChats.ts` 新增
+>   `PUBLISHABLE_EVENT_TYPES`（`:269`）+ `publishableEventOf()`（`:347`）。发布出去的 `session.jsonl`
+>   是**字段级 allow-list 投影**：`system/message`、`runtime-context` 合成 user、`reasoning` 块、`tool/result`、
+>   `request/header`、`usage`、`turn/*`、`step/*` 等**一律不发**（逐类理由见文件头 `:13-28`）。
+>   `meta.messageCount` 只数已发布行（`:588`），`meta.sha256` 是过滤后文本的哈希（`:589`）。
+> - **渲染侧（P2，纵深防御）**：`model/chatList.ts` 的 `contentText()` 先读 `part.type`、只拼 `type === 'text'`
+>   （`:446`，判定在 `:460`）；`toMessages()` 丢弃 `system/message`（`:995`）与
+>   user 行里来源**不在白名单**的（`isUserAuthoredSource()` 为假，`:425-437`；丢弃点 `:965`——放行 `data.source` 缺失的旧形状，以及非数组对象且 `kind.trim()` 逐字等于 `user`；裸数组 / `{}` / 非字符串 `kind` / 其它所有 kind 一律丢；导出侧是同一张表 `USER_MESSAGE_SOURCE_ALLOW`、同一个谓词，`exportChats.ts:288` / `:305-312`，两端逐行对拍见 `apps/arkui-schedule/tools/test/chatSourceAllowlistParity.test.mjs`）；`developer/message` 仍按 `other` 渲染（`:1002`）；
+>   `tool/call` 不变。**这一层不是重复劳动**：本批之前已经发布/提交的转录里仍然带着系统提示词与推理块，
+>   读侧认不出来就等于永远兜不住。
+> - **读侧对旧载荷的行为**：老 `session.jsonl` 里那些行被忽略（不画 `系统` 行、不画合成用户气泡、推理不进正文），
+>   详情页照样能读；列表行 `N 条消息` 显示的是导出器写进索引的数字，该数字要到**下一次导出 + 拉取**才更新
+>   （老载荷上仍是旧口径的 `4`，新投影是 `2`，见 `docs/CHAT-SYNC.md` §2.3）。
+> - 用例：`apps/arkui-schedule/tools/test/chatList.test.mjs:297`（`system/message → 不进用户可见转录`）、
+>   `:305`/`:320`（reasoning 只渲染 text 段 / 无 text 段不产出行）、`:333`（`runtime-context` 丢弃）、
+>   `packages/dsh-dots/test/chats-export-privacy.test.mjs`（导出白名单 16 个 `test()`）。
+> - **仍未验证**：真机屏幕上的观感（`系统` 行消失、推理不再前置、`4 条消息` 变 `2 条消息`）本批没有截图 ⇒ `unverified`，
+>   由 `docs/VERIFICATION.md` §15.44 记录；ArkTS 侧只做过源码级钉子。
 
 容错约定：**所有函数都不抛**。坏行只 `errors++` / `skipped++`；空行不算坏行；
 `messageCount` 非法回落 `0`；时间解析不到时摘要写「时间未知」，不会出现 `NaN` / `undefined`。
@@ -185,9 +214,15 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
 ```bash
 cd apps/arkui-schedule
 node ../../node_modules/typescript/bin/tsc -p tools/tsconfig.json   # 纯逻辑层编译（exit 0）
-node --test tools/test/chatList.test.mjs                            # 52 用例 / 109 断言
+node --test tools/test/chatList.test.mjs                            # 52 用例 / 109 断言（b59 之前的读数，见下）
 node tools/validate-app.mjs                                         # 8/8（JSON5/JSON 70、相对 import 712、main 静态 import 982、页面 12、rawfile/git 2）
 ```
+
+> **2026-12-10（b59）**：上面第二行的「52 用例 / 109 断言」是 b59 之前的读数，本批改过 `chatList.test.mjs` 之后**数字已变**
+> （本批的门数与套件结果见 `docs/VERIFICATION.md` §15.44，本文不代抄）。改名的一项是
+> `'system/message → role system'` → `'system/message → 不进用户可见转录（内部提示词）'`（`chatList.test.mjs:297`，
+> `messages.length === 0` / `skipped === 1`）；另加 reasoning / `runtime-context` / `[text,image]` / string 正文等用例。
+> 没有削弱或删除其它既有断言。
 
 真机验收（P1，见 `docs/CHAT-SYNC.md` §8）：平板设置页出现「云端对话」→ 列表出现该会话 →
 详情能读全量（无需 zstd 解帧）→ 顶部有说明（b52 起按会话分只读 / 可发两句）、电脑上人建的会话底部无输入框。
@@ -208,6 +243,10 @@ b52 的真机验收一项都没有跑（平板仍跑 b48 的构建、没有装�
      日程 `ts` 的口径一致）。
 4. **`messageCount` 直接展示插件的口径**：`exportChats.ts` 写的是 `user + assistant` 消息条数
    （不是全部事件行数），所以摘要行说「N 条消息」而不是「N 个事件」。
+   （**2026-12-10 订正，b59**：现在准确说法是**已发布**的 `user/message` + `assistant/message` 行数——
+   合成 `runtime-context` 与只有推理的 assistant step 都已不在里面，`exportChats.ts:588`。老索引行上的数字
+   要到下一次导出才变，所以平板上可能**同时**存在「老口径 4」与详情页 2 个气泡；这不是两套渲染口径，
+   是索引还没刷新，见 `docs/CHAT-SYNC.md` §2.3。）
 5. **不做「接管/继续对话」入口**：属 P2（导入回 DSH）之后的事；现在给入口等于给一个必然失败的按钮。
 
 ## 9 平板新建云端会话（b40 / `mod-chat-declaration`）
