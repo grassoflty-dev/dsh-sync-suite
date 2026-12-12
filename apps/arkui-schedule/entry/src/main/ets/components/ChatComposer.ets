@@ -127,13 +127,19 @@ export struct ChatComposer {
         // 自适应高度（b63a）：不设固定高度——SDK 说明「未设高度时按内容自适应」，
         // 设了 .height(...) 就固定（`text_area.d.ts` 的 TextArea 说明）。2 行起、高到 6 行封顶：
         // 增长由外层消息列表的 layoutWeight(1) 吃掉（见 ChatDetail 的版面），计数与发送键
-        // 始终贴在输入区底部下方不跳位；超过 6 行：单参 maxLines 在非内联（默认）样式下按 SDK 设计截断显示
-        // （`text_area.d.ts:852`）——文本保留在框内且可发送、计数照常，但 7 行起不可见、不自动滚动；
-        // 框内滚动未证（双参 SCROLL overload 为后续探针候选，本批未试，见 VERIFICATION §15.44 b63 追加）。
+        // 始终贴在输入区底部下方不跳位；超过 6 行改走双参 maxLines 的 SCROLL overload
+        // （API 20，`text_area.d.ts:898`；枚举 `MaxLinesMode.SCROLL = 1`，`text_common.d.ts:2201`）：
+        // 该 overload 专给非内联（默认）样式——溢出时框内滚动而不是截断（`text_common.d.ts:2157-2161`），
+        // 故不切 INLINE 样式（INLINE 还禁文本拖放等，`enums.d.ts:3737`）；SDK 注明 overflowMode
+        // 生效需 textOverflow 配为 None 或 Clip（`text_common.d.ts:2158-2160`），本处已显式设
+        // `.textOverflow(TextOverflow.Clip)`（见下方链式行）：真机证伪过「默认值即 Clip 就够」——
+        // 未显式设时不可滚（`scrollable=false`，6 行以上够不到），显式设 Clip 后 SCROLL 已在真机证成
+        // （`scrollable=true`、10 行输入自动跟随滚动；证据 `.tmp\b64-device\`），不再是未证假设。
         TextArea({ text: this.draft, placeholder: COMPOSER_PLACEHOLDER })
           .width('100%')
           .minLines(2)
-          .maxLines(6)
+          .maxLines(6, { overflowMode: MaxLinesMode.SCROLL })
+          .textOverflow(TextOverflow.Clip)
           .fontSize(FONT.body)
           .fontColor($r('app.color.text_primary'))
           .backgroundColor($r('app.color.field_fill'))
