@@ -41,8 +41,8 @@ import { ChatCreateSheet } from '../../components/ChatCreateSheet';
 import { EmptyState } from '../../components/state/EmptyState';
 import { ErrorState } from '../../components/state/ErrorState';
 import { LoadingState } from '../../components/state/LoadingState';
-import { chatSummaryLine, filterBySegment, sortChats } from '../../model/chatList';
-import type { ChatIndexEntry, ChatKind } from '../../model/chatList';
+import { chatSummaryLine, filterBySegment, groupChatsByTime, sortChats } from '../../model/chatList';
+import type { ChatIndexEntry, ChatKind, ChatTimeGroup } from '../../model/chatList';
 import { DECLARED_DETAIL } from '../../model/chatDeclaration';
 import type { DeclarationKind } from '../../model/chatDeclaration';
 import { chatDeclarationStore } from '../../services/chatDeclarationStore';
@@ -232,22 +232,55 @@ export struct CloudChatPane {
     return chatSummaryLine(item);
   }
 
-  /** 会话列表：行间 1vp 细线；滚动交给面板根 Scroll（竖屏 / 横屏都只有一层滚动容器）。 */
+  /**
+   * 时间组标题（b63b，demo §9「组标题 + 行」）：只是一行说明文字，**不是会话行**——
+   * 没有点击、不携带任何 id；字号/颜色走既有辅助文字令牌（与摘要行同口径）。
+   */
+  @Builder
+  GroupHeader(label: string) {
+    Text(label)
+      .fontSize(FONT.caption)
+      .lineHeight(LINE_HEIGHT.caption)
+      .fontWeight(FontWeight.Medium)
+      .fontColor($r('app.color.text_secondary'))
+      .width('100%')
+      .textAlign(TextAlign.Start)
+      .maxLines(1)
+      .padding({ top: SPACING.lg, bottom: SPACING.sm })
+  }
+
+  /**
+   * 会话列表：行间 1vp 细线；滚动交给面板根 Scroll（竖屏 / 横屏都只有一层滚动容器）。
+   *
+   * b63b 时间分组：外层只遍历 `groupChatsByTime(this.chats)` 的组（标题 + 组内行），
+   * 行仍只经内层 `ForEach(group.chats, ...)` 从已排序的 `this.chats` 摊平而来；
+   * 分组不重排、不新增重读（读触发仍只有 aboutToAppear / tick / 重试三处）。
+   */
   @Builder
   ChatList() {
     Column() {
       ForEach(
-        this.chats,
-        (item: ChatIndexEntry) => {
+        groupChatsByTime(this.chats),
+        (group: ChatTimeGroup) => {
           Column() {
-            this.ChatRow(item.id, item.title, this.summaryOf(item))
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
+            this.GroupHeader(group.label)
+            ForEach(
+              group.chats,
+              (item: ChatIndexEntry) => {
+                Column() {
+                  this.ChatRow(item.id, item.title, this.summaryOf(item))
+                  Divider()
+                    .strokeWidth(DIVIDER)
+                    .color($r('app.color.divider'))
+                }
+                .width('100%')
+              },
+              (item: ChatIndexEntry) => `cloud-chat-${item.id}`
+            )
           }
           .width('100%')
         },
-        (item: ChatIndexEntry) => `cloud-chat-${item.id}`
+        (group: ChatTimeGroup) => `cloud-chat-group-${group.key}`
       )
     }
     .width('100%')

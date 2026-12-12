@@ -794,6 +794,163 @@ export function filterChats(entries: ChatIndexEntry[], query: string): ChatIndex
   return matched;
 }
 
+// ---------------------------------------------------------------- 按时间分组（b63b，demo §9）
+
+/**
+ * 时间分组的一组（`groupChatsByTime` 的元素）：`label` 是组标题（逐字 demo 标签），
+ * `chats` 是这一组里要渲染的行（顺序 = 输入顺序、一个不丢、一个不重），`key` 是稳定的
+ * 英文键（页面 `ForEach` 的 key 生成只认它，不拿中文标题当身份）。
+ */
+export interface ChatTimeGroup {
+  key: string;
+  label: string;
+  chats: ChatIndexEntry[];
+}
+
+/**
+ * 分组的六个桶（下标即组输出顺序）。
+ *
+ * 前四个标签与顺序逐字照 demo：`docs/CHAT-DEMO-INTEGRATION.md:264`（§9.1「会话列表形状」）
+ * —— 今天 / 昨天 / 7 天内 / 30 天内，组标题 + 行。其后两桶是 §9 **未写**的尾部，本批的决定
+ * 明写在此（不冒充 demo 标签）：超过 30 天的行若硬塞进「30 天内」是说假话、若丢弃则违反
+ * 「摊平分组 ≡ 输入」这条不变量，故单列「更早」；连日期都读不出的行（空 / 非法 `updatedAt`）
+ * 单列尾桶「时间未知」，词与本模块摘要的 `UNKNOWN_TIME` 同一份（不另造第二套词表，
+ * 也与 `sortChats` 把坏时间排最后的尾巴对齐）。
+ */
+const TIME_GROUP_KEYS: string[] = ['today', 'yesterday', 'last7', 'last30', 'older', 'unknown'];
+const TIME_GROUP_LABELS: string[] = [
+  '今天',
+  '昨天',
+  '7 天内',
+  '30 天内',
+  '更早',
+  UNKNOWN_TIME
+];
+/** 尾桶下标（时间读不出来时去这里，永远是最后一桶）。 */
+const TIME_GROUP_UNKNOWN: number = 5;
+
+/** 本地年月日 → 日序号（用 UTC 承载算术：DST 切换不会让相邻日序号差出 2 或 0）。 */
+function localDaySerial(year: number, monthIndex: number, day: number): number {
+  return Math.floor(Date.UTC(year, monthIndex, day) / 86400000);
+}
+
+/**
+ * 墙钟年月日是否真存在（月 13 / 日 40 / 25 点不是日期）：造出来再拆回去对一遍，
+ * 对不上即不存在。存在返回日序号，不存在返回 NaN（调用方归「时间未知」）。
+ */
+function wallDaySerial(year: number, month: number, day: number, hour: number, minute: number): number {
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) {
+    return NaN;
+  }
+  const millis: number = Date.UTC(year, month - 1, day);
+  const check: Date = new Date(millis);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 ||
+      check.getUTCDate() !== day) {
+    return NaN;
+  }
+  return Math.floor(millis / 86400000);
+}
+
+/**
+ * 一条 `updatedAt` 的**本地日序号**（读不出返回 NaN），口径与 `formatChatTime` 逐条对齐：
+ * - 带时区标记（`Z` / `±HH:MM`）→ 是真实时刻，`Date.parse` 后取**本机时区**年月日
+ *   （东八区凌晨的会话在 UTC 里还是前一天，分组必须跟展示走，不能按 UTC 日切桶）；
+ * - 不带时区标记 → 记录者墙钟，墙钟日期本身即本地日（不做时区换算，与原样展示同口径）；
+ * - 带标记却解析不了 → 退回墙钟日期（同 `formatChatTime` 的回落）；再不行即 NaN。
+ * - 无墙钟形状的其它可解析串 → `Date.parse` 取本地年月日（同 `formatChatTime` 的兜底路径）。
+ */
+function daySerialOfIso(iso: string): number {
+  const text: string = typeof iso === 'string' ? iso.trim() : '';
+  if (text.length === 0) {
+    return NaN;
+  }
+  const wall: RegExpExecArray | null = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(text);
+  const zoned: boolean = /(?:Z|[+-]\d{2}:?\d{2})$/.test(text);
+  if (wall !== null && !zoned) {
+    return wallDaySerial(Number(wall[1]), Number(wall[2]), Number(wall[3]),
+      Number(wall[4]), Number(wall[5]));
+  }
+  const millis: number = Date.parse(text);
+  if (Number.isFinite(millis)) {
+    const date: Date = new Date(millis);
+    return localDaySerial(date.getFullYear(), date.getMonth(), date.getDate());
+  }
+  if (wall !== null) {
+    return wallDaySerial(Number(wall[1]), Number(wall[2]), Number(wall[3]),
+      Number(wall[4]), Number(wall[5]));
+  }
+  return NaN;
+}
+
+/**
+ * 按时间分组（纯函数：新数组、不改入参、不抛；不重排）。
+ *
+ * 桶界定锚的是**日历日整数差** `todaySerial - entrySerial`（两端都是各自的本地日序号），
+ * 不是「距今多少小时」：`now` 是 00:30 时，昨晚 23:59 只有半小时远、仍然是「昨天」——
+ * 标题说的是日期不是时长，与行内显示的时间在午夜两侧严格同口径。
+ * - 差 ≤ 0 → 今天（**未来时间戳钳到首桶**：demo 未定义「未来」组，本批不新造标签，
+ *   时钟偏差/导出方写出未来时刻时，行留在第一组照常可见，绝不丢行）；
+ * - 差 = 1 → 昨天；
+ * - 差 2..7 → 7 天内；差 8..30 → 30 天内；差 ≥ 31 → 更早；读不出的日期 → 时间未知（尾桶）。
+ *
+ * 顺序契约：组按上面 demo 的顺序出（与行在输入里谁先出现无关），组内行**保持输入顺序**
+ * （本函数不重排）。页面三处入口都先 `sortChats(...,'updated')` 再喂进来，所以组内
+ * 自然是更新的在前；若将来有页面按标题序喂入，组内会跟着标题序——那是调用方的不变量，
+ * 不是本函数的活：调用方须保证输入已按 `updated` 倒序（现行三处入口都满足）。
+ * 其余口径与 `sortChats` / `filterChats` 一致：非数组 → `[]`，空行跳过，重复行原样保留
+ * （不去重）；声明行与导出行同走 `updatedAt`（声明的已由 `mergeDeclaredRows` 换算成同形状
+ * ISO，`createdAt` 非法者为 '' → 落尾桶，与缺时间的导出行同一待遇）。
+ * 空组不出现（没有行的桶连标题一起不出）；`nowMs` 非法时回落 `Date.now()`
+ * （与 `model/syncStatusLine` 等既有纯模型的注入时钟口径一致）。
+ */
+export function groupChatsByTime(
+  entries: ChatIndexEntry[],
+  nowMs: number = Date.now()
+): ChatTimeGroup[] {
+  const list: ChatIndexEntry[] = Array.isArray(entries) ? entries : [];
+  const now: number = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const nowDate: Date = new Date(now);
+  const todaySerial: number = Number.isFinite(nowDate.getTime())
+    ? localDaySerial(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate())
+    : NaN;
+  const buckets: ChatIndexEntry[][] = [[], [], [], [], [], []];
+  for (let index = 0; index < list.length; index++) {
+    const entry: ChatIndexEntry | null = list[index];
+    if (entry === null || entry === undefined) {
+      continue;
+    }
+    const serial: number = daySerialOfIso(entry.updatedAt);
+    let bucket: number = TIME_GROUP_UNKNOWN;
+    if (Number.isFinite(serial) && Number.isFinite(todaySerial)) {
+      const diff: number = todaySerial - serial;
+      if (diff <= 0) {
+        bucket = 0;
+      } else if (diff === 1) {
+        bucket = 1;
+      } else if (diff <= 7) {
+        bucket = 2;
+      } else if (diff <= 30) {
+        bucket = 3;
+      } else {
+        bucket = 4;
+      }
+    }
+    buckets[bucket].push(entry);
+  }
+  const groups: ChatTimeGroup[] = [];
+  for (let index = 0; index < buckets.length; index++) {
+    if (buckets[index].length === 0) {
+      continue;
+    }
+    groups.push({
+      key: TIME_GROUP_KEYS[index],
+      label: TIME_GROUP_LABELS[index],
+      chats: buckets[index]
+    });
+  }
+  return groups;
+}
+
 // ---------------------------------------------------------------- 会话 preset（云端对话准入）
 
 /** session.jsonl 里只声明 preset 投影要用的键；其它行内容一概不读。 */

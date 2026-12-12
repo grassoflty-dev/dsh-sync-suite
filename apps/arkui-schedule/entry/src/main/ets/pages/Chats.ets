@@ -51,8 +51,8 @@ import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
-import { chatSummaryLine, filterBySegment, filterChats, sortChats } from '../model/chatList';
-import type { ChatIndexEntry, ChatKind } from '../model/chatList';
+import { chatSummaryLine, filterBySegment, filterChats, groupChatsByTime, sortChats } from '../model/chatList';
+import type { ChatIndexEntry, ChatKind, ChatTimeGroup } from '../model/chatList';
 import { chatHidePlanOf, hideReasonOf } from '../model/chatHide';
 import type { ChatHidePlan } from '../model/chatHide';
 import { formatDiagnostics } from '../model/stateView';
@@ -575,27 +575,65 @@ struct Chats {
     return chatSummaryLine(item);
   }
 
-  /** 会话列表（行间 1vp 细线，与全站列表一致）。 */
+  /**
+   * 时间组标题（b63b，demo §9「组标题 + 行」）：只是一行说明文字，**不是会话行**——
+   * 没有点击、没有删除按钮、不携带任何 id；字号/颜色走既有辅助文字令牌
+   * （`FONT.caption` + `text_secondary`，同摘要行与失败说明的口径）。
+   */
+  @Builder
+  GroupHeader(label: string) {
+    Text(label)
+      .fontSize(FONT.caption)
+      .lineHeight(LINE_HEIGHT.caption)
+      .fontWeight(FontWeight.Medium)
+      .fontColor($r('app.color.text_secondary'))
+      .width('100%')
+      .textAlign(TextAlign.Start)
+      .maxLines(1)
+      .padding({ top: SPACING.lg, bottom: SPACING.sm })
+  }
+
+  /**
+   * 会话列表（行间 1vp 细线，与全站列表一致）。
+   *
+   * b63b 时间分组：外层 `ForEach` 只遍历 `groupChatsByTime(this.visibleChats)` 的组
+   * （每个非空组一个 `ListItem` 纵向放标题 + 组内行），行仍只经内层
+   * `ForEach(group.chats, ...)` 从 `visibleChats` 摊平而来——工作会话在 `visibleChats`
+   * 里没有，组里就没有它的行、标题也不替它出现（WS-07）。分组函数不重排、输入是
+   * `applyQuery()` 已按更新倒序排好的 `visibleChats`，故组内仍是新的在前；
+   * 本页不新增任何刷新/重读，分组只是同一份快照的另一种排布（不修列表时效问题）。
+   */
   @Builder
   ChatList() {
     List() {
       ForEach(
-        this.visibleChats,
-        (item: ChatIndexEntry) => {
+        groupChatsByTime(this.visibleChats),
+        (group: ChatTimeGroup) => {
           ListItem() {
             Column() {
-              // 徽章同样只认投影派生的 preset，不读 index 的 kind：投影与索引冲突时投影胜出。
-              this.ChatRow(item.id, item.title, this.summaryOf(item),
-                item.preset === 'dots' ? 'dots' : 'chat')
-              Divider()
-                .strokeWidth(DIVIDER)
-                .color($r('app.color.divider'))
+              this.GroupHeader(group.label)
+              ForEach(
+                group.chats,
+                (item: ChatIndexEntry) => {
+                  Column() {
+                    // 徽章同样只认投影派生的 preset，不读 index 的 kind：投影与索引冲突时投影胜出。
+                    this.ChatRow(item.id, item.title, this.summaryOf(item),
+                      item.preset === 'dots' ? 'dots' : 'chat')
+                    Divider()
+                      .strokeWidth(DIVIDER)
+                      .color($r('app.color.divider'))
+                  }
+                  .width('100%')
+                  .alignItems(HorizontalAlign.Start)
+                },
+                (item: ChatIndexEntry) => `chat-${item.id}`
+              )
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
           }
         },
-        (item: ChatIndexEntry) => `chat-${item.id}`
+        (group: ChatTimeGroup) => `chat-group-${group.key}`
       )
     }
     .width('100%')
