@@ -4,8 +4,9 @@
  *
  * 位置（`sync/cycle.ts` 阶段 **1.45**）：采纳相位（1.4）之后、导出相位（1.5）之前、周期唯一一次
  * commit/push 之前。顺序是刻意的：同一周期刚被采纳出来的会话可以在同一轮收到消息，而提交仍然
- * 只有最后那一次——本相位**零仓库写入**（不删 prompt 文件、不写回执、不碰 `chats/**`），
- * 所以它没有任何路径要交给提交。prompt 文件的生死只由平板决定（`docs/CHAT-SEND-PATH.md` §3）。
+ * 只有最后那一次——本相位**零仓库写入**（不删 prompt 文件、不碰 `chats/**`），它只在结果里报出
+ * 「已投递且已落账」的集合（`ledgeredPrompts`）；回执文件（`chat-acks/**`，b64）由周期在导出阶段的
+ * 同一次提交里据此写出，本相位自己一个字节都不落盘。prompt 文件的生死只由平板决定（`docs/CHAT-SEND-PATH.md` §3）。
  *
  * 幂等三层（缺一不可，§4）：
  *  1. **账本**（record-on-success，复用 `remote/promptLedger.ts` 同一份格式与同一个文件）：投递**前**
@@ -52,12 +53,13 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { CHAT_DECLARATIONS_DIR } from './declarations.js';
-import { CHAT_PROMPTS_DIR, CHAT_PROMPT_CODE, byteOrder, groupPrompts, isPromptFileName, isPromptSessionId, ledgerHasPrompt, parsePromptFile, } from './prompts.js';
+import { CHAT_PROMPTS_DIR, CHAT_PROMPT_CODE, byteOrder, groupPrompts, isPromptFileName, isPromptId, isPromptSessionId, ledgerHasPrompt, parsePromptFile, } from './prompts.js';
 function emptyOutcome() {
     return {
         seen: 0, delivered: 0, ledgerFailed: 0, alreadyDelivered: 0, failed: 0,
         deferred: 0, stopped: 0, latched: 0, retry: 0, unreadable: 0,
         codes: {}, lastCode: '', lastAt: 0,
+        ledgeredPrompts: [],
     };
 }
 /* -------------------------------------------------------------------------- */
@@ -344,6 +346,23 @@ export function createChatPromptDeliveryPhase(ports) {
         async run() {
             const outcome = emptyOutcome();
             /*
+             * 回执候选登记（b64）：只有「投递成功且账本落账」同时成立的条目才记（时刻取账本 `atMs`），
+             * 同一条在一轮里只记一次（⑤刚入账的条目可能又走 ⑥的账本命中分支）。形状/时刻不合法的
+             * 条目直接跳过——它们没有资格变成仓库里的回执，周期侧还会再验一遍。
+             */
+            const ledgeredKeys = new Set();
+            const rememberLedgered = (sessionId, promptId, atMs) => {
+                if (!isPromptSessionId(sessionId) || !isPromptId(promptId))
+                    return;
+                if (!Number.isInteger(atMs) || atMs <= 0)
+                    return;
+                const key = unledgeredKeyOf(sessionId, promptId);
+                if (ledgeredKeys.has(key))
+                    return;
+                ledgeredKeys.add(key);
+                outcome.ledgeredPrompts.push({ sessionId, promptId, deliveredAt: atMs });
+            };
+            /*
              * ① 先读仓库外的事实文件（"已投递、但账本没写成"，P1-1）。`null` = 读不出来：
              * 与账本读不出来同一条纪律——**本轮一条都不投**，但先把码报出来。
              */
@@ -484,9 +503,23 @@ export function createChatPromptDeliveryPhase(ports) {
              */
             const pendingKeys = new Set();
             if (pending.length > 0) {
+                const flushedFrom = pending;
                 const flushed = await flushPending(pending, view);
                 view = flushed.view;
                 pending = flushed.remaining;
+                /*
+                 * b64 回执候选：⑤里刚补写进账本（或确认账本里本就有的）条目，此刻起同时满足
+                 * 「已送达 + 已落账」，尽管它的 prompt 文件这一轮可能不在解析队列里——按账本事实补候选。
+                 * 仍留在清单里的是真未落账，只报码、零回执。
+                 */
+                for (const entry of flushedFrom) {
+                    const stillPending = pending.some((item) => item.sessionId === entry.sessionId && item.promptId === entry.promptId);
+                    if (stillPending)
+                        continue;
+                    const atMs = view[entry.sessionId]?.find((item) => item.requestId === entry.promptId)?.atMs;
+                    if (typeof atMs === 'number')
+                        rememberLedgered(entry.sessionId, entry.promptId, atMs);
+                }
                 if (flushed.changed) {
                     let saved = true;
                     try {
@@ -552,6 +585,10 @@ export function createChatPromptDeliveryPhase(ports) {
                     const key = unledgeredKeyOf(prompt.sessionId, prompt.id);
                     if (ledgerHasPrompt(view, prompt.sessionId, prompt.id)) {
                         outcome.alreadyDelivered += 1;
+                        // b64 回执候选：账本命中即「送达+落账」双事实齐备（上一轮投递、这一轮文件仍缺席回执的背靠它补齐，它就是 backfill 的入口）。
+                        const atMs = view[prompt.sessionId]?.find((item) => item.requestId === prompt.id)?.atMs;
+                        if (typeof atMs === 'number')
+                            rememberLedgered(prompt.sessionId, prompt.id, atMs);
                         continue;
                     }
                     /*
@@ -616,6 +653,8 @@ export function createChatPromptDeliveryPhase(ports) {
                         break;
                     }
                     outcome.delivered += 1;
+                    // b64 回执候选：本轮唯一同时满足「送达+落账」的新鲜条目，时刻即落账时刻。
+                    rememberLedgered(prompt.sessionId, prompt.id, stamp);
                     // 落账成功：把这条并进本地视图，同组后面的消息不会重复看到它。
                     const bucketView = view[prompt.sessionId] ?? [];
                     view = {

@@ -27,6 +27,7 @@ import { FRESH_SCHEMA_TEXT, byteCompare, canonicalRecordLine, decideFreshStart, 
 import { SCHEMA_MARKER_PATH, timelineRecordsPath, timelineDeletedPath, timelineRestorePath, timelineSummaryPath, } from '../timeline/paths.js';
 import { atomicReplace, conflictRowOf, deletedLedgerLine, isValidTsShape, mergeLedgerText, planUpsert, recordsTextOf, restoredLedgerLine, } from '../timeline/write.js';
 import { SYNC_GATE_REASON, decideSyncGate, refuseInvalidFacts, } from './syncGate.js';
+import { isConfinedAckPath, parsePromptAckFile, promptAckOfCandidate, promptAckPathOf, promptAckTextOf, } from '../chats/promptAcks.js';
 // ---------------------------------------------------------------- typed 错误与常量
 export const V2_ERROR = {
     SCHEMA_UNKNOWN: 'E_SCHEMA_UNKNOWN',
@@ -139,7 +140,7 @@ export function chatExportFailureLineOf(reason) {
  * 真分叉 / 领先提交不是本模块产生时的文案：**逐字保持原样**（老 `gateOfFacts` 的那一句）。
  * 快进通道上线后它依然准确：只有双方各有对方没有的提交时才会走到这里。
  */
-export const NOT_SYNCED_MESSAGE = '本地 HEAD 与 origin/main 不一致，本层不改写历史；下一步：确认本地领先提交是否带 dsh-dots-v2 尾注且只改白名单路径（timeline/** 或恰为 chats/index.jsonl），否则请人工协调后重试';
+export const NOT_SYNCED_MESSAGE = '本地 HEAD 与 origin/main 不一致，本层不改写历史；下一步：确认本地领先提交是否带 dsh-dots-v2 尾注且只改白名单路径（timeline/**、恰为 chats/index.jsonl 或恰为 chat-acks/<tab>/<tp>.json），否则请人工协调后重试';
 /** 快进成功之后本地仍未对齐（含事实自相矛盾）：点名「是快进没到位」，且说明不会循环重试。 */
 export const FF_INCOMPLETE_MESSAGE = 'E_NOT_SYNCED: 快进 origin/main 后本地与远端仍未对齐（本周期只允许一次快进，绝不循环重试）；下一步：稍后重试同步；若重复出现，请在本机仓库执行 git log / git status 人工核对';
 /** 快进失败且**不是**本地改动造成的（远端又动了、仓库有未完成合并等）：不借用「分叉」的措辞。 */
@@ -231,9 +232,14 @@ export function isConfinedTimelinePath(p) {
  * `chat-declarations/**` 新开例外：平板提交不带 v2 尾注，`isOursCommit()` 永远不会把它认成
  * "我们的领先提交"（它经 fetch 到达，HEAD 只会落后），放行一个前缀只是死的放宽。
  * 本模块从不改写声明文件（采纳相位零写入）。
+ *
+ * b64 起多一条例外：`chat-acks/tab-<16hex>/tp-<16hex>.json`（`isConfinedAckPath` 的字面形状，
+ * 不是 `chat-acks/**` 前缀）。与上面两类刻意相反——回执的唯一写者是本进程（投递落账之后由本周期
+ * 暂存、随同一次提交带出），它就是要被 `isOursCommit()` 认领的自家提交内容，放行范围因此恰好
+ * 收窄到这一个字面形状；`chat-prompts/**` 与 `chat-declarations/**` 依旧不收容。
  */
 export function isConfinedSyncPath(p) {
-    return p === 'chats/index.jsonl' || isConfinedTimelinePath(p);
+    return p === 'chats/index.jsonl' || isConfinedTimelinePath(p) || isConfinedAckPath(p);
 }
 /**
  * 导出类精确白名单（§10 条件 1）：**不是前缀判定**。只放行
@@ -358,6 +364,55 @@ export const CHAT_PROMPT_EMPTY_VIEW = {
     deferred: 0, stopped: 0, latched: 0, retry: 0, unreadable: 0, ran: false,
     codes: {}, lastCode: '',
 };
+/**
+ * 回执暂存（b64）：把投递相位报出的已落账集合写成 `chat-acks/<tab>/<tp>.json`，
+ * 返回要进本次提交的路径与四项计数。逐条收敛、永不抛：
+ *  - 工作副本已有该文件：能按文件级规格读懂 ⇒ `alreadyPresent`，读不懂 ⇒ `invalid`；
+ *    两种情形都**绝不覆盖**（回执不可重写，坏文件留给人看，周期不崩）；
+ *  - 没有该文件：原子写（临时文件 + 回读 + 改名，同 `atomicReplace` 既有路径）；写失败 ⇒ `failed`；
+ *  - 候选本身形状/时刻不合法（`promptAckOfCandidate` 为 null）⇒ `failed`，连路径都不拼。
+ * 同一回执文件在一轮里只处理一次（按路径去重）；处理顺序按相对路径字节序，确定性可复现。
+ * 写出的路径由调用方并进 `writtenPaths`——与导出载荷同属周期唯一那一次提交，没有第二条 commit 路径。
+ */
+async function stageChatPromptAcks(fs, candidates) {
+    const view = { written: 0, alreadyPresent: 0, invalid: 0, failed: 0 };
+    const paths = [];
+    const byPath = new Map();
+    for (const candidate of candidates) {
+        const ack = promptAckOfCandidate(candidate);
+        if (ack === null) {
+            view.failed += 1;
+            continue;
+        }
+        const rel = promptAckPathOf(ack.sessionId, ack.id);
+        if (rel === '' || byPath.has(rel))
+            continue;
+        byPath.set(rel, { sessionId: ack.sessionId, promptId: ack.id, text: promptAckTextOf(ack) });
+    }
+    for (const rel of [...byPath.keys()].sort(byteCompare)) {
+        const entry = byPath.get(rel);
+        try {
+            const existing = await fs.read(rel);
+            if (existing !== null) {
+                if (parsePromptAckFile(entry.sessionId, `${entry.promptId}.json`, existing) !== null) {
+                    view.alreadyPresent += 1;
+                }
+                else {
+                    view.invalid += 1;
+                }
+                continue;
+            }
+            await atomicReplace(fs, rel, entry.text, 'ack');
+            paths.push(rel);
+            view.written += 1;
+        }
+        catch {
+            // 单条写失败只计数：同批其余回执与导出照常，缺席的那条下一轮 backfill。
+            view.failed += 1;
+        }
+    }
+    return { paths, view };
+}
 // ---------------------------------------------------------------- outbox 纯操作
 /** 一条意图的唯一键 = (date,id,ts,op) 的内容哈希：同一四元组只入队一次。 */
 export function makeIntentId(date, id, ts, op) {
@@ -1072,12 +1127,13 @@ async function recoverPendingLocalCommit(ctx) {
     return failure(V2_ERROR.LOCAL_PENDING, `${LOCAL_PENDING_MESSAGE}（${parts.join('；')}）`, all, attempts);
 }
 // ---------------------------------------------------------------- 周期
-function failure(code, message, all, attempts, chatExport, chatAdopt, chatPrompt) {
+function failure(code, message, all, attempts, chatExport, chatAdopt, chatPrompt, chatPromptAck) {
     return {
         ok: false, code, message, days: [], applied: 0, dropped: 0,
         failed: countFailed(all), pending: replayable(all).length, attempts,
         conflicts: 0, writtenPaths: [], outbox: all.slice(),
         ...(chatExport !== undefined ? { chatExport } : {}),
+        ...(chatPromptAck !== undefined ? { chatPromptAck } : {}),
         // 相位没跑（或端口没注入）= 零值空视图，绝不省略这个字段（面板靠它判断"这一轮有没有跑过"）。
         chatAdopt: chatAdopt ?? { ...CHAT_ADOPT_EMPTY_VIEW, codes: {} },
         chatPrompt: chatPrompt ?? { ...CHAT_PROMPT_EMPTY_VIEW, codes: {} },
@@ -1509,8 +1565,9 @@ async function runV2CycleCore(options) {
      * 位置同样是硬约束：采纳阶段（1.4）之后——本周期刚建出来的会话能在同一轮收到消息；
      * 导出阶段（1.5）之前、周期唯一 commitAll + pushMain 之前。
      *
-     * 相位**零仓库写入**：不删 prompt 文件、不写回执、不碰 `chats/**`（一个事实一个写者：
-     * prompt 文件的生死只由平板决定），因此这里同样没有需要交给提交的路径。
+     * 相位**零仓库写入**：不删 prompt 文件、不碰 `chats/**`（一个事实一个写者：
+     * prompt 文件的生死只由平板决定）。它报出的已落账集合不在此处落盘——由导出阶段的
+     * 提交装配段据此暂存回执（`chat-acks/**`，b64），相位本身没有路径要交给提交。
      *
      * 失败语义：本端口的契约是"永不抛、逐条收敛成计数 + 一个冻结码"，所以下面的 catch 只是
      * **带兜底**（端口实现被换掉时也不许把时间线同步带崩）。
@@ -1528,7 +1585,7 @@ async function runV2CycleCore(options) {
             promptOutcome = {
                 seen: 0, delivered: 0, ledgerFailed: 0, alreadyDelivered: 0, failed: 1,
                 deferred: 0, stopped: 0, latched: 0, retry: 0, unreadable: 0,
-                codes: {}, lastCode: '', lastAt: 0,
+                codes: {}, lastCode: '', lastAt: 0, ledgeredPrompts: [],
             };
         }
     }
@@ -1569,6 +1626,24 @@ async function runV2CycleCore(options) {
      */
     if (exportOutcome !== undefined) {
         for (const rel of exportOutcome.paths) {
+            if (!writtenPaths.includes(rel))
+                writtenPaths.push(rel);
+        }
+    }
+    /*
+     * ── 回执暂存（b64 / R-PC，随导出同一次提交）：1.45 报出的已落账集合在这里写成 `chat-acks/**`。
+     *
+     * 位置在导出阶段成功之后、`addPaths` 之前：回执与导出载荷进同一次 commit / push，没有第二条提交路径；
+     * 导出阶段失败的早退轮次走不到这里（那一轮零回执），候选靠下一轮的账本命中重新出现并补齐（backfill）。
+     * 暂存逐条收敛、永不抛（见 `stageChatPromptAcks`）：写失败只进 `chatPromptAck` 计数，导出照常提交——
+     * 回执是「送达已证明」的记录，它的缺席下一轮可补；为它放弃整轮导出才是把次序弄反。
+     */
+    let chatPromptAckView;
+    const ackCandidates = promptOutcome?.ledgeredPrompts ?? [];
+    if (ackCandidates.length > 0) {
+        const staged = await stageChatPromptAcks(fs, ackCandidates);
+        chatPromptAckView = staged.view;
+        for (const rel of staged.paths) {
             if (!writtenPaths.includes(rel))
                 writtenPaths.push(rel);
         }
@@ -1692,7 +1767,7 @@ async function runV2CycleCore(options) {
                     truncated: exportOutcome.truncated, timedOut: exportOutcome.timedOut, wrote: true,
                 }, 
                 // 已提交未推送：采纳计数照实上报（声明文件本身是平板提交的，本端只读）。
-                chatAdoptView, chatPromptView);
+                chatAdoptView, chatPromptView, chatPromptAckView);
             }
         }
         try {
@@ -1716,14 +1791,14 @@ async function runV2CycleCore(options) {
             return failure(decided.code, reason, all, attempts, exportOutcome === undefined ? undefined : {
                 exported: exportOutcome.exported, remaining: exportOutcome.remaining,
                 truncated: exportOutcome.truncated, timedOut: exportOutcome.timedOut, wrote: true,
-            }, chatAdoptView, chatPromptView);
+            }, chatAdoptView, chatPromptView, chatPromptAckView);
         }
     }
     // 本地改动挡住了快进、本周期又没写出任何时间线文件：既不能推送、也绝不报成功。
     if (ffBlocked && writtenPaths.length === 0) {
         const after = await readSyncFacts(git, instanceId, await git.headSha(), await git.originMainSha());
         if (after.behind > 0) {
-            return failure(V2_ERROR.NOT_SYNCED, FF_BLOCKED_PENDING_MESSAGE, all, 0, undefined, chatAdoptView, chatPromptView);
+            return failure(V2_ERROR.NOT_SYNCED, FF_BLOCKED_PENDING_MESSAGE, all, 0, undefined, chatAdoptView, chatPromptView, chatPromptAckView);
         }
     }
     all = dequeueIntents(all, applied);
@@ -1746,6 +1821,7 @@ async function runV2CycleCore(options) {
         applied: applied.length, dropped: dropped.length, failed: countFailed(all),
         pending: replayable(all).length, attempts, conflicts, writtenPaths: writtenPaths.slice(), outbox: all.slice(),
         ...(chatExportView !== undefined ? { chatExport: chatExportView } : {}),
+        ...(chatPromptAckView !== undefined ? { chatPromptAck: chatPromptAckView } : {}),
         chatAdopt: chatAdoptView,
         chatPrompt: chatPromptView,
     };
