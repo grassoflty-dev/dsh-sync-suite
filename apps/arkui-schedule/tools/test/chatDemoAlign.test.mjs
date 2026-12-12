@@ -610,6 +610,9 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.ok(area.length > 0, '必须能截到 TextArea 的属性链（锚点存在）');
     assert.match(area, /\.enabled\(!this\.busy\)/,
       'TextArea 必须在 busy 期间不可编辑（写入期间不许再收键击）');
+    assert.match(area, /\.minLines\(2\)/, 'b63a：输入框默认 2 行起（自适应高度的下限）');
+    assert.match(area, /\.maxLines\(6\)/, 'b63a：输入框最高 6 行（超过后按 SDK 非内联样式截断显示、文本保留，框内滚动未证见 VERIFICATION §15.44 b63 追加）');
+    assert.equal(/\.height\(/.test(area), false, 'b63a：TextArea 不得设固定高度（设高度即关掉按内容自适应）');
 
     // (d) P3-2：非致命警告单独一行、警告色，位置在失败行之后、按钮之前；页面把冻结句传下去。
     assert.match(COMPOSER, /@Prop warningText: string = '';/, '组件要有一个只放冻结警告的入参');

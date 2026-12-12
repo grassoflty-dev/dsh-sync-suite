@@ -381,7 +381,9 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
     assert.match(source, /const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';/, 'dots 空态标题逐字保留');
     assert.equal(source.includes('DOTS_NEXT_STEP'), false, '旧常量 DOTS_NEXT_STEP 必须彻底绝迹');
     assert.equal(source.includes('先在设置里同步一次仓库'), false, '旧的「同步一次仓库」文案必须绝迹');
-    assert.match(source, /ForEach\(\s*this\.chats/, '真实会话列表通过 ForEach 渲染');
+    assert.match(source, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '真实会话列表通过 ForEach 渲染');
+    assert.match(source, /ForEach\(\s*group\.chats,/, '行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.chats/.test(source), false, '不得再平铺 ForEach(this.chats)');
     assert.match(source, /chatSummaryLine\(item\)/, '行摘要走纯模型');
     assert.equal((source.match(/\.enabled\(false\)/g) ?? []).length, 1, '只有一处禁用动作');
     assert.equal(/pushUrl\(\{\s*url:\s*'pages\/(Chats|Home|Settings)'/.test(raw), false,
@@ -396,7 +398,9 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
       for (const fake of ['RecordRow(', 'Checkbox(', '示例', 'Lorem', '假数据', 'ForEach([', 'ForEach({']) {
         assert.equal(body.includes(fake), false, `${name} 不得出现假行标记「${fake}」`);
       }
-      assert.match(PANE_SOURCE.get(name), /ForEach\(\s*this\.chats/, `${name} 必须 ForEach 真实会话数组`);
+      assert.match(PANE_SOURCE.get(name), /ForEach\(\s*groupChatsByTime\(this\.chats\)/, `${name} 必须 ForEach 真实会话数组`);
+      assert.match(PANE_SOURCE.get(name), /ForEach\(\s*group\.chats,/, `${name} 行必须经内层 ForEach(group.chats) 渲染`);
+      assert.equal(/ForEach\(\s*this\.chats/.test(PANE_SOURCE.get(name)), false, `${name} 不得再平铺 ForEach(this.chats)`);
       assert.match(PANE_SOURCE.get(name), /chatSummaryLine\(item\)/, `${name} 行摘要必须走纯模型`);
     }
     // mod-shell-cloud-chat-pane（old→new，收紧）：旧「只剩云端一句说明」改为「四面板全绝迹 + 真行在」。
@@ -405,8 +409,12 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
     assert.equal(explanatory, 0, '四个面板的旧占位说明全部绝迹（云端本批落真）');
     assert.equal(/本页暂不展示任何记录。/.test(PANE_SOURCE.get('CloudChatPane')), false,
       '云端占位说明必须绝迹');
-    assert.match(PANE_SOURCE.get('CloudChatPane'), /ForEach\(\s*this\.chats/,
+    assert.match(PANE_SOURCE.get('CloudChatPane'), /ForEach\(\s*groupChatsByTime\(this\.chats\)/,
       '云端面板必须渲染真实会话行');
+    assert.match(PANE_SOURCE.get('CloudChatPane'), /ForEach\(\s*group\.chats,/,
+      '云端面板行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.chats/.test(PANE_SOURCE.get('CloudChatPane')), false,
+      '云端面板不得再平铺 ForEach(this.chats)');
     assert.equal(/ForEach\(/.test(HOME), false, '外壳页整体不渲染任何列表行');
     const schedule = PANE_SOURCE.get('SchedulePane');
     assert.match(schedule, /ForEach\(\s*this\.visibleRecords/, '日程面板必须渲染真实记录行');

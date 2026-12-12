@@ -103,7 +103,9 @@ describe('mod-cloud-chat-no-config-note：零设置面（说明绝迹）+ 空态
   test('列表 / 会话导航 / 同步路径都在：删的是说明，不是功能', () => {
     assert.match(CHAT_STORE, /chats\/index\.jsonl/, '数据源仍是 git 工作副本的 chats/index.jsonl');
     assert.match(CHATS, /chatStore\.listChats\(\)/, '列表仍从 chatStore 读取');
-    assert.match(CHATS, /ForEach\(\s*this\.visibleChats/, '会话列表 ForEach 仍在');
+    assert.match(CHATS, /ForEach\(\s*groupChatsByTime\(this\.visibleChats\)/, '会话列表 ForEach 仍在');
+    assert.match(CHATS, /ForEach\(\s*group\.chats,/, '行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.visibleChats/.test(CHATS), false, '不得再平铺 ForEach(this.visibleChats)');
     assert.match(CHATS, /this\.ChatList\(\)/, '列表区仍渲染 ChatList');
     assert.match(CHATS, /private openDetail\(id: string\): void/, '点行进只读详情的方法仍在');
     assert.match(CHATS, /router\.pushUrl\(\{ url: 'pages\/ChatDetail'/, '会话导航路由仍在');

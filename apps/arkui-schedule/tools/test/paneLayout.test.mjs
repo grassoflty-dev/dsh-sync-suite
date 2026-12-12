@@ -403,7 +403,9 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
       for (const fake of ['RecordRow(', 'Checkbox(', '示例', 'Lorem', '假数据', 'ForEach([', 'ForEach({']) {
         assert.equal(p.body.includes(fake), false, `${scaffold.name} 不得出现假行标记「${fake}」`);
       }
-      assert.match(p.source, /ForEach\(\s*this\.chats/, `${scaffold.name} 必须 ForEach 真实会话数组`);
+      assert.match(p.source, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, `${scaffold.name} 必须 ForEach 真实会话数组`);
+      assert.match(p.source, /ForEach\(\s*group\.chats,/, `${scaffold.name} 行必须经内层 ForEach(group.chats) 渲染`);
+      assert.equal(/ForEach\(\s*this\.chats/.test(p.source), false, `${scaffold.name} 不得再平铺 ForEach(this.chats)`);
       assert.match(p.source, /chatSummaryLine\(item\)/, `${scaffold.name} 行摘要必须走纯模型`);
       // old→new：旧断言只查字符串出现；标题仍是同一句，但现在以 EMPTY_*_TITLE 常量定义存在，逐字钉常量更强。
       assert.ok(p.source.includes(`const ${scaffold.emptyTitleConst}: string = '${scaffold.empty}';`),
@@ -414,7 +416,9 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     }
     const cloud = pane(CLOUD_CHAT.name);
     const list = blockAfter(cloud.source, '\n  ChatList() ');
-    assert.match(list, /ForEach\(\s*this\.chats/, '云端面板必须渲染真实会话行');
+    assert.match(list, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '云端面板必须渲染真实会话行');
+    assert.match(list, /ForEach\(\s*group\.chats,/, '云端面板行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.chats/.test(list), false, '云端面板不得再平铺 ForEach(this.chats)');
     assert.match(cloud.source, /chatSummaryLine\(item\)/, '每行摘要走纯模型，不是手写假文案');
     assert.ok(cloud.source.includes(`const ${CLOUD_CHAT.emptyTitleConst}: string = '还没有云端对话';`),
       '云端空态标题必须是与 Chats.ets 同源的新常量');
@@ -462,7 +466,9 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
       '「发指令」必须禁用且显示 typed 原因（渲染在 Text 上，不是日志）');
     assert.equal(/TextInput\(|placeholder: '输入给 dots 的指令…'/.test(dots.body), false,
       '发指令尚未接线，不得渲染输入框假入口');
-    assert.match(dots.source, /ForEach\(\s*this\.chats/, '真实会话列表必须通过 ForEach 渲染');
+    assert.match(dots.source, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '真实会话列表必须通过 ForEach 渲染');
+    assert.match(dots.source, /ForEach\(\s*group\.chats,/, '行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.chats/.test(dots.source), false, '不得再平铺 ForEach(this.chats)');
     // old→new：旧三连钉「DOTS_NEXT_STEP 字面量 + Text(DOTS_NEXT_STEP) + Text('还没有 dots 对话')」，
     // 那正是设备验证抓到的「刷新」按钮旁路。改成 EmptyState 正向契约 + 旧形状绝迹，覆盖面只增不减。
     assertPaneEmptyStateContract(dots, 'DOTS');
@@ -638,7 +644,7 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     for (const token of [
       'chatStore.prepare(', 'chatStore.listChats()', 'ChatListResult',
       'filterBySegment(', "PANE_KIND: ChatKind = 'cloud'", 'sortChats(', "'updated'",
-      'chatSummaryLine(item)', 'ForEach(\n        this.chats'
+      'chatSummaryLine(item)', 'ForEach(\n        groupChatsByTime(this.chats)'
     ]) {
       assert.ok(raw.includes(token), `云端面板必须复用 ${token}`);
     }
@@ -683,7 +689,7 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     for (const token of [
       'chatStore.prepare(', 'chatStore.listChats()', 'ChatListResult', 'filterBySegment(',
       "PANE_KIND: ChatKind = 'dots'", 'sortChats(', "'updated'", 'chatSummaryLine(item)',
-      'ForEach(\n        this.chats', 'LoadingState(', 'ErrorState(',
+      'ForEach(\n        groupChatsByTime(this.chats)', 'LoadingState(', 'ErrorState(',
       'EmptyState(', 'showAction: false', 'const EMPTY_DOTS_TITLE', 'const EMPTY_DOTS_DETAIL'
     ]) {
       assert.ok(raw.includes(token), `dots 面板必须复用 ${token}`);

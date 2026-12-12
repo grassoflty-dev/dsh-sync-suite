@@ -9,7 +9,10 @@
 //  2. 闸门的优先级：不可见 → ''；忙 → 忙的原因；正文有问题 → 那句原因；否则 ''；
 //  3. 非 `tab-` 会话**永远不可见**（画了就是假入口：宿主一定以 `E_PROMPT_SESSION_NOT_ALLOWED` 拒收）；
 //  4. 整片文案里**没有送达词汇**（没有回执就不许有送达状态），用一张禁用词表逐字钉住。
+// 另加（b63a）：输入框自适应高度的源码形状——`TextArea` 不设固定高度、用 `minLines(2)` /
+// `maxLines(6)`（SDK `text_area.d.ts` 已核：未设高度时按内容自适应，设了高度则固定）。
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { describe, test } from 'node:test';
 
@@ -349,6 +352,36 @@ describe('禁用词表：整片文案里没有送达 / 审批 / 生成中的承�
     assert.equal('LOCAL_BUBBLE_CAPTION' in composerModule, false,
       '旧小字常量名不得再导出（与 CC-01 同钉，分守不同语境）');
     assert.equal(sentence.includes('：3 条'), true, '数字是唯一变量');
+  });
+});
+
+// ---------------------------------------------------------------- 输入框高度（b63a：组件源码形状）
+
+const COMPOSER_SOURCE = readFileSync(
+  new URL('../../entry/src/main/ets/components/ChatComposer.ets', import.meta.url),
+  'utf8'
+);
+
+/** `TextArea({...})` 到 `onChange(` 之间的属性链（与 chatDemoAlign CDA-12 同一切法）。 */
+function textAreaChain() {
+  const start = COMPOSER_SOURCE.indexOf('TextArea({');
+  assert.ok(start >= 0, '必须能找到 TextArea（锚点存在）');
+  const end = COMPOSER_SOURCE.indexOf('onChange(', start);
+  assert.ok(end > start, 'TextArea 属性链必须以 onChange 收尾（锚点存在）');
+  return COMPOSER_SOURCE.slice(start, end);
+}
+
+describe('输入框自适应高度：minLines(2) / maxLines(6)、无固定高度（b63a）', () => {
+  test('CC-60 TextArea 必须声明 minLines(2) 与 maxLines(6)（默认 2 行起、高到 6 行）', () => {
+    const chain = textAreaChain();
+    assert.match(chain, /\.minLines\(2\)/, '起始高度必须是 2 行（minLines(2)）');
+    assert.match(chain, /\.maxLines\(6\)/, '增长上限必须是 6 行（maxLines(6)）');
+  });
+
+  test('CC-61 TextArea 不得再设固定高度（设了高度，SDK 的按内容自适应就不生效）', () => {
+    const chain = textAreaChain();
+    assert.equal(/\.height\(/.test(chain), false,
+      'TextArea 属性链不得出现 .height(：固定高度会关掉按内容自适应（b63a 删除 .height(SPACING.xl * 4)）');
   });
 });
 

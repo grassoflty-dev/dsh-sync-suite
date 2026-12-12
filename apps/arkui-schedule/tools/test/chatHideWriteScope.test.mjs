@@ -31,6 +31,8 @@ const {
 // mod-chat-declaration：声明文件的判据（上传范围层直接复用这一个实现，测试在此对照两边同口径）。
 const { isChatDeclarationUploadPath, CHAT_DECLARATIONS_DIR } =
   await import('../.build/model/chatDeclaration.js');
+// b63b：WS-07 的语义半边（分组摊平 ≡ 输入）直接消费这一个纯函数实现，不在测试里重写第二份分组逻辑。
+const { groupChatsByTime } = await import('../.build/model/chatList.js');
 
 const APP_ROOT = join(ETS_ROOT, '..', '..', '..', '..');
 const chatsPage = readFileSync(join(ETS_ROOT, 'pages', 'Chats.ets'), 'utf8');
@@ -333,10 +335,86 @@ describe('mod-app-chat-hide：**逐条**入口与写者形状（源码守卫）'
     assert.equal(/presetOf\(\s*entry\.title|presetOf\(\s*entry\.kind/.test(chatListModel), false);
   });
 
-  test('WS-07 行只来自 visibleChats：工作会话连行尾按钮都不会出现', () => {
-    assert.match(chatsPage, /ForEach\(\s*this\.visibleChats,[\s\S]{0,500}this\.ChatRow\(item\.id/);
-    assert.equal(/ForEach\(\s*this\.chats,[\s\S]{0,300}this\.ChatRow/.test(chatsPage), false);
-    assert.match(chatsPage, /this\.askHide\(id\)/, '按钮只把可见行的 id 交给确认');
+  // b63b 按名替换（契约变更，严格更强，不是删除/放宽）：
+  // old（逐字）：
+  //   test('WS-07 行只来自 visibleChats：工作会话连行尾按钮都不会出现', () => {
+  //     assert.match(chatsPage, /ForEach\(\s*this\.visibleChats,[\s\S]{0,500}this\.ChatRow\(item\.id/);
+  //     assert.equal(/ForEach\(\s*this\.chats,[\s\S]{0,300}this\.ChatRow/.test(chatsPage), false);
+  //     assert.match(chatsPage, /this\.askHide\(id\)/, '按钮只把可见行的 id 交给确认');
+  //   });
+  // new：行只来自 visibleChats 经 groupChatsByTime 分组后的摊平——外层唯一数据源必须是
+  // groupChatsByTime(this.visibleChats)（参数逐字钉死；喂 this.chats 即绕过分段/搜索过滤，
+  // 工作会话会从组标题下长出来）、行只经内层 ForEach(group.chats) 渲染且恰一处渲染点、
+  // 组标题只画 Text(label) 且不携带行动作（标题不是行，不得计入会话）、裸 ForEach(this.visibleChats)
+  // 平铺与 ForEach(this.chats) 双双绝迹（后者是 old 的负控，原样保留）。再加语义半边：
+  // 纯函数摊平后与输入集合严格相等（每行恰一次、桶序、demo 标签序），把「渲染的集合」钉到行为上。
+  // 源码断言跑剥注释后的代码（stripComments）：注释里写了 groupChatsByTime(...) 也不算达标。
+  test('WS-07 行只来自 visibleChats 的分组摊平：工作会话连行尾按钮都不会出现（组标题不是行）', () => {
+    const chatsCode = stripComments(chatsPage);
+    // 数据源逐字：恰一处 groupChatsByTime(this.visibleChats)，且必须是 visibleChats 不是未过滤的 chats。
+    assert.match(chatsCode, /import \{[^}]*\bgroupChatsByTime\b[^}]*\} from '\.\.\/model\/chatList';/,
+      'Chats 页必须从纯模型 import groupChatsByTime（分组逻辑只有一份）');
+    assert.equal((chatsCode.match(/groupChatsByTime\(this\.visibleChats\)/g) ?? []).length, 1,
+      '外层数据源必须恰好一处且参数逐字是 this.visibleChats');
+    assert.equal(/groupChatsByTime\(this\.chats\)/.test(chatsCode), false,
+      '不得把未过滤的 this.chats 喂给分组（会绕过分段 + 搜索，工作会话重新进组）');
+    assert.match(chatsCode, /ForEach\(\s*groupChatsByTime\(this\.visibleChats\),\s*\(group: ChatTimeGroup\)/,
+      '外层 ForEach 必须直接遍历 visibleChats 的分组结果');
+    // 行的唯一渲染点在内层：ChatList 切片里 ChatRow 恰一处、ForEach 恰两处（外层组 + 内层行）。
+    const listStart = chatsCode.indexOf('\n  ChatList() {');
+    assert.ok(listStart >= 0, '必须存在 ChatList builder');
+    const listEnd = chatsCode.indexOf('\n  EmptyCloudChats() {', listStart);
+    assert.ok(listEnd > listStart, 'ChatList 切片必须能截到下一个 builder 为止（非空集才有意义）');
+    const chatListCode = chatsCode.slice(listStart, listEnd);
+    assert.match(chatListCode, /ForEach\(\s*group\.chats,\s*\(item: ChatIndexEntry\)[\s\S]{0,400}this\.ChatRow\(item\.id/,
+      '行必须经内层 ForEach(group.chats) 渲染，每行仍只认 item.id');
+    assert.equal((chatListCode.match(/this\.ChatRow\(/g) ?? []).length, 1,
+      'ChatList 里行渲染点必须恰好一处（第二处即第二条绕过 visibleChats 的路）');
+    assert.equal((chatListCode.match(/ForEach\(/g) ?? []).length, 2,
+      'ChatList 里必须恰好两层 ForEach（组 + 行），不得再有第三条平铺数据源');
+    assert.equal((chatListCode.match(/this\.GroupHeader\(group\.label\)/g) ?? []).length, 1,
+      '组标题必须恰好一处、只从 group.label 来');
+    assert.ok(chatListCode.indexOf('this.GroupHeader(group.label)') <
+      chatListCode.indexOf('ForEach(\n                group.chats') ||
+      chatListCode.indexOf('this.GroupHeader(group.label)') <
+      chatListCode.indexOf('group.chats'),
+      '组标题必须在组内行之前渲染（先标题后行）');
+    // 平铺形态双双绝迹：visibleChats 平铺是被替换的 old 正控、this.chats 平铺是 old 负控（原样保留）。
+    assert.equal(/ForEach\(\s*this\.visibleChats,/.test(chatsCode), false,
+      '裸 ForEach(this.visibleChats) 平铺必须绝迹（行只能经分组进来）');
+    assert.equal(/ForEach\(\s*this\.chats,[\s\S]{0,300}this\.ChatRow/.test(chatsCode), false);
+    assert.match(chatsCode, /this\.askHide\(id\)/, '按钮只把可见行的 id 交给确认');
+    // 组标题不是行：GroupHeader 块只画 Text(label)，不得携带行动作 / 行渲染 / 任何 id 出口。
+    const headerStart = chatsCode.indexOf('GroupHeader(label: string)');
+    assert.ok(headerStart >= 0, '必须存在 GroupHeader builder');
+    const headerEnd = chatsCode.indexOf('ChatList()', headerStart);
+    assert.ok(headerEnd > headerStart, 'GroupHeader 切片必须能截到下一个 builder 为止');
+    const groupHeaderCode = chatsCode.slice(headerStart, headerEnd);
+    assert.match(groupHeaderCode, /Text\(label\)/, '组标题只渲染 label 本身');
+    for (const rowAction of ['ChatRow(', 'askHide', 'openDetail', 'ActionButton', 'onClick']) {
+      assert.equal(groupHeaderCode.includes(rowAction), false,
+        `组标题不得携带行动作「${rowAction}」（标题不是行，不得计入会话）`);
+    }
+    // 语义半边：纯函数对任意 visibleChats 快照摊平后与输入严格相等（每行恰一次、桶序、标签序）。
+    const visible = [
+      { id: 't', title: 't', updatedAt: '2026-11-18T00:20', messageCount: 1, sha256: '', preset: 'chat' },
+      { id: 'y', title: 'y', updatedAt: '2026-11-17T20:00', messageCount: 1, sha256: '', preset: 'chat' },
+      { id: 'old', title: 'old', updatedAt: '2026-01-01T12:00', messageCount: 1, sha256: '', preset: 'chat' },
+      { id: 'future', title: 'future', updatedAt: '2027-01-01T00:00', messageCount: 1, sha256: '', preset: 'dots' },
+      { id: 'unknown', title: 'unknown', updatedAt: '', messageCount: 0, sha256: '', preset: 'chat' }
+    ];
+    const groups = groupChatsByTime(visible, new Date(2026, 10, 18, 0, 30, 0, 0).getTime());
+    assert.deepEqual(groups.map((group) => group.label), ['今天', '昨天', '更早', '时间未知'],
+      '组标签/组序照纯模型（demo 今天/昨天在前、尾桶在后；空桶 7 天内/30 天内不出）');
+    const flat = groups.flatMap((group) => group.chats);
+    assert.deepEqual(flat.map((chat) => chat.id), ['t', 'future', 'y', 'old', 'unknown'],
+      '摊平顺序 = 桶序内保持输入序（未来行钳进第一桶，不丢、不另造组）');
+    assert.deepEqual(flat.map((chat) => chat.id).sort(), visible.map((chat) => chat.id).sort(),
+      '渲染集合与 visibleChats 严格相等（不多一行、不少一行）');
+    assert.equal(new Set(flat.map((chat) => chat.id)).size, flat.length,
+      '每行恰好渲染一次，组标题不得被计入会话行');
+    assert.equal(flat.some((chat) => chat.id === 'work'), false,
+      '不在 visibleChats 内的工作会话不可能出现在任何组里（链条：applyQuery 过滤 → 分组 → 内层行）');
   });
 
   test('WS-08 三处视图分段都只认投影派生 preset，不认 index.kind', () => {

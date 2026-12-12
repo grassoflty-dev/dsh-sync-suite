@@ -35,6 +35,7 @@ const {
   filterChatPreset,
   filterChats,
   formatChatTime,
+  groupChatsByTime,
   isUserAuthoredSource,
   mergeDeclaredRows,
   parseChatIndex,
@@ -624,6 +625,210 @@ describe('sortChats', () => {
     assert.deepEqual(sortChats([], 'updated'), []);
     assert.doesNotThrow(() => sortChats(undefined, 'updated'));
     assert.equal(sortChats(undefined, 'title').length, 0);
+  });
+});
+
+// ---------------------------------------------------------------- groupChatsByTime（b63b 时间分组）
+//
+// demo 事实（docs/CHAT-DEMO-INTEGRATION.md:264 §9.1）：按时间分组（今天 / 昨天 /
+// 7 天内 / 30 天内），组标题 + 行。更早 / 时间未知是 §9 未写尾桶的本批决定（见
+// chatList.ts 中 groupChatsByTime 的注释），不冒充 demo 标签。
+
+/** 分组用的投影行（只填分组会读的字段，形状与 parseChatIndex 产出一致）。 */
+function groupEntry(id, updatedAt) {
+  return { id: id, title: id, updatedAt: updatedAt, messageCount: 0, sha256: '' };
+}
+
+/** 固定「现在」：本机本地 2026-11-18 00:30（刚过午夜，专戳日历日边界而非 24 小时滚动窗）。 */
+const GROUP_NOW = new Date(2026, 10, 18, 0, 30, 0, 0).getTime();
+
+/** 取分组标签序列（组顺序断言用）。 */
+function groupLabels(groups) {
+  return groups.map((group) => group.label);
+}
+
+/** 摊平所有组的行 id（集合相等断言用：组标题不是行，不得混入）。 */
+function flatGroupIds(groups) {
+  const ids = [];
+  for (const group of groups) {
+    for (const chat of group.chats) {
+      ids.push(chat.id);
+    }
+  }
+  return ids;
+}
+
+describe('groupChatsByTime', () => {
+  test('b63b 标签与顺序逐字照 demo §9：今天 / 昨天 / 7 天内 / 30 天内（+ 尾桶 更早 / 时间未知）', () => {
+    const groups = groupChatsByTime([
+      groupEntry('older', '2026-10-18T12:00'),
+      groupEntry('today', '2026-11-18T00:05'),
+      groupEntry('unknown', ''),
+      groupEntry('yesterday', '2026-11-17T12:00'),
+      groupEntry('within7', '2026-11-16T12:00'),
+      groupEntry('within30', '2026-10-19T12:00')
+    ], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天', '昨天', '7 天内', '30 天内', '更早', '时间未知']);
+    assert.deepEqual(groups.map((group) => group.key),
+      ['today', 'yesterday', 'last7', 'last30', 'older', 'unknown']);
+  });
+
+  test('b63b 日历日边界：00:30 的「现在」下，昨晚 23:59 是昨天而非今天（不按 24 小时滚动）', () => {
+    const groups = groupChatsByTime([
+      groupEntry('today-start', '2026-11-18T00:00'),
+      groupEntry('before-midnight', '2026-11-17T23:59'),
+      groupEntry('just-now', '2026-11-18T00:29')
+    ], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天', '昨天']);
+    assert.deepEqual(groups[0].chats.map((chat) => chat.id), ['today-start', 'just-now']);
+    assert.deepEqual(groups[1].chats.map((chat) => chat.id), ['before-midnight']);
+  });
+
+  test('b63b 7 天 / 30 天边界：恰好 7 天前还在「7 天内」，第 8 天起进「30 天内」；恰好 30 天前还在「30 天内」，第 31 天进「更早」', () => {
+    const groups = groupChatsByTime([
+      groupEntry('diff2', '2026-11-16T12:00'),
+      groupEntry('diff7', '2026-11-11T12:00'),
+      groupEntry('diff8', '2026-11-10T12:00'),
+      groupEntry('diff30', '2026-10-19T12:00'),
+      groupEntry('diff31', '2026-10-18T12:00')
+    ], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['7 天内', '30 天内', '更早']);
+    assert.deepEqual(groups[0].chats.map((chat) => chat.id), ['diff2', 'diff7']);
+    assert.deepEqual(groups[1].chats.map((chat) => chat.id), ['diff8', 'diff30']);
+    assert.deepEqual(groups[2].chats.map((chat) => chat.id), ['diff31']);
+  });
+
+  test('b63b 带时区标记按 formatChatTime 同口径换算本机本地日（构造于本地日，任意机器时区都成立）', () => {
+    // 本地 2026-11-18 00:30 的真实时刻写成 Z：东八区时 UTC 日是前一天，分组仍须按本地日 = 今天，
+    // 且与 formatChatTime 显示的本地日期一致（那正是 §9 分组标题要对齐的口径）。
+    const zonedNow = new Date(2026, 10, 18, 0, 30, 0, 0);
+    const zonedToday = zonedNow.toISOString();
+    assert.equal(formatChatTime(zonedToday).slice(0, 10), '2026-11-18');
+    const zonedYesterday = new Date(2026, 10, 17, 12, 0, 0, 0).toISOString();
+    const groups = groupChatsByTime([
+      groupEntry('zoned-today', zonedToday),
+      groupEntry('zoned-yesterday', zonedYesterday),
+      groupEntry('wall-today', '2026-11-18T14:03')
+    ], zonedNow.getTime());
+    assert.deepEqual(groupLabels(groups), ['今天', '昨天']);
+    assert.deepEqual(groups[0].chats.map((chat) => chat.id), ['zoned-today', 'wall-today']);
+    assert.deepEqual(groups[1].chats.map((chat) => chat.id), ['zoned-yesterday']);
+  });
+
+  test('b63b 未带时区标记取墙钟日期本身（与 formatChatTime 原样展示同口径）', () => {
+    // now 取本地 2026-11-18 中午；墙钟 2026-11-17T23:59 无论机器在哪个时区都应是昨天。
+    const noon = new Date(2026, 10, 18, 12, 0, 0, 0).getTime();
+    const groups = groupChatsByTime([
+      groupEntry('wall-yesterday', '2026-11-17T23:59'),
+      groupEntry('wall-today', '2026-11-18T00:01')
+    ], noon);
+    assert.deepEqual(groupLabels(groups), ['今天', '昨天']);
+    assert.deepEqual(groups[0].chats.map((chat) => chat.id), ['wall-today']);
+    assert.deepEqual(groups[1].chats.map((chat) => chat.id), ['wall-yesterday']);
+  });
+
+  test('b63b 组内顺序 = 输入顺序（不重排）：组按 demo 顺序出，行按传入次序留', () => {
+    const groups = groupChatsByTime([
+      groupEntry('older-1', '2026-09-01T12:00'),
+      groupEntry('today-early', '2026-11-18T00:05'),
+      groupEntry('today-later', '2026-11-18T00:20'),
+      groupEntry('yesterday-1', '2026-11-17T08:00'),
+      groupEntry('older-2', '2026-08-01T12:00')
+    ], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天', '昨天', '更早']);
+    assert.deepEqual(groups[0].chats.map((chat) => chat.id), ['today-early', 'today-later'],
+      '输入里 00:05 在 00:20 之前，分组不得改序');
+    assert.deepEqual(groups[2].chats.map((chat) => chat.id), ['older-1', 'older-2']);
+  });
+
+  test('b63b 未来时间戳进「今天」（钳到首桶，不新造 demo 以外的「未来」标签，也不丢行）', () => {
+    const groups = groupChatsByTime([
+      groupEntry('tomorrow', '2026-11-19T00:00'),
+      groupEntry('far-future', '2027-01-01T00:00'),
+      groupEntry('today', '2026-11-18T00:10')
+    ], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天']);
+    assert.deepEqual(groups[0].chats.map((chat) => chat.id), ['tomorrow', 'far-future', 'today']);
+  });
+
+  test('b63b 缺失 / 非法时间进尾桶「时间未知」（与摘要 时间未知 同一词表），不抛', () => {
+    const groups = groupChatsByTime([
+      groupEntry('empty', ''),
+      groupEntry('garbage', '不是时间'),
+      groupEntry('bad-wall', '2026-13-40T99:99'),
+      { id: 'missing', title: 'missing', messageCount: 0, sha256: '' },
+      groupEntry('today', '2026-11-18T00:10')
+    ], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天', '时间未知']);
+    assert.deepEqual(groups[1].chats.map((chat) => chat.id),
+      ['empty', 'garbage', 'bad-wall', 'missing']);
+  });
+
+  test('b63b 空输入 → []；无成员的组省略（只出现非空组）', () => {
+    assert.deepEqual(groupChatsByTime([], GROUP_NOW), []);
+    const groups = groupChatsByTime([groupEntry('only-today', '2026-11-18T00:10')], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天'], '其余桶无行即不出现，组标题不得空挂');
+  });
+
+  test('b63b 坏入参不抛：非数组 → []，数组里的空行跳过', () => {
+    assert.deepEqual(groupChatsByTime(undefined, GROUP_NOW), []);
+    assert.deepEqual(groupChatsByTime(null, GROUP_NOW), []);
+    const groups = groupChatsByTime([null, groupEntry('today', '2026-11-18T00:10'), undefined], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天']);
+    assert.deepEqual(flatGroupIds(groups), ['today']);
+  });
+
+  test('b63b 摊平集合与输入严格相等（按桶序）：已按 updated 倒序的输入摊平后次序不变、每行恰好一次', () => {
+    const sorted = [
+      groupEntry('s-today', '2026-11-18T00:20'),
+      groupEntry('s-yesterday', '2026-11-17T20:00'),
+      groupEntry('s-7', '2026-11-15T12:00'),
+      groupEntry('s-30', '2026-11-01T12:00'),
+      groupEntry('s-older', '2026-09-01T12:00'),
+      groupEntry('s-unknown', '')
+    ];
+    const groups = groupChatsByTime(sorted, GROUP_NOW);
+    assert.deepEqual(flatGroupIds(groups), sorted.map((entry) => entry.id));
+    assert.equal(flatGroupIds(groups).length, sorted.length);
+  });
+
+  test('b63b 重复行原样保留（不去重）：同 id 两次进同一组两次', () => {
+    const dup = groupEntry('dup', '2026-11-18T00:10');
+    const groups = groupChatsByTime([dup, dup], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天']);
+    assert.equal(groups[0].chats.length, 2);
+    assert.equal(groups[0].chats[0], dup);
+    assert.equal(groups[0].chats[1], dup);
+  });
+
+  test('b63b 声明行与导出行同口径分组（declared 的 updatedAt 来自 createdAt）', () => {
+    const declaredToday = mergeDeclaredRows([], [
+      { id: 'tab-decl-today', title: '今', kind: 'chat', createdAt: new Date(2026, 10, 18, 9, 0, 0, 0).getTime() }
+    ]);
+    const declaredBad = mergeDeclaredRows([], [
+      { id: 'tab-decl-bad', title: '坏', kind: 'dots', createdAt: Number.NaN }
+    ]);
+    const groups = groupChatsByTime([...declaredToday, ...declaredBad], GROUP_NOW);
+    assert.deepEqual(groupLabels(groups), ['今天', '时间未知']);
+    assert.deepEqual(flatGroupIds(groups), ['tab-decl-today', 'tab-decl-bad']);
+  });
+
+  test('b63b 纯函数：不改入参，组的 chats 是新数组', () => {
+    const input = [
+      groupEntry('today', '2026-11-18T00:10'),
+      groupEntry('yesterday', '2026-11-17T12:00')
+    ];
+    const before = input.map((entry) => ({ ...entry }));
+    const groups = groupChatsByTime(input, GROUP_NOW);
+    groups[0].chats.pop();
+    assert.deepEqual(input, before, '改组数组不得影响入参');
+    assert.equal(input.length, 2);
+  });
+
+  test('b63b nowMs 可省略（默认 Date.now()）：明天的行仍进「今天」；非法 nowMs 回落当前时刻不抛', () => {
+    const tomorrow = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    assert.deepEqual(groupLabels(groupChatsByTime([groupEntry('future', tomorrow)])), ['今天']);
+    assert.deepEqual(groupLabels(groupChatsByTime([groupEntry('future', tomorrow)], Number.NaN)), ['今天']);
   });
 });
 

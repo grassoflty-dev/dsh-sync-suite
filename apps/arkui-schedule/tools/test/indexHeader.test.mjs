@@ -305,9 +305,11 @@ describe('外壳页头（Home + ShellRail）：唯一设置出口 + 无假动作
   });
 
   // mod-shell-dots-pane（新增正向守卫）：dots 页头所在面板已是真列表，且没有假行 / 跨节导航。
-  test('H-5 dots 面板是真只读列表：ForEach(this.chats) + chatStore/chatList + 无假行', () => {
+  test('H-5 dots 面板是真只读列表：ForEach(groupChatsByTime(this.chats)) + chatStore/chatList + 无假行', () => {
     const dots = PANE_CODES[0];
-    assert.match(dots, /ForEach\(\s*this\.chats/, 'dots 面板必须 ForEach 真实会话数组');
+    assert.match(dots, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, 'dots 面板必须 ForEach 真实会话数组');
+    assert.match(dots, /ForEach\(\s*group\.chats,/, '行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.chats/.test(dots), false, '不得再平铺 ForEach(this.chats)');
     assert.match(dots, /chatSummaryLine\(item\)/, '行摘要必须走纯模型，不是手写假文案');
     for (const token of ['chatStore.prepare(', 'chatStore.listChats()', 'filterBySegment(', 'sortChats(',
       "PANE_KIND: ChatKind = 'dots'", 'ChatListResult']) {

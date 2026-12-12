@@ -441,7 +441,7 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
   });
 
   // mod-shell-dots-pane（新增正向守卫）/ mod-dots-readonly（retarget，收紧）：scaffold 只有两个 @Prop；
-  // 落真后五个 @State 必须在渲染树里真被读到（chats→ForEach、errorText→条件+ErrorState.why、
+  // 落真后五个 @State 必须在渲染树里真被读到（chats→ForEach(groupChatsByTime(this.chats)) 外层 + 内层 ForEach(group.chats)、errorText→条件+ErrorState.why、
   // loading→条件、grantLine→授权 Text、refusalReason→发指令 Text），对外契约一字未改。
   // D2 retarget：旧断言钉四个字段；新增的 refusalReason 必须同样有真渲染落点（不放宽）。
   // b60 retarget（SG-S7，old→new，收紧）：dots 面板新增与云端面板同款的新建弹层三态
@@ -475,7 +475,9 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
     assert.deepEqual([...passedKeys(HOME_CODE.slice(at), 'DotsPane')].sort(),
       ['active', 'deepLinkId', 'globalRefreshTick'],
       '装配 props 双向齐全（少传 = 保活/深链/全局读回断线）');
-    assert.match(code, /ForEach\(\s*this\.chats/, '真实会话数组必须经 ForEach 渲染');
+    assert.match(code, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '真实会话数组必须经 ForEach 渲染');
+    assert.match(code, /ForEach\(\s*group\.chats,/, '行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.chats/.test(code), false, '不得再平铺 ForEach(this.chats)');
     assert.match(code, /router\.pushUrl\(\{ url: 'pages\/ChatDetail', params: params \}\)/, '只 push 只读详情');
     assert.equal(/pushUrl\(\{\s*url:\s*'pages\/(Chats|Home|Settings)'/.test(code), false,
       '不得 push 跨节页 / 设置根页');

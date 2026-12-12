@@ -674,7 +674,7 @@ test('U-S6 四面板页头无跨节导航：云端对话等分段只从 ShellRai
 test('U-S7 dots 面板是真列表：同款 chatStore/chatList 数据链 + ForEach 真行 + 令牌化 + 保活', () => {
   const dots = PANE_CODES[0]
   for (const token of ['chatStore.prepare(', 'chatStore.listChats()', 'filterBySegment(',
-    "PANE_KIND: ChatKind = 'dots'", 'sortChats(', 'chatSummaryLine(item)', 'ForEach(\n        this.chats']) {
+    "PANE_KIND: ChatKind = 'dots'", 'sortChats(', 'chatSummaryLine(item)', 'ForEach(\n        groupChatsByTime(this.chats)']) {
     assert.ok(dots.includes(token), `dots 面板必须复用 ${token}`)
   }
   for (const fake of ['RecordRow(', 'Checkbox(', '示例', 'Lorem', '假数据', 'ForEach([', 'ForEach({']) {
