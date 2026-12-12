@@ -124,9 +124,16 @@ export struct ChatComposer {
             .textAlign(TextAlign.Start)
         }
 
+        // 自适应高度（b63a）：不设固定高度——SDK 说明「未设高度时按内容自适应」，
+        // 设了 .height(...) 就固定（`text_area.d.ts` 的 TextArea 说明）。2 行起、高到 6 行封顶：
+        // 增长由外层消息列表的 layoutWeight(1) 吃掉（见 ChatDetail 的版面），计数与发送键
+        // 始终贴在输入区底部下方不跳位；超过 6 行：单参 maxLines 在非内联（默认）样式下按 SDK 设计截断显示
+        // （`text_area.d.ts:852`）——文本保留在框内且可发送、计数照常，但 7 行起不可见、不自动滚动；
+        // 框内滚动未证（双参 SCROLL overload 为后续探针候选，本批未试，见 VERIFICATION §15.44 b63 追加）。
         TextArea({ text: this.draft, placeholder: COMPOSER_PLACEHOLDER })
           .width('100%')
-          .height(SPACING.xl * 4)
+          .minLines(2)
+          .maxLines(6)
           .fontSize(FONT.body)
           .fontColor($r('app.color.text_primary'))
           .backgroundColor($r('app.color.field_fill'))
