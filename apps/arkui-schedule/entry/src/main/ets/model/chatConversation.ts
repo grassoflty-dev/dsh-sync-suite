@@ -15,9 +15,12 @@
  * - **可发**（`SENDABLE_TAG` / `NOTICE_SENDABLE` / `EMPTY_*_SENDABLE`）：写下的消息先落共享仓库，
  *   再由电脑上的 DSH 投递进会话。
  *
- * 文案纪律（没有回执就不许有送达状态）：本文件任何一句都不含「已送达 / 发送成功 / 送达 / 审批 /
- * 同意 / 等待电脑 / 正在生成」这类承诺或审批词汇；`tools/test/chatDemoAlign.test.mjs` 用一张
- * 禁用词表逐字钉住。这里**只放展示口径**（标签 / 副标题 / 说明句 / 空态句），不做能力判定：
+ * 文案纪律（没有回执就不许有送达状态）：b64 之前本文件任何一句都不含「已送达 / 发送成功 / 送达 /
+ * 审批 / 同意 / 等待电脑 / 正在生成」；b64 起电脑侧投递落账回执（`chat-acks/`）落地后，下面的
+ * `DELIVERED_TAG` 成了唯一例外——它不是承诺，是「回执已到达」这一事实的字面，只在回执门控下上屏
+ * （判据在 `model/chatAck.isDelivered`，本文件仍不做能力判定）。其余句子继续禁这些词，
+ * `tools/test/chatDemoAlign.test.mjs` 用一张禁用词表逐字钉住（`DELIVERED_TAG` 单独点名例外）。
+ * 这里**只放展示口径**（标签 / 副标题 / 说明句 / 空态句 / 回执小字），不做能力判定：
  * 能不能发由 `model/chatComposer.composerViewOf()` 给出，本文件里没有第二个判据。
  */
 import type { ChatKind } from './chatList';
@@ -33,6 +36,14 @@ export const READ_ONLY_TAG: string = '只读';
 
 /** 可发消息这件事在页头只说一次（取代 `READ_ONLY_TAG` 的位置，两者不会同时出现）。 */
 export const SENDABLE_TAG: string = '可发消息';
+
+/**
+ * 本机气泡的回执小字（b64）：电脑侧投递落账回执到达时，本地气泡下方才出现这一句；
+ * 没有回执的条目（未投递 / 被拒 / 还在 pending）绝不出现。转录气泡不带此字——已进转录
+ * 本身即事实，不需要再宣称一次。本文件唯一含「送达」二字的常量，见文件头文案纪律；
+ * 出现与否由页面以 `model/chatAck.isDelivered(item.id, ackIndex)` 门控，本常量不做判据。
+ */
+export const DELIVERED_TAG: string = '已送达';
 
 /**
  * 顶部固定说明（只读会话）：b52 从页面逐字搬到这里，句子一个字节都没改。
