@@ -7,6 +7,7 @@
 > - **已提交（b52 `4a4423d`）**：第 4 项**输入区本身**——平板第一次能写会话，但**只对 `tab-` 会话**，
 >   而且写下去的只是「共享仓库里的一个文件」：**没有回执、没有送达状态、没有流式**。见 §5 与 §6 第 4 项。
 > - **仍未做**：可选的回执模块（§5 末段，`mod-chat-prompt-ack`）与**两项宿主测量**（§6 第 6 项，`unverified`）。
+> - **已交付（b64）**：回执通道——电脑（插件）成为 `chat-acks/` 的唯一写者，平板凭 ack 显示「已送达」标签、pending 按「既未进转录也未经 ack」清点（§5 更新段；§3「零仓库写入」行与 §6 第 5 项的可选回执自此交付，不再是「仍未做」；两项宿主测量仍 `unverified`）。
 > 证据：`docs/MODULES.md` §7.34 / §7.35 / §7.37 / §7.38 / §7.42 与 `docs/VERIFICATION.md` §15.36 / §15.37 / §15.39 / §15.41
 > （§7.42 / §15.41 = b55：工具掩码改为挂在 chat preset 自己的 scope 上，切换 / 热复用因此也覆盖）。
 > 评审：`docs/REVIEW-b52.md`（独立只读，r1 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**，六项已在修复轮关闭；
@@ -100,7 +101,7 @@
 | 电脑（插件） | 周期阶段 **1.45**（采纳 1.4 之后、导出 1.5 之前、唯一一次 commit/push 之前）读 `chat-prompts/**`：按 `sessionId` 分组 → 组内按 `(createdAt, id)` 升序 → 逐条投递；**每组遇到第一条失败就停**（后面的不越过它） | 位置与 `docs/CHAT-DECLARATION.md` §3.2 的采纳相位同一条纪律：投递成功的那条能在**同一轮**被导出 |
 | 电脑（插件） | `sessionController.prompt({requestId: promptId, sessionId, mode:'queue', content:[{type:'text', text}]}, ac.signal)`；成功返回 `{accepted:true}` | 与 `src/remote/sessionPrompt.ts:156-188` 的进程内端口**同一个调用形状**；固定 `mode:'queue'`，绝不 steer、绝不打断正在跑的回合；每次新 `AbortController`，不设定时器 |
 | 电脑（插件） | 投递成功后才写账本：`prompt-ledger.json` 的 `(sessionId, requestId=promptId, atMs, payloadSha256)`（**record-on-success**，`src/remote/promptLedger.ts`） | 账本写失败单独报 `E_PROMPT_LEDGER_FAILED`，**不**把已投递说成未投递，也不自动重发（与 `sessionPrompt.ts:436-446` 同一条口子） |
-| 电脑（插件） | **零仓库写入**：不删 prompt 文件、不写回执、不碰 `chats/**` | 「一个事实一个写者」：prompt 文件的生死只由平板决定 |
+| 电脑（插件） | **不删 prompt 文件、不碰 `chats/**`**（b64 起唯一仓库写入例外：写自己的回执 `chat-acks/<tab>/<tp>.json`，与随后导出的转录同一次 commit；见 §5 更新段） | 「一个事实一个写者」：prompt 文件生死由平板决定；回执文件由电脑唯一写、只增不改 |
 
 **边界情形（写死在设计里，实现时逐条落测试）：**
 
@@ -113,8 +114,8 @@
 3. 会话正忙（宿主 `session/agent-busy`）⇒ `E_PROMPT_AGENT_BUSY`，本轮停在这条，下轮重试。
 4. `tab-` 之外的 `sessionId`（电脑上人建的会话）⇒ v1 **拒收**（`E_PROMPT_SESSION_NOT_ALLOWED`），
    面板给一行原因；这是 §1 单写者边界的显式代价，不是遗漏。
-5. 平板离线/仓库推不上去：prompt 留在工作副本与本机日志里，电脑下次拉到再投；**平板不等回执**，
-   也不显示「已送达」。
+5. 平板离线/仓库推不上去：prompt 留在工作副本与本机日志里，电脑下次拉到再投；**平板不轮询等回执**
+   （无定时器；ack 随下一次页面重读/周期到达后才反映），且**只凭 ack 显示「已送达」**、无 ack 不显示。
 6. 同一会话里两条 prompt 的 `createdAt` 相同：按 `id` 的字节序，稳定且可复现。
 
 ## 4. 幂等与顺序（为什么不会发两遍）
@@ -163,11 +164,11 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
   `E_PROMPT_INVALID` / `E_PROMPT_SESSION_NOT_READY` / `E_PROMPT_SESSION_UNKNOWN` /
   `E_PROMPT_SESSION_NOT_ALLOWED` / `E_PROMPT_AGENT_BUSY` / `E_PROMPT_DELIVERY_FAILED` /
   `E_PROMPT_LEDGER_FAILED`。**host 的错误文本、路径、token 一律不进这一行**（与采纳同一套门禁）。
-- **平板侧**（看不见投递失败，只能看见自己的事实）：b60 起会话页上**本机事实只剩一种**（计数行），不含送达状态——
+- **平板侧**（看不见投递失败，只能看见自己的事实；b64 起 ack 是唯一送达事实源）：会话页上的本机事实有计数行 + ack 标签两种，标签无 ack 绝不显示——
   1. **本机气泡就是普通用户气泡，不另挂小字**：`sendNow()` 成功后把 `{id: outcome.id, text: sent}` 追加进 `localTexts`
      （`pages/ChatDetail.ets:586`），`LocalSentRows()` 逐条走转录用户消息同一条渲染路径 `MessageRow('user', item.text)`
-     （`:993`）：右侧、`brand_soft`、宽度上限与正文字体全由那一条路径决定，本地气泡与转录里的提问在屏幕上没有区别，
-     不承诺电脑收到没有。旧设计在每颗气泡下面挂的那句小字（旧常量 `LOCAL_BUBBLE_CAPTION`）已在 b60 **删除**，
+     （`:993`）：右侧、`brand_soft`、宽度上限与正文字体全由那一条路径决定，本地气泡与转录里的提问在屏幕上没有区别
+     （b64 起同一气泡在 ack 到达后可带一个「已送达」标签，见第 2 条；标签是唯一的状态句）。旧设计在每颗气泡下面挂的那句小字（旧常量 `LOCAL_BUBBLE_CAPTION`）已在 b60 **删除**，
      不得重新引入。转录到达后由纯函数 `reconcileLocalTexts`（`model/chatList.ts:1078`）退场：在 `load()` 成功路径
      （`ChatDetail.ets:347`）与 `refreshTranscript()` 的替换闸内（`:411-415`，与转录替换同一道闸）各对一次账——
      带 tp-id 的条目**只认**转录用户行里 `promptId === id` 的精确键命中（`promptId` 来自导出侧发布到
@@ -177,10 +178,16 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
      精确键不存在时无法区分）。**blocked 的 prompt 从不进转录，故其本地条目永不退场**（页面实例内一直留着，
      实例重建即随 `@State` 一起消失）；退场只改页面 `@State`，不写存储。失败路径、`ok:false` 与被替换闸
      挡下的 0 条刷新都不碰本地条目。
-  2. **一行计数**：「本机写在共享仓库里、还在等同步带过去的消息：N 条」（`pendingFactLine(N)`），
-     **N = 这条会话在 `<filesDir>/chat-prompts-pending.json` 里的条目数**（`pendingCountFor()`，取本机记录，
-     不是电脑的判决）；只有 `N > 0` 时这一行才画，`N <= 0` 时**根本不画**，也不画「0 条」或负数。
-  计数行之外**没有第三种状态**、气泡本身也不多一句状态：没有「已送达」勾、没有「电脑已收到」、没有排队位置、没有审批词——没有回执就不许有这些状态。
+  2. **计数行与 ack 标签（b64）**：计数行「本机写在共享仓库里、还在等同步带过去的消息：N 条」（`pendingFactLine(N)`）文案不变，
+     **N 的口径改了**：N = `countUndelivered(locals, acks, messages)`（纯函数 `model/chatAck.ts`）——本地条目里**既未进转录、
+     也没有 ack** 的条数。三条后果照实说：① ack 已到但转录未到的消息**退出计数**（计数行可能先于转录气泡消失，见代码语义声明）；
+     ② blocked 的消息（无 ack、无转录）永远留计、页面实例内永不退场；③ journal 条目数（`pendingCountFor()`）不再驱动这一行，
+     它只剩待恢复记录的本职。计数每次在 `load()` 成功路径、`refreshTranscript()` 替换闸内（对账之后）、发送成功、
+     以及 `aboutToAppear`/`onPageShow` 重算；失败重读保留旧计数与旧 ack 索引（b62 的「完成后不清点」陈旧窗口由此修复，
+     b64 真机 FRAME-C 已证计数清零）。只有 `N > 0` 时这一行才画，`N <= 0` 时**根本不画**，也不画「0 条」或负数。
+     **「已送达」标签是全页唯一一个送达状态**：`DELIVERED_TAG`（`model/chatConversation.ts`）只在 `isDelivered(local.id, ackIndex)`
+     为真时渲染——ack 索引由与转录读取互不依赖的 `readAcks` 读 `chat-acks/` 建成（整批 fail-closed 解析、坏字节只丢计数），
+     全页只有一个渲染点、一个标签常量（CDA-07 钉住）。没有 ack 就没有这个标签，也没有「电脑已收到」勾、排队位置、审批词等任何其它送达状态。
   **失败与警告各一处（2026-12-06 b52 订正：旧句「失败只有一处」已过期）**：
   1. **写盘失败**：输入区用危险色（`app.color.danger`）常驻一行原因（不是 toast），用户看得见「这条没写进去」；
   2. **记录没写成**（消息已经写下去、只有仓库之外的待恢复记录写失败，评审 P3-2）：**警告色**（`app.color.warning`）**另起一行**，
@@ -190,7 +197,7 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
   **prompt 文件永不删除**（平板只在本机记录里出队：`origin/main` 上那份文件逐字节等于本机字节时才出队），
   代价是 git 里每条消息多一个小文件——见本节末段。
 
-**回执是不是必须？** 想让平板知道「到了/没到」，就得让电脑在仓库里写一个回执文件
+**回执是不是必须？（b64 更新：已按本段的设想交付——电脑写 `chat-acks/<tab-id>/<tp-id>.json`（唯一写者、恰好四键、与随后导出同一次 commit、窄化 confined 放行，见 §5 上段与 `docs/MODULES.md` §7.48）；下文是交付前的设计论证，保留备查，其中路径形状以落地为准）** 想让平板知道「到了/没到」，就得让电脑在仓库里写一个回执文件
 （`chat-prompts/<sessionId>/<promptId>.ack.json`，电脑是唯一写者），代价是：插件第一次获得仓库
 写权限，要扩 `isConfinedSyncPath` 白名单、要进同一次 commit、要有自己的 schema 门禁与测试。
 这是下一批的**可选**模块，不是 v1 的前置；没有它时，**prompt 文件永不删除**（平板只删本机日志
@@ -251,7 +258,7 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
    **记录口径（不得拔高）**：这条决定是 **Lead 在 2026-12-06 批准的**，Lead 已把「按钮发送、回车保持换行」的取舍转达给用户；
    但**用户本人的明确同意没有落在 `项目理解.md`**（§4.0j 仍把「回车发送 / Shift+回车换行」写成 b52 的范围），
    所以一律记「**Lead 批准**」，不记「用户批准」——要改写成用户批准，先让用户在 `项目理解.md` 里留下这一句。
-5. 可选 `mod-chat-prompt-ack`（§5 的回执；**b52 没有做**，是下一批 `mod-chat-parity-extras` 的可选项）；
+5. ~~可选 `mod-chat-prompt-ack`~~ **已交付（b64）**（§5 的回执；b52 没有做，b64 落地为电脑唯一写 `chat-acks/` + 平板 ack 门标签，见 §5 更新段与 `docs/MODULES.md` §7.48，本条自此关闭）；
    以及与 `mod-plugin-chat-declaration` 的排序冲突检查（1.4 与 1.45 的先后已在设计里定死）。
 6. **先做两件前置测量**：宿主 `prompt` 在「会话已存在且空闲」时的真实返回（`accepted:true` 之外还
    有没有别的事件）、以及重复 `requestId` 的实际行为。两者今天都 `unverified`（b49 / b50 / b52 都**没有跑过**，

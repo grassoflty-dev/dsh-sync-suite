@@ -33,9 +33,9 @@
 | `services/chatDeclarationStore.ets` | b40 平板的**唯一**声明写口：`declare(title, kind)`（单飞 + 提交锁 + tmp/回读/rename/终态回读）、待恢复记录、触发既有周期 |
 | `components/ChatCreateSheet.ets` | 「新建云端对话」弹层正文：标题输入 + 种类选择（`纯云端对话` / `dots 对话`） |
 | `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；云端分段含新建入口 |
-| `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡；b60 起气泡与转录用户气泡同形、无小字，转录到达后按关联键退场），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
-| `components/ChatComposer.ets` | b52 输入区（薄渲染层）：`TextArea`（写入期间 `.enabled(!this.busy)` 锁住）+ 计数 + 原因行 + 失败危险行 + **记录没写成的警告行**（`app.color.warning`，排在失败行与发送键之间）+ 发送键；**自己一句文案都不写**（全部来自 `model/chatComposer.ts`），无 toast / 定时器 / 动画 |
-| `model/chatComposer.ts` | b52 输入区的闸门与全部文案（冻结文案，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`；b60 删除 `LOCAL_BUBBLE_CAPTION` 后每颗本机气泡不再另挂小字）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**没有送达词汇** |
+| `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡；b60 起气泡与转录用户气泡同形、无小字，转录到达后按关联键退场，b64 起 ack 到达后同一气泡可带「已送达」标签），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
+| `components/ChatComposer.ets` | b52 输入区（薄渲染层）：`TextArea`（写入期间 `.enabled(!this.busy)` 锁住；b63 起 2→6 行自适应高度、b64 起超 6 行框内滚动——双参 `maxLines(6,{overflowMode:SCROLL})` + 显式 `.textOverflow(TextOverflow.Clip)`，高度封顶不变）+ 计数 + 原因行 + 失败危险行 + **记录没写成的警告行**（`app.color.warning`，排在失败行与发送键之间）+ 发送键；**自己一句文案都不写**（全部来自 `model/chatComposer.ts`），无 toast / 定时器 / 动画 |
+| `model/chatComposer.ts` | b52 输入区的闸门与全部文案（冻结文案，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`；b60 删除 `LOCAL_BUBBLE_CAPTION` 后每颗本机气泡不再另挂小字）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**composer 模型里没有送达词汇**（b64 起全页唯一的「已送达」标签常量 `DELIVERED_TAG` 住在 `model/chatConversation.ts`，只凭 ack 在本地气泡上渲染，见 §5） |
 | `tools/test/chatList.test.mjs` | 纯逻辑单测（52 个用例 / 109 条断言，b40 另有声明合并用例；**b59 起数字已变**——新增推理 / `runtime-context` / 混合内容用例，见 §7 的订正与 `docs/VERIFICATION.md` §15.44） |
 
 数据来源（与 `docs/CHAT-SYNC.md` §2 一致）：
@@ -138,13 +138,19 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
   也不会出现「气泡有、文件没有」的一串（评审 P2-1，由 CDA-12(a)(b)(c) 钉住）。**两类失败分开画**：写盘失败 = `danger` 一行；
   记录没写成（消息已进本机仓库、只有仓库外的待恢复记录失败）= `warning` 另一行（`COMPOSER_JOURNAL_WARN`），两者绝不并成一句。
   **回车不发送**（按钮发送；理由与一行改法见
-  `docs/CHAT-SEND-PATH.md` §6 第 4 项）。**没有回执就没有送达状态**：气泡本身不带任何状态句，界面上只有「还在等同步带过去的消息：N 条」
-  （N 取本机记录，只有 `N > 0` 时那一行才画，`N <= 0` 时不画、也不画「0 条」；`aboutToAppear` 与 **`onPageShow`** 各读一次，页面开着也会跟上出队）。转录到达后本地条目按纯函数 `reconcileLocalTexts`（`model/chatList.ts:1078`）退场：带 tp-id 只认转录行 `promptId === id` 的精确键（`promptId` 来自导出侧 `data.source.rpcId`，见 `docs/MODULES.md` §7.45），无 id 才按文本 + 出现顺序回退；**blocked 的 prompt 永不进转录、永不退场**；退场只发生在 `load()` 成功路径与 `refreshTranscript()` 的替换闸内（§5 末条），失败与 0 条刷新不碰本地条目。**其余会话（电脑上人建的）仍然没有输入框、没有发送入口**，底部那一块
+  `docs/CHAT-SEND-PATH.md` §6 第 4 项）。**送达状态只有一个、且只凭 ack**（b64）：本地气泡本身仍是普通气泡、无小字；
+  ack 索引由独立的 `readAcks` 读 `chat-acks/` 建成（与转录读取互不依赖），有 ack 才在该本地气泡下显示「已送达」标签
+  （`DELIVERED_TAG`，全页唯一渲染点），无 ack 绝不显示。计数行「还在等同步带过去的消息：N 条」口径同步改了：
+  N = 既未进转录也未经 ack 的本地条数（`countUndelivered`；ack 已到、转录未到即退出计数——计数行可能先于转录气泡消失；
+  blocked 的永留计）；只有 `N > 0` 时那一行才画，`N <= 0` 时不画、也不画「0 条」；`load()` 成功路径、
+  `refreshTranscript()` 替换闸内（对账后）、发送成功与 `aboutToAppear`/`onPageShow` 都重算，失败重读保留旧值
+  （b62 的「完成不清点」陈旧窗口由此修复，b64 真机 FRAME-C 已证计数清零）。转录到达后本地条目按纯函数 `reconcileLocalTexts`（`model/chatList.ts:1078`）退场：带 tp-id 只认转录行 `promptId === id` 的精确键（`promptId` 来自导出侧 `data.source.rpcId`，见 `docs/MODULES.md` §7.45），无 id 才按文本 + 出现顺序回退；**blocked 的 prompt 永不进转录、永不退场**；退场只发生在 `load()` 成功路径与 `refreshTranscript()` 的替换闸内（§5 末条），失败与 0 条刷新不碰本地条目。**其余会话（电脑上人建的）仍然没有输入框、没有发送入口**，底部那一块
   按**有没有归一化后的远程目标**二选一（b48C 起；b47 曾按会话种类二选一，已被用户纠正）：有目标 → 「在电脑上继续」（远程控制页，`ChatDetail.ets:1005` 的 `converse.visible`），**云端会话与 dots 会话一样都有**——判据是纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，只与目标有关、与种类无关；没有目标 → 一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。dots 相对云端多出来的**不是对话入口**，而是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要 `kind === 'dots'`、有目标实例、且该实例的授权表里显式列出 `session.prompt`）。本页只消费 `converse`：平板解析不到「这个地址属于实例表里的哪个实例」（`instanceGrantStore.grantedTools()` 要一个 `targetInstanceId`），所以 `ChatDetail.ets:822` 的 `remoteGate()` 显式传空授权表；`dotsTool` 由**纯模型 `model/dotsTargetFacts.ts`** 消费（b53 起：它把设置里的地址、实例表投影与**目标实例**的授权组合成 dots 面板要展示的两个事实，面板 `pages/panes/DotsPane.ets` 只渲染结果），本页仍只消费 `converse`。种类（页头副标题用）只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：不渲染禁用样式的假入口。）
 - 排版：**对齐 demo 的形状——user 右侧气泡 + assistant 左侧整行**。只有 user 侧上气泡
   （宽度上限 `USER_BUBBLE_MAX_WIDTH`，提问通常很短，不会挤掉行宽），`我` 的身份由位置表达、
   不再重复一行角色小字；assistant / system / other 整行铺满，角色小字照旧（`助手` / `系统` / `其他`），
   长回答常有代码块与长段落，气泡会白丢 20–30% 行宽。
+  **正文渲染（b64 起 Phase-1 子集）**：user 与 assistant 共用同一条 `MessageBody` 路径，纯函数 `model/chatRender.ts` 把正文解析成块/span 后渲染——行内粗体/斜体/行内代码/链接（仅样式、Phase-1 不可点、无点击处理）、标题（1–3 级）、列表（页面生成 `• ` / `N. ` 前缀）、引用、围栏代码块（等宽、不上色）；解析有上限封顶（输入/块/span/列表项四档，超限折叠保文本）。**KaTeX 与 Mermaid 围栏不渲染**——按普通围栏代码原样显示（Phase-2 决策待定，见 VERIFICATION §15.44）。长按复制得到的是**渲染后的文本**（SDK 把 Span 内容以富文本形式放上剪贴板，Markdown 源码不再逐字复制——已声明的行为变更，源码里无开关）。工具行不在此列：仍是纯文本灰字一行（见下条）。输入框高度：2 行起、6 行封顶自适应，超 6 行在框内滚动（双参 SCROLL overload + 显式 Clip，真机已证；见 §2 组件行）。
 - 工具调用：一行灰字（`text_secondary`）+ 等宽字体摘要 `🔧 <name>`，**不渲染参数与结果**
   （参数里常含绝对路径/命令输出；脱敏是上传侧责任，见 `docs/CHAT-SYNC.md` §7）。
   工程里没有自带等宽字体文件，`fontFamily('monospace')` 走系统通用族名：认得就等宽，
@@ -157,7 +163,8 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
   **b60 起同闸退场**：转录真正替换的那一刻（`incomingCount > 0 || messages.length === 0`，b59 P3-4 同一道闸）、
   以及 `load()` 的成功路径，都在同一位置调 `reconcileLocalTexts(localTexts, messages)` 把已进转录的本地气泡退场；
   被闸挡下的 0 条刷新与失败路径**不碰**本地条目（`ChatDetail.ets:347`、`:411-415`）。
-  **诚实边界**：`onPageShow` 是「重新可见」的触发点，不是「拉取」的触发点——页面连续可见期间本页不跑同步周期，
+  **b62/b64 增量**：非首次 show 还会请求一次到期前台周期并在完成后重读（b62，门与顺序见 `docs/MODULES.md` §7.46）；计数在 `load`/`refreshTranscript` 成功路径随对账按 ack 口径重算（b64，见底部条）。
+  **诚实边界**：`onPageShow` 是「重新可见」的触发点——b62 起它可以**请求**一次周期（须过冷启动守卫/配置/五分钟冷却），但页面连续可见期间本页不跑同步周期，
   重读只显示本机仓库此刻已有的内容；真正的 pull 由 Home 的启动 / 前台每 5 分钟冷却 / 下拉刷新 / 网络恢复 / 保存触发等既有周期触发
   （见 `docs/VERIFICATION.md` §15.44 的 b61 追加）。真机表现 `unverified`（见 `docs/VERIFICATION.md` §15.44）。
 
