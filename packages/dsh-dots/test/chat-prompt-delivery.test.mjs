@@ -396,6 +396,8 @@ test('PDL-12 目录不存在 / 空目录 ⇒ 零计数、零宿主调用、不�
     seen: 0, delivered: 0, ledgerFailed: 0, alreadyDelivered: 0, failed: 0,
     deferred: 0, stopped: 0, latched: 0, retry: 0, unreadable: 0,
     codes: {}, lastCode: '', lastAt: 0,
+    // b64：已落账集合是结果的新字段；空态时为空数组（不是计数桶，PDL-30 的视图形状不受影响）。
+    ledgeredPrompts: [],
   })
   mkdirSync(path.join(workDir, CHAT_PROMPTS_DIR, SESSION), { recursive: true })
   assert.equal((await phaseOf(workDir, fake.host).run()).seen, 0)
@@ -793,7 +795,7 @@ function cycleOptions(git, extra = {}) {
   }
 }
 
-test('PDL-29 阶段 1.45 跑在采纳（1.4）之后、导出（1.5）之前，且零提交零推送', async (t) => {
+test('PDL-29 阶段 1.45 跑在采纳（1.4）之后、导出（1.5）之前；落账回执随唯一一次提交带出（b64 改判：原「零提交零推送」前提已被回执语义取代）', async (t) => {
   const workDir = tempDir(t)
   writePrompt(workDir, SESSION, TP1, { createdAt: 10 })
   const order = []
@@ -810,8 +812,14 @@ test('PDL-29 阶段 1.45 跑在采纳（1.4）之后、导出（1.5）之前，�
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.deepEqual(order, ['adopt', 'prompt-phase', 'prompt', 'export'], '1.4 → 1.45 → 1.5')
   assert.equal(result.chatPrompt.delivered, 1)
-  assert.deepEqual(result.writtenPaths, [], '投递相位零仓库写入 ⇒ 没有待提交路径')
-  assert.deepEqual(git.writes(), [], '绝不因为投递而 commit / push')
+  // b64 / R-PC：投递相位仍零写入，但它报出的已落账集合由周期暂存成回执、随同一次提交带出——
+  // 恰好一次 add / commit / push，回执路径与导出路径同列时也只有这一次（ACK-02 钉住混合情形）。
+  assert.deepEqual(result.writtenPaths, [`chat-acks/${SESSION}/${TP1}.json`])
+  assert.deepEqual(result.chatPromptAck, { written: 1, alreadyPresent: 0, invalid: 0, failed: 0 })
+  const writes = git.writes()
+  assert.equal(writes.filter((c) => c[0] === 'add').length, 1, '只有一次 add')
+  assert.equal(writes.filter((c) => c[0] === 'commit').length, 1, '只有一次 commit（没有第二条提交路径）')
+  assert.equal(writes.filter((c) => c[0] === 'push').length, 1, '只有一次 push')
 })
 
 test('PDL-30 CycleResult.chatPrompt 形状逐字段固定；不接端口 ⇒ 空视图（字段永远在场）', async (t) => {

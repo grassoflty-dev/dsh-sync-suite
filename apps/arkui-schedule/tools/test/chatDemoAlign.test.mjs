@@ -45,6 +45,7 @@ registerHooks({
 const conversation = await import('../.build/model/chatConversation.js');
 
 const {
+  DELIVERED_TAG,
   EMPTY_DETAIL_SENDABLE,
   EMPTY_TITLE_SENDABLE,
   kindLabelOf,
@@ -204,13 +205,24 @@ describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能�
     // （白名单，比按名字查更严——任何新长出来的第二个「谁能远程」判据都会在这里红）。
     // b52 白名单新增的五条仍然是展示口径（顶部两句说明 / 可发消息标签 / 空态一对），不是能力判据：
     // 能不能发由 `model/chatComposer.composerViewOf()` 决定，这个文件里没有第二个判据。
+    // b64 retarget（点名）：旧白名单 11 项；新增 DELIVERED_TAG 一项——它是回执小字的唯一字面
+    // （展示口径，不是能力判据：能不能出现由 model/chatAck.isDelivered 决定，本文件不判断）。
     assert.deepEqual(
       Object.keys(conversation).sort(),
-      ['EMPTY_DETAIL_SENDABLE', 'EMPTY_TITLE_SENDABLE', 'KIND_LABEL_CLOUD', 'KIND_LABEL_DOTS',
+      ['DELIVERED_TAG', 'EMPTY_DETAIL_SENDABLE', 'EMPTY_TITLE_SENDABLE', 'KIND_LABEL_CLOUD', 'KIND_LABEL_DOTS',
         'NOTICE_READ_ONLY', 'NOTICE_SENDABLE', 'READ_ONLY_SLOT_NOTE', 'READ_ONLY_TAG',
         'SENDABLE_TAG', 'kindLabelOf', 'subtitleOf'],
-      'chatConversation 只能有展示口径（标签 / 副标题 / 说明句 / 空态句），不得再长能力判据'
+      'chatConversation 只能有展示口径（标签 / 副标题 / 说明句 / 空态句 / 回执小字），不得再长能力判据'
     );
+    // b64：DELIVERED_TAG 是全模型唯一含「送达」的导出值，逐字钉死；其余任何字符串导出含「送达」即红。
+    assert.equal(DELIVERED_TAG, '已送达', '回执小字必须逐字是「已送达」（有回执凭据时的事实字面，不是承诺）');
+    for (const [name, value] of Object.entries(conversation)) {
+      if (typeof value !== 'string') {
+        continue;
+      }
+      assert.equal(value.includes('送达'), name === 'DELIVERED_TAG',
+        `导出 ${name} 不得含「送达」（仅 DELIVERED_TAG 例外，它是回执到达才上屏的字面）`);
+    }
 
     // b52 文案纪律（硬约束）：新句子一个都不许承诺送达、不许把电脑写成审批者、不许假装生成中。
     // 「送达」单列而不是只写「已送达」：任何含这三个字的说法都会读成回执。
@@ -275,10 +287,11 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
   test('CDA-05 种类只从 store 的公开事实读：载荷用 loadChat 的 preset，声明用声明读取；读不到留在云端', () => {
     // b52 retarget：句子从页面的字面量搬进模型（五句 + 副标题都在 `model/chatConversation`），
     // 页面必须以常量形式引用——这里钉的是「引用哪几句」，不是「引用了几个名字」。
+    // b64 retarget（点名）：旧导入表 6 项；新增 DELIVERED_TAG（回执小字唯一字面，只在模型里写一遍）。
     assert.match(
       DETAIL,
-      /import \{\s*EMPTY_DETAIL_SENDABLE,\s*EMPTY_TITLE_SENDABLE,\s*NOTICE_READ_ONLY,\s*NOTICE_SENDABLE,\s*READ_ONLY_SLOT_NOTE,\s*subtitleOf\s*\} from '\.\.\/model\/chatConversation';/,
-      '页面必须引用纯模型的句子（顶部两句 / 空态一对 / 底部那句 / 副标题），不得在页面里另写一份'
+      /import \{\s*DELIVERED_TAG,\s*EMPTY_DETAIL_SENDABLE,\s*EMPTY_TITLE_SENDABLE,\s*NOTICE_READ_ONLY,\s*NOTICE_SENDABLE,\s*READ_ONLY_SLOT_NOTE,\s*subtitleOf\s*\} from '\.\.\/model\/chatConversation';/,
+      '页面必须引用纯模型的句子（顶部两句 / 空态一对 / 底部那句 / 副标题 / 回执小字），不得在页面里另写一份'
     );
     // retarget（b52 修复，**加强**，不是放宽）：导入表里必须同时有这两条名字——b52 评审 P3-2 起
     // 页面还要拿到那句非致命警告，少写一条都会让「上屏的句子只来自模型」这条纪律出现缺口。
@@ -516,11 +529,19 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
       '正控：tab- 会话 + 转录就绪必须渲染输入区（否则上面的否定是空洞的）');
     assert.equal(composerViewOf('', true, false, 'x').visible, false, '空 id 不得渲染输入区');
 
-    // (3) 没有送达承诺：页面与组件的可执行代码里一个字都不许出现。
+    // (3) 没有未凭据的送达承诺（b64 retarget，点名）：旧断言要求页面代码三词全缺席——b64 起回执通道落地，
+    // 「已送达」第一次有了真实凭据（电脑侧投递落账回执），但字面量仍不许进页面代码：它只许以模型常量
+    // DELIVERED_TAG 出现，且每次出现都必须在 isDelivered 门控三元里（R-tablet 提案 2/3/5 按实际渲染适配）。
+    // ChatComposer 的毯子禁令**原样保留**（输入区永不宣称送达，与回执无关）。
     for (const claim of ['已送达', '发送成功', '送达']) {
-      assert.equal(DETAIL_CODE.includes(claim), false, `ChatDetail 代码不得出现「${claim}」`);
-      assert.equal(COMPOSER_CODE.includes(claim), false, `ChatComposer 代码不得出现「${claim}」`);
+      assert.equal(DETAIL_CODE.includes(claim), false,
+        `ChatDetail 代码不得出现「${claim}」字面量（送达词只许以模型常量 DELIVERED_TAG 上屏，页面不写第二份）`);
+      assert.equal(COMPOSER_CODE.includes(claim), false, `ChatComposer 代码不得出现「${claim}」（composer 毯子禁令保留）`);
     }
+    assert.match(DETAIL_CODE, /isDelivered\(item\.id, this\.ackIndex\) \? DELIVERED_TAG : ''/,
+      'DELIVERED_TAG 只许出现在 isDelivered(item.id, ackIndex) 门控三元里（没有回执就没有该词上屏）');
+    assert.equal((DETAIL_CODE.match(/DELIVERED_TAG/g) ?? []).length, 2,
+      'DELIVERED_TAG 在页面可执行代码里只许出现两次：chatConversation 的 import 一次、门控处一次');
     // 写成功不弹 toast：toast 会消失，回头看就以为发出去了；反馈只有气泡 + 本机事实那一行。
     const sendNow = blockOf(DETAIL_CODE, 'private async sendNow(): Promise<void> {');
     assert.equal(/promptAction\.showToast/.test(sendNow), false, 'sendNow() 不得弹 toast（没有回执就没有「成功」提示）');
@@ -611,7 +632,13 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     assert.match(area, /\.enabled\(!this\.busy\)/,
       'TextArea 必须在 busy 期间不可编辑（写入期间不许再收键击）');
     assert.match(area, /\.minLines\(2\)/, 'b63a：输入框默认 2 行起（自适应高度的下限）');
-    assert.match(area, /\.maxLines\(6\)/, 'b63a：输入框最高 6 行（超过后按 SDK 非内联样式截断显示、文本保留，框内滚动未证见 VERIFICATION §15.44 b63 追加）');
+    // b64 retarget（点名，S-lane）：旧断言 `\.maxLines\(6\)` 钉单参截断形态；S-lane 已把源码改成
+    // 双参 SCROLL overload（API 20，溢出走框内滚动），旧正则不再命中。替换为逐字双参形状（更严）+
+    // 单参形态绝迹钉。
+    assert.match(area, /\.maxLines\(6, \{ overflowMode: MaxLinesMode\.SCROLL \}\)/,
+      'S-lane：输入框最高 6 行必须走双参 SCROLL overload（maxLines(6, { overflowMode: MaxLinesMode.SCROLL })；是否真滚动待真机验，见 ChatComposer.ets 注释）');
+    assert.equal(/\.maxLines\(6\)/.test(COMPOSER_CODE), false,
+      '单参 maxLines(6) 形态必须绝迹（截断显示已被 SCROLL overload 取代）');
     assert.equal(/\.height\(/.test(area), false, 'b63a：TextArea 不得设固定高度（设高度即关掉按内容自适应）');
 
     // (d) P3-2：非致命警告单独一行、警告色，位置在失败行之后、按钮之前；页面把冻结句传下去。
@@ -683,8 +710,13 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     // 确切的闸语义：页面已有内容（this.messages.length > 0）且这次 0 条时，两个落状态的写都不执行。
     // b60 retarget（点名）：旧断言钉「闸内恰好两步（替换消息 + 滚到最新）」；b60 起转录替换路径必须同闸
     // 按新转录退场本地条目，所以闸内恰好三步。旧断言因新增的合法一步失效，替换为仍逐字钉死全部内容与顺序的断言（等强）。
-    assert.match(replaceGuard, /^\{\s*this\.messages = result\.messages[\s\S]*this\.localTexts = reconcileLocalTexts\(this\.localTexts, this\.messages\);\s*this\.scrollToLatest\(\);\s*\}$/,
-      '闸内恰好三步且顺序固定：替换转录 → 按新转录对账本地条目 → 滚到最新（没有第四个落状态写）');
+    // b64 retarget（点名）：旧断言钉「闸内恰好三步」；b64 起成功重读同一趟还要刷回执索引并重算 pending
+    // （refreshPendingCount 内含唯一 countUndelivered 调用点），三步断言失效。替换为仍逐字钉死全部内容
+    // 与顺序的四步断言（等强）：替换转录 → 对账 → 回执刷新兼重算条数 → 滚到最新。
+    assert.match(replaceGuard, /^\{\s*this\.messages = result\.messages[\s\S]*this\.localTexts = reconcileLocalTexts\(this\.localTexts, this\.messages\);\s*this\.refreshPendingCount\(\);\s*this\.scrollToLatest\(\);\s*\}$/,
+      '闸内恰好四步且顺序固定：替换转录 → 按新转录对账本地条目 → 刷回执并重算 pending → 滚到最新（没有第五个落状态写）');
+    assert.equal(refresh.replace(replaceGuard, '').includes('refreshPendingCount'), false,
+      '闸外不得重算 pending（ok:false / 抛错 / 0 条被挡的刷新绝不许动条数，prior count 保留）');
     assert.match(replaceGuard, /this\.localTexts = reconcileLocalTexts\(this\.localTexts, this\.messages\);/,
       '本地条目退场必须在替换闸内、用新转录对账（闸外对账会让失败 / 0 条刷新误退场）');
     assert.equal(refresh.replace(replaceGuard, '').includes('this.localTexts'), false,
@@ -758,15 +790,23 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
       '必须先落新转录、再按新转录对账（顺序反了等于拿旧转录退场）');
     assert.equal((loadBlock.match(/this\.localTexts =/g) ?? []).length, 1,
       'load() 内只有成功路径这一处写 localTexts（失败 / 声明在途路径不碰本地条目）');
-    assert.equal(/pendingCount|journal/i.test(loadBlock), false,
-      'load() 的退场不得读条数或 journal（退场键是转录存在性，不是出队剪枝）');
+    // b64 retarget（点名）：旧断言禁 load/refresh 出现 `pendingCount|journal` 字样——那是为了钉
+    // 「退场不读条数」。b64 起这两处合法地多一步 refreshPendingCount()（回执刷新 + 条数重算，在对账
+    // 之后，与退场判据无关），旧正则会误伤。替换为精确禁令（等强）：仍禁直接读 journal 条数
+    // （pendingCountFor）与 journal 字样，且不许绕过 helper 直接写 pendingCount。
+    assert.equal(/pendingCountFor|journal/i.test(loadBlock), false,
+      'load() 的退场不得读 journal 条数（退场键是转录存在性，不是出队剪枝；条数重算只能经 refreshPendingCount）');
+    assert.equal(/this\.pendingCount =/.test(loadBlock), false,
+      'load() 不得直接写 pendingCount（只能在对账之后调 refreshPendingCount() 重算一次）');
 
-    // (4) refreshTranscript()：恰好对账一次（闸内由 CDA-12 (e2-b) 钉死位置），同样不读条数 / journal。
+    // (4) refreshTranscript()：恰好对账一次（闸内由 CDA-12 (e2-b) 钉死位置），同样不读 journal 条数。
     const refresh = blockOf(DETAIL_CODE, 'private async refreshTranscript(): Promise<void> {');
     assert.equal((refresh.match(/reconcileLocalTexts\(this\.localTexts, this\.messages\)/g) ?? []).length, 1,
       'refreshTranscript() 必须恰好对账一次（且只能在替换闸内，见 CDA-12）');
-    assert.equal(/pendingCount|journal/i.test(refresh), false,
-      'refreshTranscript() 的退场不得读条数或 journal（失败重读绝不退场）');
+    assert.equal(/pendingCountFor|journal/i.test(refresh), false,
+      'refreshTranscript() 的退场不得读 journal 条数（失败重读绝不退场；重算只能经闸内 refreshPendingCount）');
+    assert.equal(/this\.pendingCount =/.test(refresh), false,
+      'refreshTranscript() 不得直接写 pendingCount（只能经闸内 refreshPendingCount 重算）');
 
     // (5) 全页对账调用点恰好两个：load 成功路径 + refresh 替换闸内（不多加一个旁路退场点）。
     assert.equal((DETAIL_CODE.match(/reconcileLocalTexts\(this\.localTexts, this\.messages\)/g) ?? []).length, 2,
@@ -775,8 +815,10 @@ describe('B. pages/ChatDetail.ets：种类从投影读、远程出口按目标�
     // (6) 渲染：复用转录 user 气泡的 MessageRow（同形由同一条路径保证），不自成一套气泡，
     // 无每气泡小字，无任何送达承诺词。
     const localBlock = blockOf(DETAIL_CODE, 'LocalSentRows() {');
-    assert.match(localBlock, /this\.MessageRow\('user', item\.text\)/,
-      '本地条目必须复用转录用户气泡渲染 this.MessageRow(\'user\', item.text)（同形靠同一条路径，不靠抄一份样式）');
+    // b64 retarget（点名）：旧断言钉两参调用 `MessageRow('user', item.text)`；b64 起同一行多传回执小字
+    // 门控三元（isDelivered 为真才给 DELIVERED_TAG，否则空串）。渲染路径仍是同一条 MessageRow。
+    assert.match(localBlock, /this\.MessageRow\('user', item\.text, isDelivered\(item\.id, this\.ackIndex\) \? DELIVERED_TAG : ''\)/,
+      '本地条目必须复用转录用户气泡渲染 MessageRow(\'user\', item.text, 门控小字)（同形靠同一条路径；小字只由回执门控给出）');
     assert.equal(localBlock.includes('brand_soft'), false,
       'LocalSentRows 不得自带气泡底色（自带一份就是两套形状，必然漂移；同形只能来自 MessageRow 复用）');
     assert.equal(localBlock.includes('LOCAL_BUBBLE_CAPTION'), false,
@@ -904,7 +946,10 @@ describe('C. 消息流与打开位置：对齐 demo 的形状，不伪造流式'
     assert.match(userBranch, /brand_soft/, 'user 消息要有气泡底色');
     assert.match(userBranch, /borderRadius\(RADIUS\.md\)/, '气泡要有圆角');
     assert.match(userBranch, /USER_BUBBLE_MAX_WIDTH/, '气泡宽度要有上限（不能拉成整行）');
-    assert.match(userBranch, /copyOption\(CopyOptions\.LocalDevice\)/, '气泡里的文字仍可复制');
+    // b64 retarget（点名）：旧断言要求 copyOption 逐字出现在 user 分支的 Text(text) 上；b64 起正文改走
+    // 共享 MessageBody/SpanText 渲染（parseAssistantText 逐次现算），copyOption 随之上移到 SpanText 的
+    // Text 上（CDA-15 钉）。此处替换为委托钉：气泡正文必须经 MessageBody（同一条 Markdown 路径）。
+    assert.match(userBranch, /this\.MessageBody\(text\)/, '气泡正文必须走共享 MessageBody（本地与转录同一路径现算解析）');
     assert.equal(userBranch.includes('roleLabel'), false, 'user 侧不再重复角色小字（位置就是「我」）');
 
     // b52 retarget（收紧，不是放宽）：切片终点从「文件结尾」改成「下一个 @Builder」，否则后面新增的
@@ -916,7 +961,8 @@ describe('C. 消息流与打开位置：对齐 demo 的形状，不伪造流式'
     );
     assert.match(assistantBranch, /this\.roleLabel\(role\)/, 'assistant / system / other 保留角色小字');
     assert.equal(assistantBranch.includes('brand_soft'), false, 'assistant 不上气泡：长回答整行铺满');
-    assert.match(assistantBranch, /copyOption\(CopyOptions\.LocalDevice\)/);
+    // b64 retarget（点名）：同上——copyOption 已上移到 SpanText（CDA-15 钉其存在），此处钉委托。
+    assert.match(assistantBranch, /this\.MessageBody\(text\)/, 'assistant 正文同样走 MessageBody（与用户行同一代码路径）');
 
     const toolBranch = between(DETAIL, "} else if (role === 'tool') {", "} else {");
     assert.match(toolBranch, /fontFamily\('monospace'\)/, '工具行仍是等宽灰字');
@@ -943,5 +989,138 @@ describe('C. 消息流与打开位置：对齐 demo 的形状，不伪造流式'
       assert.equal(DETAIL_CODE.includes(fake), false, `只读页不得出现「${fake}」这类假流式`);
     }
     assert.equal(/setInterval\(/.test(DETAIL_CODE), false, '不得用定时器伪造「正在回答」的节奏');
+  });
+});
+
+// ---------------------------------------------------------------- D. b64 页集成：回执小字 / pending 重算 / Markdown 渲染
+
+describe('D. b64：电脑回执小字 + ack-aware pending + Markdown Phase-1 渲染（单一 MessageRow 路径）', () => {
+  test('CDA-15 Markdown：MessageBody 逐次现算 parseAssistantText，块分发齐全，Span 行内样式，链接无点击，无假渲染', () => {
+    // (1) 导入：解析器与块/span 类型都来自纯模型 chatRender，页面不自写第二份解析。
+    assert.match(DETAIL, /import \{ parseAssistantText \} from '\.\.\/model\/chatRender';/,
+      'parseAssistantText 必须从纯模型 chatRender 导入');
+    assert.match(DETAIL, /import type \{ RenderBlock, RenderSpan \} from '\.\.\/model\/chatRender';/,
+      'RenderBlock / RenderSpan 类型必须从纯模型导入');
+
+    // (2) 逐次现算、绝不缓存：全页恰好一个 parseAssistantText( 调用点，且在 MessageBody 内；
+    //     @State 里不得有任何 RenderBlock/RenderSpan 状态（@Builder 传对象是快照，缓存即粘旧值）。
+    assert.equal((DETAIL_CODE.match(/parseAssistantText\(/g) ?? []).length, 1,
+      'parseAssistantText 全页只能调用一次（MessageBody 每次渲染现算，不许在别处再解析一遍）');
+    const body = blockOf(DETAIL_CODE, 'MessageBody(text: string) {');
+    assert.match(body, /ForEach\(\s*parseAssistantText\(text\),/,
+      'MessageBody 必须在每次渲染时对当前 text 现算 parseAssistantText(text)（不缓存到 @State / 消息对象上）');
+    assert.equal(/@State[^\n]*(RenderBlock|RenderSpan|parseAssistantText)/.test(DETAIL_CODE), false,
+      '不得把解析结果缓存在 @State 上（每次渲染现算，见 chatRender 文件头口径）');
+
+    // (3) 块分发齐全：六种块各有一条分支，顺序与模型判别式一一对应（缺一条即该块静默丢失）。
+    for (const kind of ['paragraph', 'heading', 'blockquote', 'unorderedList', 'orderedList', 'codeBlock']) {
+      assert.match(body, new RegExp(`block\\.type === '${kind}'`),
+        `MessageBody 必须有 ${kind} 分支`);
+    }
+    assert.match(body, /block\.level === 1[\s\S]*FONT\.title[\s\S]*LINE_HEIGHT\.title/,
+      '一级标题必须用 title 字号令牌（FONT.title / LINE_HEIGHT.title，大字号token真实存在）');
+    assert.match(body, /'• '/, '无序列表条目前缀必须逐字是「• 」（页面生成，不进模型）');
+    assert.match(body, /\$\{itemIndex \+ 1\}\. /, '有序列表前缀必须按下标记数生成「N. 」（模型不保留原号）');
+    assert.match(body, /'blockquote'[\s\S]*app\.color\.brand_soft[\s\S]*RADIUS\.sm/,
+      '引用块必须有软底左条（brand_soft + RADIUS.sm 既有令牌，扁平 spans 不嵌块）');
+    const codeAt = body.indexOf("block.type === 'codeBlock'");
+    assert.ok(codeAt >= 0, '必须能定位 codeBlock 分支');
+    assert.match(body.slice(codeAt), /fontFamily\('monospace'\)/,
+      'codeBlock 必须走等宽渲染（lang 只在模型保留，页面惰性原样渲染，不假渲染公式/图）');
+
+    // (4) 无假渲染：页面代码不得出现 katex/mermaid 字样（惰性回落是模型层的事，页面不得冒充渲染）。
+    assert.equal(/katex|mermaid/i.test(DETAIL_CODE), false,
+      'ChatDetail 代码不得出现 katex/mermaid（围栏块一律惰性 codeBlock 渲染，假渲染禁区）');
+
+    // (5) Span 行内样式：粗→Bold、斜→Italic、代码→monospace、链接→brand 色；四者各钉一处。
+    const spanRun = blockOf(DETAIL_CODE, 'SpanRun(text: string, bold: boolean, italic: boolean, code: boolean, url: string, forceBold: boolean) {');
+    assert.match(spanRun, /Span\(text\)/, '行内样式必须用 Span(text) 子组件（SDK span.d.ts 声明形态）');
+    assert.match(spanRun, /FontWeight\.Bold/, 'bold / forceBold 必须映射 FontWeight.Bold');
+    assert.match(spanRun, /FontStyle\.Italic/, 'italic 必须映射 FontStyle.Italic');
+    assert.match(spanRun, /fontFamily\('monospace'\)/, 'code span 必须映射等宽字体');
+    assert.match(spanRun, /url\.length > 0 \? \$r\('app\.color\.brand'\)/,
+      'url span 必须以 brand 色着色（Phase-1 只着色，不给点击）');
+
+    // (6) 链接无点击（Phase-1）：全页不得出现 .onClick(（Span 支持 onClick，但本批明令不用）。
+    assert.equal(/\.onClick\(/.test(DETAIL_CODE), false,
+      '全页不得出现 .onClick(（链接 span Phase-1 无点按处理；Span 的 onClick 能力本批禁用）');
+
+    // (7) 复制语义在 SpanText 上：两条正文路径此前都有的 copyOption(LocalDevice) 上移到这里保留
+    //     （复制内容自 API 20 起为渲染后文本/HTML 面板，** 等原样源码不再被复制 —— 见页面注释钉死的口径）。
+    const spanText = blockOf(DETAIL_CODE, 'SpanText(spans: RenderSpan[], fontSize: number, lineHeight: number, forceBold: boolean, prefix: string) {');
+    assert.match(spanText, /copyOption\(CopyOptions\.LocalDevice\)/,
+      'SpanText 的 Text 必须保留 copyOption(LocalDevice)（长按可复制渲染后文本）');
+    assert.match(spanText, /width\('100%'\)/, 'SpanText 必须占满行宽（段落/标题/列表条目同一形态）');
+  });
+
+  test('CDA-16 回执与 pending：ackIndex 普通字段同趟刷新，唯一 countUndelivered 调用点只在成功路径重算，小字只挂本地气泡', () => {
+    // (1) 导入与字段形态：ackIndex 是**非 @State** 普通字段（全站无 @State Map 先例；
+    //     它只在与 messages/localTexts 同一趟成功更新里被赋值，渲染读它发生在同一更新周期）。
+    assert.match(DETAIL, /import \{ countUndelivered, isDelivered \} from '\.\.\/model\/chatAck';/,
+      'countUndelivered / isDelivered 必须从纯模型 chatAck 导入');
+    assert.match(DETAIL, /import type \{ AckIndexBuild, ChatAck \} from '\.\.\/model\/chatAck';/,
+      'AckIndexBuild / ChatAck 类型必须从纯模型导入');
+    assert.match(DETAIL, /private ackIndex: Map<string, ChatAck> = new Map<string, ChatAck>\(\);/,
+      'ackIndex 必须是普通字段（非 @State Map）：只在成功趟内与 @State 同周期刷新并被渲染读取');
+    assert.equal(/@State ackIndex/.test(DETAIL_CODE), false,
+      'ackIndex 不得声明为 @State（Map 入 @State 无先例且会引入第二条刷新路径）');
+
+    // (2) 唯一重算调用点：countUndelivered( 全页恰好一次，且只在 refreshPendingCount 内；
+    //     喂给 pendingCount 的必须是这个返回值（pendingFactLine 的入参不变，仍是 pendingCount）。
+    assert.equal((DETAIL_CODE.match(/countUndelivered\(/g) ?? []).length, 1,
+      'countUndelivered( 全页只能调用一次（唯一重算点，不得在 load/refresh 里各写一份）');
+    const recount = blockOf(DETAIL_CODE, 'private refreshPendingCount(): void {');
+    assert.match(recount, /chatStore\.readAcks\(this\.chatId\)/, '重算前必须先刷新回执索引（同一趟读盘）');
+    assert.match(recount, /this\.ackIndex = built\.index;/, '重算必须先把新索引落到 ackIndex 字段');
+    assert.match(recount, /this\.pendingCount = countUndelivered\(this\.localTexts, this\.ackIndex, this\.messages\);/,
+      'pendingCount 必须逐字来自 countUndelivered(localTexts, ackIndex, messages)（先退场后扣回执，纯函数内部定）');
+    assert.match(recount, /catch \{\s*\}/,
+      'readAcks 抛错时 catch 必须为空（保持 prior pendingCount + prior ackIndex，绝不写新计数）');
+    assert.equal(DETAIL.includes('sent-from-this-device prompts neither transcribed nor acked'), true,
+      'pending 口径必须以注释逐字钉死：sent-from-this-device prompts neither transcribed nor acked');
+
+    // (3) load() 成功路径：对账之后恰好重算一次（失败 / 声明在途路径不重算——它们
+    //     都在对账行之前 return，位置钉即结构钉）。
+    const loadBlock = blockOf(DETAIL_CODE, 'private async load(): Promise<void> {');
+    assert.equal((loadBlock.match(/this\.refreshPendingCount\(\);/g) ?? []).length, 1,
+      'load() 内必须恰好重算一次（成功路径）');
+    assert.ok(loadBlock.indexOf('this.refreshPendingCount();') > loadBlock.indexOf('this.localTexts = reconcileLocalTexts'),
+      'load() 的重算必须排在对账之后（先退场本地条目，再按回执扣减计数）');
+
+    // (4) refreshTranscript() 成功路径：替换闸内、对账之后恰好重算一次；闸外一次都不许有
+    //     （失败 / 0 条被挡的刷新保持 prior count，见 CDA-12 的闸外缺席钉）。
+    const refresh = blockOf(DETAIL_CODE, 'private async refreshTranscript(): Promise<void> {');
+    const guard = blockOf(refresh, 'if (incomingCount > 0 || this.messages.length === 0) {');
+    assert.equal((guard.match(/this\.refreshPendingCount\(\);/g) ?? []).length, 1,
+      '替换闸内必须恰好重算一次');
+    assert.ok(guard.indexOf('this.refreshPendingCount();') > guard.indexOf('this.localTexts = reconcileLocalTexts'),
+      '闸内重算必须排在对账之后（顺序：落转录 → 对账 → 重算）');
+    assert.equal((refresh.match(/this\.refreshPendingCount\(\);/g) ?? []).length, 1,
+      'refreshTranscript() 内重算只能落在闸内这一次（失败路径不许另开重算）');
+
+    // (5) sendNow 成功后仍走同一重算点（新本地条目进列表后立即按回执口径计数）。
+    const sendNow = blockOf(DETAIL_CODE, 'private async sendNow(): Promise<void> {');
+    assert.match(sendNow, /this\.refreshPendingCount\(\);/,
+      'sendNow() 写成功后必须经同一重算点更新条数（不另写一份计数逻辑）');
+
+    // (6) 小字渲染点：只在 MessageRow 的 user 分支、参数 deliveredTag 非空时出现；
+    //     转录行调用必须传空串（转录气泡绝不带小字——已进转录本身即事实）。
+    const userBranch = between(DETAIL_CODE, "if (role === 'user') {", "} else if (role === 'tool') {");
+    assert.match(userBranch, /if \(deliveredTag\.length > 0\) \{[\s\S]*Text\(deliveredTag\)/,
+      'user 分支必须只在 deliveredTag 非空时渲染小字 Text(deliveredTag)');
+    assert.match(DETAIL_CODE, /this\.MessageRow\(item\.role, item\.text, ''\)/,
+      '转录行必须传空小字参数（已进转录的气泡不带已送达小字）');
+
+    // (7) store 侧：readAcks 走与 readDeclarations 同一条只读文件列举路径，独立于 loadChat；
+    //     目录缺失即空索引，文件名先过 tp- 白名单，正文交 buildAckIndex 计 skipped。
+    assert.match(STORE, /import \{ CHAT_ACKS_DIR, buildAckIndex \} from '\.\.\/model\/chatAck';/,
+      'chatStore 必须从纯模型引入回执目录名与索引构造（不自写第二份解析）');
+    const readAcks = between(STORE, 'readAcks(sessionId: string): AckIndexBuild {', 'hasDeclaration(id: string)');
+    assert.match(readAcks, /fs\.listFileSync\(dir\)/, 'readAcks 必须列举 chat-acks/<sessionId>/ 目录（与 readDeclarations 同一读法）');
+    assert.match(readAcks, /isPromptId\(stem\)/, '文件名 stem 必须先过 tp- 白名单才读正文');
+    assert.match(readAcks, /return buildAckIndex\(texts\);/,
+      'readAcks 必须把正文整批喂给 buildAckIndex 并原样返回 {index, skipped}');
+    assert.equal(/loadChat/.test(readAcks), false,
+      'readAcks 不得依赖 loadChat（转录缺失时回执仍须可读）');
   });
 });

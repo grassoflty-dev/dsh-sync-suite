@@ -9,8 +9,9 @@
 //  2. 闸门的优先级：不可见 → ''；忙 → 忙的原因；正文有问题 → 那句原因；否则 ''；
 //  3. 非 `tab-` 会话**永远不可见**（画了就是假入口：宿主一定以 `E_PROMPT_SESSION_NOT_ALLOWED` 拒收）；
 //  4. 整片文案里**没有送达词汇**（没有回执就不许有送达状态），用一张禁用词表逐字钉住。
-// 另加（b63a）：输入框自适应高度的源码形状——`TextArea` 不设固定高度、用 `minLines(2)` /
-// `maxLines(6)`（SDK `text_area.d.ts` 已核：未设高度时按内容自适应，设了高度则固定）。
+// 另加（b63a；b64 S-lane 改走双参 SCROLL overload）：输入框自适应高度的源码形状——`TextArea`
+// 不设固定高度、用 `minLines(2)` / `maxLines(6, { overflowMode: MaxLinesMode.SCROLL })`
+// （SDK `text_area.d.ts` 已核：未设高度时按内容自适应，设了高度则固定；双参 overload 溢出框内滚动）。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -371,11 +372,16 @@ function textAreaChain() {
   return COMPOSER_SOURCE.slice(start, end);
 }
 
-describe('输入框自适应高度：minLines(2) / maxLines(6)、无固定高度（b63a）', () => {
-  test('CC-60 TextArea 必须声明 minLines(2) 与 maxLines(6)（默认 2 行起、高到 6 行）', () => {
+describe('输入框自适应高度：minLines(2) / maxLines(6, SCROLL)、无固定高度（b63a；b64 S-lane）', () => {
+  test('CC-60 TextArea 必须声明 minLines(2) 与 maxLines(6, { overflowMode: MaxLinesMode.SCROLL })（默认 2 行起、高到 6 行后框内滚动）', () => {
     const chain = textAreaChain();
     assert.match(chain, /\.minLines\(2\)/, '起始高度必须是 2 行（minLines(2)）');
-    assert.match(chain, /\.maxLines\(6\)/, '增长上限必须是 6 行（maxLines(6)）');
+    // b64 retarget（点名，S-lane）：旧断言 `\.maxLines\(6\)` 钉单参截断形态；S-lane 已改双参
+    // SCROLL overload（API 20，`text_area.d.ts:898`），旧正则不再命中。替换为逐字双参形状。
+    assert.match(chain, /\.maxLines\(6, \{ overflowMode: MaxLinesMode\.SCROLL \}\)/,
+      '增长上限必须是 6 行且走双参 SCROLL overload（maxLines(6, { overflowMode: MaxLinesMode.SCROLL })）');
+    assert.equal(/\.maxLines\(6\)/.test(chain), false,
+      '单参 maxLines(6) 形态必须绝迹（截断显示已被 SCROLL overload 取代）');
   });
 
   test('CC-61 TextArea 不得再设固定高度（设了高度，SDK 的按内容自适应就不生效）', () => {
