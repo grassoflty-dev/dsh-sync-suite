@@ -6,9 +6,9 @@
  * - **可发消息**（`tab-`：平板自己声明、电脑采纳出来的会话）：底部是真实输入区
  *   `components/ChatComposer`。写下的消息先落共享仓库的 `chat-prompts/<tab-id>/<tp-id>.json`
  *   （`services/chatPromptStore`），再由电脑上的 DSH 在它自己的同步周期里投递进会话
- *   （`docs/CHAT-SEND-PATH.md` §2/§3）。写成功的本机反馈只有两样：列表下方一颗本机气泡 +
- *   输入区上方那句「本机写了 N 条还在等同步」的事实行；**没有**「已送达 / 发送成功」这类状态
- *   （平板收不到回执，不许伪造）。
+ *   （`docs/CHAT-SEND-PATH.md` §2/§3）。写成功当场的反馈只有两样：列表下方一颗本机气泡 +
+ *   输入区上方那句条数事实行。投递状态不许凭空宣称：只有电脑侧落账回执到达（`chat-acks/`，
+ *   b64）时，对应本地气泡下方才以回执小字如实标注；没有回执就什么都不说。
  * - **只读**（电脑上人建的会话）：同一会话同一时刻只有一个写者（`docs/CHAT-SYNC.md` §1/§5），
  *   平板在这里续写会制造两条分叉的事件流（§1.1 的坏结局）。这一支的底部（demo 放输入区的位置）
  *   按**有没有归一化后的远程目标**二选一（b48C 口径）：有目标 → 唯一出口「在电脑上继续」（跳远程
@@ -62,6 +62,7 @@ import { APP_VERSION } from '../common/version';
 import { formatChatTime, reconcileLocalTexts } from '../model/chatList';
 import type { ChatIndexEntry, ChatKind, ChatMessage, LocalTextEntry } from '../model/chatList';
 import {
+  DELIVERED_TAG,
   EMPTY_DETAIL_SENDABLE,
   EMPTY_TITLE_SENDABLE,
   NOTICE_READ_ONLY,
@@ -73,6 +74,10 @@ import {
   COMPOSER_JOURNAL_WARN,
   COMPOSER_WRITE_FAILED_REASON
 } from '../model/chatComposer';
+import { countUndelivered, isDelivered } from '../model/chatAck';
+import type { AckIndexBuild, ChatAck } from '../model/chatAck';
+import { parseAssistantText } from '../model/chatRender';
+import type { RenderBlock, RenderSpan } from '../model/chatRender';
 import { remoteGateStateOf } from '../model/remoteCapability';
 import type { RemoteGateInput, RemoteGateState } from '../model/remoteCapability';
 import { resolveTargetInstance, targetRowsOf } from '../model/instanceTarget';
@@ -189,7 +194,11 @@ struct ChatDetail {
    * 只放模型里那句冻结文案 `COMPOSER_JOURNAL_WARN`；`outcome.journal` 的 typed 原因只作诊断，不上屏。
    */
   @State journalWarn: string = '';
-  /** 本机日志里「已经写进共享仓库、还没被同步带过去」的条数（只来自 store，不是电脑的判决）。 */
+  /**
+   * 输入区上方事实行的条数 N（b64 起为回执感知口径）：本机发出、既没进转录也没拿到电脑
+   * 回执的本地条目数，由 `refreshPendingCount()` 在成功趟内以 `countUndelivered` 重算。
+   * 不再是待恢复记录（journal）的条数——那条口径自 b64 起退场为显示来源。
+   */
   @State pendingCount: number = 0;
   /**
    * 本机已经写成功的乐观条目（乐观显示用）：`id` 是 `send()` 返回的 tp-id（可能为空串，
@@ -199,6 +208,14 @@ struct ChatDetail {
    * 每次**换一个新数组**（`@State` 数组不原地 push：原地修改不会触发刷新）。
    */
   @State localTexts: LocalTextEntry[] = [];
+  /**
+   * 电脑回执索引（b64）：**普通字段，不是 `@State`**。全站没有 `@State Map` 先例，
+   * 而本字段只在 `load()` / `refreshTranscript()` 成功趟内、与替换 `messages` /
+   * `localTexts` 的同一次更新里被整体换新（见 `refreshPendingCount()`），渲染读它
+   * 发生在那次 `@State` 变更触发的重建周期内，不需要第二条刷新路径。
+   * 初值为空索引：转录还没到、回执也没到时所有本地条目都只是「未投递」，诚实而非错误。
+   */
+  private ackIndex: Map<string, ChatAck> = new Map<string, ChatAck>();
 
   /** 消息流滚动控制器：打开会话时停在最新一条（与 demo 的行为一致）。 */
   private listScroller: Scroller = new Scroller();
@@ -360,6 +377,8 @@ struct ChatDetail {
       this.messages = result.messages === undefined ? [] : result.messages;
       // b60：转录刚被替换，按新转录的 promptId 退场已进转录的本地条目；还没进转录的原样保留。
       this.localTexts = reconcileLocalTexts(this.localTexts, this.messages);
+      // b64：同一趟成功更新里刷回执索引并重算条数（对账之后；失败/声明在途路径不重算，保持旧值）。
+      this.refreshPendingCount();
       this.scrollToLatest();
     } catch (error) {
       if (this.disposed) {
@@ -427,6 +446,8 @@ struct ChatDetail {
         this.messages = result.messages === undefined ? [] : result.messages;
         // b60：与转录替换同一道闸——按新转录退场本地条目；被闸挡下（0 条）或失败的刷新不碰本地条目。
         this.localTexts = reconcileLocalTexts(this.localTexts, this.messages);
+        // b64：重算也在同一道闸内、对账之后；被闸挡下或失败的刷新不重算（prior count 保留）。
+        this.refreshPendingCount();
         this.scrollToLatest();
       }
     } catch {
@@ -636,9 +657,31 @@ struct ChatDetail {
     return isChatSessionId(this.chatId);
   }
 
-  /** 读本机日志里还没同步过去的条数（只读 store 的投影；读不到由 store 兜底成 0）。 */
+  /**
+   * 刷回执索引并重算条数（b64：全页**唯一**的 pending 重算点）。
+   *
+   * 口径钉死：pending = sent-from-this-device prompts neither transcribed nor acked
+   * （本机发出、既没被转录退场、也没拿到电脑回执的本地条目数；纯函数 `countUndelivered`
+   * 内部先按转录对账、再逐条扣回执，被拒条目回执永不到、照常计数——不据此发明失败状态）。
+   *
+   * 顺序：先读回执整批换新 `ackIndex`，再算条数。回执目录不存在是合法空态（空索引 →
+   * 条数退化为「退场后剩余本地条目数」），照常成立。`readAcks` 抛错时（store 读法本就
+   * 内部兜底，此处是防御兜底）：**保持 prior pendingCount + prior ackIndex 不动**——
+   * prior 值即 journal 时代留下的条数，也就是本口径切换前的显示来源；绝不写一个
+   * 没有回执凭据的新计数。
+   *
+   * 调用点只有五处：`aboutToAppear` / `onPageShow` 初次装配、`load()` 成功路径对账之后、
+   * `refreshTranscript()` 替换闸内对账之后、`sendNow()` 写成功之后。失败 / 被闸挡下的
+   * 刷新不经过这里（prior count 保留），见 CDA-16 的结构钉。
+   */
   private refreshPendingCount(): void {
-    this.pendingCount = chatPromptStore.pendingCountFor(this.chatId);
+    try {
+      const built: AckIndexBuild = chatStore.readAcks(this.chatId);
+      this.ackIndex = built.index;
+      this.pendingCount = countUndelivered(this.localTexts, this.ackIndex, this.messages);
+    } catch {
+      // 回执读失败 ⇒ 什么都不换：prior pendingCount 与 prior ackIndex 原样保留（防御兜底）
+    }
   }
 
   /**
@@ -646,8 +689,8 @@ struct ChatDetail {
    *
    * 成功：把**真正写下去的那串正文与 send 返回的 tp-id**（`{id: outcome.id, text: sent}`）追加进
    * 本机气泡列表（**换一个新数组**，不原地 push）、清空输入区、
-   * 重读本机条数。**不弹 toast**——气泡与「本机写了 N 条还在等同步」那一行才是反馈；写成功也不等于
-   * 电脑已经投递（平板没有回执，任何「已送达」状态都是伪造的）。
+   * 经同一重算点更新条数。**不弹 toast**——气泡与输入区上方条数事实行才是反馈；刚写成功时
+   * 回执不可能已经到，绝不当场宣称投递（回执到达后由门控在本地气泡下如实标注）。
    * 失败：`sendFailure` 由输入区用危险色常驻显示，用户看得见「这条没写进去」。
    * 记录没写成（非致命）：`journalWarn` 用警告色另起一行，说清「消息写下了、但可能丢」。
    * 无论成败都在 `finally` 里放开单飞：失败可以原样再试，不会把按钮永久卡在忙碌态。
@@ -796,25 +839,40 @@ struct ChatDetail {
    *   这样即使没有头像也不靠猜。
    * - system / other：与 assistant 同形，角色小字写清是谁。
    *
-   * 参数只收**基础类型**（role / 正文）：`@Builder` 传对象是按值快照，消息列表刷新时会粘住旧值。
+   * 参数只收**基础类型**（role / 正文 / 小字）：
+   * `@Builder` 传对象是按值快照，消息列表刷新时会粘住旧值。
+   * `deliveredTag` 只对还没进转录的本地气泡有值（调用方以回执门控给出），转录行恒传空串——
+   * 已进转录本身即事实，气泡下不重复标注。
+   *
+   * 正文渲染（b64）：user / assistant 两支都委托 `MessageBody(text)`——每次渲染对当前
+   * `text` 现算 `parseAssistantText` 后按块铺排，本地条目与转录行走同一条路径，
+   * typed markdown 同样格式化（Phase-1 既定）。
+   * 复制语义随之变：长按复制的是渲染后的文本（API 20 起 Text+Span 往剪贴板放
+   * HTML 格式内容，见 `SpanText` 注释），`**粗**` 这类原样源码不再被复制——
+   * SDK 声明里没有「复制原样源码」的开关，这是明示的行为变更，不是静默漂移。
    */
   @Builder
-  MessageRow(role: string, text: string) {
+  MessageRow(role: string, text: string, deliveredTag: string) {
     if (role === 'user') {
       Row() {
-        Column() {
-          Text(text)
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .fontColor($r('app.color.text_primary'))
-            .textAlign(TextAlign.Start)
-            .copyOption(CopyOptions.LocalDevice)
+        Column({ space: SPACING.xs }) {
+          Column() {
+            this.MessageBody(text)
+          }
+          .constraintSize({ maxWidth: USER_BUBBLE_MAX_WIDTH })
+          .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
+          .backgroundColor($r('app.color.brand_soft'))
+          .borderRadius(RADIUS.md)
+          .alignItems(HorizontalAlign.Start)
+          if (deliveredTag.length > 0) {
+            Text(deliveredTag)
+              .fontSize(FONT.caption)
+              .lineHeight(LINE_HEIGHT.caption)
+              .fontColor($r('app.color.text_secondary'))
+              .textAlign(TextAlign.End)
+          }
         }
-        .constraintSize({ maxWidth: USER_BUBBLE_MAX_WIDTH })
-        .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
-        .backgroundColor($r('app.color.brand_soft'))
-        .borderRadius(RADIUS.md)
-        .alignItems(HorizontalAlign.Start)
+        .alignItems(HorizontalAlign.End)
       }
       .width('100%')
       .justifyContent(FlexAlign.End)
@@ -839,13 +897,7 @@ struct ChatDetail {
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
-        Text(text)
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
-          .fontColor($r('app.color.text_primary'))
-          .width('100%')
-          .textAlign(TextAlign.Start)
-          .copyOption(CopyOptions.LocalDevice)
+        this.MessageBody(text)
       }
       .width('100%')
       .padding({ top: SPACING.md, bottom: SPACING.md })
@@ -861,7 +913,7 @@ struct ChatDetail {
         this.messages,
         (item: ChatMessage, index: number) => {
           ListItem() {
-            this.MessageRow(item.role, item.text)
+            this.MessageRow(item.role, item.text, '')
           }
         },
         (item: ChatMessage, index: number) => `msg-${index}-${item.role}`
@@ -870,6 +922,159 @@ struct ChatDetail {
     .width('100%')
     .layoutWeight(1)
     .scrollBar(BarState.Off)
+  }
+
+  /**
+   * 正文 Markdown 渲染（b64 Phase-1）：每次渲染都对当前 `text` 现算 `parseAssistantText`，
+   * 按块分发铺排。为什么不缓存：`@Builder` 传对象是按值快照，把解析结果存进 `@State`
+   * 或消息对象都会粘住旧值（`model/chatRender` 文件头的口径）；现算一次纯扫描的成本
+   * 远小于长列表滚动的帧预算，且上限（20000 字 / 200 块）由模型钉死。
+   *
+   * 块口径（与模型一一对应，页面只做视觉映射）：
+   * - paragraph / blockquote：`SpanText` 扁平 spans；blockquote 另加软底左条
+   *   （`brand_soft` + `RADIUS.sm`，既有令牌，不嵌块）；
+   * - heading：字号令牌只有三级（`FONT` title 20 / body 16 / caption 14），一级标题用
+   *   `FONT.title`、二三级用 `FONT.body`，一律加粗（`forceBold`）——没有第四个字号可发明；
+   * - unorderedList / orderedList：逐条一行，前缀由页面生成（`• ` / `${i+1}. `，
+   *   模型不保留原号），条目左内边距 `SPACING.sm` 作最小悬挂缩进；
+   * - codeBlock：等宽原文 + 软底（`brand_soft` + `RADIUS.sm` + `SPACING.sm` 边距）。
+   *   `lang`（含 katex / mermaid）只在模型里保留，页面**不**假装渲染成公式/图——
+   *   一律惰性原样显示，Phase-1 无语言标签（标签行徒增噪声，待真渲染时再议）。
+   * 空块列表（空文本）渲染不出任何东西，消息本身已在上游被丢弃。
+   */
+  @Builder
+  MessageBody(text: string) {
+    Column({ space: SPACING.sm }) {
+      ForEach(
+        parseAssistantText(text),
+        (block: RenderBlock, blockIndex: number) => {
+          if (block.type === 'paragraph') {
+            this.SpanText(block.spans, FONT.body, LINE_HEIGHT.body, false, '')
+          } else if (block.type === 'heading') {
+            if (block.level === 1) {
+              this.SpanText(block.spans, FONT.title, LINE_HEIGHT.title, true, '')
+            } else {
+              this.SpanText(block.spans, FONT.body, LINE_HEIGHT.body, true, '')
+            }
+          } else if (block.type === 'blockquote') {
+            Column() {
+              this.SpanText(block.spans, FONT.body, LINE_HEIGHT.body, false, '')
+            }
+            .width('100%')
+            .padding({ top: SPACING.xs, bottom: SPACING.xs, left: SPACING.md, right: SPACING.md })
+            .backgroundColor($r('app.color.brand_soft'))
+            .borderRadius(RADIUS.sm)
+            .alignItems(HorizontalAlign.Start)
+          } else if (block.type === 'unorderedList') {
+            Column({ space: SPACING.xs }) {
+              ForEach(
+                block.items,
+                (itemSpans: RenderSpan[], itemIndex: number) => {
+                  this.SpanText(itemSpans, FONT.body, LINE_HEIGHT.body, false, '• ')
+                },
+                (itemSpans: RenderSpan[], itemIndex: number) => `ul-${blockIndex}-${itemIndex}`
+              )
+            }
+            .width('100%')
+            .padding({ left: SPACING.sm })
+            .alignItems(HorizontalAlign.Start)
+          } else if (block.type === 'orderedList') {
+            Column({ space: SPACING.xs }) {
+              ForEach(
+                block.items,
+                (itemSpans: RenderSpan[], itemIndex: number) => {
+                  this.SpanText(itemSpans, FONT.body, LINE_HEIGHT.body, false, `${itemIndex + 1}. `)
+                },
+                (itemSpans: RenderSpan[], itemIndex: number) => `ol-${blockIndex}-${itemIndex}`
+              )
+            }
+            .width('100%')
+            .padding({ left: SPACING.sm })
+            .alignItems(HorizontalAlign.Start)
+          } else if (block.type === 'codeBlock') {
+            Text(block.text)
+              .fontSize(FONT.body)
+              .lineHeight(LINE_HEIGHT.body)
+              .fontColor($r('app.color.text_primary'))
+              .fontFamily('monospace')
+              .width('100%')
+              .textAlign(TextAlign.Start)
+              .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
+              .backgroundColor($r('app.color.brand_soft'))
+              .borderRadius(RADIUS.sm)
+              .copyOption(CopyOptions.LocalDevice)
+          }
+        },
+        (block: RenderBlock, blockIndex: number) => `blk-${blockIndex}-${block.type}`
+      )
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /**
+   * 一段行内 spans → 一个 `Text`（Span 子组件承载行内样式）。
+   *
+   * 复制语义（b64 明示的行为变更，勿静默漂移）：`copyOption(LocalDevice)` 保留，
+   * 但自 API 20 起 `Text` 含 Span 子组件时往剪贴板放的是渲染后的文本
+   * （HTML 格式内容，SDK `text.d.ts` copyOption 段），`**粗**` / 反引号等原始
+   * markdown 源码**不再**被复制。SDK 声明里没有「复制原文源码」的开关
+   * （`bindSelectionMenu` 可自造菜单，但那不是 Phase-1 的面）——要恢复源码复制
+   * 必须另行设计并在真机上验，本批只把这条变更写明。
+   *
+   * `prefix` 是列表条目的行首符（`• ` / `N. `），由页面生成、以普通 span 拼在最前；
+   * 空串即无前缀。字号/行高由调用方按块种类给令牌；`forceBold` 给标题用
+   * （标题 spans 多为无标志文本，不加此参会被 SpanRun 的 Normal 字重压掉）。
+   */
+  @Builder
+  SpanText(spans: RenderSpan[], fontSize: number, lineHeight: number, forceBold: boolean, prefix: string) {
+    Text() {
+      if (prefix.length > 0) {
+        this.SpanRun(prefix, false, false, false, '', false)
+      }
+      ForEach(
+        spans,
+        (span: RenderSpan) => {
+          this.SpanRun(span.text, span.bold === true, span.italic === true, span.code === true,
+            span.url === undefined ? '' : span.url, forceBold)
+        },
+        (span: RenderSpan, spanIndex: number) => `span-${spanIndex}`
+      )
+    }
+    .fontSize(fontSize)
+    .lineHeight(lineHeight)
+    .fontColor($r('app.color.text_primary'))
+    .width('100%')
+    .textAlign(TextAlign.Start)
+    .copyOption(CopyOptions.LocalDevice)
+  }
+
+  /**
+   * 单个行内 span → 一个 `Span`：粗→`FontWeight.Bold`、斜→`FontStyle.Italic`、
+   * 代码→`monospace`、链接→`brand` 色。四条映射各自独立打在同一条属性链上，
+   * 故「粗体里的代码 / 链接」天然叠加，与模型的标志语义一致。
+   *
+   * 链接 Phase-1 只着色：**不挂任何点击处理**（Span 声明支持 onClick，
+   * 本批明令不用——CDA-15 钉死全页无 onClick）。点不点、怎么点归后续批次。
+   * 参数全为基础类型（`@Builder` 传对象快照口径，见 MessageRow 注释）；
+   * `url` 空串表示非链接。字号不写在这里：Span 未设字号时继承父 `Text`
+   * （SDK `span.d.ts` 继承清单含 fontSize/fontWeight 等），故标题的字号由
+   * `SpanText` 的入参决定，本处只管字重/字形/字体族/颜色。
+   */
+  @Builder
+  SpanRun(text: string, bold: boolean, italic: boolean, code: boolean, url: string, forceBold: boolean) {
+    if (code) {
+      Span(text)
+        .fontFamily('monospace')
+        .fontWeight(forceBold || bold ? FontWeight.Bold : FontWeight.Normal)
+        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+        .fontColor(url.length > 0 ? $r('app.color.brand') : $r('app.color.text_primary'))
+    } else {
+      Span(text)
+        .fontWeight(forceBold || bold ? FontWeight.Bold : FontWeight.Normal)
+        .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
+        .fontColor(url.length > 0 ? $r('app.color.brand') : $r('app.color.text_primary'))
+    }
   }
 
   /**
@@ -1068,8 +1273,10 @@ struct ChatDetail {
   /**
    * 本机已经写成功的消息（b52 的乐观显示，b60 起与转录用户消息同形）：
    * 每条直接复用转录用户消息的渲染路径 `MessageRow('user', ...)`——靠右、`brand_soft`、
-   * `RADIUS.md`、宽度上限与正文字体全由那一条路径决定，不再自带第二套气泡样式，
-   * 也不再在每颗气泡下面挂一行小字：本地气泡与转录里的提问在屏幕上没有区别。
+   * `RADIUS.md`、宽度上限与正文字体全由那一条路径决定，不自带第二套气泡样式。
+   * b64 起唯一差别：电脑回执已到的条目在气泡下方多一行回执小字
+   * （`isDelivered(item.id, ackIndex)` 门控，字面只有模型 `DELIVERED_TAG` 一份）；
+   * 没有回执的条目与转录提问在屏幕上没有区别（正文同经 MessageBody 解析）。
    * 为什么还分开画：这些正文还没进转录的那一刻，转录里自然没有它们；一旦某条进了转录，
    * `reconcileLocalTexts` 在转录替换时把它退场（见 `load()`/`refreshTranscript()`），
    * 这里只画还没退场的那几条。列表按写入顺序；`@State` 数组每次换新，不原地修改。
@@ -1080,7 +1287,7 @@ struct ChatDetail {
       ForEach(
         this.localTexts,
         (item: LocalTextEntry, index: number) => {
-          this.MessageRow('user', item.text)
+          this.MessageRow('user', item.text, isDelivered(item.id, this.ackIndex) ? DELIVERED_TAG : '')
         },
         (item: LocalTextEntry, index: number) => `local-${index}-${item.text.length}`
       )

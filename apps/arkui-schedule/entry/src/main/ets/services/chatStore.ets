@@ -7,6 +7,7 @@
  *   chats/index.jsonl             ← 只追加的列表投影
  *   chats/<id>/meta.json          ← 元信息 + 租约（本层只读，不校验租约）
  *   chats/<id>/session.jsonl      ← 明文事件流
+ *   chat-acks/<tab-id>/<tp-id>.json ← 电脑侧投递落账回执（b64 只读，见 readAcks）
  * ```
  *
  * 三条约定（读取路径仍是只读；唯一写口见 `hideChat`）：
@@ -46,6 +47,11 @@ import type {
 // mod-chat-declaration：声明文件的目录名 / id 判据 / 解析（纯模型，本层只读它们，不重写规则）。
 import { CHAT_DECLARATIONS_DIR, isChatSessionId, parseDeclaration } from '../model/chatDeclaration';
 import type { ChatDeclaration } from '../model/chatDeclaration';
+// b64：回执目录名与索引构造只来自纯模型 chatAck（本层只列目录 + 读正文，不自写解析规则）；
+// tp- 文件名白名单来自 chatPrompt 的 isPromptId（与回执模型同一条命名空间判据）。
+import { CHAT_ACKS_DIR, buildAckIndex } from '../model/chatAck';
+import type { AckIndexBuild } from '../model/chatAck';
+import { isPromptId } from '../model/chatPrompt';
 // mod-app-chat-hide：写侧只复用 chatHide 的纯逻辑（确认文案 / 行形状 / 只追加 / 四阶段原因），
 // 不在此处重写折叠，也不产生任何 unarchive 行。
 import {
@@ -276,6 +282,53 @@ export class ChatStore {
       return 'other';
     }
     return declaredPresetOf(rows, id);
+  }
+
+  /**
+   * 读某条会话的电脑回执（`chat-acks/<sessionId>/<tp-id>.json`，b64）：只读、绝不抛，
+   * 与 `loadChat` **完全独立**——转录缺失（声明行 / 文件不完整）时回执仍须可读。
+   *
+   * 读法逐条镜像 `readDeclarations`：先 `listFileSync` 列目录（不存在 ⇒ 空索引、`skipped` 0，
+   * 这是合法状态「还没收到过回执」，不是错误），文件名必须是 `<tp-id>.json`
+   * （stem 过 `isPromptId` 才读正文，其余名字跳过），单条读不出只少这一条；正文整批交给
+   * 纯模型 `buildAckIndex`（字节框架 + 键集 fail-closed，坏条计入 `skipped`，合法重复先到先得）。
+   * 会话 id 不是 `tab-` 命名空间时直接空索引：回执目录只对平板声明的会话存在，
+   * 胡拼的 id 绝不组成路径（与 `declarationPresetOf` 同一道闸）。
+   */
+  readAcks(sessionId: string): AckIndexBuild {
+    const empty: AckIndexBuild = buildAckIndex([]);
+    if (typeof sessionId !== 'string' || !isChatSessionId(sessionId)) {
+      return empty;
+    }
+    const root: string = this.repoRoot();
+    if (root.length === 0) {
+      return empty;
+    }
+    const dir: string = `${root}/${CHAT_ACKS_DIR}/${sessionId}`;
+    let names: string[] = [];
+    try {
+      names = fs.listFileSync(dir);
+    } catch (error) {
+      // 目录不存在（还没收到过回执）⇒ 空索引、skipped 0；与转录在不在无关，单独成立
+      return empty;
+    }
+    const texts: string[] = [];
+    for (let index = 0; index < names.length; index++) {
+      const name: string = names[index];
+      if (name.length <= DECLARATION_SUFFIX_LENGTH || !name.endsWith(DECLARATION_SUFFIX)) {
+        continue;
+      }
+      const stem: string = name.slice(0, name.length - DECLARATION_SUFFIX_LENGTH);
+      if (!isPromptId(stem)) {
+        continue;
+      }
+      try {
+        texts.push(fs.readTextSync(`${dir}/${name}`));
+      } catch (error) {
+        // 单条读不出 ⇒ 少这一条回执（坏字节由 buildAckIndex 计 skipped，不影响其它条）
+      }
+    }
+    return buildAckIndex(texts);
   }
 
   /**
