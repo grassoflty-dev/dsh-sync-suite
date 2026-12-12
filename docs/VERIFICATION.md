@@ -3919,3 +3919,37 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - **保全与代价**：timeline 全量 manifest 基线（`.tmp/b62-device/before/`）对最终（`.tmp/b62-device2/after/`）**19 = 19、逐文件 sha256 相同**（集合比对 `diffEntries=0`；manifest 行序与 `now=` 行不同，评审已复算）；无任何日程写入。消耗：1 条消息 + 1 个完成 turn（助手文本 79 + 353 字，token 用量 `unverified`）、永久提交 `fbf3fb16` / `0ac11e95` / `eb5fb88f`、vc1000017→1000018 一次 `install -r`；0 新建会话。demo 渲染器对等（Markdown/KaTeX/Mermaid）仍开放，本批未动、未宣称对等。
 
 **证据指针**：`.tmp/b62-recon/REPORT.md`、`.tmp/b62-gates2/`（freeze2 捕获集）、`.tmp/b62-device/`（并行基线，未覆盖）、`.tmp/b62-device2/REPORT.md` + `.tmp/b62-device2/poll/diag-rpcid-NOTES.md`、`.tmp/b62-review/REVIEW-PHASE1.md` + `.tmp/b62-review/REVIEW-PHASE2.md`（`.tmp` 为 git-ignored 证据目录，指针风格与既有追加一致）。本轮 M7 只改这两份文档（本追加 + `docs/MODULES.md` §7.46），零行为变化。
+
+**追加（2026-12-11 夜 → 2026-12-12，b63 输入框自适应高度（封顶截断）+ 会话列表时间分组）**：本追加记录 b63 两条车道的代码事实、门、独立评审（Phase 2）与真机证据；上文判定不变，唯输入框「超过 6 行后框内滚动」的预期（nextplan §2.5 的验收设想）被本批真机结果**证伪并更正**为截断显示（见下「车道 A」，不得再宣称内滚动）。本批工作树未提交（HEAD `855b40d`，即 b62 已提交后的树；16 个 dirty 路径为 b63 产品/测试集）。
+
+**车道 A（输入框高度，`components/ChatComposer.ets`，唯一产品文件）**：SDK 逐字核过的 API——`text_area.d.ts`：未设高度时按内容自适应、设了 `.height(...)` 就固定（`:146` 一带，故删固定高度 `.height(SPACING.xl*4)`）；单参 `minLines`（`:879`，@since 20）与 `maxLines`（`:864`）。落地是 `.minLines(2)` + 单参 `.maxLines(6)`（项目目标 API 26，编译与运行时范围都满足），其余（计数、占位、原因行、写入锁定、`maxLength`）未动，纯模型未动。**真机高度（键盘在上帧内比较）**：空框 2 行高 121 < 3 行 166 < 4 行 211 < 5 行 256 < 6 行 301（+45/行）；8 行时高 301 == 6 行封顶（键盘收起帧为空框 128 / 封顶 308，恒定 +7 帧偏移已注明）；草稿清零后高度恢复 128、提示与 `0/4000` 恢复。**封顶行为 = 截断显示（CLIPPED），不是框内滚动**：7–8 行文本完整保留在框内文本与计数里（len 122、计数 `122/4000`、发送键可见可点），但不可见、不自动滚动（截图为证：框内是第 1–6 行、第 1 行仍在顶部；节点 `scrollable="false"` 在各阶段恒定出现，该标志本身不构成证明，截面证明靠截图 + 顶部行不变）；手指在封顶框内滑动与真实键盘下第 7 行后的光标跟随均 `unverified`（注入输入证据；滑动探针因键盘升起坐标漂移自失效、车道已如实记录）。根因是 API 选择本身：单参 `maxLines` 在**非内联（默认）样式**下按 SDK 设计截断（`text_area.d.ts:852`「In non-inline style, the text is truncated according to the number of lines」），当前 composer 用的正是默认非内联样式——截断是平台行为，不是本次改动的 bug；无数据丢失（全文保留、计数照常、发送键在位）。漏掉的候选机制（评审核出）：双参重载 `maxLines(lines, {overflowMode})`（`:898`，@since 20）配合 `MaxLinesMode.SCROLL`（`text_common.d.ts:2201` 一带，选项类型默认 CLIP），其在非内联样式下的运行时行为 SDK 未声明、**未试**，是后续探针候选、**未实现**，不得宣称已实现内滚动。评审的条件判定逐字登记：composer scroll 子项 **PARTIAL**；若内部滚动被当作硬性通过判据，该子项 **FAIL**（原文条件：`if internal scroll is a hard criterion the sub-claim FAILs`）——本批以「如实登记截断限制」的方式收尾（增长+封顶+计数稳定已证），滚动子项不记通过。随附两处措辞订正（本轮 M7，均为 wording-only、断言语义不变）：`ChatComposer.ets` 高度注释里「超过 6 行后框内滚动（真机表现待验）」改为上述截断实情；`chatDemoAlign.test.mjs` 对应 assert 的消息同步改写。
+
+**车道 B（列表时间分组）**：demo §9 的四标签——今天 / 昨天 / 7 天内 / 30 天内（`docs/CHAT-DEMO-INTEGRATION.md:264` staged 逐字）——由新纯函数 `groupChatsByTime`（`model/chatList.ts`）以**日历日差**分桶实现，桶语义镜像 `formatChatTime` 的时区/墙钟分支（zoned 转本地、unzoned 取墙钟日期、zoned 不可解析回落墙钟，同源同分支，代码注释明写）。§9 未定义、超出 demo 标签的尾部分桶是本批车道的决定并如实标注（不冒充 demo）：更早（>30 天）、时间未知（`updatedAt` 缺失/不可解析，标签复用模块既有 `UNKNOWN_TIME`）；未来时间戳钳入今天（差值 ≤0）；空组不渲染；输入顺序原样保留、不重排（调用方先以 `sortChats(updated)` 倒序喂入）。渲染三面：DotsPane 与 CloudChatPane 各自的 `GroupHeader`、Chats 页的分组 `ListItem`（每面一份近同构的 builder——三份重复登记为维护性 P3，后续触碰时再抽共用件）；纯模型与渲染层均未新增状态。`Chats.ets` 一面要单独标注：分组代码在、靠 `Index.ets:573` 的 legacy 兜底路由可达（`pages/Chats` 已注册路由），但**当前 Home 外壳无入口、不可达**（rail 只有三面板+设置），且未做真机捕获——两面板是真机证明面，Chats 面既不得称真机已证、也不得称死代码。守卫重定向：WS-07（`chatHideWriteScope`）严格更强（数据源逐字钉为 `groupChatsByTime(this.visibleChats)`、恰好两层 `ForEach` + 恰好一处 `ChatRow(`、组头切片禁止任何行动作、旧扁平负控原样保留，再加导入真纯函数的 flatten 语义断言：集合相等、每行恰一次、桶与标签顺序、未来钳入今天；旧断言文本在替换注释里逐字保留，按名替换）；六个守卫文件的重定向净 **+21 条断言**（守卫文件 +18、`chatDemoAlign` 的 CC 钉 +3，评审亲 recount），其中三处 token-swap 站点只是把必需 token 换成 grouped 形状、无内层/负控伴随，按存在性钉子记为弱残余（P3）。基数对账未决：此前车道记录的「6 文件合计 168」与实测 **133 个叶子测试**对不上，评审从 freeze 捕获也无法复算——本追加只记实测数，168 一说标为未决出处，不得引用为已核事实。分组从同一快照重算，**不修复**列表行陈旧缺陷 #16b（分组只会忠实地把陈旧日期分进桶）。
+
+**门（freeze 捕获集 `.tmp/b62-gates2/b63_*`，评审 Phase 2 逐文件亲核）**：
+
+| 门 | 结果 |
+| --- | --- |
+| bump | `versionCode` 1000018→1000019 一行改动；**前后均无 BOM**，其余字节逐字不变、长度同为 199 B（逐字节核过；不得写「保留了 BOM」） |
+| `node tools/build.mjs --check`（仓库根） | PASS（tsc + 三处 `node --check`，EXIT=0） |
+| App 全量（freeze，首次运行即过、无重跑触发） | **PASS 3918 tests / 555 suites / pass 3918 / fail 0**（capture 尾行；OH3 ✔ 在该次运行内 3948 ms 通过） |
+| `validate-app` | 8/8（JSON5/JSON 70、相对 import 731、main 静态 import 1011、页面 12、rawfile/git 2） |
+| `tsc -p tools/tsconfig.json` | exit 0 |
+| overlay 状态（门前/门后） | applied=false，orphans=0（两端同；HEAD `855b40d` 前后不变，16 路径门前/门后集合逐字节相同） |
+
+历史归因（沿用 b62 批准口径）：更早一次 OH3 时序失败（`overlayHygiene.test.mjs:263`）记于 b62 integration 运行、本次 freeze 首次运行未复现；GCA-04 按名重定向（2→3）的历史见 b62 追加，站得住。插件代码 b63 未动，插件套件未在本次 freeze 重跑，以上任一数字都不冒充插件重跑结果。
+
+**独立评审（`.tmp/b63-review/REVIEW-B63-PHASE2.md`）**：**PASS-with-P3（条件性）**——P0 0 / P1 0 / P2 0（条件为：以「如实登记截断限制」收尾；若内部滚动是硬判据则子项 FAIL、结论随之降级，见车道 A 逐字条件），P3 共 6 组：① composer 超 6 行截断 vs「框内滚动」目标（含未试的 `MaxLinesMode.SCROLL` 重载探针）；② 两处过期滚动措辞（composer 注释 + CDA assert 消息，本轮 M7 已按评审要求改写、语义不变）；③ 三处 token-swap 存在性弱钉；④ `GroupHeader` 三面重复（抽共用件为后续）；⑤ Chats.ets 分组面在当前外壳不可达的标注义务；⑥ 执行方计数措辞出入（suites 553-vs-555 应以捕获的 555 为准、168-vs-133 基数未决）。b62 Phase 1 的 R-P3-1…5 五条测试质量项原样结转、未升级（b63 分组守卫的「正则+负控+语义」写法是它们日后补强的范式，不是本批关闭项）。
+
+**真机（2026-12-12，平板 `192.168.1.6:33023`，绝缘于上文 b62 证据）**：
+
+- **构建 vc1000019**：Rule 9 `CompileArkTS` EXECUTED×1、`ERROR` 0、**零 ArkTS 修复**；签名第一次即成功；`install -r` 已验证 versionCode 1000019（updateTime 1797035910781，install/firstInstall 未变）。外壳偏差同前例：devecocli 在 BUILD SUCCESSFUL 后挂住（低 CPU 存活），外壳被杀后 `finally` 未跑，经既定流程手工跑 `overlay-restore.ps1` 并独立复核 `applied=false`/`orphans=0`、手工跑 HAP 验收通过（偏差已登记，非静默）。设备侧 HAP 字节同一性仍 `unverified`（Permission denied，预期）。
+- **Composer**（既有 `tab-be6eb…` ChatDetail，装后 pid 19747，纯草稿、无发送）：高度表、截断实情、清零恢复均见车道 A；逐行打字方式的账外偏差（底行输入、Enter 后停顿、第 7–8 行改用无点击注入）车道报告已逐帧登记，本追加不复述细节。**发送键全程未点**，零发送由 prompt 文件计数证清：dots×3、cloud×2，与基线同 id 同大小同 mtime。
+- **分组**：Dots 面板「昨天」`b59复测 · 2026-12-11 22:50 · 9 条消息」、「7 天内」`测试 · 2026-12-10 19:46 · 2 条消息」；Cloud 面板「昨天」`测试`（`tab-60513c7c2d23b5b8`，mc4）；空组（今天/30 天内/更早/时间未知）在两面均不渲染；组次序与 `updated` 倒序自 dump 文本核验。Chats 页分组未做真机捕获（当前外壳不可达，见车道 B 标注）。
+- **保全与代价**：timeline 全量 manifest 对全新基线 **19 = 19、逐文件 sha256 相同**，且与 b62 的 Dec-11 参考 manifest 亦逐项相同（两组 0-diff 对照都在证据里）；chats 索引/meta/session 前后逐字节相同。基线 refs 已由 b62-device2 车道推进到 `eb5fb88f…`（如实记为实际）。代价：**0 消息、0 turn、0 新建会话**（车道 B 亦未新建云端会话——既有 `tab-605…` 系 b61 复用、本批未动它）、vc1000018→1000019 一次 `install -r`。
+
+**PENDING USER RESTART（Lead 要求登记，近逐字）**：DSH 主进程仍是今日 **08:09:52 启动**的那一份（用户自 b62 以来未重启）；运行中的 PC 导出器仍早于 rpcId 发布、本机退场在真机上仍不可验。用户重启 DSH 之后，重新导出应会带上 `source.rpcId`，届时可在**既有**的 `b59-refresh-fresh`（`tab-be6eb…`）与 `b62-arrival-check`（`tab-be6eb…`）消息上直接核验退场、无需任何新发送。重启未由任何车道执行。
+
+**demo 渲染器对等仍开放**：Markdown/KaTeX/Mermaid 的缺口未因本批有任何变化；`.tmp/b62-demo-parity/REPORT.md` 的 Phase-1 原生子集推荐（Option B：纯 TS 解析器 + ArkUI 富文本、KaTeX/Mermaid 进 Phase-2 决策门）仍是立场，本批无渲染器代码、未宣称任何渲染对等。
+
+**证据指针**：`.tmp/b63b/`（车道 B）、`.tmp/b63-guards/`、`.tmp/b62-gates2/b63_*`（freeze 捕获集）、`.tmp/b63-device/REPORT.md`、`.tmp/b63-review/REVIEW-B63-PHASE2.md`、`.tmp/b62-nextplan/REPORT.md`、`.tmp/b62-demo-parity/REPORT.md`（`.tmp/b63a/` 目录不存在——车道 A 的 SDK 核查与真机账在 b63-device 报告与评审 Phase 2 §2 里）（`.tmp` 为 git-ignored 证据目录，指针风格与既有追加一致）。本轮 M7 改动 = 本追加 + `docs/MODULES.md` §7.47 + 上述两处措辞订正（composer 注释一处、`chatDemoAlign` assert 消息一处，语义均为 wording-only、断言不变），零行为变化。

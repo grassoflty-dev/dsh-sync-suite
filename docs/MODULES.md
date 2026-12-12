@@ -2302,3 +2302,25 @@ PC 侧加一句「已送达」也不行：它对发送方（平板）不可见�
 **明确没改的东西**：协调器/策略/冷启动纯模型与 `Home.ets` 逐字节未动；不新增触发名（闭集五名不变）、不新增定时器/轮询/订阅；插件代码 b62 未动；`assertWritable` 与恢复分支语义未动；没有回执、没有「已送达」、没有跟随者静默跳过（跟随者等同一次周期）；`refreshTranscript()` 自身守卫（失败不擦屏、零条不清空、闸内对账）未动。
 
 **未验证 / 留待后续（登记，不宣称关闭）**：真机同实例退场（须过期导出器经重启换上带 `source.rpcId` 的载荷后另证；重启本身未授权未做——R2-P3-3）；完成路径不清点 pending 的陈旧计数行（R2-P3-1，`ChatDetail.ets:640-642` 一带只在 appear/show/发送时清点，FRAME-C 可见 ×1 而 journal 已空，下次 show 自愈，后续候选为周期 await 后补一次清点，本批未修）；负对照 skipped-timing（导出晚于 K+240，探针 fg 不到期数据点只是时序归因，不是缺口关闭——R2-P3-2）；CDA-14 配置门/绑定范围/中间 `disposed` 钉子缺口与池侧 `__proto__`/空白覆盖缺口、authored ancestry map（R-P3-1…5，测试质量 P3）；`[sync-trigger] foreground` hilog 行真机未读；demo 渲染器对等（Markdown/KaTeX/Mermaid）仍开放，本批未做。
+
+## 7.47 b63 批次：输入框自适应高度（2→6 行封顶、超出截断）+ 会话列表按时间分组（2026-12-11 夜 → 2026-12-12，工作树**未提交**，HEAD `855b40d`）
+
+**动因与更正**：nextplan（`.tmp/b62-nextplan/REPORT.md` §1/§2）登记的两项 demo 对等缺口本批落地——输入区自适应高度、列表时间分组（§9 demo 标签）。一处验收设想被真机证伪并更正：输入框超过 6 行是 **截断显示**（单参 `maxLines` 非内联样式的 SDK 既定行为），不是框内滚动；「框内滚动」的目标子项记 PARTIAL（硬判据则 FAIL），双参 `MaxLinesMode.SCROLL` 重载为未试的后续探针。既有「固定高度」记录（下文链上各行）保留为历史，不改写，由本节取代。
+
+**本批登记的三项能力（落到既有模块条目上增量登记，不新建平行模块行）**：
+
+| 既有模块（条目位置） | 本批增量 | 关键行 / 钉子 |
+| --- | --- | --- |
+| 输入区组件 `components/ChatComposer.ets`（`mod-app-chat-composer`，§7.37/§7.45/§7.46） | 删固定 `.height(SPACING.xl*4)`（设高度即禁内容自适应，SDK `:146`），改 `.minLines(2)` + 单参 `.maxLines(6)`（`text_area.d.ts:879/:864`，@since 20，项目 API 26）；增长由消息列表 `layoutWeight(1)` 吃掉，计数/发送键位置不跳。**封顶语义如实登记：超出 6 行截断、不滚动、不自动跟随**（文本保留在框内且可发送、计数照常，7 行起不可见）；`heightAdaptivePolicy` 默认已是 `MAX_LINES_FIRST`、不产生滚动，未加；内联样式未用（会改编辑形态且失焦失效）。高度注释与 CDA assert 消息中原「框内滚动」措辞由 M7 订正为截断实情（wording-only） | `ChatComposer.ets:131-145`（注释订正后）；钉子：`chatDemoAlign` CC-60/CC-61 + CDA 源码形状钉（`minLines(2)`/`maxLines(6)`/TextArea 链无 `.height(`；评审登记：只钉形状、对 CLIP/SCROLL 运行时区别无感）；真机：2 行 121 < 3 行 166 < 4 行 211 < 5 行 256 < 6 行 301（+45/行），8 行 == 301 封顶、文本 len 122 保留（见 VERIFICATION 追加） |
+| 纯模型 `model/chatList.ts`（§7.44 chatList 行 / §7.45 对账行） | 新增纯函数 `groupChatsByTime(entries, nowMs)`：以日历日差分桶（镜像 `formatChatTime` 的 zoned/墙钟分支，同一套分支同源），保输入序不重排。demo §9 四标签原文照用；§9 未定义的尾部分桶为本批明写决定：`更早`（>30 天）、`时间未知`（复用既有 `UNKNOWN_TIME`）；未来时间戳钳入今天、空组不产出。函数头注释明写两个尾桶「不冒充 demo 标签」 | `chatList.ts` `TIME_GROUP_LABELS` + `groupChatsByTime`（函数头决定清单）；用例：`chatList.test.mjs` 分组块（今天/昨天/6 天/29 天/31 天/空/坏时间、zoned 跨午夜、未来钳制、顺序保持、入参不改） |
+| 列表面 `pages/Chats.ets` + `pages/panes/{DotsPane,CloudChatPane}.ets`（三面列表条目链；Chats 页另见 `mod-app-chat-composer` 详情链） | 三面同批分组渲染：外层 `ForEach(groupChatsByTime(…))` 产组头、内层原行构建不变（Chats 为分组 `ListItem`、两面板各一份 `GroupHeader` builder，三份近同构重复登记为维护 P3）；零新增 `@State`；组头不带任何行动作。`Chats.ets` 一面单独标注：当前 Home 外壳不可达（rail 无入口、仅注释提及），靠 legacy `Index.ets:573` 兜底路由 `pushUrl` 可达，未真机捕获——两面板是真机证明面 | 三文件 diff;守卫：WS-07 按名重定向为严格更强版（数据源逐字一次 + 两层 ForEach + 一处 ChatRow + 组头禁行动作 + 旧扁平负控保留 + 导入真函数的 flatten 语义断言，旧断言文本在注释里逐字留存）；守卫文件净 +18、`chatDemoAlign` CC 钉 +3（评审 recount +21）；三处 token-swap 站点（paneLayout ×2、uiTokens ×1）为存在性弱钉（P3）；基数口径：实测 6 文件 133 个叶子测试，先前「168」一说与此对不上、未决，不得引用 |
+
+**未动且不得误读**：分组重算自同一快照，不修复列表行陈旧 #16b（根因仍 `unverified`，分组只忠实分桶陈旧日期）；composer 纯模型（`model/chatComposer.ts`）未动——布局常量不进纯模型维持不变；回车不发送、写入锁定、计数/原因行三色分工未动；RemoteCommandComposer 的同款固定高度配方明确不在本批范围（nextplan §2.2 已注明别捆绑）。
+
+**门与真机（数字与 `docs/VERIFICATION.md` §15.44 b63 追加一致）**：bump vc1000018→1000019 一行改动、前后均无 BOM、其余字节不变（199 B）；App 全量 freeze PASS 3918 tests / **555** suites（以捕获为准，先前 553 一说作废）、首次运行通过、OH3 ✔，validate 8/8、tsc 0、overlay 门前门后干净；插件未动未重跑。评审 PASS-with-P3（条件性，P0/P1/P2 0、P3 六组见追加；滚动作硬判据则降级）。真机 vc1000019 一次 `install -r`：composer 草稿账（初始 2 行起、长到 6 行封顶、超出截断且计数/发送在位、清零恢复）与三面分组账（两面板真机分组捕获、Chats 未捕获）见追加；**零发送**由 prompt 文件计数（dots×3/cloud×2、同 id 同尺寸同 mtime）证清，**0 消息 / 0 turn / 0 新建会话**；timeline 19=19 逐文件 sha 相同（对新基线与 b62 参考皆然）。**PENDING USER RESTART**：运行中 DSH 仍是 08:09:52 启动的进程、导出器仍早于 rpcId 发布，真机退场仍不可验；用户重启后再导出即可在既有消息（`b59-refresh-fresh`/`b62-arrival-check`）上核验，本批任何车道未执行重启。
+
+**回滚**：还原 `ChatComposer.ets` 的 min/maxLines 三行（含注释）、删除 `groupChatsByTime` 及三面分组外层与组头、并把守卫重定向还原到扁平单层形状（含 WS-07 按名改回、token-swap 站点还原）即可；无数据迁移（分组是纯读侧投影，composer 是纯布局）。回滚后输入区回固定高（约 3 行可见）、列表回扁平（WS-07-gated 缺口复现）。
+
+**明确没改的东西**：`model/chatComposer.ts`、`homeGlobalRefresh`/`syncTriggerPolicy`/冷启动单例与 `Home.ets`、插件全树、chat-prompts 线格式与投递账本、`assertWritable`、回执词汇（无「已送达」新句）均未动；不新增依赖、不引入渲染器；不新增定时器/轮询/触发名。
+
+**未验证 / 留待后续（登记，不宣称关闭）**：`MaxLinesMode.SCROLL` 双参重载在非内联样式下是否真滚动（后续探针，本批未试；在此之前不得宣称框内滚动）；封顶框内手指滑动与真实键盘光标跟随（注入证据外 `unverified`，`scrollable="false"` 恒定出现不单独构成证明）；三处 token-swap 弱钉 + CDA-14 配置门/绑定范围/中间 `disposed` 缺口 + 池侧 `__proto__`/空白覆盖 + authored ancestry map（结转的测试质量 P3）；`GroupHeader` 三份重复（下次触碰时抽共用件）；Chats.ets 分组面在当前外壳不可达、待产品入口决定、未真机捕获（legacy Index 路由可达）；168-vs-133 基数出入未决；#16b 列表行陈旧未修；PENDING USER RESTART 后的 rpcId 退场补证（重启未做、不得代为执行）；demo 渲染器对等（`.tmp/b62-demo-parity/REPORT.md` Phase-1 原生子集推荐仍立场，本批无渲染器代码）。
