@@ -286,7 +286,7 @@ test('C6 根页不渲染任何 section body（也不直接挂实现宿主）', (
   }
 });
 
-test('C7 四个设置子页（+ Instances）在两份页面清单都登记（main 12 / harmony 13）', () => {
+test('C7 四个设置子页（+ Instances）在两份页面清单都登记（main 12 / harmony 14，含 LocalHost）', () => {
   const readPages = (relative) => JSON.parse(readFileSync(join(ETS_ROOT, '..', 'resources', relative), 'utf8')).src;
   const main = readPages('base/profile/main_pages.json');
   const harmony = readPages('../../harmony/resources/base/profile/main_pages.json');
@@ -298,7 +298,9 @@ test('C7 四个设置子页（+ Instances）在两份页面清单都登记（mai
     assert.ok(harmony.includes(route), `harmony 清单缺少 ${route}`);
   }
   assert.equal(main.length, 12, 'main 清单应为 12 页（原 9 + 三个设置子页）');
-  assert.equal(harmony.length, 13, 'harmony 清单应为 13 页（原 10 + 三个设置子页）');
+  assert.equal(harmony.length, 14, 'harmony 清单应为 14 页（原 10 + 三个设置子页 + pages/LocalHost）');
+  assert.ok(harmony.includes('pages/LocalHost'),
+    'harmony 清单必须登记第 14 页 pages/LocalHost（b64 内嵌宿主页；13 → 14 的唯一新增）');
   assert.equal(new Set(main).size, main.length, 'main 清单不得重复登记');
   // 删除实例子页已删除：两份清单都不得再登记它（否则打包会因缺文件失败、或留下一条死路由）。
   assert.equal(main.some((page) => page.includes('SettingsInstances'))

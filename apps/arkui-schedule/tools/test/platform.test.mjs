@@ -52,29 +52,29 @@ test('platform：setPlatform 写回 globalThis，未知值归一化为 harmony',
 
 test('features：默认全部关闭（Android 侧 fail-closed）', () => {
   resetFeatures();
-  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false });
+  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false, embeddedHost: false });
 });
 
 test('features：setFeatures 按字段合并，非布尔值按 false 处理', () => {
   resetFeatures();
   setFeatures({ handwriting: true });
-  assert.deepEqual(getFeatures(), { handwriting: true, ocr: false });
+  assert.deepEqual(getFeatures(), { handwriting: true, ocr: false, embeddedHost: false });
 
   setFeatures({ ocr: true });
-  assert.deepEqual(getFeatures(), { handwriting: true, ocr: true });
+  assert.deepEqual(getFeatures(), { handwriting: true, ocr: true, embeddedHost: false });
 
   setFeatures({ handwriting: false });
-  assert.deepEqual(getFeatures(), { handwriting: false, ocr: true });
+  assert.deepEqual(getFeatures(), { handwriting: false, ocr: true, embeddedHost: false });
 
   setFeatures({ ocr: 'yes' });
-  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false });
+  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false, embeddedHost: false });
 
   setFeatures({});
-  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false });
+  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false, embeddedHost: false });
 
-  setFeatures({ handwriting: true, ocr: true });
+  setFeatures({ handwriting: true, ocr: true, embeddedHost: false });
   resetFeatures();
-  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false });
+  assert.deepEqual(getFeatures(), { handwriting: false, ocr: false, embeddedHost: false });
 });
 
 test('features：getFeatures 返回副本，外部修改不影响全局状态', () => {
@@ -83,7 +83,7 @@ test('features：getFeatures 返回副本，外部修改不影响全局状态', 
   const snapshot = getFeatures();
   snapshot.ocr = false;
   snapshot.handwriting = true;
-  assert.deepEqual(getFeatures(), { handwriting: false, ocr: true });
+  assert.deepEqual(getFeatures(), { handwriting: false, ocr: true, embeddedHost: false });
   resetFeatures();
 });
 

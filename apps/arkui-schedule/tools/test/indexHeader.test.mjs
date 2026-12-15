@@ -211,7 +211,7 @@ describe('外壳页头（Home + ShellRail）：唯一设置出口 + 无假动作
     assert.match(RAIL, /label: '云端对话'/);
   });
 
-  test('H-2 设置出口唯一 + 四面板 pushUrl 正向清单：dots 1 / 日程 2 / 远程 2 / 云端 1（只到只读详情），且无跨节页', () => {
+  test('H-2 设置出口唯一 + 四面板 pushUrl 正向清单：dots 2 / 日程 2 / 远程 2 / 云端 2（各 ChatDetail + LocalHost 钩子，只到只读详情），且无跨节页', () => {
     // 旧 headerActionTwo: '⚙ 设置' 的唯一出口属性 → 现在由 rail 齿轮 + 父页 openSettings 承担。
     assert.match(RAIL, /const SETTINGS_GLYPH: string = '⚙';/);
     assert.match(RAIL, /SettingsRow\(\) \{/, '齿轮行 builder 必须在 rail 里');
@@ -253,25 +253,57 @@ describe('外壳页头（Home + ShellRail）：唯一设置出口 + 无假动作
     // blanket ban，云端落真后必须放行 pages/ChatDetail。这里不用「只禁三个目标」的宽松版收尾，
     // 而是补一张**逐面板正向清单**：次数 + 字面目标 + 非字面目标三项同时逐字钉住当前真值，
     // 任何面板多出第二处 pushUrl 或改了目标都会红；上面的跨节页 / 设置根页禁令原样保留。
-    // 真值来自当前源码：dots 1（只读详情，old→new：scaffold 0 → 真实列表 1）；
+    // 真值来自当前源码：dots 2（只读详情 pages/ChatDetail 字面量 1 处 + b64 LocalHost
+    // 钩子 route 动态 1 处，old→new：真实列表 1 → 按目标计 2，见下方目标钉子）；
     // 日程 2（pages/Edit、pages/Detail）；远程 2（动态 routeToRemote() 与 ROUTE_INSTANCES）；
-    // 云端 1（pages/ChatDetail）。其余三面板的清单逐字不动。
+    // 云端 2（pages/ChatDetail 字面量 + openLocalHost 的 route 钩子动态各 1，b64 P1b 同款
+    // retarget：旧 count==1 被 dots 计数断言先行抛出而遮蔽，dots 修好后才暴露云端同形漂移）。
+    // 日程与远程两面板的清单逐字不动。
     const pushInventory = [
-      { name: 'DotsPane.ets', source: PANE_CODES[0], count: 1, literal: ['pages/ChatDetail'], dynamic: [] },
+      { name: 'DotsPane.ets', source: PANE_CODES[0], count: 2, literal: ['pages/ChatDetail'], dynamic: ['route'] },
       { name: 'SchedulePane.ets', source: code, count: 2, literal: ['pages/Edit', 'pages/Detail'], dynamic: [] },
       { name: 'InstancesPane.ets', source: INSTANCES_CODE, count: 2, literal: [],
         dynamic: ['routeToRemote()', 'ROUTE_INSTANCES'] },
-      { name: 'CloudChatPane.ets', source: PANE_CODES[1], count: 1, literal: ['pages/ChatDetail'], dynamic: [] }
+      { name: 'CloudChatPane.ets', source: PANE_CODES[1], count: 2, literal: ['pages/ChatDetail'], dynamic: ['route'] }
     ];
     for (const entry of pushInventory) {
       const calls = entry.source.match(/pushUrl\s*\(/g) ?? [];
       assert.equal(calls.length, entry.count,
-        `${entry.name}: pushUrl 次数必须是 ${entry.count}（多一处即红，云端必须是恰好一处）`);
+        `${entry.name}: pushUrl 次数必须是 ${entry.count}（多一处或少一处即红）`);
       const literal = [...entry.source.matchAll(/pushUrl\(\{\s*url:\s*'([^']+)'/g)].map((m) => m[1]);
       assert.deepEqual(literal, entry.literal, `${entry.name}: pushUrl 字面目标清单必须逐字一致`);
       const dynamic = [...entry.source.matchAll(/pushUrl\(\{\s*url:\s*([A-Za-z_]\w*(?:\(\))?)/g)].map((m) => m[1]);
       assert.deepEqual(dynamic, entry.dynamic, `${entry.name}: pushUrl 非字面目标清单必须逐字一致`);
     }
+    // b64 P1b（old→new，收紧）：旧清单只钉 dots 1 处（ChatDetail）。LocalHost 落地后 dots 恰有
+    // 两处 pushUrl，retarget 为按目标计数：字面量 'pages/ChatDetail' 一处 + 动态 route 一处，两目标
+    // 必须互不相同；route 只能来自平台钩子 embeddedHostPageRoute()，且鸿蒙侧返回值逐字钉
+    // 'pages/LocalHost'（共享侧为空串、入口不渲染，口径与 embeddedHost/platform 守卫一致）。
+    const dotsLiteral = [...PANE_CODES[0].matchAll(/pushUrl\(\{\s*url:\s*'([^']+)'/g)].map((m) => m[1]);
+    const dotsDynamic = [...PANE_CODES[0].matchAll(/pushUrl\(\{\s*url:\s*([A-Za-z_]\w*(?:\(\))?)/g)].map((m) => m[1]);
+    assert.deepEqual(dotsLiteral, ['pages/ChatDetail'], 'dots 字面 pushUrl 目标必须只有 pages/ChatDetail');
+    assert.deepEqual(dotsDynamic, ['route'], 'dots 动态 pushUrl 目标必须是 route 变量（LocalHost 钩子），不得是别的动态表达式');
+    assert.equal(new Set([...dotsLiteral, ...dotsDynamic]).size, 2,
+      'dots 两处 pushUrl 必须指向两个不同目标（ChatDetail 与 LocalHost 钩子 route），同目标重复即红');
+    assert.match(PANE_CODES[0], /const route: string = embeddedHostPageRoute\(\);/,
+      'dots 动态目标 route 必须只来自 embeddedHostPageRoute() 平台钩子');
+    assert.match(PANE_CODES[0], /router\.pushUrl\(\{\s*url: route,/,
+      'dots 推 LocalHost 必须走 url: route（共享层零 LocalHost 路径字面量）');
+    const harmonyPf = readFileSync(join(here, '..', '..', 'entry', 'src', 'harmony', 'ets', 'common', 'platformFeatures.ets'), 'utf8');
+    assert.match(harmonyPf, /return 'pages\/LocalHost';/,
+      '鸿蒙侧 embeddedHostPageRoute() 必须逐字返回 pages/LocalHost（dots 第二处 pushUrl 的真实目标）');
+    // 云端同形钉子（与 dots 逐项同口径）：字面 ChatDetail + 动态 route 两目标互不相同，
+    // route 只来自同一平台钩子（返回值已在上面逐字钉为 pages/LocalHost）。
+    const cloudLiteral = [...PANE_CODES[1].matchAll(/pushUrl\(\{\s*url:\s*'([^']+)'/g)].map((m) => m[1]);
+    const cloudDynamic = [...PANE_CODES[1].matchAll(/pushUrl\(\{\s*url:\s*([A-Za-z_]\w*(?:\(\))?)/g)].map((m) => m[1]);
+    assert.deepEqual(cloudLiteral, ['pages/ChatDetail'], '云端字面 pushUrl 目标必须只有 pages/ChatDetail');
+    assert.deepEqual(cloudDynamic, ['route'], '云端动态 pushUrl 目标必须是 route 变量（LocalHost 钩子），不得是别的动态表达式');
+    assert.equal(new Set([...cloudLiteral, ...cloudDynamic]).size, 2,
+      '云端两处 pushUrl 必须指向两个不同目标（ChatDetail 与 LocalHost 钩子 route），同目标重复即红');
+    assert.match(PANE_CODES[1], /const route: string = embeddedHostPageRoute\(\);/,
+      '云端动态目标 route 必须只来自 embeddedHostPageRoute() 平台钩子（openLocalHost）');
+    assert.match(PANE_CODES[1], /router\.pushUrl\(\{\s*url: route,/,
+      '云端推 LocalHost 必须走 url: route（共享层零 LocalHost 路径字面量）');
     assert.match(INSTANCES_CODE, /const ROUTE_INSTANCES: string = 'pages\/Instances';/,
       'InstancesPane 的 ROUTE_INSTANCES 必须仍是设置实例路由（不是跨节页）');
     assert.equal(/\.enabled\(false\)/.test(INSTANCES_CODE), false, '远程 DSH 主操作不再禁用');

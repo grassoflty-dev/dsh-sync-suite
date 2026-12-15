@@ -541,9 +541,10 @@ describe('D-06..D-10 源码守卫：删除入口住在远程实例列表的每�
       assert.ok(root.includes(retryable), `设置根页缺少可重试绑定：${retryable}`);
     }
     // 两份页面清单都要登记这四条真实路由，且条目数与「删掉一行」后的树一致。
+    // b64 P1b（old→new，收紧）：harmony 13 → 14，第 14 页逐字钉 pages/LocalHost（内嵌宿主页只在鸿蒙清单）。
     const pageLists = [
       ['entry/src/main/resources/base/profile/main_pages.json', 12],
-      ['entry/src/harmony/resources/base/profile/main_pages.json', 13]
+      ['entry/src/harmony/resources/base/profile/main_pages.json', 14]
     ];
     for (const [rel, count] of pageLists) {
       const doc = JSON.parse(readFileSync(join(APP, rel), 'utf8'));
@@ -552,6 +553,10 @@ describe('D-06..D-10 源码守卫：删除入口住在远程实例列表的每�
       for (const route of ['pages/Settings', 'pages/SettingsSync', 'pages/SettingsExportImport',
         'pages/SettingsApi', 'pages/Instances']) {
         assert.ok(doc.src.includes(route), `${rel} 缺少真实路由 ${route}`);
+      }
+      if (rel.includes('/harmony/')) {
+        assert.ok(doc.src.includes('pages/LocalHost'),
+          `${rel} 必须登记第 14 页 pages/LocalHost（b64 内嵌宿主页；13 → 14 的唯一新增）`);
       }
     }
   });
