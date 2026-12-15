@@ -11,6 +11,8 @@
     "deliveryWithInstall": true,
     "installationFree": false,
     "pages": "$profile:main_pages",
+    "compressNativeLibs": true,
+    "extractNativeLibs": true,
     "abilities": [
       {
         "name": "EntryAbility",
@@ -21,6 +23,10 @@
         "orientation": "auto_rotation",
         "startWindowIcon": "$media:icon",
         "startWindowBackground": "$color:start_window_background",
+        "backgroundModes": [
+          "taskKeeping"
+        ],
+        "launchType": "singleton",
         "exported": true,
         "skills": [
           {
@@ -43,6 +49,32 @@
       },
       {
         "name": "ohos.permission.STYLUS_FRAME_BOOST"
+      },
+      // 内嵌本地宿主最小声明面（b64 P1a，对齐探针 compat 形态）：taskKeeping 运行锁 +
+      // 进程终止回呼 + 随包 Node 原生库加载/匿名可执行内存（均为开放权限，非 ACL）。
+      // 探针声明面里其余权限（READ_WRITE_DOCUMENTS_DIRECTORY 等）本切片不用，不声明。
+      {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING"
+      },
+      {
+        "name": "ohos.permission.PREPARE_APP_TERMINATE",
+        "reason": "$string:prepare_app_terminate",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
+        "name": "ohos.permission.INHERIT_PARENT_PERMISSION",
+        "reason": "$string:inherit_parent_permission",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
+        "name": "ohos.permission.kernel.IGNORE_LIBRARY_VALIDATION",
+        "reason": "$string:ignore_library_validation",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
+        "name": "ohos.permission.kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY",
+        "reason": "$string:exempt_anonymous_executable_memory",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
       }
     ]
   }
