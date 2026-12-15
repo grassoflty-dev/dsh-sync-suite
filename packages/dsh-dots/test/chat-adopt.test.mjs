@@ -863,7 +863,7 @@ test('ADP-39 面板采纳行（真实 dist/client.js）：一行一个冻结原�
   const ctx = {
     effect(fn) { const dispose = fn(); return typeof dispose === 'function' ? dispose : () => {} },
     locale: { register() { return () => {} }, bind() { return () => undefined } },
-    slots: { inject(_name, cb) { cb(); return () => {} }, register(_opts, component) { Panel = component; return () => {} } },
+    slots: { inject(_name, cb) { cb(); return () => {} }, register(options, component) { if (options.name === 'settings.section') Panel = component; return () => {} } },
   }
   captured.factory((id) => {
     if (id === 'react') return react

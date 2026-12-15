@@ -375,8 +375,10 @@ async function loadPanel() {
           register(options, component) { registers.push({ options, component }); return function () {} }
         }
       })
-      assert.equal(registers.length, 1, 'loader 必须恰好注册一个 settings.section 组件')
-      return { Panel: registers[0].component, injects, registers }
+      assert.equal(registers.length, 3, 'loader 必须恰好注册三个 slot 组件（main + sidebar.panellist + settings.section）')
+      const section = registers.find((entry) => entry.options.name === 'settings.section')
+      assert.ok(section, '必须注册 settings.section 组件')
+      return { Panel: section.component, injects, registers }
     })()
   }
   return loadedPromise
@@ -666,10 +668,20 @@ test('PLUGIN-3: clicking EVERY shipped button issues no banned sync RPC action',
 
 test('PLUGIN-4: dormant legacy SettingsPanel is not registered (its controls are provably unreachable)', () => {
   const src = readFileSync(clientSrcPath, 'utf8')
-  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 1, '只能有一个 slot 注入')
-  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 1, '只能有一个 settings.section 注册')
+  // b66 Stage-1：三个显式注册（main + sidebar.panellist + settings.section）；settings 仍恰好一个。
+  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 3, '必须恰好三个 slot 注入')
+  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 3, '必须恰好三个显式注册')
   const registration = sliceRegion(src, 'ctx.slots.register(', 'return { inject: inject, apply: apply }')
-  assert.match(registration, /\bDotsPanel\b/, '唯一注册的组件必须是 DotsPanel')
+  assert.equal(
+    (src.match(/name:\s*'settings\.section'/g) || []).length,
+    1,
+    'settings.section 只能注册一次'
+  )
+  assert.equal(
+    (registration.match(/\bDotsPanel\b/g) || []).length,
+    1,
+    'settings.section 注册的组件必须恰好是 DotsPanel 一次'
+  )
   assert.doesNotMatch(registration, /SettingsPanel|RemotePanel/, 'dormant 旧面板不得出现在注册处')
   const dotsBody = sliceRegion(src, 'function DotsPanel(props) {', '// 内部测试接缝')
   assert.doesNotMatch(dotsBody, /SettingsPanel|RemotePanel/, 'DotsPanel body 不得挂载 dormant 旧面板')

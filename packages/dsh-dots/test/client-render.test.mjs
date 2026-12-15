@@ -105,13 +105,16 @@ function renderPanel(mod, which) {
     },
     slots: {
       inject(name, cb) {
-        assert.equal(name, 'settings.section')
+        assert.ok(
+          ['main', 'sidebar.panellist', 'settings.section'].includes(name),
+          `本插件只注入这三个 slot，收到: ${name}`
+        )
         cb()
         return function () {}
       },
       register(options, component) {
         registered.push(options)
-        Panel = component
+        if (options.name === 'settings.section') Panel = component
         return function () {}
       }
     }
@@ -197,7 +200,17 @@ test('Card/Field 不得再用 arguments 取 children（React 不会这样传）'
 test('merged panel：同步组精简为地址/令牌/状态/一个动作（旧断言 retarget，旧能力 UI-dormant）', async () => {
   const { mod } = await loadClient()
   const { tree, registered } = renderPanel(mod)
-  assert.equal(registered.length, 1, '只允许一个 settings.section')
+  assert.equal(registered.length, 3, '三个显式注册：main + sidebar.panellist + settings.section')
+  assert.deepEqual(
+    registered.map((options) => options.name),
+    ['main', 'sidebar.panellist', 'settings.section'],
+    '注册名称与顺序固定'
+  )
+  assert.equal(
+    registered.filter((options) => options.name === 'settings.section').length,
+    1,
+    '只允许一个 settings.section'
+  )
   const group = groupOf(tree, 'dots')
   assert.equal(group.props.open, true, '同步组默认展开')
   assert.ok(textOf(group.props.children).includes('T:group.sync'), '页内分组标题必须取 group.sync（配置同步）')

@@ -193,7 +193,31 @@ window.__ModuleLoader__.load({
       "lean.remote.autostarted": "已在启动时自动恢复",
       "lean.remote.stopped": "未启动",
       "lean.remote.start.failed": "监听启动失败",
-      "lean.remote.listener-failed": "监听已失效（{code}）：{message}。面板不再显示「正在接受连接」。请点「停止接受连接」再点「开始接受连接」；若反复失败，请检查端口是否已被别的程序占用、网卡是否还连着。"
+      "lean.remote.listener-failed": "监听已失效（{code}）：{message}。面板不再显示「正在接受连接」。请点「停止接受连接」再点「开始接受连接」；若反复失败，请检查端口是否已被别的程序占用、网卡是否还连着。",
+      // b66 Stage-1：对端（电脑端 chats/ 投影）只读会话页；无工具行，故不含 peer.tool.*。
+      "peer.title": "电脑端会话",
+      "peer.loading": "加载中…",
+      "peer.empty": "还没有电脑端会话",
+      "peer.emptyHint": "电脑端推送会话后，这里会显示本机最近同步到的只读副本。",
+      "peer.unavailable": "电脑端会话不可用",
+      "peer.localCopy": "显示本机上次同步到的内容，不是实时。",
+      "peer.refresh": "刷新",
+      "peer.back": "返回",
+      "peer.retry": "重试",
+      "peer.continueOnOwner": "只读视图；继续对话请回到电脑端的 DSH。",
+      "peer.missing": "找不到这个电脑端会话（可能已删除、被隐藏，或尚未同步到本机）。",
+      "peer.noMessages": "这个会话没有可显示的对话内容。",
+      "peer.owner.pc": "电脑端",
+      "peer.preset.chat": "Chat",
+      "peer.preset.dots": "Dots",
+      "peer.messages": "共 {n} 条消息",
+      "peer.updated": "更新于 {stamp}",
+      "peer.workspace": "工作区：{name}",
+      "peer.role.user": "用户",
+      "peer.role.assistant": "助手",
+      "peer.error": "加载失败（{code}）",
+      "peer.integrity": "电脑端会话记录校验失败，无法显示。",
+      "peer.tooLarge": "电脑端会话超出大小上限，无法在页面中显示。"
     }
 
     const en = {
@@ -343,7 +367,31 @@ window.__ModuleLoader__.load({
       "lean.remote.autostarted": "Restored automatically at startup",
       "lean.remote.stopped": "Not started",
       "lean.remote.start.failed": "Listener failed to start",
-      "lean.remote.listener-failed": "Listener failed ({code}): {message}. The panel no longer claims it is accepting. Click “Stop accepting connections”, then “Start accepting connections”; if it keeps failing, check whether another program took the port or the network adapter is still connected."
+      "lean.remote.listener-failed": "Listener failed ({code}): {message}. The panel no longer claims it is accepting. Click “Stop accepting connections”, then “Start accepting connections”; if it keeps failing, check whether another program took the port or the network adapter is still connected.",
+      // b66 Stage-1: read-only peer (PC chats/ projection) page; no tool rows, so no peer.tool.*.
+      "peer.title": "PC sessions",
+      "peer.loading": "Loading…",
+      "peer.empty": "No PC sessions yet",
+      "peer.emptyHint": "Once the PC publishes sessions, their last synced read-only copy appears here.",
+      "peer.unavailable": "PC sessions unavailable",
+      "peer.localCopy": "Shows the last synced copy on this device, not live data.",
+      "peer.refresh": "Refresh",
+      "peer.back": "Back",
+      "peer.retry": "Retry",
+      "peer.continueOnOwner": "Read-only view; continue this conversation in DSH on the PC.",
+      "peer.missing": "This PC session could not be found (it may have been deleted, hidden, or not synced to this device yet).",
+      "peer.noMessages": "This session has no displayable messages.",
+      "peer.owner.pc": "PC",
+      "peer.preset.chat": "Chat",
+      "peer.preset.dots": "Dots",
+      "peer.messages": "{n} messages",
+      "peer.updated": "Updated {stamp}",
+      "peer.workspace": "Workspace: {name}",
+      "peer.role.user": "User",
+      "peer.role.assistant": "Assistant",
+      "peer.error": "Failed to load ({code})",
+      "peer.integrity": "The PC session record failed its integrity check and cannot be shown.",
+      "peer.tooLarge": "The PC session exceeds the size limit and cannot be shown here."
     }
 
     const DICTS = { zh: zh, en: en }
@@ -1940,6 +1988,313 @@ window.__ModuleLoader__.load({
     DotsPanel.CHAT_PROMPT_CODE_KEYS = CHAT_PROMPT_CODE_KEYS
 
     // ------------------------------------------------------------------
+    // b66 Stage-1：对端（电脑端 chats/ 投影）只读会话页
+    //
+    // 硬纪律（与 peer 页测试一一对应）：
+    //  - 严格只读：只调用 peerList / peerRead；没有输入框 / 发送 / 继续对话控件，
+    //    没有路由 / iframe，没有直接注入 HTML 的 API；消息只以文本节点渲染。
+    //  - 不轮询（Stage 1 决策）：mount + 显式刷新 + 返回时重列，页面不注册任何计时器。
+    //  - 不绑定会话控制器：main 的 key 用 dots-peer，绝不用保留的 conversation。
+    // ------------------------------------------------------------------
+    const PEER_PANEL_ID = 'dots-peer'
+
+    const PEER_STYLES = {
+      root: Object.assign({}, S.root, { gap: 12 }),
+      head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+      title: { fontSize: 16, fontWeight: 600, margin: 0, color: C.labelPrimary },
+      note: { fontSize: 11.5, margin: 0, color: C.labelTertiary, lineHeight: 1.5 },
+      meta: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: C.labelTertiary },
+      actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+      row: {
+        display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'stretch', textAlign: 'left',
+        padding: '10px 12px', border: '1px solid ' + C.borderL2, borderRadius: 10,
+        background: C.bgBase, color: C.labelPrimary, fontSize: 13, width: '100%',
+        boxSizing: 'border-box', cursor: 'pointer', fontFamily: 'inherit'
+      },
+      rowTitle: {
+        fontSize: 13, fontWeight: 600, color: C.labelPrimary,
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
+      },
+      messages: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
+      message: {
+        display: 'flex', flexDirection: 'column', gap: 3, padding: '8px 10px',
+        border: '1px solid ' + C.borderL1, borderRadius: 8, background: C.bgFloat, minWidth: 0
+      },
+      role: { fontSize: 11, fontWeight: 600, color: C.labelTertiary },
+      text: {
+        fontSize: 12.5, color: C.labelPrimary, whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word', margin: 0
+      }
+    }
+
+    /** b66：把只读错误映射成页面状态；不信任宿主文本，只认 code / details.reason。 */
+    function peerErrorView(error) {
+      const e = error && typeof error === 'object' ? error : {}
+      const code = asText(e.code) || 'E_UNKNOWN'
+      const details = e.details && typeof e.details === 'object' ? e.details : {}
+      const reason = asText(details.reason)
+      if (code === 'E_NO_PEER_REPO') return { state: 'unavailable' }
+      if (reason === 'peer-session-too-large') return { state: 'error', key: 'peer.tooLarge', code: code }
+      if (code === 'E_NOT_FOUND') return { state: 'error', key: 'peer.missing', code: code }
+      if (code === 'E_PEER_BAD_RECORD') return { state: 'error', key: 'peer.integrity', code: code }
+      return { state: 'error', key: 'peer.error', code: code }
+    }
+
+    function peerCount(value) {
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0
+    }
+
+    function peerPresetKey(preset) {
+      return preset === 'dots' ? 'peer.preset.dots' : 'peer.preset.chat'
+    }
+
+    /** 侧边栏图标：纯内联 SVG，装饰性（aria-hidden），可访问标签由 sidebar 条目的 label 提供。 */
+    function PeerSessionsIcon(props) {
+      const size = props && typeof props.size === 'number' && Number.isFinite(props.size) && props.size > 0
+        ? props.size
+        : 16
+      return h(
+        'svg',
+        {
+          viewBox: '0 0 24 24', width: size, height: size, fill: 'none',
+          stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round',
+          'aria-hidden': 'true', focusable: 'false'
+        },
+        h('rect', { x: 3, y: 4, width: 18, height: 12, rx: 2 }),
+        h('path', { d: 'M8 20h8M12 16v4' })
+      )
+    }
+
+    /**
+     * 对端只读会话页：列表 / 只读转录；不可用 / 空 / 缺少 / 完整性失败 / 过大 / 通用错误。
+     * 静默轮询已按 Stage-1 决策取消：只有 mount、显式刷新、返回时重列、错误重试。
+     */
+    function PeerSessionsPage(props) {
+      const tr = makeT(props)
+      const [view, setView] = React.useState('loading')
+      const [sessions, setSessions] = React.useState([])
+      const [session, setSession] = React.useState(null)
+      const [error, setError] = React.useState(null)
+      const alive = React.useRef(true)
+
+      async function loadList() {
+        if (!alive.current) return
+        setError(null)
+        setSession(null)
+        setView('loading')
+        const result = await rpcCall('peerList', {})
+        if (!alive.current) return
+        if (result && result.ok === true) {
+          const data = result.data && typeof result.data === 'object' ? result.data : {}
+          if (data.available === false) {
+            setSessions([])
+            setView('unavailable')
+            return
+          }
+          if (!Array.isArray(data.sessions)) {
+            setError({ key: 'peer.error', code: 'E_BAD_RESPONSE', from: 'list', id: '' })
+            setView('error')
+            return
+          }
+          setSessions(data.sessions)
+          setView(data.sessions.length === 0 ? 'empty' : 'list')
+          return
+        }
+        const mapped = peerErrorView(result && result.error)
+        if (mapped.state === 'unavailable') {
+          setSessions([])
+          setView('unavailable')
+          return
+        }
+        setError({ key: mapped.key, code: mapped.code, from: 'list', id: '' })
+        setView('error')
+      }
+
+      async function openSession(id) {
+        if (!alive.current) return
+        setError(null)
+        setSession(null)
+        setView('reading')
+        const result = await rpcCall('peerRead', { id: id })
+        if (!alive.current) return
+        if (result && result.ok === true && result.data && result.data.session && typeof result.data.session === 'object') {
+          setSession(result.data.session)
+          setView('read')
+          return
+        }
+        if (result && result.ok === true) {
+          setError({ key: 'peer.error', code: 'E_BAD_RESPONSE', from: 'read', id: id })
+          setView('error')
+          return
+        }
+        const mapped = peerErrorView(result && result.error)
+        if (mapped.state === 'unavailable') {
+          setSessions([])
+          setView('unavailable')
+          return
+        }
+        setError({ key: mapped.key, code: mapped.code, from: 'read', id: id })
+        setView('error')
+      }
+
+      function retry() {
+        if (error && error.from === 'read' && typeof error.id === 'string' && error.id !== '') {
+          openSession(error.id)
+          return
+        }
+        loadList()
+      }
+
+      React.useEffect(function () {
+        alive.current = true
+        loadList()
+        return function () {
+          alive.current = false
+        }
+      }, [])
+
+      const refreshBtn = h(
+        'button',
+        {
+          type: 'button', 'data-peer': 'refresh', style: S.btn,
+          onClick: function () { loadList() }
+        },
+        tr('peer.refresh')
+      )
+      const backBtn = h(
+        'button',
+        {
+          type: 'button', 'data-peer': 'back', style: S.btn,
+          onClick: function () { loadList() }
+        },
+        tr('peer.back')
+      )
+      const retryBtn = h(
+        'button',
+        {
+          type: 'button', 'data-peer': 'retry', style: S.btn,
+          onClick: function () { retry() }
+        },
+        tr('peer.retry')
+      )
+
+      if (view === 'reading') {
+        return h(
+          'div',
+          { style: PEER_STYLES.root, 'data-peer': 'reading' },
+          backBtn,
+          h('p', { style: PEER_STYLES.note }, tr('peer.loading'))
+        )
+      }
+
+      if (view === 'read') {
+        const s = session && typeof session === 'object' ? session : {}
+        const messages = Array.isArray(s.messages) ? s.messages : []
+        const metaParts = [
+          tr('peer.owner.pc'),
+          tr(peerPresetKey(s.preset)),
+          tr('peer.messages', { n: peerCount(s.messageCount) })
+        ]
+        const stamp = fmtStamp(asText(s.updatedAt), Date.now())
+        if (stamp) metaParts.push(tr('peer.updated', { stamp: stamp }))
+        return h(
+          'div',
+          { style: PEER_STYLES.root, 'data-peer': 'read' },
+          backBtn,
+          h('h3', { style: PEER_STYLES.title }, asText(s.title) || asText(s.id)),
+          h('div', { style: PEER_STYLES.meta }, metaParts.join(' · ')),
+          h('p', { style: PEER_STYLES.note }, tr('peer.continueOnOwner')),
+          h('p', { style: PEER_STYLES.note }, tr('peer.localCopy')),
+          messages.length === 0
+            ? h('p', { style: PEER_STYLES.note, 'data-peer': 'no-messages' }, tr('peer.noMessages'))
+            : h(
+                'div',
+                { style: PEER_STYLES.messages, 'data-peer': 'messages' },
+                messages.map(function (raw, index) {
+                  const m = raw && typeof raw === 'object' ? raw : {}
+                  const role = m.role === 'assistant' ? 'assistant' : 'user'
+                  return h(
+                    'div',
+                    { key: 'm' + index, 'data-peer-role': role, style: PEER_STYLES.message },
+                    h('div', { style: PEER_STYLES.role },
+                      role === 'assistant' ? tr('peer.role.assistant') : tr('peer.role.user')),
+                    // 只以文本节点渲染（React 自动转义），绝不拼 HTML。
+                    h('div', { style: PEER_STYLES.text }, asText(m.text))
+                  )
+                })
+              )
+        )
+      }
+
+      const header = h(
+        'div',
+        { style: PEER_STYLES.head },
+        h('h3', { style: PEER_STYLES.title }, tr('peer.title')),
+        view === 'list' || view === 'empty' || view === 'unavailable' ? refreshBtn : null
+      )
+
+      let body = null
+      if (view === 'loading') {
+        body = h('p', { style: PEER_STYLES.note }, tr('peer.loading'))
+      } else if (view === 'unavailable') {
+        // 不可用：不伪造列表，也绝不回落到本机 DSH 会话。
+        body = h('p', { style: PEER_STYLES.note, 'data-peer': 'unavailable' }, tr('peer.unavailable'))
+      } else if (view === 'empty') {
+        body = h(
+          'div',
+          { style: PEER_STYLES.messages },
+          h('p', { style: PEER_STYLES.note }, tr('peer.empty')),
+          h('p', { style: PEER_STYLES.note }, tr('peer.emptyHint')),
+          h('p', { style: PEER_STYLES.note }, tr('peer.localCopy'))
+        )
+      } else if (view === 'error') {
+        const info = error && typeof error === 'object' ? error : { key: 'peer.error', code: 'E_UNKNOWN' }
+        body = h(
+          'div',
+          { style: PEER_STYLES.messages },
+          h('p', { style: PEER_STYLES.note, 'data-peer': 'error' },
+            tr(info.key || 'peer.error', { code: asText(info.code) || 'E_UNKNOWN' })),
+          h('div', { style: PEER_STYLES.actions }, backBtn, retryBtn)
+        )
+      } else {
+        body = h(
+          'div',
+          { style: PEER_STYLES.messages },
+          sessions.map(function (raw, index) {
+            const r = raw && typeof raw === 'object' ? raw : {}
+            const id = asText(r.id)
+            const stamp = fmtStamp(asText(r.updatedAt), Date.now())
+            const metaParts = [
+              tr('peer.owner.pc'),
+              tr(peerPresetKey(r.preset)),
+              tr('peer.messages', { n: peerCount(r.messageCount) })
+            ]
+            if (stamp) metaParts.push(tr('peer.updated', { stamp: stamp }))
+            return h(
+              'button',
+              {
+                key: 'row-' + (id || String(index)),
+                type: 'button',
+                'data-peer': 'row',
+                'data-peer-id': id,
+                style: PEER_STYLES.row,
+                onClick: function () { openSession(id) }
+              },
+              h('span', { style: PEER_STYLES.rowTitle }, asText(r.title) || id),
+              h('span', { style: PEER_STYLES.meta }, metaParts.join(' · '))
+            )
+          }),
+          h('p', { style: PEER_STYLES.note }, tr('peer.localCopy'))
+        )
+      }
+
+      return h('div', { style: PEER_STYLES.root, 'data-peer': view }, header, body)
+    }
+
+    // 供新测试直接对拍错误映射（纯函数，无副作用）。
+    PeerSessionsPage.peerErrorView = peerErrorView
+
+    // ------------------------------------------------------------------
     // Plugin body
     // ------------------------------------------------------------------
     const inject = ['slots', 'locale']
@@ -1963,6 +2318,25 @@ window.__ModuleLoader__.load({
       } catch (e) {
         serviceT = null
       }
+      // b66 Stage-1：对端只读会话页。main 的 key 与 sidebar.panellist 的 id 必须相同，
+      // 且不是保留的 `conversation`（因此不会获得 Session / session-controller 绑定）。
+      ctx.slots.inject('main', function () {
+        return ctx.slots.register({ name: 'main', key: PEER_PANEL_ID, locale: NS }, PeerSessionsPage)
+      })
+      ctx.slots.inject('sidebar.panellist', function () {
+        return ctx.slots.register(
+          {
+            name: 'sidebar.panellist',
+            id: PEER_PANEL_ID,
+            order: 20,
+            label: function () {
+              return t('peer.title')
+            },
+            locale: NS
+          },
+          PeerSessionsIcon
+        )
+      })
       // 全插件只注册这一个 settings.section（「内置插件」因此只有一个条目）。
       // 配置同步 / 远程控制 是同一页里的两个折叠分组，id 保留在页内，绝不再注册为 section。
       ctx.slots.inject('settings.section', function () {

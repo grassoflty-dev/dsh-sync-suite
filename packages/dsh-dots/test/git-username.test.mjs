@@ -50,7 +50,7 @@ async function loadPanel() {
         locale: { register() { return function () {} }, bind() { return (key) => key } },
         slots: {
           inject(_name, cb) { cb(); return function () {} },
-          register(_options, component) { Panel = component; return function () {} },
+          register(options, component) { if (options.name === 'settings.section') Panel = component; return function () {} },
         },
       })
       assert.ok(typeof Panel?.leanInferLogin === 'function', 'client 必须暴露 leanInferLogin 供对拍')

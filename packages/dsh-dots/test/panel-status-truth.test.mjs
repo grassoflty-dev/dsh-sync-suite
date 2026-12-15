@@ -153,7 +153,7 @@ function leanStatusText() {
         locale: { register() { return () => {} }, bind() { return () => undefined } },
         slots: {
           inject(_name, cb) { cb(); return () => {} },
-          register(_opts, component) { Panel = component; return () => {} },
+          register(options, component) { if (options.name === 'settings.section') Panel = component; return () => {} },
         },
       }
       captured.factory((id) => {

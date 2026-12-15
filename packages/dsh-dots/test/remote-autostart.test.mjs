@@ -413,7 +413,7 @@ async function loadPanel() {
       mod.apply({
         effect(fn) { const d = fn(); return typeof d === 'function' ? d : function () {} },
         locale: { register() { return function () {} }, bind() { return function (key) { return key } } },
-        slots: { inject(_name, cb) { cb(); return function () {} }, register(_o, component) { Panel = component; return function () {} } },
+        slots: { inject(_name, cb) { cb(); return function () {} }, register(options, component) { if (options.name === 'settings.section') Panel = component; return function () {} } },
       })
       assert.ok(Panel)
       return Panel

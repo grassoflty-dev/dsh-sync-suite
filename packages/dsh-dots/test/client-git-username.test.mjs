@@ -111,7 +111,7 @@ async function loadPanel() {
         locale: { register() { return function () {} }, bind() { return (key) => key } },
         slots: {
           inject(_name, cb) { cb(); return function () {} },
-          register(_options, component) { Panel = component; return function () {} },
+          register(options, component) { if (options.name === 'settings.section') Panel = component; return function () {} },
         },
       })
       return Panel

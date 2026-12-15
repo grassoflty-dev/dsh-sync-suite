@@ -446,11 +446,15 @@ function registerPanel(mod) {
     },
     slots: {
       inject(name, cb) {
+        assert.ok(
+          ['main', 'sidebar.panellist', 'settings.section'].includes(name),
+          `本插件只注入这三个 slot，收到: ${name}`
+        )
         cb()
         return function () {}
       },
       register(options, component) {
-        if (options.id === 'dots') Panel = component
+        if (options.name === 'settings.section') Panel = component
         return function () {}
       },
     },

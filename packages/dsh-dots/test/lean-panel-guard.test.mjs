@@ -129,8 +129,10 @@ async function loadPanel() {
           register(options, component) { registers.push({ options, component }); return function () {} }
         }
       })
-      assert.equal(registers.length, 1, 'loader 必须恰好注册一个 settings.section 组件')
-      return { Panel: registers[0].component, injects, registers }
+      assert.equal(registers.length, 3, 'loader 必须恰好注册三个 slot 组件（main + sidebar.panellist + settings.section）')
+      const section = registers.find((entry) => entry.options.name === 'settings.section')
+      assert.ok(section, '必须注册 settings.section 组件')
+      return { Panel: section.component, injects, registers }
     })()
   }
   return loadedPromise
@@ -299,17 +301,41 @@ async function click(mount, label) {
 /* ========================================================================== */
 test('G1: exactly one settings.section registration with the exact shipped id/label/order', async () => {
   const { injects, registers } = await loadPanel()
-  assert.deepEqual(injects, ['settings.section'], '插件只能注入一个 slot，且必须是 settings.section')
-  assert.equal(registers.length, 1, '插件只能注册一个条目（「内置插件」因此只有一行）')
-  const reg = registers[0]
+  // b66 Stage-1：新增 main + sidebar.panellist；settings.section 仍恰好一个。
+  assert.deepEqual(
+    injects,
+    ['main', 'sidebar.panellist', 'settings.section'],
+    '插件必须恰好注入这三个 slot'
+  )
+  assert.equal(registers.length, 3, '插件必须恰好注册三个显式条目')
+  assert.deepEqual(
+    registers.map((entry) => entry.options.name),
+    ['main', 'sidebar.panellist', 'settings.section'],
+    '注册名称与顺序固定：main → sidebar.panellist → settings.section'
+  )
+  const reg = registers.find((entry) => entry.options.name === 'settings.section')
+  assert.ok(reg, '必须恰好有一个 settings.section')
   assert.deepEqual(
     { name: reg.options.name, id: reg.options.id, order: reg.options.order, locale: reg.options.locale },
     { name: 'settings.section', id: 'dots', order: 70, locale: 'dots' }
   )
   assert.equal(reg.options.label(), zh['panel.title'], '标题必须是面板 shipped 文案')
+  const main = registers.find((entry) => entry.options.name === 'main')
+  const icon = registers.find((entry) => entry.options.name === 'sidebar.panellist')
+  assert.deepEqual(
+    { key: main.options.key, locale: main.options.locale },
+    { key: 'dots-peer', locale: 'dots' }
+  )
+  assert.deepEqual(
+    { id: icon.options.id, order: icon.options.order, locale: icon.options.locale },
+    { id: 'dots-peer', order: 20, locale: 'dots' }
+  )
+  assert.equal(main.options.key, icon.options.id, 'main.key 必须等于 sidebar.panellist.id')
+  assert.equal(icon.options.label(), zh['peer.title'], '侧边栏标签必须取 peer.title')
   const src = readFileSync(clientSrcPath, 'utf8')
-  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 1)
-  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 1)
+  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 3, '必须恰好三次 slot 注入')
+  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 3, '必须恰好三次显式注册')
+  assert.equal((src.match(/name:\s*'settings\.section'/g) || []).length, 1, 'settings.section 注册必须恰好一次')
 })
 
 /* ========================================================================== */
@@ -578,8 +604,16 @@ test('G8: no token plaintext in tree or console; copy writes only compact DSHDOT
 /* ========================================================================== */
 test('G9: single registered view; dormant SettingsPanel/RemotePanel deleted (never mountable)', async () => {
   const { registers } = await loadPanel()
-  assert.equal(registers.length, 1)
-  const Comp = registers[0].component
+  // b66 Stage-1：三个显式注册中仍只有一个 settings.section（main/sidebar.panellist 是只读对端页）。
+  assert.equal(registers.length, 3, '三个显式注册')
+  assert.equal(
+    registers.filter((entry) => entry.options.name === 'settings.section').length,
+    1,
+    '只允许一个 settings.section'
+  )
+  const settings = registers.find((entry) => entry.options.name === 'settings.section')
+  assert.ok(settings, '必须注册 settings.section')
+  const Comp = settings.component
   // retarget（mod-plugin-dormant-panel-removal）：旧面板接缝连同组件已删除；shipped 接缝原样保留。
   for (const key of ['LeanSyncGroup', 'LeanRemoteGroup', 'leanInferLogin']) {
     assert.equal(typeof Comp[key], 'function', `DotsPanel.${key} 测试接缝应存在`)

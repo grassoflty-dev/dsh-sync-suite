@@ -30,7 +30,9 @@ test('client talks to the documented RPC endpoint and actions', () => {
   // 面板不再请求历史审计 pairingConnections，改从 remoteGetState 的状态里读当前连接。
   for (const action of ['getState', 'saveSettings', 'remoteGetState', 'pairingProvision',
     'pairingTransports', 'pairingShow', 'pairingRotateToken',
-    'remoteProbe', 'remoteStart', 'remoteStop']) {
+    'remoteProbe', 'remoteStart', 'remoteStop',
+    // b66 Stage-1：对端只读会话页的两个读 action（只读、无写）。
+    'peerList', 'peerRead']) {
     assert.ok(source.includes("rpcCall('" + action + "'"), `client.js 未调用 RPC action: ${action}`)
   }
   assert.equal(source.includes("rpcCall('pairingConnections'"), false, '历史审计 RPC 不得再被面板调用')
@@ -50,4 +52,12 @@ test('client avoids removed DSH APIs and third-party UI libraries', () => {
 
 test('client renders no raw HTML (XSS 防护)', () => {
   assert.ok(!source.includes('dangerouslySetInnerHTML'), '不得使用 dangerouslySetInnerHTML')
+  assert.ok(!source.includes('<iframe'), '不得内嵌 iframe / 外部路由')
+})
+
+test('对端只读页不得触碰会话域（sessionPrompt / sessionController / chat-prompts）', () => {
+  // b66 Stage-1 硬纪律：对端页只发 peerList / peerRead，绝不写会话、不碰会话控制器。
+  for (const banned of ['sessionPrompt', 'sessionController', 'chat-prompts', 'chat-sessions', 'session.open']) {
+    assert.equal(source.includes(banned), false, `client.js 不得出现会话域写入/控制引用: ${banned}`)
+  }
 })

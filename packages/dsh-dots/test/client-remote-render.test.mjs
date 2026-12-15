@@ -238,8 +238,18 @@ async function loadLeanPanel() {
         effect(fn) { const d = fn(); return typeof d === 'function' ? d : function () {} },
         locale: { register() { return function () {} }, bind() { return function (key) { return key } } },
         slots: {
-          inject(name, cb) { assert.equal(name, 'settings.section'); cb(); return function () {} },
-          register(options, component) { Panel = component; return function () {} }
+          inject(name, cb) {
+            assert.ok(
+              ['main', 'sidebar.panellist', 'settings.section'].includes(name),
+              `本插件只注入这三个 slot，收到: ${name}`
+            )
+            cb()
+            return function () {}
+          },
+          register(options, component) {
+            if (options.name === 'settings.section') Panel = component
+            return function () {}
+          }
         }
       }
       mod.apply(ctx)
@@ -275,9 +285,14 @@ async function loadClient() {
   return loadedPromise
 }
 
-/** 注册全部 settings.section，返回 [{options, component}]（不覆盖、不丢）。 */
+/**
+ * 注册三个显式 slot，返回 settings.section 的 [{options, component}]（不覆盖、不丢）。
+ * b66 Stage-1：main / sidebar.panellist 也注册在同一 apply；这里只取 settings 组件，
+ * 同时钉住“恰好三个显式注册、settings 恰好一个”。
+ */
 function renderSections(mod) {
   const sections = []
+  const all = []
   const ctx = {
     effect(fn) {
       const dispose = fn()
@@ -295,17 +310,26 @@ function renderSections(mod) {
     },
     slots: {
       inject(name, cb) {
-        assert.equal(name, 'settings.section')
+        assert.ok(
+          ['main', 'sidebar.panellist', 'settings.section'].includes(name),
+          `本插件只注入这三个 slot，收到: ${name}`
+        )
         cb()
         return function () {}
       },
       register(options, component) {
-        sections.push({ options, component })
+        all.push({ options, component })
+        if (options.name === 'settings.section') sections.push({ options, component })
         return function () {}
       }
     }
   }
   mod.apply(ctx)
+  assert.deepEqual(
+    all.map((entry) => entry.options.name),
+    ['main', 'sidebar.panellist', 'settings.section'],
+    '三个显式注册的名称与顺序固定'
+  )
   return sections
 }
 
@@ -576,7 +600,7 @@ test('client.js 与 dist/client.js 必须保持同一份内容', () => {
 test('只注册一个 section：id/order/locale/label 正确', async () => {
   const { mod } = await loadClient()
   const sections = renderSections(mod)
-  assert.equal(sections.length, 1, '只允许一个 settings.section')
+  assert.equal(sections.length, 1, '三个注册中只允许一个 settings.section')
   const section = sections[0]
   assert.equal(section.options.id, 'dots', '唯一 section 的 id 必须仍是 dots')
   assert.equal(section.options.name, 'settings.section')

@@ -83,6 +83,20 @@ test('bundle patch 只插入一个 dots 行，且 client 注册 id 与包名一�
   assert.match(client, idRe, 'client loader id 必须等于 package.json.name')
 })
 
+test('dsh.client 仍为 web/immediately，并注入 settings + layout + sidebar', () => {
+  // b66 Stage-1：client 现在注册 settings.section + main + sidebar.panellist 三个 slot，
+  // 因此必须显式依赖 layout / sidebar；settings 依赖保留。
+  assert.equal(pkg.dsh.client.platform, 'web')
+  assert.equal(pkg.dsh.client.immediately, true)
+  const inject = pkg.dsh.client.inject
+  assert.ok(Array.isArray(inject), 'dsh.client.inject 必须是数组')
+  assert.deepEqual(inject, [
+    '@deepseek-ai/dsh-client-ui-settings',
+    '@deepseek-ai/dsh-client-ui-layout',
+    '@deepseek-ai/dsh-client-ui-sidebar'
+  ], 'dsh.client.inject 必须按 settings → layout → sidebar 注入')
+})
+
 test('README 记录 insert: 多行块限制（整块合并 + 不嵌套）', () => {
   const readme = readFileSync(path.join(pkgDir, 'README.md'), 'utf8')
   assert.match(readme, /insert:\s*`?多行块限制|`insert:`\s*多行块限制/, 'README 必须说明 insert: 多行块限制')

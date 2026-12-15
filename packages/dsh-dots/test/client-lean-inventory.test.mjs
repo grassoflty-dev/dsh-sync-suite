@@ -122,6 +122,8 @@ async function loadMergedPanel() {
         throw new Error(`unexpected require: ${id}`)
       })
       let Panel = null
+      const injects = []
+      const names = []
       const ctx = {
         effect(fn) { const d = fn(); return typeof d === 'function' ? d : function () {} },
         locale: {
@@ -130,14 +132,20 @@ async function loadMergedPanel() {
         },
         slots: {
           inject(name, cb) {
-            assert.equal(name, 'settings.section')
+            injects.push(name)
             cb()
             return function () {}
           },
-          register(options, component) { Panel = component; return function () {} }
+          register(options, component) {
+            names.push(options.name)
+            if (options.name === 'settings.section') Panel = component
+            return function () {}
+          }
         }
       }
       mod.apply(ctx)
+      assert.deepEqual(injects, ['main', 'sidebar.panellist', 'settings.section'], '三个 slot 注入固定')
+      assert.deepEqual(names, ['main', 'sidebar.panellist', 'settings.section'], '三个显式注册固定')
       assert.ok(Panel, '必须注册 settings.section 组件')
       return Panel
     })()

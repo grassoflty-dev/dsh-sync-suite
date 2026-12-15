@@ -45,6 +45,26 @@ test('dist/client.js 只注册一个 settings.section', () => {
   )
 })
 
+test('dist/client.js 恰好三个显式注册：main + sidebar.panellist + settings.section', () => {
+  // b66 Stage-1：对端只读会话页新增 main / sidebar.panellist；settings.section 仍恰好一个。
+  assert.equal(matches(builtText, /ctx\.slots\.inject\(/g), 3, '必须恰好三次 slot 注入')
+  assert.equal(matches(builtText, /ctx\.slots\.register\(/g), 3, '必须恰好三次显式注册')
+  assert.equal(matches(builtText, /name:\s*'main'/g), 1, "name: 'main' 必须恰好一次")
+  assert.equal(matches(builtText, /name:\s*'sidebar\.panellist'/g), 1, "name: 'sidebar.panellist' 必须恰好一次")
+  assert.equal(matches(builtText, /name:\s*'settings\.section'/g), 1, "name: 'settings.section' 必须恰好一次")
+  assert.match(builtText, /const PEER_PANEL_ID = 'dots-peer'/, '对端面板 id 必须是 dots-peer')
+  assert.match(
+    builtText,
+    /name:\s*'main',\s*key:\s*PEER_PANEL_ID, locale: NS/,
+    "main 的 key 必须与 panellist 的 id 相同（PEER_PANEL_ID），且 locale 为 NS"
+  )
+  assert.match(
+    builtText,
+    /name:\s*'sidebar\.panellist',\s*\n\s*id:\s*PEER_PANEL_ID,\s*\n\s*order:\s*20/,
+    "sidebar.panellist 必须 id=dots-peer / order=20"
+  )
+})
+
 test('单一条目标题 DSH-dots 与两个页内分组标题都在', () => {
   assert.match(builtText, /"panel\.title": "DSH-dots"/, '内置：`panel.title` 必须是 DSH-dots')
   assert.equal(zh['panel.title'], 'DSH-dots', 'locale/zh.json 的单一条目名必须是 DSH-dots')
@@ -142,6 +162,8 @@ async function loadClient() {
 
 function applyAndCapture(mod) {
   const sections = []
+  const registrations = []
+  const injects = []
   const ctx = {
     effect(fn) { const dispose = fn(); return typeof dispose === 'function' ? dispose : function () {} },
     locale: {
@@ -150,18 +172,19 @@ function applyAndCapture(mod) {
     },
     slots: {
       inject(name, cb) {
-        assert.equal(name, 'settings.section', '本插件只注入 settings.section 一个 slot')
+        injects.push(name)
         cb()
         return function () {}
       },
       register(options, component) {
-        sections.push({ options, component })
+        registrations.push({ options, component })
+        if (options.name === 'settings.section') sections.push({ options, component })
         return function () {}
       }
     }
   }
   mod.apply(ctx)
-  return sections
+  return { sections, registrations, injects }
 }
 
 function walk(node, visit) {
@@ -181,17 +204,29 @@ function textOf(node) {
   return ''
 }
 
-test('运行时：只注册一个 section，label 为 DSH-dots', async () => {
+test('运行时：三个显式注册，settings.section 仍恰好一个，label 为 DSH-dots', async () => {
   const mod = await loadClient()
-  const sections = applyAndCapture(mod)
+  const { sections, registrations, injects } = applyAndCapture(mod)
+  assert.deepEqual(injects, ['main', 'sidebar.panellist', 'settings.section'], '必须恰好注入这三个 slot')
+  assert.equal(registrations.length, 3, '运行时必须恰好三个显式注册')
+  assert.deepEqual(
+    registrations.map((entry) => entry.options.name),
+    ['main', 'sidebar.panellist', 'settings.section'],
+    '注册的名称与顺序固定：main → sidebar.panellist → settings.section'
+  )
   assert.equal(sections.length, 1, '运行时必须只有一个 settings.section')
   assert.equal(sections[0].options.id, 'dots')
+  assert.equal(sections[0].options.order, 70)
+  assert.equal(sections[0].options.locale, 'dots')
   assert.equal(sections[0].options.label(), 'DSH-dots')
+  assert.equal(sections[0].component, registrations[2].component, 'settings 组件必须照旧是 DotsPanel')
+  assert.notEqual(sections[0].component, registrations[0].component, 'main 组件不得是 settings 组件')
+  assert.notEqual(sections[0].component, registrations[1].component, '图标不得是 settings 组件')
 })
 
 test('运行时：单页里两组都在，dots-remote 只是页内分组 id', async () => {
   const mod = await loadClient()
-  const [section] = applyAndCapture(mod)
+  const { sections: [section] } = applyAndCapture(mod)
   const tree = section.component({ t: (key) => zh[key] || key, close() {} })
 
   const groups = []
