@@ -174,6 +174,12 @@
 | `mod-plugin-declaration-framing`（b53 C） | 插件读侧补上**字节框架**闸门：`parseRecord()` 在 `JSON.parse` 之后要求正文逐字节等于自己的规范重建（与 `src/chats/prompts.ts:217` 同一条判据），于是缺 / 多结尾 LF、CRLF、前导与内部空白、BOM、重复键全部拒绝；**键序不是判据**（重排行对它自己仍是规范重建），键集合仍由「恰好七个键」钉死，写侧 `declarationTextOf()` 一个字节未改；`dist/chats/declarations.js` 同批重建 | 已提交 `ca247d9`；**未装机 / unverified** | `ca247d9` | 提交前回滚 = 还原 `src/chats/declarations.ts` 的判据与 JSDoc 增量、删除 `test/chat-declaration.test.mjs` 的 CDL-11/12/13，并在 `packages/dsh-dots` 重跑 `node scripts/build.mjs` 重建 `dist/chats/declarations.js`（**只回 `src` 会留旧字节**：`dist` 是提交物，测试 import 的是 `dist`）；提交后 `git revert <hash>` | 依赖 `src/chats/prompts.ts:217` 已有的同名判据（手写对端，不是共享代码）；与 app 侧 `mod-app-declaration-framing`（D）是**同一契约的两个读者**，两者**必须同批发布 / 同批回滚**（只动一侧 ⇒ 一侧收、一侧拒，同一份声明在平板写得进、电脑读不懂）；`dist/**` 与所有插件模块共用单一构建窗口，撞文件必须串行；无下游 | 本文 §7.40；`docs/VERIFICATION.md` §15.40 |
 | `mod-app-declaration-framing`（b53 D） | app 读侧补同一条**字节框架**闸门：`model/chatDeclaration.ts` 的 `parseRawDoc()` 要求正文逐字节等于自己的规范重建（+32 / −8，**400 行**）；写侧 `buildDeclarationText()` 一个字节未改（10 份固定样本 `WRITER_MISMATCHES=0`）；`parseDeclaration()` 的 JSDoc 把「框架 / 键集合 / 键序」三件事分开写清 | 已提交 `6a76f84`；**未装机 / unverified** | `6a76f84` | 提交前回滚 = 还原 `model/chatDeclaration.ts` 的框架判据与 JSDoc、还原 `tools/test/chatDeclaration.test.mjs` 的 DCL-22/23/24（+204 / −0）；提交后 `git revert <hash>`（纯模型 `.ts`，由 `tools/tsconfig.json` 覆盖，不欠 ArkTS 构建） | 依赖 b40 的七键规则与 `services/chatDeclarationStore.ets` 写者（本批**不改**写者）；与 C 是同一契约的两个读者 ⇒ **C / D 同批发布**；跨读者对拍 24 行 / **0 分歧**（见 §7.40）；无下游 | 本文 §7.40；`docs/VERIFICATION.md` §15.40 |
 | `mod-app-import-cycle-pin`（b53 E） | 测试-only：给 `syncProtocolStore ⇄ chatPromptStore` 这个**刻意**的 import 环补钉子（CPS 组新增 **E-01…E-04**：两侧仍按名字互相 import 且各只一处、字段初始化区 / 模块顶层零跨模块引用、违规样本必红、反方向同样只许在方法体内），并把 `chatComposer.test.mjs` 的 CC-40 标题「十句」改成「十一句」（评审 r2 的 N2） | 已提交 `9397a90`；**未装机 / unverified** | `9397a90` | 提交前回滚 = 删除 `tools/test/chatPromptStore.test.mjs` 的 E 组四个用例（+479 行 / +28 `assert.`）并还原 `tools/test/chatComposer.test.mjs` 的 CC-40 标题；提交后 `git revert <hash>`（纯测试，零产品代码） | 依赖 b52 `mod-app-chat-composer`（环的两侧都在那一批落地）；守卫只读源码字符串、不 import 服务；与任何再动 `chatPromptStore.ets` / `syncProtocolStore.ets` 的模块串行（改了形状先看 E-02 / E-04 的方法名锚点）；无下游 | 本文 §7.41；`docs/VERIFICATION.md` §15.40 |
+| `mod-embed-install-config` | 内嵌本地宿主的装配/声明面：根 `oh-package.json5` 两个探针同款 HAR（`@fellow99/node-bridge ^0.2.0` / `@fellow99/node-runtime 26.13.0`）、`nativeLib.collectAllLibs`、module 的 compress/extract + `taskKeeping` + `singleton` + 5 个开放权限（4 条 `$string:` 理由）、`versionCode` 1000020→1000022（P1b→1000021，P1c→1000022；净 diff 见 §7.50） | 已写完（待 Lead 提交） | （Lead 填） | 提交前回滚 = 还原 5 个文件增量（`oh-package.json5` deps 回 `{}`、`build-profile.json5` 删 `nativeLib`、`module.json5` 删 32 行、`string.json` 删 4 条理由、`AppScope/app.json5` vc 回 1000020），撤销本文 §1/§7.49 登记；提交后 `git revert <hash>`。**必须最后回滚**（先 host、再 build-gate）：单独回滚会让 `embeddedHost.ets` 的 `@fellow99/*` import 无法解析、`module.json5` 的 `$string:` 引用悬空 | 无上游；被 `mod-embed-host`（编译期 HAR + 运行期声明面）与 `mod-embed-guards`（声明面钉子）依赖；无下游 | 本文 §7.49.1；`.tmp/p1-device/k2/hap-declared-version.txt`（vc1000021）；`.tmp/p1-device/audit/REVIEW.md` §1 |
+| `mod-embed-host` | 内嵌本地 DSH 宿主生命周期 + ArkWeb 宿主页 + 入口：懒启动进程内 Node（compat/jitless、`node::Start` 每进程一次）、`startMailbox` + 7 个宿主能力、`ready.json` 三校（schema=1 / 新鲜度 / 一次性 token）+ HEAD 探活后交页，退出只通知不拦截；云端/dots 面板各一个「本地 DSH」入口（双条件门控，共享层零路径字面量） | 已写完（待 Lead 提交） | （Lead 填） | 提交前回滚 = 删除 4 个新增文件（`embeddedHost.ets` / `embeddedHostCapabilities.ets` / `LocalHost.ets` / `boot.html`），还原 7 个既有文件（`EntryAbility.ets` 的 `onPrepareToTerminate` + import、两份 `platformFeatures.ets`、`features.ts` 的 `embeddedHost` 位、鸿蒙 `main_pages.json` 的 `pages/LocalHost`、两个面板的 `openLocalHost` 与按钮），撤销本文 §1/§7.49 登记；提交后 `git revert <hash>`（`.ets` 回滚后须重新编译） | 依赖 `mod-embed-install-config`（HAR 依赖 + module 声明面）与 `mod-embed-build-gate`（`GENERATED_PATHS` 四条；缺了 `overlay apply` 在宿主文件落地时硬失败）；被 `mod-embed-guards` 依赖；无下游 | 本文 §7.49.2；`.tmp/b64-embed-assessment/REPORT.md` §1/§2（边界）；真机未启动 ⇒ `unverified`（`.tmp/p1-device/k2/SUMMARY.md` §9） |
+| `mod-embed-build-gate` | 让内嵌宿主「能被构建」的构建卫生面：`embed-payload.mjs` 装配随包载荷（typed 失败 2/3/4、拒绝 `seed-sessions` 污染、拷后 sha256 对账）、`build-harmony.ps1` 在覆盖层之前 fail-closed（`Exit-Build 2`，零树改动）、`overlay.mjs` 登记 4 条生成物、`.gitignore` 忽略生成物与载荷目录 | 已写完（待 Lead 提交） | （Lead 填） | 提交前回滚 = 还原 4 个文件（删 `embed-payload.mjs`、撤 `build-harmony.ps1` 的 1b 段、`overlay.mjs` 删 4 条、`.gitignore` 删 7 行），撤销本文 §1/§7.49 登记；提交后 `git revert <hash>`。**回滚即恢复「干净检出静默打出缺载荷 HAP、装机才爆」的旧状态**，且宿主文件会因未登记 `GENERATED_PATHS` 让 `overlay apply` 硬失败 | 无上游；被 `mod-embed-host` 的构建前置依赖（`GENERATED_PATHS`）；无下游；载荷二进制本身不入库（`.gitignore` 锚定 `/apps/arkui-schedule/entry/src/main/resources/resfile/dsh-payload/`） | 本文 §7.49.3；`.tmp/p1-device/build/build-console.out:6`（门闸通过）；`.tmp/b64-p1a/REPORT.md` §1.2/§7（OH4 红→绿） |
+| `mod-embed-guards` | 本批的接线守卫与 retarget（TESTS ONLY）：新增 `embeddedHost.test.mjs` 5 例钉住「启动不碰宿主 / 入口只在两面板且走平台钩子 / 声明面与 HAR 版本 / LocalHost 只进鸿蒙清单 / ready token 纪律」，并 retarget 六份既有守卫（features 形状、两份页面清单 13→14、四面板 pushUrl 2/2/2/2）；旧断言一条不删、逐条加严 | 已写完（待 Lead 提交） | （Lead 填） | 提交前回滚 = 删除 `embeddedHost.test.mjs`，把六份守卫逐条还原到 HEAD（`platform` 的 features 期望、`shellLayout` L-17 / `structureGuards` SG-S2 / `instanceDelete` D-08 / `settingsCopyGuard` C7 的 13→14 与 LocalHost 钉子、`indexHeader` H-2 的 2/2/2/2 与 route 钉子），撤销本文 §1/§7.49 登记；提交后 `git revert <hash>`（纯测试，零产品代码） | 依赖 `mod-embed-host` / `mod-embed-install-config`（断言读其文件与清单）、`mod-embed-build-gate`（`GENERATED_PATHS` 与 gitignore 钉子）；无下游 | 本文 §7.49.4；`.tmp/b64-p1b-fix/green-embeddedHost.log`（5/5）、`green-indexHeader2.log`（11/11）、`green-instanceDelete.log`（11/11）、`green-settingsCopyGuard.log`（9/9）；三份未单跑（未见，Lead 填） |
+| `mod-embed-prepare-ux` | 首启白屏修复（b64 P1c）= **后台准备状态机 + 进度/失败 UI + 三段预算超时 + marker 快路径 + 面板状态行 + 脱敏**：新增 `services/embeddedPrepare.ets`（552 行，`idle/preparing/ready/failed`、`payload/host/web` 90/60/30 s typed 超时、`.ready-<sha12>`+`<sha12>/dsh` 快路径、`kick()` 只由 Home 首帧后 800 ms 定时器触发、重试仅 `REPREPARE`/`RELOAD_WEB`）、重写 `pages/LocalHost.ets`（475 行：没有 URL 不挂 Web、`onPageEnd` 才撤 overlay、进度/失败两态必有出口）与 `services/embeddedHost.ets`（657 行：typed stage + `elapsedMs` + `nodeStartAttempted` + `retryBeforeStart`），`pages/Home.ets` 只加排程（+33/−0），两面板各一行 `@StorageLink('embeddedHost.statusLine')`，`reason`/`detail`/`getErrorInfo`/`loadUrl` 文本过 `redactSecrets` 并登记 `USER_TEXT_PRODUCERS` | 已写完（待 Lead 提交） | （Lead 填） | 提交前回滚 = 删除 `entry/src/harmony/ets/services/embeddedPrepare.ets` 与 `tools/test/embeddedPrepare.test.mjs`，撤销 `pages/Home.ets` 的 33 行排程增量与两份 `platformFeatures.ets` 的 `kickEmbeddedPrepare` 钩子，撤销 `redactionSurface.test.mjs` 的 +6/−1（`USER_TEXT_PRODUCERS` 的 `LocalHost.ets` 行），把 `LocalHost.ets` / `embeddedHost.ets` 还原到 P1b 形态（475→237 / 657→450 行；**这两个文件从未提交，P1b 字节没有 git 副本**，只能按 §7.49 的形态描述重写），并撤销本文 §1 本行 + §7.50 与 `docs/VERIFICATION.md` §15.46 的登记；提交后 `git revert <hash>`（`.ets` 回滚后须重新编译，`CompileArkTS` 需 EXECUTED） | 依赖 `mod-embed-host`（`embeddedHost.ets` 的阶段/耗时/`retryBeforeStart` 接口与宿主生命周期）、`mod-embed-install-config`（编译期 HAR）、`mod-embed-build-gate`（`GENERATED_PATHS` 第 5 条 `ets/services/embeddedPrepare.ets` 与 `.gitignore` 第 5 条 main 侧忽略；缺了 `overlay apply` 在新增文件落地时硬失败）、`mod-embed-guards`（`embeddedPrepare.test.mjs` 14 例与 `redactionSurface` 的 SRC-04 清单提供回归）；**不改**归 `mod-embed-host` 的 11 条路径归属；无下游 | 本文 §7.50；`docs/VERIFICATION.md` §15.46（A–E 五段）；`.tmp/p1c/SUMMARY.md` + `milestones.txt`（vc1000022 真机）、`.tmp/p1-device/fix-i/{appsuite-after.txt,redaction.out}`、`.tmp/p1-device/gates/appsuite-run{1,2}.txt`（RED 4035/4036）、`.tmp/p1-device/regates/build-console.out`（21:01 增量构建） |
+| `mod-embed-docs` | 文档登记面：`docs/MODULES.md` §1 五行 + §7.49 本节；同一 dirty 树里的 `docs/VERIFICATION.md` §15.45（freeze run1 唯一失败分类 + 干净重跑 4021/4021，另一条车道追加、无真机动作）随本批一起提交，§15.46 由另一条车道撰写中（**尚未存在，不得引用**） | 已写完（待 Lead 提交） | （Lead 填） | 纯文档：删除 `docs/VERIFICATION.md` 的 §15.45 追加（该段归其车道回滚）、撤销本文五行与 §7.49；提交后 `git revert <hash>`。**注意 §15.45 的写入方不是本车道**，整段回收须与其协调 | 依赖前四个模块（数字必须与落地一致）；无代码依赖、无下游；`docs/VERIFICATION.md` 与另一条车道共写，撞文件须串行 | 本文 §7.49.5；`docs/VERIFICATION.md` §15.45（`.tmp/b62-gates2/b64freeze_gate2_appsuite_run1.txt`、`.tmp/b64-exportclass/freeze_appsuite_run1.txt`） |
 
 `mod-v2-dual-read` 已被 `mod-v2-dual-write-off` 取代，见契约 §13。
 
@@ -2346,3 +2352,187 @@ PC 侧加一句「已送达」也不行：它对发送方（平板）不可见�
 **明确没改的东西**：b59 导出投影/`chatList.ts` 对账逻辑逐字节未动（不在 dirty 集）；声明通道与 b40 已废 `chat-requests` 机制不动不复活；回执不证明回合完成（blocked 无 ack、标签只证落账——不得升级读法）；无定时器/轮询/订阅；插件 P3-1 收紧零触碰（平板单侧对齐 PC schema）；`项目理解.md` §1.6 的「没有回执」一句话待 Lead/Designer 更新（不在本节文件集）。
 
 **未验证 / 留待后续（登记，不宣称关闭）**：ack 标签与 ack 分支 pending 退出真机补证——用户再次重启 DSH（post-10:22 dist）后回填自动发生（`tp-cab83a9b68e411f1` 的 `deliveredAt=1797047489888`，ack-only 提交即够、无需新发送），在此之前标 UNVERIFIED（重启动作任何车道不得代行）；KaTeX/Mermaid/表格/可点链接（Phase-2 门，D1–D6）；链接 tap 与富文本复制的进一步产品口径（当前：不可点、复制渲染文本）；ATX/引用/围栏/有序列表/链接/斜体真机未验（转录无此构造，单元已证）；`refreshPendingCount` 赋值顺序注释卫生（P3-3）、`chatRender` 近线性注释精度（P3-4）、`readAcks` IO 失败计数（P3-5）；token-swap 弱钉与 CDA-14 等结转测试质量项（token-swap 三处为 b63 登记、本批未新增同类弱化；behind-after-recovery 已由 b61-6 专测关闭、见 §7.46）；demo 渲染器对等余项（vendored demo 全量路径仍在 Phase-2 门后）。
+
+## 7.49 b64 P1 批次：内嵌本地 DSH 宿主（P1a 接线 + P1b 构建门闸/装机；27 路径；2026-12-14；工作树**未提交**（待 Lead 提交）；HEAD `03a3686`）
+
+**动因与边界**：评估结论是「GO, conditional and phased —— embed yes, simultaneous co-writing no」（`.tmp/b64-embed-assessment/REPORT.md` Executive verdict）：把探针 `dsh-desktop-ark` 的进程内 Node 宿主搬进 `com.itwill.schedule` 属打包/生命周期移植，不是研究。P1 只做「嵌入本应用 + 仅本机会话」：从云端 / dots 面板懒启动宿主，由宿主 Web UI 服务平板本机 `chat` / `dots` 会话；日程同步、远程 PC 页、原生只读详情（ChatDetail）一律照旧，**内嵌插件的同步周期保持未配置**（`GitBridgeHost` 仍是平板唯一写入者，评估 §2/§5）。本批**不删除任何原生面**（Chats / ChatDetail / ChatComposer 全保留），不做 peer 显示（评估 §3b 的 P0 机制不进 P1），不构建 Android（p1a §6：现行 `build-profile.json5` 只有 HarmonyOS product；共享层按平台钩子 fail-closed，见 §7.49.2）。源码注释里同时出现 `P1a` / `P1b` 两个标签（集成 vs 构建门闸/装机），本节按**行为面**划模块，不按标签划；两者是同一批 dirty 树。
+
+**本批登记五个新模块**（§1 各新增一行，不挂旧模块条目；每个路径只登记一次）：
+
+| 模块 id | 一句话 | 文件数 | 状态 |
+| --- | --- | --- | --- |
+| `mod-embed-install-config` | 装配/声明面：HAR 依赖、原生库收集、module 权限声明、理由文案、vc bump | 5 | 已写完（待 Lead 提交） |
+| `mod-embed-host` | 生命周期 + ArkWeb 宿主页 + 平台钩子 + 两个面板入口 | 11 | 已写完（待 Lead 提交） |
+| `mod-embed-build-gate` | 载荷装配脚本 + 构建前门闸 + 覆盖层生成物登记 + ignore | 4 | 已写完（待 Lead 提交） |
+| `mod-embed-guards` | 新接线守卫 5 例 + 六份既有守卫 retarget（TESTS ONLY） | 7 | 已写完（待 Lead 提交） |
+| `mod-embed-docs` | 本文件 §1/§7.49 + 随批提交的 `docs/VERIFICATION.md` §15.45 | 2 | 已写完（待 Lead 提交） |
+
+**§7.49.1 `mod-embed-install-config`（5 文件，装配/声明面）**
+
+- **目的**：把「进程内 Node 宿主」装进 `com.itwill.schedule` 所需的依赖、原生库、权限与版本声明一次配齐。
+- **文件（5）**：`apps/arkui-schedule/oh-package.json5`（deps `@fellow99/node-bridge ^0.2.0` / `@fellow99/node-runtime 26.13.0`，探针逐字同款，:10-11）；`apps/arkui-schedule/build-profile.json5`（`buildOption.nativeLib.collectAllLibs: true`，:19-20）；`apps/arkui-schedule/entry/src/main/module.json5`（`compressNativeLibs` / `extractNativeLibs`，:14-15；ability `backgroundModes:["taskKeeping"]` + `launchType:"singleton"`，:26-29；5 个开放权限 `KEEP_BACKGROUND_RUNNING` / `PREPARE_APP_TERMINATE` / `INHERIT_PARENT_PERMISSION` / `kernel.IGNORE_LIBRARY_VALIDATION` / `kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY`，后四条带 `$string:` 理由，:57-77；**故意不声明 JIT ACL** `ALLOW_WRITABLE_CODE_MEMORY`）；`apps/arkui-schedule/entry/src/main/resources/base/element/string.json`（4 条权限理由中文文案，:15-29）；`apps/arkui-schedule/AppScope/app.json5`（`versionCode` 1000020→1000021，一行，:5；后续 P1c 再 +1 至 1000022，见 §7.50）。
+- **证据**：`embeddedHost.test.mjs` 的声明面用例（5/5，`.tmp/b64-p1b-fix/green-embeddedHost.log`）逐条钉住 singleton / taskKeeping / compress+extract / 五个权限名 / 「JIT ACL 不得出现」/ 根 HAR 两个版本；p1a 记录 `ohpm install` exit 0、CompileArkTS 在 SDK 26 下解析 `@fellow99/*` 成功（`.tmp/b64-p1a/REPORT.md` §1.1/§5）。设备侧：HAP 内 `module.json` 的 versionCode=1000021 由 `.tmp/p1-device/k2/hap-declared-version.txt` 读出；安装期对这些声明的接受由 18:47 那次 `install -r` 成功**间接**证明（HAP 内含该声明面）。
+- **真机**：`vc1000021` 已装（2026-12-14 18:47，唯一一次 `install -r`，exit 0）；**权限是否真被授予、`taskKeeping` 是否真防挂起、原生库是否真能 dlopen 全部 `unverified`**（未启动应用；运行时载荷是否真被使用同样 `unverified`，评审 §10.5）。
+- **回滚**：见 §1 该行（先回滚 `mod-embed-host`，本模块**最后**回滚；单独回滚会让 `@fellow99/*` import 无法解析、`$string:` 引用悬空）。
+- **依赖**：无上游；被 `mod-embed-host`（编译期 + 运行期）与 `mod-embed-guards`（声明钉子）依赖；无下游。
+
+**§7.49.2 `mod-embed-host`（11 文件，生命周期 + 宿主页 + 入口）**
+
+- **目的**：从两个面板按需启动一次进程内 Node 宿主，等它就绪后用 ArkWeb 承载其 Web UI；退出时只通知收尾、不拦截终止；Android 构建不出现任何宿主痕迹。
+- **文件（11）**：
+  - 新增 4：`apps/arkui-schedule/entry/src/harmony/ets/services/embeddedHost.ets`（450 行；单例状态机 IDLE→PREPARING→STARTING→WAITING→PROBING→RUNNING/FAILED→STOPPING/STOPPED；`startMailbox` 100 ms 轮询；`NodeRuntime.start` 只一次，compat 形态钉死 `jitless:true`、`flags:'--no-verify-heap --expose-internals'`、无 `--inspect`；`ready.json` 三校 = schema=1 + `at >= launchedAt` 新鲜度 + 一次性 token 非空，缺 token 拒绝交页；HEAD 探活 20×500 ms（401/404 也算可达）；url/token 只经快照回调到页面，日志最多记版本事实）、`apps/arkui-schedule/entry/src/harmony/ets/services/embeddedHostCapabilities.ets`（550 行；探针 `HostCapabilities.ets` 移植：注册 7 个能力 `runtime.facts` / `log.hilog` / `perm.check` / `perm.request` / `perm.openAppInfo` / `shell.openExternal` / `image.normalize`，另 7 个 `notImplemented` 带 P2 说明；入参/返回均 JSON 字符串、永不抛；node 事实按 `runtime.lock.json` active 行改为 v26.13.0 / ABI 147）、`apps/arkui-schedule/entry/src/harmony/ets/pages/LocalHost.ets`（237 行；`@Entry` 页：`RenderMode.SYNC_RENDER`、`enableAutoFill(false)`、`fileAccess(false)`、导航只放行 `127.0.0.1:` / `about:blank` / `data:`，外链交系统；失败只给「返回」不终止应用；系统返回先转发 `window.__dshSystemBack` 再 `return false`；`preset` 只记启动意图——rc.3 Web UI 无 preset 路由）、`apps/arkui-schedule/entry/src/harmony/resources/rawfile/boot.html`（31 行启动占位页）。
+  - 修改 7：`apps/arkui-schedule/entry/src/main/ets/entryability/EntryAbility.ets`（`onPrepareToTerminate(): boolean` 调钩子后 `return false`，:95-97 + import :31）、`apps/arkui-schedule/entry/src/main/ets/common/platformFeatures.ets`（共享实现：`embeddedHost:false`、路由返回 `''`、终止钩子空操作，:32/:35/:50-56/:58-59）、`apps/arkui-schedule/entry/src/harmony/ets/common/platformFeatures.ets`（鸿蒙实现：`embeddedHost:true`、`return 'pages/LocalHost'`、钩子转调 `EmbeddedHost.get().prepareToTerminate()`，:22/:31-33/:39-41）、`apps/arkui-schedule/entry/src/main/ets/common/features.ts`（`embeddedHost` 位 + `setFeatures` 合并，:17/:20/:38-39）、`apps/arkui-schedule/entry/src/harmony/resources/base/profile/main_pages.json`（+`pages/LocalHost`，13→14，:11；**共享清单不动，仍 12 页且不得登记该页**）、`apps/arkui-schedule/entry/src/main/ets/pages/panes/CloudChatPane.ets`（`openLocalHost()` :190-198、按钮 :407-420，`preset:'chat'`）、`apps/arkui-schedule/entry/src/main/ets/pages/panes/DotsPane.ets`（`openLocalHost()` :330-338、按钮 :569-582，`preset:'dots'`）。
+- **证据**：`embeddedHost.test.mjs` 5/5 钉住「EntryAbility/Home 不启动宿主（EntryAbility 只经钩子收尾且 `return false`）」「入口只在两面板、路由只经 `embeddedHostPageRoute()`、共享层零 `pages/LocalHost` 字面量与零 `@fellow99/` import」「LocalHost 只进鸿蒙清单」「`ready` token/schema/新鲜度、`jitless`、无 `--inspect`」；`indexHeader` H-2 11/11 把四面板 pushUrl 计数钉成 2/2/2/2，并钉 dots/cloud 的动态目标只能是 `route`、鸿蒙钩子逐字返回 `'pages/LocalHost'`。`theme.test.mjs`（未改）先在 LocalHost 草稿的 4 个 hex 字面量上红（`.tmp/b64-p1b-fix/red-theme.log` 指名 `LocalHost.ets:177/193/205/212`），改成 token 后 57/57 绿（`green-theme.log`）。
+- **真机**：HAP 已装但**应用从未启动**（K2 §9：无 `aa start`/tap/key event；装后 `pidof` 为空、桌面无应用窗口），故「宿主真的起得来、`ready.json` 能被读到、Web UI 能加载、端口/token/IME 正常」全部 `unverified`；启动/本地会话取证是另一条车道的事（其 §15.46 追加尚未落盘）。
+- **回滚**：见 §1 该行。本模块是**唯一让 `features.ts`/`platformFeatures` 出现 `embeddedHost` 符号的提交**，六个守卫的 retarget 依赖它，回滚顺序必须在 `mod-embed-guards` 之后。
+- **依赖**：`mod-embed-install-config`（编译所需 HAR + 运行期声明面）、`mod-embed-build-gate`（`GENERATED_PATHS` 四条是 `overlay apply` 的硬前提：新 harmony 文件落到 main 不存在的位置而未登记时 apply 直接失败）；被 `mod-embed-guards` 依赖；无下游。
+
+**§7.49.3 `mod-embed-build-gate`（4 文件，构建卫生）**
+
+- **目的**：让「干净检出」不可能静默打出缺内嵌宿主的 HAP；让 ~100 MB 载荷与构建期生成物永不入库。
+- **文件（4）**：`apps/arkui-schedule/tools/embed-payload.mjs`（新增，80 行：默认从探针克隆 resfile 拷 `dsh-payload` 到 `entry/src/main/resources/resfile/dsh-payload`，`--from` 可覆盖；源缺/缺三件套 exit 2；bootstrap 含 `seed-sessions` exit 3；`dsh.version` 首行非 64 位 sha256 exit 3；拷后实测 sha256 ≠ declared exit 4；成功打印字节数与 sha12）；`apps/arkui-schedule/tools/build-harmony.ps1`（+54 行，1b 段 :353-404：在 **DryRun 之后、overlay 之前** 检查 tar 存在且非空、`dsh.version`、`bootstrap.js`、首行 64-hex、sha256 相等；失败打印补救命令并 `Exit-Build 2`，此时尚未 apply、零树改动）；`apps/arkui-schedule/tools/overlay.mjs`（`GENERATED_PATHS` +4：`ets/services/embeddedHost.ets`、`ets/services/embeddedHostCapabilities.ets`、`ets/pages/LocalHost.ets`、`resources/rawfile/boot.html`，:70-73）；`.gitignore`（+7 行 :52-58：4 条 main 侧生成物、2 条注释（`# leading slash:…` 说明前导斜杠让载荷不属于 OH4 的生成物等式集、`# b64 P1a:…` 载荷说明）、1 条锚定 `/apps/arkui-schedule/entry/src/main/resources/resfile/dsh-payload/`）。
+- **证据**：2026-12-14 07:24 的 Rule-9 构建控制台第 6 行打印 `Payload: dsh.tar.gz sha256 对账通过（…）`；第 11 行 `已应用鸿蒙覆盖层：覆盖 4 个、新建 9 个`（含 LocalHost / embeddedHost ×2 / boot.html）；随后构建成功（`.tmp/p1-device/build/build-console.out:6/:11/:21/:72/:74/:91`）。`embeddedHost.test.mjs` 第 4 例钉住 `GENERATED_PATHS` 四条与 `.gitignore` 五条字面量。p1a 记录 `overlayHygiene` OH4 在最初的载荷 ignore 行上红 → 用前导斜杠收口后绿（`.tmp/b64-p1a/REPORT.md` §7），**该守卫文件本身未改**。
+- **真机**：无设备事实可证门闸本身；设备只证「按这套装配产出的 HAP 内含载荷（`dsh.tar.gz` 99,775,956 B / sha `BAC040…`、`libnode.so` 119,868,824 B，评审 §1）且能装」。**门闸的失败分支（exit 2/3/4）本批没有任何运行捕获，`unverified`。**
+- **回滚**：见 §1 该行；回滚即恢复「干净检出先构建、装机才因缺 bootstrap 爆」的旧风险，并让 `overlay apply` 在宿主文件存在时硬失败。
+- **依赖**：无上游；被 `mod-embed-host` 的构建前置依赖；无下游。载荷二进制不入库，干净检出须先 `ohpm install` + `node tools/embed-payload.mjs` 才能构建（失败提示逐字给出这两步）。
+
+**§7.49.4 `mod-embed-guards`（7 文件，TESTS ONLY）**
+
+- **目的**：把「启动路径不碰宿主」「入口只在两面板且经平台钩子」「声明面/清单真相」「无断言被削弱」钉成可回归。
+- **文件（7）**：新增 `apps/arkui-schedule/tools/test/embeddedHost.test.mjs`（110 行 / 5 个 `test()`）；retarget `apps/arkui-schedule/tools/test/indexHeader.test.mjs`（H-2：dots 1→2、cloud 1→2，新增 route 来源 / 两目标互异 / 鸿蒙返回值三条正向钉子）、`apps/arkui-schedule/tools/test/instanceDelete.test.mjs`（D-08：harmony 13→14 + LocalHost）、`apps/arkui-schedule/tools/test/platform.test.mjs`（features 形状加 `embeddedHost:false`）、`apps/arkui-schedule/tools/test/settingsCopyGuard.test.mjs`（C7：main 12 / harmony 14 + LocalHost）、`apps/arkui-schedule/tools/test/shellLayout.test.mjs`（L-17：harmony 14 + LocalHost）、`apps/arkui-schedule/tools/test/structureGuards.test.mjs`（SG-S2：harmony 14 + LocalHost）。
+- **证据（逐份点名）**：`embeddedHost` 5/5（`green-embeddedHost.log`，tests 5）；`indexHeader` **11/11 之前有两次红都被留存**——`red-indexHeader.log`（H-2 旧期望 dots 1，实际 2）与 `green-indexHeader.log`（dots 改 2 后云端同形漂移才暴露：实际 2 / 期望 1，`ERR_ASSERTION actual:2 expected:1`），`green-indexHeader2.log` 11/11 绿；`instanceDelete` 11/11；`settingsCopyGuard` 9/9；`theme` 57/57、`chatDemoAlign` 16/16、`overlayRestoreTimeout` 15/15、`ps1-BOM` 2/2（这四份**本批未改**，旁证其读取的树仍自洽）；`validate-app` 8/8（JSON 72 / 相对 import 746 / main 静态 import 1026 / 页面 12 / rawfile-git 2，`.tmp/b64-p1b-fix/validate-app.log`，2026-12-13 21:20 跑）。`platform` / `shellLayout` / `structureGuards` 本树**没有单文件重跑捕获**（p1a 的 10 文件定向跑合计 173/173，见 `.tmp/b64-p1a/REPORT.md` §7）；分文件数「（未见，Lead 填）」。全量 4021/4021 已覆盖。
+- **真机**：无（纯源码守卫，不碰设备）；`unverified` 指其真机含义，不指测试结果。
+- **回滚**：见 §1 该行（纯测试，零产品代码）。
+- **依赖**：`mod-embed-host` / `mod-embed-install-config` / `mod-embed-build-gate`；无下游。
+
+**§7.49.5 `mod-embed-docs`（2 文件，文档）**
+
+- **目的**：让这批 dirty 树在索引里可查、可回滚、数字可复核；同时把同一棵树里另一条车道的 §15.45 一起登记（不代写、不改写）。
+- **文件（2）**：`docs/MODULES.md`（本车道：§1 五行 + §7.49 本节）；`docs/VERIFICATION.md`（§15.45 追加，**另一条车道撰写**：b64 freeze run1 唯一失败 = `exportJson.test.mjs:265` 的 manifest 确定性用例，归因为既存 `media.zip` 父目录条目 DOS 2 秒边界 flake；clean re-run 4021/4021/0，EXIT=0；`device chunk 未启动`；文件级账 27→28）。
+- **证据**：`.tmp/b62-gates2/b64freeze_gate2_appsuite_run1.txt`（RUN1：4021 tests / 4020 pass / 1 fail / EXIT=1）与 `.tmp/b64-exportclass/freeze_appsuite_run1.txt`（clean：4021 / 573 suites / 4021 pass / 0 fail / duration 42,056.4 ms）；两者与 §15.45 逐字一致。`docs/VERIFICATION.md` 的 §15.45 由 `git diff HEAD` 的 +14 行证实（新标题行在 `docs/VERIFICATION.md:3992`/`:3994`，评审 §9 记）。
+- **真机**：**本模块没有真机动作、也不含 P1 的真机记录**。P1 的 vc1000021 / 装机证据在 `.tmp/p1-device/k2/`（git-ignored），尚未进 `docs/VERIFICATION.md`；其落盘归另一条车道的 §15.46。**该小节现在不存在，不得引用为已存在。**
+- **回滚**：见 §1 该行（§15.45 段归其车道）。
+- **依赖**：前四个模块与另一条车道的 §15.45；无代码下游。
+
+**门与真机（只写我亲自读到的；未捕获就不写数）**：
+
+| 门 | 结果 | 证据 |
+| --- | --- | --- |
+| 构建（Rule 9，一次覆盖全批） | `BUILD SUCCESSFUL in 8 min 38 s 388 ms`；`Finished :entry:default@CompileArkTS... after 3 min 46 s 758 ms`（控制台与日志均无 `UP-TO-DATE :entry:default@CompileArkTS` 行）；`42 tasks in total: 23 executed, 19 up-to-date`；日志 0 行匹配 `\bERROR\b`；`✓ 产物验收通过`；overlay 门前后 `applied=false`、`orphans=0` | `.tmp/p1-device/build/build-console.out:3/:21/:41-47/:51/:72/:74/:91`；`build-run-meta.txt`（START 2026-12-14T07:24:30）；`apps/arkui-schedule/.build-logs/build-20261214-072431.log:1491/:1512`；`verify-hap-manual.out` |
+| 载荷门闸 | 构建第 6 行 `Payload: dsh.tar.gz sha256 对账通过`；失败分支未捕获 | `build-console.out:6`；`tools/build-harmony.ps1:353-404` |
+| 签名 | attempt1 exit 1（keystore 口令校验失败、无产物；stale `pass.txt` 是强支持但推断的成因，评审 §10.1）；attempt2 exit 0：`Sign Hap success!` / `verify-app success` / `verify permission sign success`；签名 HAP **152,223,670 B / 48 条目** sha256 `60D345046671A593C800BF5366388131F3B456642B8E324EADF6EEE7AE737E7E`，mtime 18:36:01.470 | `.tmp/p1-device/sign/sign-attempt1.out` / `sign-attempt2.out` / `sign-attempt2.exit` / `sign-console-tail.txt`；`audit/REVIEW.md` §1-§2 |
+| 装机（K2） | 唯一一次 `install -r`：18:47:40.157 → 18:47:54.161（14 s），exit 0，`install bundle successfully`；versionCode **1000020→1000021**，updateTime 1797245269662（18:47:49.662），installTime/firstInstallTime 不变（原位升级）；timeline **20/20 逐文件 sha 相同**；`refs/heads/main` = `remotes/origin/main` = `98c017e…` 不变；探针 202 未动；**无启动**（pid 空、无应用窗口） | `.tmp/p1-device/k2/SUMMARY.md` §4-§9；`install.out` / `install.exit` / `install-meta.txt` / `identity-diff.txt`；`before/` 与 `after/` 下的 `timeline-compare.txt` |
+| 独立评审 | **PASS-WITH-NOTES**（P0/P1/P2 0；记录 `k2/SUMMARY.md:41` 探针 installTime 本地时渲染笔误、47 vs 48 条目是 `.pages.info`、7 条不可自证项） | `.tmp/p1-device/audit/REVIEW.md` |
+| App 全量 | 同一棵 27 路径脏树：clean re-run **4021 tests / 573 suites / 4021 pass / 0 fail**（EXIT=0）；run1 4020/4021，唯一失败 = `exportJson` 确定性（既存 DOS 边界 flake，与 P1 无关） | `docs/VERIFICATION.md` §15.45；上述两份捕获 |
+| 定向/守卫 | `embeddedHost` 5/5；`indexHeader` 11/11（两红留存）；`instanceDelete` 11/11；`settingsCopyGuard` 9/9；`theme` 57/57；`chatDemoAlign` 16/16；`overlayRestoreTimeout` 15/15；`ps1-BOM` 2/2；`validate-app` 8/8；p1a 十文件定向 173/173（p1a 树） | `.tmp/b64-p1b-fix/*.log`；`.tmp/b64-p1a/REPORT.md` §7 |
+
+**提交顺序（建议）**：`mod-embed-install-config` → `mod-embed-build-gate` → `mod-embed-host` → `mod-embed-guards` → `mod-embed-docs`。理由：先让依赖可解析（HAR），再让 `overlay apply` 能过、生成物不进库，再落行为面，再落守卫，最后落文档。**回滚逆序**。`module.json5` + `string.json` 必须同一提交；`mod-embed-host` 的 11 个文件不可再拆（互相引用）。逐路径分桶见 `.tmp/p1-device/docs/staging-map.md`（29 路径，5 桶）。
+
+**跨模块触碰（§2 未由本车道改动，材料在此）**：本批改到的共享文件是 `entry/src/main/ets/common/platformFeatures.ets`、`features.ts`、`entry/src/main/module.json5`、两份 `main_pages.json`（只改鸿蒙侧）、`.gitignore`、`tools/build-harmony.ps1`、`tools/overlay.mjs` 与六份守卫；按 §0 规则 3 属跨模块触碰。本车道文件范围只有 §1 + §7.49，**没有改 §2 表**；若 Lead 要补 §2 行，逐条材料即上面各模块的「依赖」列与本段。风险：`platformFeatures.ets` 同时被手写/OCR 能力装载使用（`setFeatures` 合并语义未变，只是多一个布尔位），`.gitignore` / `overlay.mjs` 被 overlayHygiene 的 OH4 等式钉住（未改该守卫）。
+
+**明确没改的东西（别把「本批修了」读成「这些也修了」）**：
+
+1. `ChatDetail` / `ChatComposer` / `chats` / `chat-acks` / `chatRender` / 同步周期 / `assertWritable` / 插件 `packages/dsh-dots/**` 全部零字节改动（`git status` 为证）：内嵌插件保持未配置，`GitBridgeHost` 仍是唯一写入者。
+2. 原生面一个都没删：Chats 页、ChatDetail、两个面板的原生列表 / 授权行 / 「新建」入口都在；本批只是**多一个入口**。
+3. 共享 `entry/src/main/resources/base/profile/main_pages.json` 未改（仍 12 页、不含 `LocalHost`）；`validate-app` / `verify-hap.mjs` / `sign-hap.ps1` 未改。
+4. 主题 / token 文件未改：`LocalHost.ets` 用 `$r('app.color.*')` 与 `FONT` token；theme 守卫红→绿只改了该页的 4 个 hex 字面量。
+5. 不新增定时器 / 轮询 / 后台周期；宿主只在用户点「本地 DSH」时懒启动；离开宿主页不停进程（探针同口径，文件头写明）。
+
+**未验证 / 留待后续（登记，不宣称关闭）**：
+
+- **应用启动 / 宿主就绪 / Web UI / 本地会话**：K2 明确「App launch: NO」，本批没有任何启动证据 ⇒ `unverified`。取证属另一条车道；其 §15.46 **尚未落盘**，落盘前不得写成「真机已通」。
+- 安装后运行时是否真的加载随包载荷、`dlopen(libnode)`、`node::Start`、随机端口 + 一次性 token、Web IME：`unverified`（评审 §10.5 同判）。
+- 载荷门闸失败分支（缺文件 / 空 tar / 坏 version / sha 不符 / 污染 bootstrap）没有任何运行捕获 ⇒ `unverified`（只有源码路径与提示文案）。
+- 权限 / `taskKeeping` 的实际授予与防挂起效果：安装成功只证明声明被接受，运行期未验。
+- Android 构建未做（p1a §6 的既存理由：现行 profile 只有 HarmonyOS product；需要 ArkUI-X），共享层 fail-closed 只由守卫 + validate 证明。
+- `boot.html` 真机外观、失败覆盖层的可读性、返回键与 Web 内部返回栈的取舍：未验。
+- 152 MB HAP 的渠道体积上限：仓库内无证据（评估 §1.5 / p1a §9 同判）。
+- 签名用的是已知泄露的 v1 debug key（`-AllowLegacyV1Key`，仅复现用）；v2 材料补齐仍是发布前独立义务（评审 §10.10）。
+
+**证据指针**（`.tmp` 为 git-ignored）：`.tmp/p1-device/{build,sign,k2,reach,audit}/`、`.tmp/p1-device/docs/staging-map.md`（29 路径分桶）；`.tmp/b64-p1a/REPORT.md` + `tests-targeted.log` / `validate-app.log`；`.tmp/b64-p1b-fix/{red,green}-*.log`；`.tmp/b64-embed-assessment/REPORT.md` §1/§2/Executive verdict；`.tmp/b62-gates2/b64freeze_gate2_appsuite_run1.txt`、`.tmp/b64-exportclass/freeze_appsuite_run1.txt`；`apps/arkui-schedule/.build-logs/build-20261214-072431.log`。
+
+## 7.50 b64 P1c 批次：内嵌本机 DSH 首启白屏修复（vc1000022；2026-12-14；工作树**未提交**（待 Lead 提交）；HEAD `03a3686`）
+
+**与 §7.49 的关系（先读这段，§7.49 正文一字未改）**：本节是同一棵 dirty 树上的**下一批增量**，不是新批次。全批现为 **33 路径**（§7.49 落盘时记的是 27 路径 / 暂存图记 29 路径，那是 P1c 未落盘前的快照，**以 33 为准**）。§7.49 登记的五个模块 **全部继续有效**（`mod-embed-install-config` / `mod-embed-host` / `mod-embed-build-gate` / `mod-embed-guards` / `mod-embed-docs`，归属与回滚顺序都不变），但其中两个文件的**内容**已被 P1c 重写：`apps/arkui-schedule/entry/src/harmony/ets/pages/LocalHost.ets`（237 → **475 行**）与 `apps/arkui-schedule/entry/src/harmony/ets/services/embeddedHost.ets`（450 → **657 行**）——它们**仍归 `mod-embed-host`**，§7.49.2 的描述因此不再逐行准确（形态层面仍成立），以本节为准。本批新增第 **6** 个模块 `mod-embed-prepare-ux`（§1 已登记），只拥有 **4 个 P1c 专属路径**；其余 **29** 条沿用 §7.49 的归属。逐路径分桶见 `.tmp/p1-device/docs/staging-map.md`（33 路径，5 桶：13+4+5+9+2）。另：§1 的 `mod-embed-docs` 行与 §7.49.5 里「§15.46 由另一条车道撰写中、**尚未存在，不得引用**」的措辞**已被本批取代**——§15.46 现已落盘（`docs/VERIFICATION.md` 第 4006 行起），那两句按纪律不改写，以本节为准。
+
+**问题（用户可见，不是「有点慢」）**：vc1000021 上从云端/dots 面板点「本地 DSH」，屏幕先是一张**纯白**的 Web 面，进度条只在最初的几秒存在，随后连它也撤掉；用户看到的是「白屏 20 秒以上且不恢复」。更糟的是**离开再进**：系统 Back 回 Home 后再点「本地 DSH」，页面永久空白，连返回都要靠系统键。
+
+**实测诊断（vc1000021，`.tmp/p1-device/launch/`；2026-12-14 19:25–20:15）**
+
+| 观测 | 数字 | 证据 |
+| --- | --- | --- |
+| 冷启动 → 首帧（Home 栏） | **+1.55 s**（`aa start` 19:25:51.675 → 19:25:53.229） | `milestones.txt` |
+| 点「本地 DSH」→ `PROBING 正在确认服务可达…` | **+3.9 s** | `dump-host-phase1.json` |
+| → overlay 消失 | **最迟 +10.9 s**（`milestones.txt:31` 记 +8.5 s 时只剩 `boot.html` 容器） | `dump-host-phase2.json` |
+| → 第一帧宿主 UI | **+12.70 s**（19:30:18.818） | `dump-host-ready-193018.json` |
+| 宿主侧冷路径 | `bootstrap: start` 19:30:00.286 → `tar-extract: 19983 files` 19:30:06.050（**5.764 s**）→ `host: ready … 34513` 19:30:09.062（**8.776 s**） | `payload/app.log` |
+| Back 后 4 次重入 | 19:39:49 / 19:43:14 / 19:54:30 / 19:59:28 全部空白：dump 只有 `Web \| text='resource:/RAWFILE/boot.html'`、无 DOM | `dump-state-after-back2.json`、`shot-localhost-blank-1948/1955.png` |
+| 宿主是「死」不是「慢」 | `fport` 后 HEAD/GET `127.0.0.1:18080` 双 8 s 超时；`/proc/net/tcp` 的 34513 accepted socket 停 **CLOSE_WAIT（state 08）**；CPU 00:01:11 → 00:03:02 | `sessions.txt` |
+
+**根因（代码层，一句话）**：旧 `LocalHost` **第一帧就挂 Web**（`src` = 纯白 `boot.html`），并在**宿主 URL 一到就撤 overlay**——那一刻 Web 连一帧都没画；没有看门狗、没有「首帧」判据；重入时宿主已 wedged，页面仍 loadUrl、仍无 overlay ⇒ 永久白。所以「20 s+ 白屏」= **白面 + 进程内宿主不可重启**的组合态，产品自己写着 `进程内运行时不可重启；如需重试，请退出应用后重新打开`（P1c 前的 `LocalHost.ets:222`）。附带实测：workspace 授权后才写出唯一一条转录（`session-148dfaca-…`，`dsh-home/sessions` 700 ⇒ 文件级 `agentPreset` `unverified`）；provider 缺席（`暂无可用模型`、`.credentials.yaml` 161 B 不可读）⇒ **没有发任何消息**，chat/dots 预设会话**未被创建**（无首条消息时草稿不落盘）。
+
+**设计（四条硬约束 + marker 快路径 + 接口扩展 + 状态行 + 脱敏）**
+
+1. **没有 URL 不挂 Web**：`webMounted` 是唯一开关，只有 `snapshot.hasUrl` 才 `mountWeb(prepare.hostUrl())`；没有 URL 时树里根本没有 `Web` 节点，「白面 + 无 overlay」这个组合不存在。
+2. **首帧才算就绪**：overlay 只在 `onPageEnd`（主文档加载完成）撤；`documentFailed` 一旦置位，异常页的 `onPageEnd` 不算首帧；`boot.html` 不再是 `src`，所以它无法抢先骗走 overlay。
+3. **没有无限等待**：准备服务自带三段预算 **解包 90 s / 宿主引导 60 s / 界面首帧 30 s**，任一段超时 → typed 失败态（各有各的句子，不是一句「启动失败」）；失败面板必有 typed 原因 + 建议句 + `返回`，`重试` 只在可重试时出现。
+4. **启动关键路径零载荷工作**：`kick()` 只由 `Home.scheduleEmbeddedPrepare()` 的 **800 ms** 定时器经平台钩子调用（`EMBEDDED_PREPARE_KICK_MS`）；EntryAbility `onCreate`/`loadContent` 一行不碰；共享层（Android）钩子是空操作，鸿蒙实现转调 `EmbeddedPrepare.get().kick()`。
+5. **marker 快路径**：`payload/.ready-<sha12>` + `<sha12>/dsh` 同时在就**跳过解包**、不武装 90 s 解包预算、显示温启动文案、`firstRun=false`；`ready` 只在**宿主 URL 到手**时成立（marker 命中≠ready，否则页面拿空 URL 去挂 Web，等于把白屏换个名字）。代价（写进注释，不静默改口径）：任务书说「marker 存在 → 立即 ready」，实现改成「跳过 payload 阶段」。
+6. **接口扩展（`embeddedHost.ets`）**：`EmbeddedHostStage` typed 阶段 + `elapsedMs` + `nodeStartAttempted` + `retryBeforeStart()`（**碰过 `node::Start` 之后一律 `false`**）；重试只有 `NONE` / `REPREPARE`（仅未碰 `node::Start` 的失败）/ `RELOAD_WEB`（宿主还在，只需重挂界面）。
+7. **面板状态行**：云端/dots 面板各一行 `@StorageLink('embeddedHost.statusLine')`（键由 `PREPARE_STATUS_KEY` 唯一持有，三处逐字一致），**不新增 `@State`**（「dots 面板恰好八个 @State」的结构守卫一字未动）；共享层永远读到空串。
+8. **脱敏**：`reason` / `detail` / `onErrorReceive` 的 `getErrorInfo()` / `loadUrl` 异常文本都先过 `redactSecrets` 再进 Text；`LocalHost.ets` 登记进 `redactionSurface.test.mjs` 的 `USER_TEXT_PRODUCERS`。子资源失败只按扩展名白名单记类型，绝不记 url/host/path/query。
+
+**门（同一棵树；RED 是留存的，不是转述）**
+
+| 门 | 结果 | 证据 |
+| --- | --- | --- |
+| App 全量（修复前，run1） | **RED**：tests 4036 / suites 573 / pass **4035** / fail **1** / duration 39,715.3747 ms；唯一失败 `SRC-04`，实际值 `[ 'harmony/ets/pages/LocalHost.ets（新增的异常→界面文案路径？请接脱敏点并登记到 USER_TEXT_PRODUCERS）' ]`、期望 `[]`；`OH3` 通过（4610.7689 ms） | `.tmp/p1-device/gates/appsuite-run1.txt` |
+| App 全量（修复前，run2） | **RED**：pass **4035** / fail **1** / duration 41,216.3016 ms；同一 `SRC-04`；`OH3` 通过（4700.832 ms） | `.tmp/p1-device/gates/appsuite-run2.txt` |
+| App 全量（补脱敏点后） | **4036/4036 pass、573 suites、fail 0**、duration 34,977.2261 ms；`OH3` 4527.9404 ms | `.tmp/p1-device/fix-i/appsuite-after.txt` |
+| 定向 | `embeddedPrepare` **14/14**；`embeddedHost` **6/6**（5 + 1）；`redactionSurface` **28/28** | `.tmp/p1-device/fix/{embeddedPrepare,embeddedHost}.out`、`fix-i/redaction.out` |
+| `tsc --noEmit` | exit **0** | `.tmp/p1-device/fix/tsc.exit.out` |
+| `validate-app` | **8/8**（JSON 72 / 相对 import 750 / main 静态 import 1028 / 页面 12 / rawfile-git 2） | `.tmp/p1-device/fix-i/validate-app.out` |
+| Rule-9 构建（**增量**） | 21:01:20→21:01:53；`Finished :entry:default@CompileArkTS... after 4 s 365 ms`（无 `UP-TO-DATE … CompileArkTS` 行）、`BUILD SUCCESSFUL in 24 s 220 ms`、`42 tasks: 23 executed, 19 up-to-date`、0 行 `ERROR`；载荷门闸 `Payload: dsh.tar.gz sha256 对账通过`；overlay `覆盖 4 个、新建 10 个`（含 `embeddedPrepare.ets`）后 `applied=false`/`orphans=0` | `.tmp/p1-device/regates/build-console.out`；`apps/arkui-schedule/.build-logs/build-20261214-210121.log:1492/:1513` |
+| 产物 / 签名 | unsigned **152,218,802 B / 47 条目 / `A02767F4…` / vc 1000022**；signed **152,301,004 B / mtime 21:03:43.220 / `E193217B…` / 48 条目 / `verify-app success`**；attempt 1 仍是已文档化的 keystore 口令失败 | `regates/build-console.out:67`、`regates/sign-attempt1.out` / `sign-attempt2.utf8.txt` |
+
+**RED → GREEN 的故事（照实写，别读成「一次就绿」）**：先跑两轮全量都是 **4035/4036**，失败点固定为 `SRC-04`——`redactionSurface.test.mjs` 的清单认为「`LocalHost.ets` 里存在**异常文本 → 用户可见状态**的产出路径，但该文件没登记 `USER_TEXT_PRODUCERS`」。这不是测试误报：失败面板确实原样渲染 `reason` / `detail`，而宿主错误尾巴可能带一次性 token 与用户路径。修法是**先接脱敏点、再登记清单**（`+6/−1`），随后 4036/4036；**没有删断言、没有放宽断言**。
+
+**真机证据（vc1000022，`.tmp/p1c/`，229 文件；21:07–21:27）**
+
+| 项 | 数字 | 证据 |
+| --- | --- | --- |
+| 装机 | 21:13:03.748 → 21:13:14.751（11.00 s），`install bundle successfully.`，vc **1000021→1000022**，`updateTime` 1797245269662→1797253992882，`installTime`/`firstInstallTime` 不变 | `install.out` / `milestones.txt` |
+| 首帧 | `t_home` **1762 / 1789 ms**；二次启动 `t_home2` **1693 ms** | `milestones.txt` |
+| 后台准备 | `bootstrap→ready` **3130 / 4082 / 3179 ms**，三轮 `payload: reuse`，`tar-extract` 全日志仅 1 次（19:30 那条） | `step6/app_log_section.txt` |
+| 进度面板 | 冷进 tap→宿主 UI **6188 ms**，而进度面板 **+362 ms** 就在（`正在启动本机 DSH…` / `正在启动宿主`）；二次进 `≤2580 ms`（+468 ms 是 `正在加载界面`） | `step6/e1..e5.json`、`step9/entry2/` |
+| 重入 | 宿主 UI **476 ms**（另一次 **531 ms**），**无失败态、无空白** | `step8_reentry/`、`step8_wedge/` |
+| 白屏 | **77 张截图 → 0 纯白帧**（判据 ≥99.9% 各通道 ≥250 或 σ<3.0）；最差 447 暗像素、σ=6.67；**未采样窗口 `t0…+0.35 s`**（不排除更短闪白） | `image_stats2.json` |
+| 数据 | timeline **20/20**（`14d3cab555…`）、chats **7/7**（`d319d50876…`）、chat-prompts **10/10**（`ff020e2eea…`）、refs `3d3b1b52…` 不变、探针 dump 逐字节相同；`git_sync_status` 只动时间戳（`kind:"synced"`） | `before/` `after/` `final/` |
+| 其它面 | 日程 1 行 `朱志伟`、`已同步 · 21:22`；远程 DSH `共 2 个实例`；侧边栏保留上一进程的 `新会话`，本次**无** workspace alert | `step10/`、`step7_sidebar.json` |
+
+**未验证 / 留待后续（登记，不宣称关闭）**
+
+- **typed 失败分支在真机没有复现**：3 次重入（含 2 次强制 enter/Back）宿主都存活，所以失败文案、`重试` 的两种语义与 ≤35 s 失败时延只有源码 + 单测证据 ⇒ `unverified`。
+- **首启慢路径那句**（`首次启动正在准备本机 DSH（解包约 10–20 秒）…`）未被看到：三轮都命中 marker 走 `payload: reuse`，只观察到温启动句 ⇒ `unverified`。
+- **`仍在准备…（已等待 N 秒）`**（>5 s）未观察到：最长进度窗口 4.888 s ⇒ `unverified`。
+- **会话文件级持久化**：`dsh-home/sessions` 700，只有 UI 级证据（侧边栏 `新会话`）⇒ `unverified`。
+- **vc1000021 的 chat/dots 预设会话**从未创建（未配置 provider/model + 草稿不落盘 + 宿主 wedged），答案腿 `unverified`；那次会话的 `agentPreset` 也读不到。
+- **面板计数差异未归因**：vc1000021 是 8 行 / `未完成 10 条`，vc1000022 是 1 行 / `当日全部日程 1 条`；两次之间 timeline 清单逐条相同，按筛选口径差异记，**不写成数据变化**（未查代码路径）。
+- **权限 / `taskKeeping` / 原生库 dlopen / 端口与 token 的运行时细节**仍按 §7.49 的边界为 `unverified`（本次没有新的权限侧观测）。
+- **签名材料**：仍是已知泄露的 v1 debug key（`-AllowLegacyV1Key`，仅复现）；v2 材料补齐是发布前独立义务。
+- **陈旧产物**：`apps/arkui-schedule/dist-harmony/arkui-schedule-harmony-debug-signed.hap`（152,216,949 B / 2026-12-13 20:37:53 / `709DFE03…`）**不是**本批产物，**永远不得安装**。
+
+**文件清单（4 个 P1c 专属路径 = 本模块拥有的全部路径）**
+
+| 文件 | 变化 | 说明 |
+| --- | --- | --- |
+| `apps/arkui-schedule/entry/src/harmony/ets/services/embeddedPrepare.ets` | 新增，**552 行** | 唯一准备状态机与看门狗持有者；状态 `idle/preparing/ready/failed`；阶段 `payload/host/web`（90/60/30 s）；marker 快路径；`kick()` 仅首帧后定时器；重试 `NONE`/`REPREPARE`/`RELOAD_WEB` |
+| `apps/arkui-schedule/entry/src/main/ets/pages/Home.ets` | **+33 / −0** | `EMBEDDED_PREPARE_KICK_MS = 800`；`scheduleEmbeddedPrepare()` 在 `aboutToAppear` 末尾只排程；`kickEmbeddedPrepare(context)` 来自平台钩子 |
+| `apps/arkui-schedule/tools/test/embeddedPrepare.test.mjs` | 新增，**309 行 / 14 例** | 钉住：三段预算与分段计时、marker 快路径、`kick()` 唯一调用点、状态行三处逐字一致、`stage`/`elapsedMs`/`nodeStartAttempted`、无裸 hex 颜色 |
+| `apps/arkui-schedule/tools/test/redactionSurface.test.mjs` | **+6 / −1** | `USER_TEXT_PRODUCERS` 增加 `'harmony/ets/pages/LocalHost.ets': 'redactSecrets'`（SRC-04 的 GREEN 就靠它）；旧断言一条未删 |
+
+**同批被改写的两个文件（归属不变，仍是 `mod-embed-host`）**：`entry/src/harmony/ets/pages/LocalHost.ets`（237 → **475 行**；`webMounted` 唯一开关、`onPageEnd` 才撤 overlay、进度/失败两态、`redactSecrets` 三处）、`entry/src/harmony/ets/services/embeddedHost.ets`（450 → **657 行**；`EmbeddedHostStage` / `elapsedMs` / `nodeStartAttempted` / `retryBeforeStart`）。另有两个既有构建面文件各加一条：`entry/src/harmony/ets/common/platformFeatures.ets`（`kickEmbeddedPrepare`，鸿蒙侧转调）、`entry/src/main/ets/common/platformFeatures.ets`（共享侧空操作），`tools/overlay.mjs` 的 `GENERATED_PATHS` 与 `.gitignore` 各加第 5 条——这四条按 §7.49 的归属算在 `mod-embed-host` / `mod-embed-build-gate` 名下，**不在本模块的 4 条里**（避免重复登记）。**版本号口径（别再改错）**：`AppScope/app.json5` 这一行相对 HEAD 的净 diff 是 `versionCode` **1000020 → 1000022**（P1a/P1b 到 1000021、P1c 到 1000022，同一行）；§1 的 `mod-embed-install-config` 行与 §7.49.1 写的「1000020→1000021」是**前一状态**，§7.49 正文按纪律不改写，以本节为准；源码里没有第二处 versionCode。
+
+**回滚**：见 §1 该行（先删 `embeddedPrepare.ets` + `embeddedPrepare.test.mjs`、撤 `Home.ets` 的 33 行与两个 `kickEmbeddedPrepare`、撤 `redactionSurface` 的 `+6/−1`，再把 `LocalHost.ets` / `embeddedHost.ets` 还原到 P1b 形态；**这两个文件从未提交，P1b 字节没有 git 副本**，只能按 §7.49.2 的形态描述重写）。提交后 `git revert <hash>`，`.ets` 回滚后须重新编译。
+
+**证据指针**：`.tmp/p1c/`（`SUMMARY.md`、`milestones.txt`、`install.out`/`install.exit`、`before/` `after/` `final/`、`step4/` `step6/` `step7_*` `step8_*` `step9/` `step10/`、`image_stats2.json`、`tools/`）；`.tmp/p1-device/launch/`（vc1000021 白屏取证）；`.tmp/p1-device/regates/`（21:01 增量构建 + 21:03 两次签名）；`.tmp/p1-device/fix-i/`（4036/4036、`tsc`、`validate-app`）；`.tmp/p1-device/gates/`（两轮 RED 4035/4036）；`.tmp/p1-device/docs/staging-map.md`（33 路径分桶）；`docs/VERIFICATION.md` §15.46（A–E 五段的逐条数字）。`.tmp` 为 git-ignored 证据目录。
