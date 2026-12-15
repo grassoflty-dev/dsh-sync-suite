@@ -260,6 +260,10 @@ SHA-256（条目追踪），两者语义不同、不得混用。
 branch 非空；token 空字符串表示保留现有 token，`null` 表示清除。
 所有错误 code 至少包含：`E_VALIDATION`、`E_CONFIRM_REQUIRED`、`E_UNKNOWN_ACTION`、`E_NOT_FOUND`、
 `E_GIT`、`E_AUTH`、`E_CONFLICT`、`E_SHA_MISMATCH`、`E_IO`。
+`peerList` / `peerRead`（b66 Stage-1 只读对端路径）另有两个 **RPC 专用**错误码（只读路径；不改数据 schema 与仓库路径）：
+`E_NO_PEER_REPO`（对端仓库根 `DSH_OHOS_APP_REPO_DIR` 缺失 / 空 / 非绝对 / 目录不可用）与
+`E_PEER_BAD_RECORD`（meta / sha256 / 转录损坏，`details.reason` 为静态值，如 `bad-meta` / `hash-mismatch` /
+`bad-transcript` / `peer-session-too-large`）；两者只在 `peerList` / `peerRead` 路径出现。
 
 ### 2.4 客户端 UI（`src/client.js`，纯 JS，不需要构建）
 

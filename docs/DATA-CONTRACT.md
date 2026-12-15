@@ -90,6 +90,15 @@
   也**不**作为 `chatPresetInfo` 的返回值——该 action 只返回
   `{presetId, allow, rationale, registeredCount?, denyCount?}`。
 
+> 2026-12-16 追加（b66 Stage-1 对端只读路径；只增不改）：以下两个 **RPC 专用**错误码只用于
+> `peerList` / `peerRead` 的只读对端路径，不改变任何数据 schema / 仓库路径，也不产生写入。
+> 与 `docs/CONTRACT.md` §2.3 同步登记（评审 P2-1 option a）。
+
+| 错误码 | 级别 | 语义 | 触发点 |
+| --- | --- | --- | --- |
+| `E_NO_PEER_REPO` | **RPC 专用（只读对端）** | 对端仓库不可用：`DSH_OHOS_APP_REPO_DIR` 缺失 / 空 / 非绝对，或目录不存在 / 不可读（`details.reason`：`env-missing` / `repo-unavailable`） | `src/chats/peerRead.ts` `resolvePeerRoot()` |
+| `E_PEER_BAD_RECORD` | **RPC 专用（只读对端）** | 对端会话记录无效：meta 校验失败 / `meta.sha256` 与 `session.jsonl` 不符 / 转录损坏 / 超过 4 MiB（`details.reason` 为静态值，如 `bad-meta` / `hash-mismatch` / `bad-transcript` / `peer-session-too-large`） | `src/chats/peerRead.ts` `loadRecord()` / `readPeerSession()` |
+
 ## 3. 日程 JSONL
 
 路径：`devices/<deviceId>/schedules/YYYY-MM-DD.jsonl`（设备本地时间日期）。
