@@ -19,6 +19,7 @@
  * - `handwritingPageRoute()`：共享层不能出现手写页面的路径字面量（validate 规则 4 会把
  *   共享/Android 侧的手写页名字符串判为不可编译），故由平台覆盖文件提供路由。
  */
+import { common } from '@kit.AbilityKit';
 import { setFeatures } from './features';
 import { getPlatform } from './platform';
 
@@ -29,10 +30,10 @@ import { getPlatform } from './platform';
 export function installPlatformFeatures(): void {
   const platform = getPlatform();
   if (platform === 'harmony') {
-    setFeatures({ handwriting: true, ocr: true });
+    setFeatures({ handwriting: true, ocr: true, embeddedHost: true });
     return;
   }
-  setFeatures({ handwriting: false, ocr: false });
+  setFeatures({ handwriting: false, ocr: false, embeddedHost: false });
 }
 
 /**
@@ -41,4 +42,33 @@ export function installPlatformFeatures(): void {
  */
 export function handwritingPageRoute(): string {
   return '';
+}
+
+/**
+ * 内嵌本地宿主页面的路由路径。
+ * 共享默认实现返回空串：Android 侧没有该页面、没有随包 Node 载荷（也不允许出现该路径字面量）。
+ */
+export function embeddedHostPageRoute(): string {
+  return '';
+}
+
+/**
+ * 应用将终止时的内嵌宿主收尾钩子（探针 `EntryAbility.onPrepareToTerminate` 同口径）。
+ * 共享实现是空操作：Android 侧无宿主可停；鸿蒙覆盖实现转调内嵌宿主服务。
+ */
+export function onEmbeddedHostPrepareTerminate(): void {
+}
+
+/**
+ * 把「本机 DSH 载荷准备」提到后台（b64 P1c）。
+ *
+ * 共享实现是空操作：Android 侧没有随包 Node 载荷、也没有宿主进程，准备无从谈起。
+ * 鸿蒙覆盖实现转调 `services/embeddedPrepare`（幂等：外壳每次创建都调也只会准备一次，
+ * 且 `node::Start` 之后不会重跑）。
+ *
+ * 调用点纪律（`tools/test/embeddedPrepare.test.mjs` 钉住）：
+ * - 只允许 **Home 首帧之后的定时器** 调用（`Home.scheduleEmbeddedPrepare`）；
+ * - `EntryAbility` / 应用启动路径**绝不**直接调用 —— 启动关键路径上不做任何载荷工作。
+ */
+export function kickEmbeddedPrepare(context: common.UIAbilityContext): void {
 }

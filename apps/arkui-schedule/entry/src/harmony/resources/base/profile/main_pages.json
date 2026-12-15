@@ -8,6 +8,7 @@
     "pages/SettingsExportImport",
     "pages/SettingsApi",
     "pages/Handwriting",
+    "pages/LocalHost",
     "pages/RemoteControl",
     "pages/Instances",
     "pages/Chats",

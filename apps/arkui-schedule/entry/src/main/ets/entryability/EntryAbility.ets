@@ -28,7 +28,7 @@ import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { detectPlatform } from '../common/devicePlatform';
 import { getPlatform, setPlatform } from '../common/platform';
-import { installPlatformFeatures } from '../common/platformFeatures';
+import { installPlatformFeatures, onEmbeddedHostPrepareTerminate } from '../common/platformFeatures';
 import { applyThemeMode } from '../common/themeApply';
 import { scheduleStore } from '../services/scheduleStore';
 import { settingsStore } from '../services/settingsStore';
@@ -83,6 +83,18 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     hilog.info(DOMAIN, TAG, 'EntryAbility onDestroy');
+  }
+
+  /**
+   * 应用将终止：只通知内嵌本地宿主收尾（探针 `dsh-desktop-ark` 同口径），**不拦截终止**
+   * （返回 `false`）。进程内 Node 没有优雅停止接口，收尾调用只是把状态钉成 stopping/stopped，
+   * 真正的回收随进程结束一并发生。宿主未启动（常见路径）时钩子为空操作——
+   * 本文件只经 `platformFeatures` 钩子触达鸿蒙侧服务，Android 侧恒为空操作（共享文件零 SDK 依赖）。
+   * 注意：本机声明面需要 `ohos.permission.PREPARE_APP_TERMINATE` 才回呼此钩子（见 module.json5）。
+   */
+  onPrepareToTerminate(): boolean {
+    onEmbeddedHostPrepareTerminate();
+    return false;
   }
 
   /**

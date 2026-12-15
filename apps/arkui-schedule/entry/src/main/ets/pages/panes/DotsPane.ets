@@ -41,6 +41,8 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { loadingText } from '../../common/copy';
+import { getFeatures } from '../../common/features';
+import { embeddedHostPageRoute } from '../../common/platformFeatures';
 import { DIVIDER, FONT, LINE_HEIGHT, SPACING, TOUCH_MIN } from '../../common/uiTokens';
 import { ActionButton } from '../../components/ActionButton';
 import { ChatCreateSheet } from '../../components/ChatCreateSheet';
@@ -135,6 +137,16 @@ export struct DotsPane {
   @State createReason: string = '';
   /** 新建弹层开关（与 `bindSheet` 唯一绑定）。 */
   @State showCreateSheet: boolean = false;
+
+  /**
+   * 本机 DSH 的准备状态行（b64 P1c）：与云端面板、宿主页看的是同一帧准备快照
+   * （鸿蒙覆盖层的准备服务写 AppStorage，本面板只读）。
+   *
+   * 刻意**不用** `@State`：本面板的八个 `@State` 是结构守卫钉住的契约（SG-S7），
+   * 而这一行不是本面板的状态——它只是同一条准备的第二个显示点。共享层（Android）恒空串，
+   * 因此入口下方不渲染任何多余行。
+   */
+  @StorageLink('embeddedHost.statusLine') embeddedPrepareLine: string = '';
 
   /**
    * 设置缓存是否已补读过（b53）。**普通字段**，不是 `@State`：它不参与渲染，
@@ -318,6 +330,22 @@ export struct DotsPane {
       this.errorText = `${ERROR_WHAT}：${describeError(error)}`;
     }
     this.loading = false;
+  }
+
+  /**
+   * 进内嵌本地宿主（b64 P1a）：与云端面板同一入口，只在 HarmonyOS 构建时渲染（见 CloudChatPane 同名方法）。
+   * `preset=dots` 只是启动意图：rc.3 Web UI 无 preset 路由，宿主界面从会话总览打开；
+   * 本面板的原生 dots 列表与只读授权行照常保留（落入宿主的是本机新建的 dots 会话，peer 会话仍走原生详情）。
+   */
+  private openLocalHost(): void {
+    const route: string = embeddedHostPageRoute();
+    if (route.length === 0) {
+      return;
+    }
+    const params: Record<string, string> = { 'preset': 'dots' };
+    router.pushUrl({ url: route, params: params }).catch((error: Error) => {
+      promptAction.showToast({ message: `打开本地 DSH 失败：${describeError(error)}` });
+    });
   }
 
   /** 进只读详情：与 `pages/Chats.ets` 一字一致，只传 id，不传会话正文。 */
@@ -545,6 +573,32 @@ export struct DotsPane {
           },
           onBlockedTap: null
         })
+
+        // b64 P1a：内嵌本地宿主入口（与云端面板同款双条件门控）。原生 dots 列表/授权行照常保留在上/下文，
+        // 本入口只多开一个本机宿主页面；Android 构建不渲染，行为与改动前一致。
+        if (getFeatures().embeddedHost && embeddedHostPageRoute().length > 0) {
+          ActionButton({
+            label: '本地 DSH',
+            actionEnabled: true,
+            disabledReason: '',
+            busy: false,
+            variant: 'secondary',
+            block: true,
+            onTap: (): void => {
+              this.openLocalHost();
+            },
+            onBlockedTap: null
+          })
+          // b64 P1c：入口下方显示后台准备的同一个状态（准备中 / 就绪 / 失败+原因）；
+          // 准备中点进去看到的是进度而不是白屏。
+          if (this.embeddedPrepareLine.length > 0) {
+            Text(this.embeddedPrepareLine)
+              .fontSize(FONT.caption)
+              .lineHeight(LINE_HEIGHT.caption)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+          }
+        }
 
         if (this.errorText.length > 0) {
           this.ErrorBlock()

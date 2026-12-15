@@ -13,9 +13,11 @@ export interface ScheduleFeatures {
   handwriting: boolean;
   /** 是否具备 OCR（textRecognition 批量识别）。 */
   ocr: boolean;
+  /** 是否具备内嵌本地 DSH 宿主（进程内 Node + 随包载荷；仅 HarmonyOS 构建，b64 P1a）。 */
+  embeddedHost: boolean;
 }
 
-const DEFAULT_FEATURES: ScheduleFeatures = { handwriting: false, ocr: false };
+const DEFAULT_FEATURES: ScheduleFeatures = { handwriting: false, ocr: false, embeddedHost: false };
 
 let current: ScheduleFeatures = { ...DEFAULT_FEATURES };
 
@@ -32,6 +34,9 @@ export function setFeatures(features: Partial<ScheduleFeatures>): void {
     }
     if ('ocr' in features) {
       next.ocr = toBool(features.ocr);
+    }
+    if ('embeddedHost' in features) {
+      next.embeddedHost = toBool(features.embeddedHost);
     }
   }
   current = next;

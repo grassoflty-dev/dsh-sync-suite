@@ -76,11 +76,21 @@ import { DotsPane } from './panes/DotsPane';
 import { SchedulePane } from './panes/SchedulePane';
 import { InstancesPane } from './panes/InstancesPane';
 import { CloudChatPane } from './panes/CloudChatPane';
+import { kickEmbeddedPrepare } from '../common/platformFeatures';
 
 // ---------------------------------------------------------------- 外壳页面
 
 /** 隐藏桥宿主的 1vp 尺寸：具名常量，避免把布局高度写死在源码里（U-S9 纪律）。 */
 const BRIDGE_HOST_SIZE: number = 1;
+
+/**
+ * 内嵌本机 DSH 准备的后台启动延迟（毫秒，b64 P1c）。
+ *
+ * 为什么要延迟：`aboutToAppear` 只代表「页面即将上树」，此刻同步跑载荷准备会把首帧挤在
+ * 目录创建/线程投递后面。本常量让外壳先画完首帧并进入可交互状态，再由平台钩子把准备甩到后台。
+ * 它**不是**节流/轮询：每次 Home 创建只排一次，幂等由准备服务保证（已在跑/已就绪只重放快照）。
+ */
+const EMBEDDED_PREPARE_KICK_MS: number = 800;
 
 /** 路由 `section` 参数的严格归一：未知值一律回落 dots（id 真值来自 S1）。 */
 function parseSection(value: string | undefined): ShellSection {
@@ -225,6 +235,10 @@ struct Home {
     // 网络恢复静默触发：订阅默认网络的 transport 变化，2 s debounce 合并突发；
     // 权限 / 后台限制导致订阅不可用时只降级到前台触发，绝不假装已经监听成功。
     this.subscribeNetworkRegain();
+
+    // b64 P1c：外壳可交互之后，再把本机 DSH 的载荷准备甩到后台（见 scheduleEmbeddedPrepare）。
+    // 这条调用**只能**留在这里：应用启动关键路径（EntryAbility onCreate / loadContent）绝不碰载荷。
+    this.scheduleEmbeddedPrepare();
 
     try {
       const params = router.getParams() as Record<string, string>;
@@ -402,6 +416,25 @@ struct Home {
       }
       this.netConnection = null;
     }
+  }
+
+  /**
+   * 内嵌本机 DSH 的准备排程（b64 P1c）：首帧之后一跳定时器 → 平台钩子 → 后台准备。
+   *
+   * 三段纪律：
+   * 1. 不 await、不参与布局：准备再慢也挡不住外壳（进度由本机宿主页自己显示）；
+   * 2. Android 侧钩子是空操作（`common/platformFeatures` 的共享实现），行为与改动前一致；
+   * 3. 幂等交给准备服务：重复进入 Home 只排一次真实准备，`node::Start` 之后不重跑。
+   */
+  private scheduleEmbeddedPrepare(): void {
+    const context: common.UIAbilityContext | null = this.abilityContext;
+    if (context === null) {
+      return;
+    }
+    // 只排程、不执行：定时器回调跑在首帧之后，载荷工作从此不再出现在启动关键路径上。
+    setTimeout((): void => {
+      kickEmbeddedPrepare(context);
+    }, EMBEDDED_PREPARE_KICK_MS);
   }
 
   /**

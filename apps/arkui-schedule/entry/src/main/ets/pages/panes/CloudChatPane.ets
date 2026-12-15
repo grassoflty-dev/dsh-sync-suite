@@ -35,6 +35,8 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { loadingText } from '../../common/copy';
+import { getFeatures } from '../../common/features';
+import { embeddedHostPageRoute } from '../../common/platformFeatures';
 import { DIVIDER, FONT, LINE_HEIGHT, SPACING, TOUCH_MIN } from '../../common/uiTokens';
 import { ActionButton } from '../../components/ActionButton';
 import { ChatCreateSheet } from '../../components/ChatCreateSheet';
@@ -107,6 +109,15 @@ export struct CloudChatPane {
   /** 新建弹层开关（与 `bindSheet` 唯一绑定）。 */
   @State showCreateSheet: boolean = false;
 
+  /**
+   * 本机 DSH 的准备状态行（b64 P1c）：由鸿蒙覆盖层的准备服务写进 AppStorage，本面板只读。
+   *
+   * 为什么用 `@StorageLink` 而不是 `@State`：面板的 `@State` 数量是结构守卫钉住的契约
+   * （`tools/test/structureGuards.test.mjs`），状态行的真假也不属于本面板——它只是同一条准备的
+   * 另一个显示点。共享层（Android）永远读到空串，因此入口下方不渲染任何多余行。
+   */
+  @StorageLink('embeddedHost.statusLine') embeddedPrepareLine: string = '';
+
   aboutToAppear(): void {
     chatStore.prepare(getContext(this) as common.UIAbilityContext);
     this.reload();
@@ -177,6 +188,23 @@ export struct CloudChatPane {
       this.errorText = `${ERROR_WHAT}：${describeError(error)}`;
     }
     this.loading = false;
+  }
+
+  /**
+   * 进内嵌本地宿主（b64 P1a）：只在 HarmonyOS 构建（能力开关开 + 覆盖层路由非空）时由「本地 DSH」按钮调用。
+   * 路由经 `embeddedHostPageRoute()` 平台钩子取，共享层不出现该页路径字面量（Android 无此页、入口不渲染）。
+   * `preset=chat` 只是启动意图：Web UI 从会话总览打开（rc.3 无 preset 路由，见 LocalHost 文件头）。
+   * 宿主只在本页进入时被懒启动——这里不做任何预启动，面板挂载/切段都不碰宿主。
+   */
+  private openLocalHost(): void {
+    const route: string = embeddedHostPageRoute();
+    if (route.length === 0) {
+      return;
+    }
+    const params: Record<string, string> = { 'preset': 'chat' };
+    router.pushUrl({ url: route, params: params }).catch((error: Error) => {
+      promptAction.showToast({ message: `打开本地 DSH 失败：${describeError(error)}` });
+    });
   }
 
   /** 进只读详情：与 `pages/Chats.ets` 一字一致，只传 id，不传会话正文。 */
@@ -382,6 +410,32 @@ export struct CloudChatPane {
           },
           onBlockedTap: null
         })
+
+        // b64 P1a：内嵌本地宿主入口。仅 HarmonyOS 构建渲染（能力开关 + 覆盖层路由双条件）；
+        // Android 构建不渲染此按钮，面板仍是原来的声明/只读列表。点击才懒启动宿主（见 openLocalHost）。
+        if (getFeatures().embeddedHost && embeddedHostPageRoute().length > 0) {
+          ActionButton({
+            label: '本地 DSH',
+            actionEnabled: true,
+            disabledReason: '',
+            busy: false,
+            variant: 'secondary',
+            block: true,
+            onTap: (): void => {
+              this.openLocalHost();
+            },
+            onBlockedTap: null
+          })
+          // b64 P1c：入口下方显示后台准备的**同一个**状态（准备中 / 就绪 / 失败+原因）。
+          // 准备中点击照样进宿主页——那里显示进度而不是白屏；失败态也照样可进（页内有原因与重试）。
+          if (this.embeddedPrepareLine.length > 0) {
+            Text(this.embeddedPrepareLine)
+              .fontSize(FONT.caption)
+              .lineHeight(LINE_HEIGHT.caption)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+          }
+        }
 
         if (this.errorText.length > 0) {
           this.ErrorBlock()
