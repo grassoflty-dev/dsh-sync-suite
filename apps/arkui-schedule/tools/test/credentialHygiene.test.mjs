@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { readSettingsSources } from './settingsSources.mjs';
 
 const APP = fileURLToPath(new URL('../../entry/src/main/ets/', import.meta.url));
+const HARMONY = fileURLToPath(new URL('../../entry/src/harmony/ets/', import.meta.url));
 const REPO_SRC = fileURLToPath(new URL('../../../../packages/dsh-dots/src/', import.meta.url));
 
 // 因 A2 拆分移动：设置页界面现在在 `pages/Settings.ets` + `components/settings/*.ets`。
@@ -24,6 +25,9 @@ const SETTINGS_STORE = readFileSync(join(APP, 'services/settingsStore.ets'), 'ut
 const SCHEDULE_STORE = readFileSync(join(APP, 'services/scheduleStore.ets'), 'utf8');
 const DEEPSEEK = readFileSync(join(APP, 'services/deepseek.ets'), 'utf8');
 const TYPES = readFileSync(join(APP, 'model/types.ts'), 'utf8');
+// b65 本机 DSH 模型配置：harmony-only 页面与服务（专用偏好 + 宿主启动 env）。
+const LOCAL_PROVIDER_PAGE = readFileSync(join(HARMONY, 'pages/LocalProvider.ets'), 'utf8');
+const EMBEDDED_PROVIDER_SERVICE = readFileSync(join(HARMONY, 'services/embeddedProvider.ets'), 'utf8');
 
 /** 可能接触凭据的 App 源码（页面 + 服务 + 模型）。 */
 const SECRET_TOUCHING_SOURCES = [
@@ -32,7 +36,9 @@ const SECRET_TOUCHING_SOURCES = [
   ['services/settingsStore.ets', SETTINGS_STORE],
   ['services/scheduleStore.ets', SCHEDULE_STORE],
   ['services/deepseek.ets', DEEPSEEK],
-  ['model/types.ts', TYPES]
+  ['model/types.ts', TYPES],
+  ['pages/LocalProvider.ets', LOCAL_PROVIDER_PAGE],
+  ['services/embeddedProvider.ets', EMBEDDED_PROVIDER_SERVICE]
 ];
 
 /** 去掉整行注释（`//`、`*`、`/*`、`/**` 开头），只留代码行。 */
@@ -95,6 +101,34 @@ describe('日志：App 侧不打印任何请求头/请求体（含 token / AI ke
     }
     const passwordInputs = [...SETTINGS_PAGE.matchAll(/\.type\(InputType\.Password\)/g)];
     assert.ok(passwordInputs.length >= 2, `token/aiKey 输入框都必须是密码框，实际 ${passwordInputs.length} 个`);
+  });
+
+  test('本机 DSH 模型页的密钥只走 Password 输入框、不进入 Text、不从存储回填（b65）', () => {
+    for (const expression of ['this.apiKey']) {
+      const escaped = expression.replace('.', '\\.');
+      const direct = new RegExp(`Text\\(\\s*${escaped}\\s*\\)`);
+      const interpolated = new RegExp(`Text\\([^)]*\\$\\{[^}]*${escaped}\\b`);
+      assert.equal(direct.test(LOCAL_PROVIDER_PAGE), false, `${expression} 不得直接渲染成文本`);
+      assert.equal(interpolated.test(LOCAL_PROVIDER_PAGE), false, `${expression} 不得插值进展示文本`);
+    }
+    const providerPasswordInputs = [...LOCAL_PROVIDER_PAGE.matchAll(/\.type\(InputType\.Password\)/g)];
+    assert.ok(providerPasswordInputs.length >= 1,
+      `本机 DSH 模型页的密钥输入框必须是密码框，实际 ${providerPasswordInputs.length} 个`);
+    assert.match(LOCAL_PROVIDER_PAGE, /@State apiKey: string = '';/,
+      '密钥页面状态必须初始为空：已保存的密钥绝不读回 UI');
+    // 服务的对外读取视图只允许 presence，不得有 apiKey 字段。
+    assert.match(EMBEDDED_PROVIDER_SERVICE, /keyPresent: boolean;/);
+    assert.equal(/export interface EmbeddedProviderConfigView \{[^}]*apiKey: string/.test(EMBEDDED_PROVIDER_SERVICE), false,
+      '读取视图不得包含密钥字段');
+    // 服务没有日志调用（与上面的统一扫描重复钉一次，防止以后漏加进清单）。
+    for (const line of codeLines(EMBEDDED_PROVIDER_SERVICE)) {
+      assert.equal(/console\.(log|info|warn|error|debug)/.test(line), false, `服务里有 console：${line}`);
+      assert.equal(/hilog\.(debug|info|warn|error|fatal)/.test(line), false, `服务里有 hilog：${line}`);
+    }
+    for (const line of codeLines(LOCAL_PROVIDER_PAGE)) {
+      assert.equal(/console\.(log|info|warn|error|debug)/.test(line), false, `页面里有 console：${line}`);
+      assert.equal(/hilog\.(debug|info|warn|error|fatal)/.test(line), false, `页面里有 hilog：${line}`);
+    }
   });
 });
 

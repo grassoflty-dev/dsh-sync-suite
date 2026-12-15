@@ -9,6 +9,7 @@
     "pages/SettingsApi",
     "pages/Handwriting",
     "pages/LocalHost",
+    "pages/LocalProvider",
     "pages/RemoteControl",
     "pages/Instances",
     "pages/Chats",

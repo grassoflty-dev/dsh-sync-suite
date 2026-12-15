@@ -40,6 +40,8 @@ import {
   CrashRecord
 } from '@fellow99/node-bridge';
 import { EmbeddedHostCapabilities } from './embeddedHostCapabilities';
+import { EmbeddedProvider } from './embeddedProvider';
+import type { EmbeddedProviderPrepare } from './embeddedProvider';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'EmbeddedHost';
@@ -405,6 +407,9 @@ export class EmbeddedHost {
     try {
       this.enter(EmbeddedLaunchPhase.PREPARING, EmbeddedHostStage.LAUNCHING, '正在准备运行目录…');
       ensureDirs(context);
+      // 本机 DSH 模型配置（b65）：在 Node 进程启动前写好只含非密钥路由的覆盖文件，
+      // 并把 API Key 只放进 env（DSH_OHOS_APP_API_KEY）。外来 user-patch.yml 只提示、不覆盖。
+      const providerPrep: EmbeddedProviderPrepare = await EmbeddedProvider.get().prepareForHost(context);
 
       const mailbox: string = runtime.host.startMailbox(mailboxDir(context), MAILBOX_POLL_MS);
       if (!mailbox.startsWith('started:')) {
@@ -418,6 +423,21 @@ export class EmbeddedHost {
       EmbeddedHostCapabilities.install(runtime.host, context);
 
       this.enter(EmbeddedLaunchPhase.STARTING, EmbeddedHostStage.LAUNCHING, '正在启动 Node 运行时…');
+      const env: Record<string, string> = {
+        'DSH_OHOS_HOME': dshHome(context),
+        'DSH_HOME': dshHome(context),
+        'DSH_OHOS_WORKSPACE': workspaceRoot(context),
+        'DSH_OHOS_APP_LOG': payloadRoot(context) + '/' + APP_LOG,
+        'DSH_OHOS_MAILBOX': mailboxDir(context),
+        'DSH_OHOS_USER_ROOT': USER_ROOT
+      };
+      // provider env 与既有的 Node env 合并（只多出密钥引用项；不打印 env 对象）。
+      const providerEnv: Record<string, string> = providerPrep.env;
+      const providerEnvKeys: string[] = Object.keys(providerEnv);
+      for (let i = 0; i < providerEnvKeys.length; i++) {
+        const envKey: string = providerEnvKeys[i];
+        env[envKey] = providerEnv[envKey];
+      }
       const options: NodeRuntimeOptions = {
         scriptPath: assetRoot(context) + '/' + BOOT_SCRIPT,
         payloadRoot: payloadRoot(context),
@@ -430,14 +450,7 @@ export class EmbeddedHost {
         // （app-boot 的 profile 解析要读 internal/modules/*）。缺它 ⇒ Host 启动即失败。
         flags: '--no-verify-heap --expose-internals',
         jitless: true,
-        env: {
-          DSH_OHOS_HOME: dshHome(context),
-          DSH_HOME: dshHome(context),
-          DSH_OHOS_WORKSPACE: workspaceRoot(context),
-          DSH_OHOS_APP_LOG: payloadRoot(context) + '/' + APP_LOG,
-          DSH_OHOS_MAILBOX: mailboxDir(context),
-          DSH_OHOS_USER_ROOT: USER_ROOT
-        },
+        env: env,
         onStateChange: (state: NodeState, detail?: string): void => {
           this.log(`node state: ${state}${detail === undefined ? '' : ' - ' + detail}`);
         }

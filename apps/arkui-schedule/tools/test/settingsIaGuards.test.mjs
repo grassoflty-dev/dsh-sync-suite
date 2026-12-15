@@ -179,7 +179,18 @@ describe('mod-settings-ia-guards：设置信息架构整体契约', () => {
   test('IA-06 四目的地之间无横跳：没有 pushUrl 到另一设置页，真页面只 router.back()', () => {
     for (const { label, read } of DESTINATIONS) {
       const code = stripComments(read());
-      assert.equal(/router\.pushUrl\(/.test(code), false, `${label} 页不得有横向 pushUrl（返回只用 back）`);
+      if (label === 'API 配置') {
+        // b65：API 配置页新增「本机 DSH 模型」行，唯一允许的 pushUrl 必须经平台钩子取路由
+        // （共享层返回空串，Android 不可达）；仍然禁止任何设置目的地路由字面量 / 横向跳转。
+        const pushes = [...code.matchAll(/router\.pushUrl\(([\s\S]*?)\)/g)].map((match) => match[1]);
+        assert.equal(pushes.length, 1, 'API 配置页只允许一处 pushUrl（本机 DSH 模型行）');
+        assert.ok(code.includes('const route: string = embeddedProviderPageRoute();'),
+          'pushUrl 的目标必须先经平台钩子 embeddedProviderPageRoute() 取得');
+        assert.ok(pushes[0].includes('{ url: route }'),
+          '该 pushUrl 只能使用平台钩子返回值 route，不得写路由字面量');
+      } else {
+        assert.equal(/router\.pushUrl\(/.test(code), false, `${label} 页不得有横向 pushUrl（返回只用 back）`);
+      }
       for (const literal of ROUTE_LITERALS) {
         assert.equal(code.includes(literal), false, `${label} 页不得引用另一设置目的地路由 ${literal}`);
       }

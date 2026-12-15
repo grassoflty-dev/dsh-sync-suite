@@ -509,10 +509,14 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
     assert.ok(HARMONY_PAGES.src.includes('pages/Index'), 'harmony 清单必须保留 fallback 路由 pages/Index');
     // mod-settings-root（old→new）：仍钉「入口是 Home、Index 是 fallback」，页数随四个设置子页计；
     // mod-app-instance-delete-in-row：删除实例子页移除后 main 12 / harmony 13（harmony 仍是超集）；
-    // b64 P1a：harmony 多一页 LocalHost（内嵌宿主）→ harmony 14，main 不变（Android 无此页）。
+    // b64 P1a：harmony 多一页 LocalHost（内嵌宿主）→ harmony 14，main 不变（Android 无此页）；
+    // b65：harmony 再加一页 LocalProvider（本机 DSH 模型）→ harmony 15，main 仍 12。
     assert.equal(MAIN_PAGES.src.length, 12, 'main 页面数应为 12（原 13 − 删除实例子页）');
-    assert.equal(HARMONY_PAGES.src.length, 14, 'harmony 页面数应为 14（main 超集 + Handwriting + LocalHost）');
+    assert.equal(HARMONY_PAGES.src.length, 15,
+      'harmony 页面数应为 15（main 超集 + Handwriting + LocalHost + LocalProvider）');
     assert.ok(HARMONY_PAGES.src.includes('pages/LocalHost'), 'harmony 清单必须登记内嵌宿主页 LocalHost');
+    assert.ok(HARMONY_PAGES.src.includes('pages/LocalProvider'),
+      'harmony 清单必须登记本机 DSH 模型页 LocalProvider（仅鸿蒙）');
   });
 
   test('L-18 日程真 body：SchedulePane 拥有两 tab / 搜索 / 汇总 / 撤销 / 加权列表', () => {

@@ -389,7 +389,10 @@ const USER_TEXT_PRODUCERS = {
   // 都先过 redactSecrets 再进 Text —— 宿主 URL 的一次性 token、ready.json / getErrorInfo()
   // 里的用户路径可能落在错误尾巴里。harmony 路径由 validate-app 按「覆盖层优先、main 兜底」
   // 解析，与 main/ets/model/syncError.ts 是同一份实现（SRC-01 钉住唯一声明）。
-  'harmony/ets/pages/LocalHost.ets': 'redactSecrets'
+  'harmony/ets/pages/LocalHost.ets': 'redactSecrets',
+  // b65：本机 DSH 模型设置页。保存/读取失败的 catch 走 describeError，覆盖外来 user-patch.yml
+  // 提示是纯模型 static 句，不含原始异常；密钥不经任何错误文案。
+  'harmony/ets/pages/LocalProvider.ets': 'describeError'
 };
 
 /** 评审点名但**不在**上表的两个文件：理由必须写清，否则一律当漏网。 */

@@ -1,0 +1,376 @@
+/**
+ * 本机 DSH 模型配置（provider + API Key）的纯模型（零 SDK import，Node 可直接跑）。
+ *
+ * 设计原文：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`。职责边界：
+ * - **只做纯决策**：预设定源 → baseURL/model 校验、覆盖文件两行 JSON 的构建、覆盖文件所有权/动作判定、
+ *   状态文案、密钥归一化。不读盘、不读偏好、不碰 env、不引 SDK。
+ * - **构建器只收投影** `{providerId, model, baseURL, label}`：密钥**不是**参数，也永远不会被序列化。
+ * - 覆盖文件 `$DSH_HOME/user-patch.yml` 由应用独占，但可能被用户手写占用：纯模型给出
+ *   `absent / owned / foreign` 与 `write / clear / skip` 判定，服务据此决定写、清或原样保留。
+ * - DSH 路由 id 恒为 `ohos-app`，密钥引用名恒为 `DSH_OHOS_APP_API_KEY`，与应用的「AI 源预设 id」
+ *   （deepseek / opencode-go / codex / openrouter / custom）是两套不同的命名空间。
+ */
+import {
+  AI_PROVIDERS,
+  CUSTOM_PROVIDER_ID,
+  findProvider,
+  isValidBaseURL,
+  normalizeBaseURL
+} from './aiProvider';
+import type { AiProviderPreset } from './aiProvider';
+
+/** 应用在 DSH `llm-pi-ai` 里声明的固定路由 id。 */
+export const EMBEDDED_APP_PROVIDER_ROUTE: string = 'ohos-app';
+/** 注入 `NodeRuntimeOptions.env` 的唯一密钥引用名（覆盖文件只写引用名，不写值）。 */
+export const EMBEDDED_PROVIDER_KEY_ENV: string = 'DSH_OHOS_APP_API_KEY';
+/** `$DSH_HOME` 在应用沙箱里的相对目录名（与 embeddedHost 的 `dshHome()` 同值）。 */
+export const EMBEDDED_OVERLAY_DIR: string = 'dsh-home';
+/** 应用独占的 DSH 覆盖文件（`host.js` 以 `--patch` 读取）。 */
+export const EMBEDDED_OVERLAY_FILE: string = 'user-patch.yml';
+/** 应用自有的覆盖文件标记：只有「覆盖文件存在且标记逐字匹配」才算应用自己的文件。 */
+export const EMBEDDED_OVERLAY_MARKER_FILE: string = '.ohos-app-provider-overlay.marker';
+export const EMBEDDED_OVERLAY_MARKER_TEXT: string = 'dsh-ohos-app-provider-overlay-v1';
+/** 本机 DSH 模型配置的专用偏好文件名（与 settingsStore 的偏好文件不是同一个）。 */
+export const EMBEDDED_PROVIDER_PREFS_NAME: string = 'ohos_app_provider';
+/** `llm-pi-ai` 的协议（预设源全部是 OpenAI 兼容 API Key 模式）。 */
+export const EMBEDDED_PROVIDER_PROTOCOL: string = 'openai-completions';
+
+/** 设置行摘要（只允许这两句）。 */
+export const PROVIDER_STATUS_CONFIGURED: string = '已配置';
+export const PROVIDER_STATUS_UNCONFIGURED: string = '未配置';
+/** 生效边界句（页面逐字显示）。 */
+export const PROVIDER_BOUNDARY_TEXT: string = '修改后下次启动本机 DSH 生效';
+/** 宿主已在本进程启动时的补充提示（`node::Start` 每进程只能一次）。 */
+export const PROVIDER_REOPEN_TEXT: string = '本机 DSH 已在本进程内启动：修改后需退出应用并重新打开';
+/** 已保存密钥的占位符（页面只显示 presence，不回填密钥）。 */
+export const PROVIDER_KEY_PLACEHOLDER: string = '已保存（不显示）';
+/** 保存时既没有已存密钥也没输入新密钥的拒绝原因（static，不含密钥）。 */
+export const PROVIDER_KEY_REQUIRED_MESSAGE: string = '请填写 API Key';
+/** 密钥含换行时的拒绝原因（env 换行会被桥丢弃并告警）。 */
+export const PROVIDER_KEY_NEWLINE_MESSAGE: string = 'API Key 不能包含换行';
+/** 外来覆盖文件的 typed 提示（不覆盖、宿主照常启动）。 */
+export const PROVIDER_OVERLAY_FOREIGN_HINT: string =
+  '检测到现有的 user-patch.yml 不是本应用写入的，已保留原文件不覆盖；本机 DSH 仍可启动';
+/** 覆盖文件写入失败时的 typed 提示（本次启动不加载应用配置）。 */
+export const PROVIDER_OVERLAY_WRITE_FAILED_HINT: string =
+  '本机 DSH 模型配置没有写入成功，本次启动不加载该配置';
+
+/** 覆盖文件所有权。 */
+export const OVERLAY_OWNERSHIP_ABSENT: string = 'absent';
+export const OVERLAY_OWNERSHIP_OWNED: string = 'owned';
+export const OVERLAY_OWNERSHIP_FOREIGN: string = 'foreign';
+/** 所有权 + 配置状态 → 动作。 */
+export const OVERLAY_ACTION_WRITE: string = 'write';
+export const OVERLAY_ACTION_CLEAR: string = 'clear';
+export const OVERLAY_ACTION_SKIP: string = 'skip';
+
+/** 用户表单里的草稿（不含密钥：密钥只存专用偏好，不进构建器）。 */
+export interface EmbeddedProviderDraft {
+  providerId: string;
+  model: string;
+  baseURL: string;
+}
+
+/** 覆盖文件构建器唯一接受的投影：四字段，没有密钥。 */
+export interface EmbeddedProviderProjection {
+  providerId: string;
+  model: string;
+  baseURL: string;
+  label: string;
+}
+
+/** 校验结果（`message` 是 static 中文原因；`projection` 在失败时为空投影）。 */
+export interface EmbeddedProviderCheck {
+  ok: boolean;
+  message: string;
+  projection: EmbeddedProviderProjection;
+}
+
+interface OverlayModel {
+  id: string;
+  name: string;
+}
+
+interface OverlayProvider {
+  displayName: string;
+  api: string;
+  baseURL: string;
+  apiKeyEnv: string;
+  models: OverlayModel[];
+}
+
+interface OverlayLlmConfig {
+  providers: Record<string, OverlayProvider>;
+}
+
+interface OverlayLlmRow {
+  id: string;
+  config: OverlayLlmConfig;
+}
+
+interface OverlayDefaultConfig {
+  provider: string;
+  model: string;
+}
+
+interface OverlayDefaultRow {
+  id: string;
+  config: OverlayDefaultConfig;
+}
+
+function emptyProjection(): EmbeddedProviderProjection {
+  return { providerId: '', model: '', baseURL: '', label: '' };
+}
+
+function reject(message: string): EmbeddedProviderCheck {
+  return { ok: false, message: message, projection: emptyProjection() };
+}
+
+/** 已知预设 id（未知一律空串；不让 findProvider 的未知回落悄悄放过覆盖文件里的 id）。 */
+function knownProviderId(raw: string): string {
+  const text: string = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  for (const preset of AI_PROVIDERS) {
+    if (preset.id === text) {
+      return preset.id;
+    }
+  }
+  return '';
+}
+
+/** 模型 id 的原因（空串 = 合格）；非空一律保留，不在预设模型白名单里也可以。 */
+function modelProblem(raw: string): string {
+  const model: string = typeof raw === 'string' ? raw.trim() : '';
+  if (model.length === 0) {
+    return '模型 id 不能为空';
+  }
+  if (/\s/.test(model)) {
+    return '模型 id 不能包含空白字符';
+  }
+  return '';
+}
+
+function authorityOf(url: string): string {
+  const schemeAt: number = url.indexOf('://');
+  const after: string = schemeAt >= 0 ? url.slice(schemeAt + 3) : url;
+  let end: number = after.length;
+  for (const marker of ['/', '?', '#']) {
+    const at: number = after.indexOf(marker);
+    if (at >= 0 && at < end) {
+      end = at;
+    }
+  }
+  return after.slice(0, end);
+}
+
+/** 接口地址的原因（空串 = 合格）：已有归一化 + 拒绝 userinfo / query / fragment。 */
+function baseURLProblem(raw: string): string {
+  const text: string = typeof raw === 'string' ? raw.trim() : '';
+  const normalized: string = normalizeBaseURL(text);
+  if (normalized.length === 0 || !isValidBaseURL(normalized)) {
+    return '接口地址格式不正确：需要 http:// 或 https:// 开头的地址';
+  }
+  if (normalized.indexOf('?') >= 0 || normalized.indexOf('#') >= 0 ||
+    authorityOf(normalized).indexOf('@') >= 0) {
+    return '接口地址不能包含账号信息、查询参数或片段';
+  }
+  return '';
+}
+
+/**
+ * 校验一份草稿并产出投影。
+ *
+ * - 预设源：baseURL 一律取预设表（页面不展示、用户不能改；只有 `custom` 才用草稿里的地址）；
+ * - 自定义源：用 `normalizeBaseURL` 归一，拒绝空 / 非 http(s) / userinfo / query / fragment；
+ * - 模型 id：非空、无空白；未知 provider id 直接拒绝（不回落默认源）。
+ */
+export function validateEmbeddedProvider(draft: EmbeddedProviderDraft): EmbeddedProviderCheck {
+  const providerId: string = knownProviderId(draft.providerId);
+  if (providerId === '') {
+    return reject('未识别的 AI 源：请重新选择');
+  }
+  const problem: string = modelProblem(draft.model);
+  if (problem !== '') {
+    return reject(problem);
+  }
+  const preset: AiProviderPreset = findProvider(providerId);
+  let baseURL: string = preset.baseURL;
+  if (providerId === CUSTOM_PROVIDER_ID) {
+    const rawBase: string = typeof draft.baseURL === 'string' ? draft.baseURL : '';
+    const baseProblem: string = baseURLProblem(rawBase);
+    if (baseProblem !== '') {
+      return reject(baseProblem);
+    }
+    baseURL = normalizeBaseURL(rawBase);
+  }
+  const projection: EmbeddedProviderProjection = {
+    providerId: providerId,
+    model: draft.model.trim(),
+    baseURL: baseURL,
+    label: preset.label
+  };
+  return { ok: true, message: '', projection: projection };
+}
+
+/** 构建器自己的校验：投影必须是校验过的形状，预设源的地址不得被换掉。 */
+function projectionProblem(projection: EmbeddedProviderProjection): string {
+  const providerId: string = knownProviderId(projection.providerId);
+  if (providerId === '') {
+    return '未识别的 AI 源：请重新选择';
+  }
+  const problem: string = modelProblem(projection.model);
+  if (problem !== '') {
+    return problem;
+  }
+  const label: string = typeof projection.label === 'string' ? projection.label.trim() : '';
+  if (label.length === 0) {
+    return '显示名不能为空';
+  }
+  const baseProblem: string = baseURLProblem(projection.baseURL);
+  if (baseProblem !== '') {
+    return baseProblem;
+  }
+  if (providerId !== CUSTOM_PROVIDER_ID &&
+    normalizeBaseURL(projection.baseURL) !== findProvider(providerId).baseURL) {
+    return '非自定义 AI 源必须使用预设接口地址';
+  }
+  return '';
+}
+
+function indentJson(json: string): string {
+  const lines: string[] = json.split('\n');
+  const out: string[] = [];
+  for (const line of lines) {
+    out.push('  ' + line);
+  }
+  return out.join('\n');
+}
+
+/**
+ * 构建 `$DSH_HOME/user-patch.yml` 的内容（合法 JSON，对 YAML 加载器 valid）。
+ *
+ * 恰好两行：`llm-pi-ai`（唯一路由 `ohos-app` + 一个模型）与 `agent-default-model` 指向同一路由/模型。
+ * 参数只有四字段投影；**没有密钥参数**，输出里也不会有密钥字段。校验失败抛 static 中文错误。
+ */
+export function buildProviderOverlay(projection: EmbeddedProviderProjection): string {
+  const problem: string = projectionProblem(projection);
+  if (problem !== '') {
+    throw new Error(problem);
+  }
+  const model: string = projection.model.trim();
+  const baseURL: string = normalizeBaseURL(projection.baseURL);
+  const modelEntry: OverlayModel = { id: model, name: model };
+  const route: OverlayProvider = {
+    displayName: projection.label.trim(),
+    api: EMBEDDED_PROVIDER_PROTOCOL,
+    baseURL: baseURL,
+    apiKeyEnv: EMBEDDED_PROVIDER_KEY_ENV,
+    models: [modelEntry]
+  };
+  const providers: Record<string, OverlayProvider> = {};
+  providers[EMBEDDED_APP_PROVIDER_ROUTE] = route;
+  const llmRow: OverlayLlmRow = {
+    id: 'llm-pi-ai',
+    config: { providers: providers }
+  };
+  const defaultRow: OverlayDefaultRow = {
+    id: 'agent-default-model',
+    config: { provider: EMBEDDED_APP_PROVIDER_ROUTE, model: model }
+  };
+  return `[\n${indentJson(JSON.stringify(llmRow, null, 2))},\n` +
+    `${indentJson(JSON.stringify(defaultRow, null, 2))}\n]\n`;
+}
+
+/**
+ * 覆盖文件所有权判定。
+ *
+ * 只有「覆盖文件存在且标记内容逐字（trim 后）匹配」才算应用自己的文件；文件不存在 = absent
+ * （即使有孤立标记也能重建）；其余（手写文件、被改过的标记、读不到标记）一律 foreign。
+ */
+export function decideOverlayOwnership(overlayExists: boolean, markerText: string): string {
+  if (!overlayExists) {
+    return OVERLAY_OWNERSHIP_ABSENT;
+  }
+  const marker: string = typeof markerText === 'string' ? markerText.trim() : '';
+  return marker === EMBEDDED_OVERLAY_MARKER_TEXT ? OVERLAY_OWNERSHIP_OWNED : OVERLAY_OWNERSHIP_FOREIGN;
+}
+
+/**
+ * 所有权 + 配置是否有效 → 动作。foreign 一律 skip（不写、不删）；未配置只清应用自有的文件。
+ */
+export function decideOverlayAction(ownership: string, configured: boolean): string {
+  if (ownership === OVERLAY_OWNERSHIP_FOREIGN) {
+    return OVERLAY_ACTION_SKIP;
+  }
+  if (configured) {
+    return OVERLAY_ACTION_WRITE;
+  }
+  return OVERLAY_ACTION_CLEAR;
+}
+
+/** 设置行摘要 / 页面状态文案（只允许「已配置」「未配置」）。 */
+export function providerStatusLabel(configured: boolean): string {
+  return configured ? PROVIDER_STATUS_CONFIGURED : PROVIDER_STATUS_UNCONFIGURED;
+}
+
+/**
+ * 「已配置」判据：provider/model 校验通过 **且** 已保存密钥。
+ *
+ * 只有 provider/model 没有密钥时，pi-ai 路由解析不到凭据、模型菜单为空；若此时仍写覆盖文件，
+ * 应用覆盖会盖住随包默认的 `agent-default-model`，形成「路由无凭据」的死路。所以密钥存在
+ * 是写覆盖文件与显示已配置的必要条件。
+ */
+export function isProviderConfigured(check: EmbeddedProviderCheck, keyPresent: boolean): boolean {
+  return check.ok && keyPresent;
+}
+
+/** 密钥归一：去首尾空白；含换行一律空串（env 值含换行会被桥丢弃并告警）。 */
+export function normalizeProviderKey(raw: string): string {
+  const text: string = typeof raw === 'string' ? raw.trim() : '';
+  if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) {
+    return '';
+  }
+  return text;
+}
+
+/**
+ * 保存输入里的密钥是否可接受（空串 = 可保存；否则是 static 中文原因）。
+ *
+ * - 输入含换行 → 拒绝；
+ * - 输入为空且目前没有已存密钥 → 拒绝（不能把应用留在「显示未配置但保存成功」的含混状态）；
+ * - 输入为空但已有密钥 → 空串：保留已存密钥。
+ */
+export function saveKeyProblem(rawKey: string, keyPresent: boolean): string {
+  const raw: string = typeof rawKey === 'string' ? rawKey : '';
+  const typed: string = normalizeProviderKey(raw);
+  if (raw.trim().length > 0 && typed === '') {
+    return PROVIDER_KEY_NEWLINE_MESSAGE;
+  }
+  if (typed === '' && !keyPresent) {
+    return PROVIDER_KEY_REQUIRED_MESSAGE;
+  }
+  return '';
+}
+
+/**
+ * 清理应用自有覆盖文件后是否允许删除标记。
+ *
+ * 只有覆盖文件本来就不存在（absent），或本次确认删除成功，才可以删标记；覆盖文件仍存在
+ * （unlink 失败）时必须保留标记，否则残留的应用自有覆盖文件会被 `decideOverlayOwnership`
+ * 永久误判为外来文件。
+ */
+export function canRemoveOverlayMarker(overlayExistsBefore: boolean, overlayRemoved: boolean): boolean {
+  if (!overlayExistsBefore) {
+    return true;
+  }
+  return overlayRemoved;
+}
+
+/** `$DSH_HOME/user-patch.yml` 的绝对路径（`filesDir` 由调用方给）。 */
+export function embeddedOverlayPath(filesDir: string): string {
+  return `${filesDir}/${EMBEDDED_OVERLAY_DIR}/${EMBEDDED_OVERLAY_FILE}`;
+}
+
+/** 覆盖文件应用自有标记的绝对路径。 */
+export function embeddedProviderMarkerPath(filesDir: string): string {
+  return `${filesDir}/${EMBEDDED_OVERLAY_DIR}/${EMBEDDED_OVERLAY_MARKER_FILE}`;
+}

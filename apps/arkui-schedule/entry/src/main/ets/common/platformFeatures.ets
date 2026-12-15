@@ -72,3 +72,19 @@ export function onEmbeddedHostPrepareTerminate(): void {
  */
 export function kickEmbeddedPrepare(context: common.UIAbilityContext): void {
 }
+
+/**
+ * 本机 DSH 模型配置页面的路由路径（b65）。
+ * 共享默认实现返回空串：Android 侧没有该页面、也没有随包 Node 载荷（不允许出现该页路径字面量）。
+ */
+export function embeddedProviderPageRoute(): string {
+  return '';
+}
+
+/**
+ * 本机 DSH 模型配置的设置行摘要（`已配置` / `未配置`；加载中为空串）。
+ * 共享默认实现返回空串：Android 侧没有本机 DSH 模型配置。
+ */
+export function embeddedProviderRowSummary(context: common.UIAbilityContext): Promise<string> {
+  return Promise.resolve('');
+}

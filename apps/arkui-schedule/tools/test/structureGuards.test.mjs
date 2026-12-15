@@ -325,15 +325,17 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
     }
   });
 
-  test('SG-S2 外壳登记进两份页面清单（main 12 页，harmony 14 页为超集）', () => {
+  test('SG-S2 外壳登记进两份页面清单（main 12 页，harmony 15 页为超集）', () => {
     assert.ok(MAIN_PAGES.src.includes('pages/Home'), 'main main_pages.json 缺少 pages/Home');
     assert.ok(HARMONY_PAGES.src.includes('pages/Home'), 'harmony main_pages.json 缺少 pages/Home');
     // 旧断言 main 9 → 12（+ 三个设置子页；mod-app-instance-delete-in-row 删掉删除实例子页后
     // 由 13 回到 12）；页数与 validate-app 的 pages 计数必须一致，四个设置路由逐个钉住，
-    // harmony 必须是真超集；b64 P1a harmony 再 +LocalHost 页 → 14（main 仍 12）。
+    // harmony 必须是真超集；b64 P1a harmony 再 +LocalHost 页 → 14；b65 再 +LocalProvider 页 → 15（main 仍 12）。
     assert.equal(MAIN_PAGES.src.length, 12, 'main 清单应为 12 页（与 validate-app 的 pages 12 一致）');
-    assert.equal(HARMONY_PAGES.src.length, 14, 'harmony 清单应为 14 页（main 12 + Handwriting + LocalHost）');
+    assert.equal(HARMONY_PAGES.src.length, 15,
+      'harmony 清单应为 15 页（main 12 + Handwriting + LocalHost + LocalProvider）');
     assert.ok(HARMONY_PAGES.src.includes('pages/LocalHost'), 'harmony 清单缺少 pages/LocalHost');
+    assert.ok(HARMONY_PAGES.src.includes('pages/LocalProvider'), 'harmony 清单缺少 pages/LocalProvider');
     assert.equal(new Set(MAIN_PAGES.src).size, MAIN_PAGES.src.length, 'main 清单不得重复');
     for (const route of [
       'pages/Settings', 'pages/SettingsSync', 'pages/SettingsExportImport',

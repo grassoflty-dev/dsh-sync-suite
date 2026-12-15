@@ -17,6 +17,7 @@ import { setFeatures } from './features';
 import { setPlatform } from './platform';
 import { EmbeddedHost } from '../services/embeddedHost';
 import { EmbeddedPrepare } from '../services/embeddedPrepare';
+import { EmbeddedProvider } from '../services/embeddedProvider';
 
 /** 安装鸿蒙平台能力：平台标记 + 打开手写/OCR/内嵌宿主。 */
 export function installPlatformFeatures(): void {
@@ -51,4 +52,14 @@ export function onEmbeddedHostPrepareTerminate(): void {
  */
 export function kickEmbeddedPrepare(context: common.UIAbilityContext): void {
   EmbeddedPrepare.get().kick(context);
+}
+
+/** 本机 DSH 模型配置页面路径（仅鸿蒙清单登记；Android 构建不存在该页）。 */
+export function embeddedProviderPageRoute(): string {
+  return 'pages/LocalProvider';
+}
+
+/** 本机 DSH 模型配置的设置行摘要：转调专用偏好服务（只读配置，不读密钥值）。 */
+export function embeddedProviderRowSummary(context: common.UIAbilityContext): Promise<string> {
+  return EmbeddedProvider.get().rowSummary(context);
 }
