@@ -4054,3 +4054,89 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 **证据指针**：`.tmp/p1-device/{build,sign,k2,launch,audit,regates,fix,fix-i,gates,diag,reach}/`、`.tmp/p1c/`（229 文件，含 `SUMMARY.md` / `milestones.txt` / `image_stats2.json` / `step4`–`step10` 帧序列）、`.tmp/p1-device/docs/staging-map.md`（33 路径分桶）、`apps/arkui-schedule/.build-logs/build-20261214-072431.log`；与 §7.50 同一组指针（`.tmp` 为 git-ignored 证据目录，指针风格与既有追加一致）。
 
 **落盘范围**：本追加只改 `docs/VERIFICATION.md`（本节）与 `docs/MODULES.md`（§1 一行 + §7.50）、刷新 `.tmp/p1-device/docs/staging-map.md`（git-ignored）；零代码 / 零测试 / 零设备动作，未 stage、未 commit、未 tag。
+
+### 15.47 b65 批次：媒体压缩包 DOS 确定性修复落地 + 应用内 provider/API Key 配置构建签名装机 + peer 可见性设计记录（2026-12-15；append-only）
+
+> 编号说明：§15.46 已是 b64 P1c 小节（第 4006 行），本节取下一个空号 **§15.47**，不重编、不改写 §15.1–§15.46。本批跨三件事：① §15.45 分类过的 `exportJson` 确定性 flake 的真正修复，模块 `mod-app-media-zip-determinism`，**已提交 `b8fe19b`**（tag `module/mod-app-media-zip-determinism`）；② 内嵌本机 DSH 的**应用内 provider / API Key 配置**，模块 `mod-app-provider-config`（18 路径，**已提交 `8cd9f28`**，tag `module/mod-app-provider-config`）+ 版本号模块 `mod-app-version-1000023`（**已提交 `b082d15`**，tag `module/mod-app-version-1000023`）；③ peer 可见性**方案设计记录**（`.tmp/b65/PEER-VISIBILITY-PLAN.md`，**未实现**）。落盘时 HEAD `b082d15`（== `origin/main`），代码工作树干净；本节写作只改三份文档（本节 + `docs/MODULES.md` §1/§7.51 + `docs/FLAKES.md` 的 exportJson 行），**未 stage、未 commit、未 tag**。派活时 provider / 版本号仍记为「待 Lead 提交」，落盘时已由 Lead 提交并打 tag；本节与 §7.51 按**提交后的真实哈希**记录。**设备侧的 API Key 输入、一条本地 chat-preset 会话的消息与助手回复仍为 PENDING / `unverified`（见 D 段），本节不宣称通过。**
+
+**A. DOS 确定性修复：`mod-app-media-zip-determinism`（`b8fe19b`，2 文件）**
+
+- **范围**：`git show --stat b8fe19b` = 恰好 2 个文件、`+36 / -0`——`apps/arkui-schedule/entry/src/main/resources/rawfile/git/git-bridge.js`（**+14**）与 `apps/arkui-schedule/tools/test/exportJson.test.mjs`（**+22**）。**只有新增，没有删除或改写既有断言**（`git diff --numstat` 为 14/0、22/0）。
+- **根因（承接 §15.45 的分类，不重述整节）**：`opZipWrite` 给文件条目打了固定 DOS 时间 `mediaZipFixedDate()`（`git-bridge.js:3165-3168`，本地 `new Date(1980, 0, 1, 0, 0, 0)`），但 JSZip 会为条目名 `<date>/<sha16>.jpg` **隐式创建父目录条目**，这些目录条目打的是「现在」；DOS 时间只有 **2 秒**分辨率，两次导出跨过一个 2 秒边界时 `media.zip` 字节不同 → `mediaArchive.sha256` 不同 → 派生 `manifest.json` 不同。这正是「单独跑几乎总过、全量跑偶发红」的形状。
+- **修复**：新增 `mediaZipDirOf(name)`（`:3175-3176`，正则已保证恰有一层 `<date>/`），在写某日期**第一个文件之前**显式写目录条目 `zip.file(dirName, '', { binary: true, dir: true, date: mediaZipFixedDate() })`（`:3204-3207`）；同一目录的后续文件走 `if (!zip.files[dirName])` 复用分支。条目顺序与旧隐式行为一致；`opZipList` 仍过滤目录，导入 / `entries` 计数 / 消费方均不受影响。
+- **测试**：既有「同数据两次导出逐字节相同」用例保留；新增回归用例（`exportJson.test.mjs:284-303`）断言两个日期目录都存在且**每个条目的载入时间都等于文件条目的固定时间**；另加一条源码守卫（`:399-400`，匹配 `/1980, 0, 1/` 与 `/dir: true, date: mediaZipFixedDate()/`）。审阅者用**修复前**桥 + 新测试跑 scratch 镜像：**7 pass / 2 fail**（新回归用例与新守卫红，既有确定性用例反而绿——证明新测试才是可靠探测器）（`.tmp/b65/review-dos/exportJson-prefix-test.out`）。
+- **假时钟探针（审阅者亲跑，`.tmp/b65/review-dos/probe2.out` / `probe3.out` / `probe4.out`）**：修复前 `now=12:00:00.200` 与 `12:00:02.200` 两次导出 sha 不同（`20b36f85…` vs `1573bdf3…`）；修复后同为 `603ad2cc…`；当 `now == 固定日期` 时修复前与修复后**字节相同**（`603ad2cc…`，条目顺序也相同）；修复前同一 2 秒桶内两次同为 `ca3229fa…`（解释 flake 为何只是偶发）。5 条目 / 2 日期探针：恰好 2 个目录条目、1 个时间戳、跨边界 sha 相同。
+- **门（`.tmp/b65/gates-dos/`，同一棵树、真实数字）**：
+
+| 门 | 结果 |
+| --- | --- |
+| `tsc -p apps/arkui-schedule/tools/tsconfig.json` | exit 0；捕获 `tsc.out` 为 **0 字节**（`tsc` 成功静默形态；按 §0.1 规则 4，该 0 字节捕获本身不算证据，退出码 0 来自车道记录） |
+| `exportJson.test.mjs` 连跑 10 轮 | 每轮 tests 9 / pass 9 / fail 0 / EXIT=0（`exportjson_10run_summary.txt`、`exportjson_run1..10.txt`） |
+| App 全量 | **tests 4037 / suites 573 / pass 4037 / fail 0 / skipped 0**；`OH3` 与 `OH3b` 均通过（`appsuite_full.txt`） |
+| `validate-app` | **8/8**（JSON5/JSON 72 个、相对 import 750 条、main 静态 import 1028 条、页面 12 个、rawfile/git 2 个；`validate-app.out`） |
+| `overlay status` | `applied=false`、`orphans=0`（`overlay-status.out`） |
+
+- **独立只读评审（`.tmp/b65/review-dos/REVIEW.md`）**：**PASS-WITH-NOTES**，无 P0/P1/P2。三条 P3：① 新回归用例只断言「全部相等」，没有把固定日期本身钉成值（缓解是 `:399-400` 的源码守卫钉字面量）；② JSZip 3.10.1 按 **UTC 分量**编码日期，所以「1980-01-01」是 Date 字面量而非本机 UTC+8 上写出的原始 DOS 字节——**跨时区仍不逐字节相同，且这早于本修复**；③ fixture 每个日期只有 1 个媒体文件，同目录复用分支未进套件（审阅者手工 5 条目探针未发现缺陷）。评审给出的 staging 结论：2 文件可作为一个模块一起提交，**不得**混入当时另一车道刚出现的两个 `embeddedProvider` 未跟踪文件。
+
+**B. 应用内 provider / API Key 配置：`mod-app-provider-config`（`8cd9f28`，18 路径）**
+
+- **设计**：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`（27,094 B）——在应用内为内嵌本机 DSH 配置 AI 源 / 模型 / 自定义 baseURL / API Key，宿主下次启动时生效；密钥不进 `.credentials.yaml`、不进覆盖文件、不进日志。
+- **新增（4）**：
+  - `apps/arkui-schedule/entry/src/main/ets/model/embeddedProvider.ts`（**+376**，纯模型，零 SDK import）：常量（`EMBEDDED_PROVIDER_KEY_ENV = 'DSH_OHOS_APP_API_KEY'` `:25`；边界文案 `PROVIDER_BOUNDARY_TEXT = '修改后下次启动本机 DSH 生效'` `:42`；`PROVIDER_KEY_REQUIRED_MESSAGE = '请填写 API Key'` `:48`）、校验、**只含两行**的 overlay builder（`buildProviderOverlay` `:254`）、归属 / 动作矩阵、`isProviderConfigured(check, keyPresent)`（`:322`）、`saveKeyProblem`（`:342`）、`canRemoveOverlayMarker`（`:361`）。
+  - `apps/arkui-schedule/entry/src/harmony/ets/services/embeddedProvider.ets`（**+401**）：**专用偏好文件 `ohos_app_provider`**（与 `settingsStore` 的 `schedule_settings` 分离，`:6`）；密钥**只在这里读**（`readKey` `:119`），对外只暴露 `keyPresent`；`prepareForHost(context)`（`:217`）在 `ensureDirs` 之后、`runtime.start` 之前被 await；只有「配置有效**且** key 存在」才算 configured（`:226`），才写 app 自有 overlay + marker；外来 `user-patch.yml` 永不覆盖；只有该分支才把 `{ DSH_OHOS_APP_API_KEY: <密钥> }` 放进 env；**从不写 `.credentials.yaml`、从不打印 env / 密钥**。
+  - `apps/arkui-schedule/entry/src/harmony/ets/pages/LocalProvider.ets`（**+457**）：设置子页——AI 源预设、可编辑模型、仅「自定义」可编辑 baseURL、`InputType.Password`（`:366`）**写入式**密钥（保存值永不回填页面）、`已配置` / `未配置`、`清除已保存的 API Key`（`:382`）、边界文案与「需退出应用并重新打开」提示。
+  - `apps/arkui-schedule/tools/test/embeddedProvider.test.mjs`（**+774**，**44 tests** = 既有 36 + P2 修复轮 8）。
+- **修改（14）**：`entry/src/harmony/ets/services/embeddedHost.ets`（**+29**：await provider prep；env 合并，六键引号化）；`entry/src/main/ets/pages/SettingsApi.ets`（**+51**：仅鸿蒙、`embeddedHost && embeddedProviderPageRoute().length > 0` 时渲染 `本机 DSH 模型` 行 `:816-825`；打开经平台钩子，`router.pushUrl` 恰好一处 `:173`）；两份 `common/platformFeatures.ets`（鸿蒙路由 `pages/LocalProvider` / 共享层空操作）；`entry/src/harmony/resources/base/profile/main_pages.json`（+1，**共享清单未动**）；`tools/overlay.mjs` 的 `GENERATED_PATHS`（+2）；`.gitignore`（+2）；`tools/test/redactionSurface.test.mjs`、`tools/test/credentialHygiene.test.mjs`；5 份守卫 retarget：`instanceDelete` / `settingsCopyGuard` / `shellLayout` / `structureGuards`（页面数 **14→15** + LocalProvider 断言）、`settingsIaGuards`（**IA-06 放宽为恰好一个 `pushUrl`，且目标只能是平台钩子返回的 route**；旧断言一条未删）。
+- **两轮独立评审与 P2 闭环**：首轮 `.tmp/b65/review-provider/REVIEW.md` = **PASS-WITH-NOTES**（无 P0/P1），登记 P2-1（key 缺席仍显示 `已配置` 并写 overlay）、P2-2（`prepareForHost` 契约「永不抛」但 builder 未包）、P2-3（overlay unlink 失败仍删 marker）。三条**同批修复**：P2-1 由 `isProviderConfigured(check, keyPresent)` 同时门控行状态与 overlay 写入（`:141-150` / `:226` / `:228`）；P2-2 把 builder + 写覆盖 + key 读取/env 注入包进 try/catch，失败只返回静态 `PROVIDER_OVERLAY_WRITE_FAILED_HINT` 与空 env；P2-3 由 `canRemoveOverlayMarker(overlayExistsBefore, overlayRemoved)`（`:332`）保证「覆盖文件未确认移除就不删 marker」。复评 `.tmp/b65/review-provider-r2/REVIEW.md` = **PASS-WITH-NOTES**，三条 P2 全部 **CLOSED**。
+- **RED → GREEN（红先行，捕获留存）**：`.tmp/b65/provider-impl/red1-before-model.txt` = **tests 1 / pass 0 / fail 1**（模块尚不存在）；`red2-model-only.txt` = **tests 36 / pass 15 / fail 21**（只有纯模型、服务/页面未接）；`.tmp/b65/provider-fix/red-before-fix.txt` = **tests 43 / pass 36 / fail 7**（7 条新 P2 断言红，既有 36 条保持绿）；修复后 **44/44**。
+- **接受的 P3（未修，登记不宣称关闭）**：CLEAR 失败无提示（覆盖未删但 `lastHint=''`）；overlay 写完后又重读 key 的窄 TOCTOU；既有 `ownership()` 把 `accessSync` 异常映射为 absent（罕见 I/O fail-open，可能覆盖外来 overlay）；marker 删除失败留下的孤儿 marker（overlay 不在时无害）；一条永远为真的 key 回显断言。
+- **门（`.tmp/b65/provider-fix/`，最终树）**：
+
+| 门 | 结果 |
+| --- | --- |
+| `tsc` | exit 0；`tsc.txt` 为 0 字节（同上，退出码 0 来自车道记录） |
+| `embeddedProvider.test.mjs` | **tests 44 / pass 44 / fail 0**（`provider-test.txt`） |
+| 定向（`embeddedHost` / `redactionSurface` / `credentialHygiene` / `b2Batch`） | **tests 59 / suites 6 / pass 59 / fail 0**（`targeted-existing.txt`） |
+| App 全量 | **tests 4082 / suites 573 / pass 4082 / fail 0 / skipped 0**；`OH3` 与 `OH3b` 均通过（`app-suite.txt`） |
+| `validate-app` | **8/8**（JSON5/JSON 72、相对 import **764**、main 静态 import **1033**、页面 12、rawfile/git 2；`validate-app.txt`） |
+| `overlay status` | `applied=false`、`orphans=0`（`overlay-status.txt`） |
+
+- **提交事实**：`8cd9f28 [mod-app-provider-config] 应用内配置本机 DSH 模型与密钥`（18 files，+2185/−22），tag `module/mod-app-provider-config`；版本号 `b082d15 [mod-app-version-1000023] 版本号升至1000023`（`AppScope/app.json5` 一行，1000022→1000023），tag `module/mod-app-version-1000023`。
+
+**C. Rule-9 构建 / 签名 / 装机（设备 `192.168.1.6:33023`）**
+
+- **首次构建失败（保留为证据，不掩盖）**：`apps/arkui-schedule/.build-logs/build-20261215-223924.log`（**113,158 B**）无 `Finished :entry:default@CompileArkTS`，只有 `Failed :entry:default@CompileArkTS`（`:38`）；逐字 `1 ERROR: 10605038 ArkTS Compiler Error` / `Object literal must correspond to some explicitly declared class or interface (arkts-no-untyped-obj-literals) At File: …/entry/src/main/ets/services/embeddedHost.ets:426:43` / `COMPILE RESULT:FAIL {ERROR:2 WARN:491}` / `BUILD FAILED in 3 min 47 s 183 ms` / `27 tasks in total: 18 executed, 9 up-to-date`；控制台 `.tmp/b65/build/build-console.out` Exit code 1。**成因**：抽出的 `Record<string,string>` env 字面量用了未加引号的标识符键；**修法**：只给六个 env 键加引号，无其它改动（最终代码 `embeddedHost.ets:425-432` 六键均带引号）。
+- **重建（成功）**：`apps/arkui-schedule/.build-logs/build-20261215-230531.log`，`build-launcher-metadata.txt` 记 `BUILD_START_LOCAL=2026-12-15 23:05:30` / `BUILD_END_LOCAL=23:09:13` / `ELAPSED_S=223.2` / `CMD_EXIT=0`；日志 `:1512` 逐字 `Finished :entry:default@CompileArkTS... after 1 min 19 s 980 ms`，**0 行** `UP-TO-DATE :entry:default@CompileArkTS`（EXECUTED），`:1533` `BUILD SUCCESSFUL in 3 min 21 s 500 ms`，`:1535` `42 tasks in total: 26 executed, 16 up-to-date`，全日志 **0 行** `\bERROR\b`。控制台：`Payload: dsh.tar.gz sha256 对账通过`；`已应用鸿蒙覆盖层：覆盖 4 个、新建 12 个`（含 `ets/pages/LocalProvider.ets`、`ets/services/embeddedProvider.ets`）；`✓ 产物验收通过`；收尾 `[overlay] applied=false` / `orphans=0`；构建前后 `git status` 均 **19 路径**不变（`git-status-before-build.txt` / `git-status-after-build.txt`）。
+- **未签名 HAP**：`152,358,751 B` / **47 条目** / sha256 `9349b148073979a3412cb72ad0b98a32d526cb2b7eafa03113a255a2a20e4b3b` / mtime `2026-12-15 23:08:20` / 包内 `app.versionCode=1000023` / `main_pages` 含 `pages/LocalProvider`（`.tmp/b65/build3/hap.txt`）。
+- **签名（v1 legacy，仅复现；口令从不打印，捕获中无口令值）**：attempt 1 只加 `-AllowLegacyV1Key` → exit 1，逐字 `[sign-hap] 密码无法打开 keystore：检查 -StorePass / signing/pass.txt（不要打印密码）`（`signing/pass.txt` 是已文档化的 v2 口令，故不适用；无新 HAP）；attempt 2 用从 `signing/README.md` **进程内解析**的 v1 口令经 env 传入 → exit 0：`Sign Hap success!`、`verify permission sign success`、`verify-app success`。泄露 v1 key 警告逐字保留：`WARNING: [sign-hap] WARNING -AllowLegacyV1Key: using LEAKED v1 signing key (compromised private key) - reproduce-only, never ship or publish with this key`。
+- **已签名 HAP**：`apps/arkui-schedule/entry/build/default/outputs/default/entry-default-unsigned-signed.hap` / `152,439,025 B` / **48 条目（含 `.pages.info`）** / sha256 `fa06057a91bb4c0a8865a43655f9c32e454ba3e102c702bfe7d4080c2523bed9` / mtime `2026-12-15 23:11:20` / `versionCode=1000023`。**必须点名的陈旧产物**：同一路径上原有一份 **22:56:38** 的 vc1000022 旧签名 HAP，已被本次覆盖；它不是 b65 产物，不得引用其大小/哈希。
+- **装机（唯一一次 `install -r`，原位升级）**：`hdc -t 192.168.1.6:33023 install -r <signed>`，`install.out` 逐字 `[Info]App install path:… msg:install bundle successfully.` / `AppMod finish`；捕获文件的 mtime 为 before `23:16:18`、`install.out` `23:16:37`、after `23:16:44`；按捕获口径记 **开始 `23:16:25` → 结束 `23:16:37`**（毫秒级 `23:16:25.428` 不在捕获里，不引用），exit 0 由安装成功两行证明。应用级字段：`versionCode` **1000022→1000023**、`updateTime` **1797253992882→1797347795647**、`installTime` **1794720327159** 与 `firstInstallTime` **1794719972407** **不变**（`.tmp/b65/device/install2/{before,after}/bm_app.txt`）。
+- **数据保全**：`timeline` **20/20** 文件、逐文件 sha256 相同（`before/timeline_sha.txt` 与 `after/timeline_sha.txt` 各 20 行且逐行同值）；`chats` **7**、`chat-prompts` **10** 前后不变（`counts.txt` 两行 7/10）；探针 `top.fellow99.dsh.DshDesktopArk` 的 `bm dump` before/after **逐字节相同**，sha256 均为 `d5848fa0c86f…`（`bm_probe.txt` 两文件哈希相同）。**未卸载、未清数据、未写 app 沙箱、未重启 DSH**。装机前平板在桌面、亮屏解锁、电量 **61%**（>20%）为车道记录；`pre-layout.json` 只保存布局、未含电量文本，故该数字本身 `unverified`。
+
+**D. 设备侧 API Key / 会话证明：PENDING（`unverified`，本节不宣称通过）**
+
+- **截至本节落盘，尚未输入 API Key，也没有捕获任何「本地 DSH」chat-preset 会话、消息或助手回复。** 因此「密钥被宿主解析、模型菜单非空、一条消息得到回复」全部 **PENDING / `unverified`**，等用户实测后回填。
+- **给用户的精确路径**：`设置 → API 配置 → 本机 DSH 模型` → 选 AI 源、确认模型 id（仅「自定义」才填 baseURL）、在密码框输入 API Key → `保存`；然后**完全关闭并重新打开应用**（宿主只在下次启动时应用新路由与密钥；`node::Start` 每进程一次）；再 `云端对话 → 本地 DSH` → 新建**一个**本地 `chat` 预设会话 → 发一条短消息 → 捕获助手回复。密钥由用户本人输入，代理不接触、不打印。
+- **已知会让该证明不成立的边界**（照实登记）：应用内配置只影响**下一次**宿主启动；运行中的宿主不会热更新；配置有效但 key 缺席时不再写 app overlay（P2-1 修复后的行为），因此「只配模型不配 key」不会出现半套路由。
+
+**E. Peer 可见性方案：设计记录，未实现（`.tmp/b65/PEER-VISIBILITY-PLAN.md`，56,603 B / 477 行）**
+
+- **状态**：只读规划产物，**无产品代码、无 tracked 文件改动、无构建、无设备动作**；执行车道 `designer-15/peer-plan → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`。本节只登记，不当作已实现能力。
+- **推荐架构（逐字要点）**：**owner-host projection + 每个 DSH Web UI 内由 `dsh-dots` 渲染的只读「peer sessions」页**。权威 `session.v4.jsonl.zstd` **只留在拥有它的宿主**；跨设备唯一表示是既有 allow-list 明文投影；peer 内容**绝不导入**接收方 `$DSH_HOME/sessions`，也永不成为本地 `Session`，因此不可能出现第二个写者。
+- **文件形状**：PC→平板继续用既有 `chats/<id>/{meta.json,session.jsonl}` + `chats/index.jsonl`（PC 唯一写者，平板只拉）；平板→PC 新增 `chat-sessions/<deviceId>/<sessionId>/{meta.json,session.jsonl}`（平板应用是唯一写者），PC 插件只读渲染。**不搬 cwd、不改写 rehome、不做 lease / 所有权转移**；resume 留在 owner；平板原生 `ChatDetail`、`chat-declarations/`、`chat-prompts/`、`chat-acks/` 全部保留不变。
+- **对 P0 简写的更正（必须照实记）**：设备上的 rehome 结果只证明了**列表 + 渲染**，**不是**一次完成的 resume——prompt 那条腿当时因无 provider key 被 blocked。方案因此把「可见性」与「原生 roster 成员 / 对端 resume」明确切开：v1 只给可见性，不给 roster 成员与对端续聊。
+
+**F. 未验证清单（不据本节宣称通过）**
+
+- **设备侧密钥 / 会话 / 消息 / 回复**：PENDING（见 D 段）。输入 Key、模型菜单、路由解析、一条回复，全部未观测。
+- **设备侧 provider env 的继承面**：`NodeRuntimeOptions.env` 对 Node 子进程 / 工具进程是否可见、bridge / runtime 是否记录或崩溃转储该 env，均未测；密钥在 app 私有 preferences 中为明文（设计已接受，信任级别同既有 AI key）。
+- **设备侧 provider 路由 / 模型菜单**：`ohos-app` 路由是否真的解析、模型菜单是否非空、默认模型是否被 app overlay 正确指向，均未观测。
+- **设备侧外来 overlay / ownership 行为**：只有源码 + 单测（`absent/owned/foreign` 矩阵、`accessSync` fail-open 备注），无真机 IO 事实。
+- **Android no-op**：只有静态 / 源码守卫；未做 Android 构建（既有 profile 只有 HarmonyOS product）。
+- **CompileArkTS**：本批最终树已由 C 段成功构建覆盖（不是「编译未过」；失败那次是 `b8fe19b` 之上的中间态，已修复并留存证据）。
+- **文档本身**：三份文档不参与构建 / 测试 / 设备门禁；`validate-app` 只校验工程事实，不校验本文数字。
+
+**G. 落盘范围与证据指针**
+
+- **本追加只改三份文档**：`docs/VERIFICATION.md`（本节，append-only）、`docs/MODULES.md`（§1 四行 + §7.51）、`docs/FLAKES.md`（exportJson determinism 行标记 fixed，保留全部历史）。**未改** `项目理解.md`、任何代码 / 测试、`.tmp` 内容、git index。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b65/gates-dos/`（DOS 门）、`.tmp/b65/review-dos/REVIEW.md`（DOS 独立评审）、`.tmp/b65/provider-impl/`（两条 RED）、`.tmp/b65/review-provider/REVIEW.md` + `.tmp/b65/review-provider-r2/REVIEW.md`（provider 两轮评审）、`.tmp/b65/provider-fix/`（P2 修复 RED/GREEN + 全量 4082 + validate）、`.tmp/b65/build/`（失败构建控制台）、`.tmp/b65/build3/`（重建 / 签名 / 产物 / 覆盖层保证）、`.tmp/b65/device/install2/`（before/after `bm`、timeline、chats/chat-prompts 计数、装机输出）、`.tmp/b65/PEER-VISIBILITY-PLAN.md`、`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261215-223924.log`（失败）与 `build-20261215-230531.log`（成功）。落盘后本次复跑 `validate-app` 仍为 **8/8、exit 0**（JSON5/JSON 72、相对 import 764、main 静态 import 1033、页面 12、rawfile/git 2），捕获 `.tmp/b65/docs/validate-app.txt`；三份文档改动不影响该门。
