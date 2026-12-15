@@ -3168,6 +3168,14 @@
   }
 
   /**
+   * 条目所属日期目录名：`<date>/<sha16>.jpg` → `<date>/`（MEDIA_ZIP_ENTRY_RE 保证恰有一层）。
+   * JSZip 会给不存在的父目录隐式建条目并打「当前时间」；导出确定性要求目录条目也显式固定 DOS 时间。
+   */
+  function mediaZipDirOf(name) {
+    return name.slice(0, name.indexOf('/') + 1);
+  }
+
+  /**
    * `zipWrite(archivePath, entries)`：整包重写一个**新** zip（不读旧包、不合并、不覆盖已有条目）。
    * 仅接受 media.zip 的 `<date>/<sha16>.jpg` 条目名；条目按名字排序、固定 DOS 时间、STORE 压缩。
    * 返回 `{ archivePath, bytes, entries: [{name,size}] }`。供导出 bundle 的 media.zip 使用。
@@ -3191,6 +3199,12 @@
         throw bridgeError('E_FS', 'media.zip 条目名不合法：' + name);
       }
       var bytes = joinChunks(item.chunks, 8 * 1024 * 1024);
+      // 先显式写父目录条目并固定时间（每个日期目录只写一次、仍紧接其首个文件之前），
+      // 否则 JSZip 隐式创建的目录条目取当前时间，两次导出跨 2 秒 DOS 边界就会得到不同字节。
+      var dirName = mediaZipDirOf(name);
+      if (!zip.files[dirName]) {
+        zip.file(dirName, '', { binary: true, dir: true, date: mediaZipFixedDate() });
+      }
       zip.file(name, bytes, { binary: true, date: mediaZipFixedDate() });
     }
     var out = await zip.generateAsync({

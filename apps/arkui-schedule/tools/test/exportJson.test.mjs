@@ -280,6 +280,27 @@ describe('mod-export-json：bundle 形态与确定性', () => {
     }
     for (const d of [repo, a, b]) rmSync(d, { recursive: true, force: true });
   });
+
+  test('根因回归：media.zip 的日期目录条目与文件条目使用同一固定 DOS 时间', async () => {
+    const repo = freshDir('dsh-json-repo-');
+    const media = buildFixtureRepo(repo);
+    const bundle = freshDir('dsh-json-bundle-');
+    await exportBundle(repo, bundle, media);
+    const loaded = await JSZip.loadAsync(readFileSync(joinPath(bundle, 'media.zip')));
+    const entries = Object.values(loaded.files);
+    const dirs = entries.filter((f) => f.dir);
+    const files = entries.filter((f) => !f.dir);
+    // JSZip 会给 `<date>/<sha16>.jpg` 隐式建父目录条目并打当前时间（DOS 2 秒粒度）；
+    // 导出确定性要求目录条目也显式固定时间，否则两次导出跨过 2 秒边界就会得到不同字节。
+    assert.deepEqual(dirs.map((f) => f.name).sort(), DATES.map((date) => `${date}/`),
+      '每个日期都必须有目录条目');
+    assert.ok(files.length > 0, '必须包含文件条目');
+    const fixed = files[0].date.getTime();
+    for (const file of entries) {
+      assert.equal(file.date.getTime(), fixed, `${file.name} 必须使用同一固定 DOS 时间`);
+    }
+    for (const d of [repo, bundle]) rmSync(d, { recursive: true, force: true });
+  });
 });
 
 describe('mod-export-json：round-trip 与 typed 拒绝', () => {
@@ -376,6 +397,7 @@ describe('mod-export-json：round-trip 与 typed 拒绝', () => {
     assert.match(SERVICE, /buildV2MediaCheckIo\(/, '媒体预检 io 必须走服务层与测试共用的构造器');
     assert.match(BRIDGE, /zipWrite/, '桥必须暴露 zipWrite op');
     assert.match(BRIDGE, /1980, 0, 1/, 'zipWrite 必须用固定 DOS 时间保证确定性');
+    assert.match(BRIDGE, /dir: true, date: mediaZipFixedDate\(\)/, '父目录条目也必须显式使用固定 DOS 时间');
     const start = SERVICE.indexOf('function applyV2ImportOnce');
     assert.doesNotMatch(SERVICE.slice(start), /旧 bundle 没有 media\.zip/, 'apply 路径不得无条件挂抛错的 readArchiveEntry 劫持 readSource');
     const preflight = SERVICE.indexOf('checkV2MediaIntegrity(', start);
