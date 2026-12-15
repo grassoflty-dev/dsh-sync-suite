@@ -49,6 +49,14 @@ apps/arkui-schedule/entry/src/main/ets/handwriting/StylusAssist.ets
 apps/arkui-schedule/entry/src/main/ets/ocr/OcrBatchManager.ets
 apps/arkui-schedule/entry/src/main/ets/pages/Handwriting.ets
 apps/arkui-schedule/entry/src/main/ets/services/rc3GateHarness.ets
+apps/arkui-schedule/entry/src/main/ets/services/embeddedHost.ets
+apps/arkui-schedule/entry/src/main/ets/services/embeddedHostCapabilities.ets
+apps/arkui-schedule/entry/src/main/ets/services/embeddedPrepare.ets
+apps/arkui-schedule/entry/src/main/ets/pages/LocalHost.ets
+apps/arkui-schedule/entry/src/main/resources/rawfile/boot.html
+# leading slash: payload is NOT an overlay-generated path, stays outside the OH4 GENERATED_PATHS equality set above
+# b64 P1a: embedded host payload (resfile/dsh-payload, ~100MB binary, built by tools/embed-payload.mjs; never commit)
+/apps/arkui-schedule/entry/src/main/resources/resfile/dsh-payload/
 
 # hvigor 的 ohosTest 中间产物：`entry/.test/**` 由 `:entry:clean` / 测试构建生成，
 # 每次干净构建都会把它们删掉/重写；入库只会让 `git status` 在构建后永远显示 6 个 D。

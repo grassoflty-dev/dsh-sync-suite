@@ -67,6 +67,11 @@ export const GENERATED_PATHS = [
   'ets/ocr/OcrBatchManager.ets',
   'ets/pages/Handwriting.ets',
   'ets/services/rc3GateHarness.ets',
+  'ets/services/embeddedHost.ets',
+  'ets/services/embeddedHostCapabilities.ets',
+  'ets/services/embeddedPrepare.ets',
+  'ets/pages/LocalHost.ets',
+  'resources/rawfile/boot.html',
 ]
 
 /** 递归列出目录下所有文件（相对 dir 的 POSIX 路径）。 */

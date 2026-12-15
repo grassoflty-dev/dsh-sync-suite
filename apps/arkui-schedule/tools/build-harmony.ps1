@@ -349,6 +349,60 @@ if ($DryRun) {
   return
 }
 
+# ---------------------------------------------------------------------------
+# 1b. Payload gate (b64 P1b): fail closed BEFORE the overlay is applied.
+# ---------------------------------------------------------------------------
+# The embedded-host payload (resfile/dsh-payload/) is gitignored and only lands
+# here via `node tools/embed-payload.mjs`. Without this gate a clean checkout
+# builds + signs a HAP that silently lacks the embedded host and only fails at
+# device launch (bootstrap missing). Check strength mirrors embed-payload.mjs
+# (its required set + post-copy sha re-verify): dsh.tar.gz + dsh.version +
+# bootstrap.js present, tar non-empty, and sha256(tar) == declared first token
+# of dsh.version. This stage is safe: the overlay only copies harmony/** and
+# never touches resfile, so checking before apply stays valid after apply;
+# failing here means zero tree mutation (Exit-Build's finalizer is a no-op
+# because this run has not applied anything). Placed after the DryRun return
+# so DryRun stays print-only.
+$payloadDir = Join-Path $projectRoot 'entry\src\main\resources\resfile\dsh-payload'
+$payloadTar = Join-Path $payloadDir 'dsh.tar.gz'
+$payloadVersion = Join-Path $payloadDir 'dsh.version'
+$payloadBootstrap = Join-Path $payloadDir 'bootstrap.js'
+$payloadProblems = @()
+if (-not (Test-Path -LiteralPath $payloadTar)) {
+  $payloadProblems += "随包载荷缺失：$payloadTar 不存在（干净检出默认如此：载荷目录被 gitignore）"
+} elseif ((Get-Item -LiteralPath $payloadTar).Length -le 0) {
+  $payloadProblems += "随包载荷为空：$payloadTar 大小为 0"
+}
+if (-not (Test-Path -LiteralPath $payloadVersion)) {
+  $payloadProblems += "随包载荷清单缺失：$payloadVersion 不存在"
+}
+if (-not (Test-Path -LiteralPath $payloadBootstrap)) {
+  $payloadProblems += "随包载荷缺 bootstrap.js：$payloadBootstrap 不存在（与 embed-payload.mjs 的必填集一致）"
+}
+if ($payloadProblems.Count -eq 0) {
+  $declaredLine = Get-Content -LiteralPath $payloadVersion -TotalCount 1
+  $declared = ''
+  if ($null -ne $declaredLine) { $declared = (($declaredLine.Trim()) -split '\s+')[0] }
+  if ($declared -notmatch '^[0-9a-f]{64}$') {
+    $payloadProblems += "dsh.version 首行不是 64 位 sha256：${declared}（${payloadVersion}）"
+  } else {
+    $actual = (Get-FileHash -LiteralPath $payloadTar -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $declared) {
+      $payloadProblems += "随包载荷 sha256 对账失败：declared=${declared} actual=${actual}（${payloadTar}；载荷已损坏或与清单不配对）"
+    }
+  }
+}
+if ($payloadProblems.Count -gt 0) {
+  Write-Host ''
+  Write-Host '✗ 随包载荷门闸拦截：继续构建会打出缺内嵌宿主的 HAP（设备启动时才爆）。本脚本在覆盖层应用前停下，工作区未被改动。' -ForegroundColor Red
+  foreach ($problem in $payloadProblems) { Write-Host "  - $problem" -ForegroundColor Red }
+  Write-Host '  补救：先跑 embed-payload.mjs 把随包载荷装进 resfile（干净检出另需先 ohpm install 拉齐 HAR 依赖）：' -ForegroundColor Red
+  Write-Host '    node tools\embed-payload.mjs' -ForegroundColor Red
+  Write-Host '  然后重跑本脚本。embed-payload.mjs 会用同一 sha256 口径对账拷贝结果（exit 4 = 拷贝后对账失败）。'
+  Exit-Build 2
+}
+Write-Host "Payload: dsh.tar.gz sha256 对账通过（$payloadDir）"
+
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 # ---------------------------------------------------------------------------
