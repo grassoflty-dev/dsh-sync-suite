@@ -12,6 +12,8 @@ import path from 'node:path'
 import { chatPresetInfo } from './chatPreset/index.js'
 import type { ChatExportOutcome, ChatExportStatus } from './chats/index.js'
 import { exportChatsToRepo, normalizeLimit, readChatExportStatus } from './chats/index.js'
+// b66 Stage-1：对端（PC `chats/` 投影）只读读取；只认 DSH_OHOS_APP_REPO_DIR，绝不写。
+import { listPeerSessions, readPeerSession } from './chats/peerRead.js'
 import { collectLocal, isFileInScope, pluginsOf, serializeManifest, SYNC_FILE_NAMES } from './engine/collect.js'
 import type { CollectResult } from './engine/collect.js'
 import { diffFiles, diffText } from './engine/diff.js'
@@ -1080,6 +1082,23 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
   }
 
   /* ------------------------------------------------------------------ */
+  /* b66 Stage-1：对端（PC `chats/` 投影）只读视图                          */
+  /*                                                                    */
+  /* 严格只读；仓库根只来自 DSH_OHOS_APP_REPO_DIR（peerRead 内部解析）；    */
+  /* 不写仓库、不碰本机会话目录/会话控制器、不回落到插件自身配置的仓库。     */
+  /* ------------------------------------------------------------------ */
+
+  /** 对端会话列表（`{ sessions: [{id,title,preset,owner,messageCount,updatedAt}] }`）。 */
+  async function peerList(): Promise<Awaited<ReturnType<typeof listPeerSessions>>> {
+    return await listPeerSessions()
+  }
+
+  /** 对端会话详情（`{ session: {id,title,preset,owner,messageCount,messages} }`）；入参 `{ id }`。 */
+  async function peerRead(payload: Record<string, unknown>): Promise<Awaited<ReturnType<typeof readPeerSession>>> {
+    return await readPeerSession(payload.id)
+  }
+
+  /* ------------------------------------------------------------------ */
   /* mod-plugin-remote-tools：只读远程工具                                 */
   /*                                                                    */
   /* 硬纪律：                                                             */
@@ -1427,6 +1446,11 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
           return ok(await enqueue(() => chatExportAll(payload)))
         case 'chatExportOne':
           return ok(await enqueue(() => chatExportOne(payload)))
+        // ---- b66 Stage-1：对端（PC chats/）只读；与其它读共用串行队列，不写任何文件 ----
+        case 'peerList':
+          return ok(await enqueue(peerList))
+        case 'peerRead':
+          return ok(await enqueue(() => peerRead(payload)))
         // ---- mod-plugin-remote-tools：只读远程工具（无 prompt / create / lease 写动作） ----
         case 'instanceList':
           return ok(await enqueue(instanceList))
