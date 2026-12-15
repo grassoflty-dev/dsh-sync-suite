@@ -42,6 +42,7 @@ import {
 import { EmbeddedHostCapabilities } from './embeddedHostCapabilities';
 import { EmbeddedProvider } from './embeddedProvider';
 import type { EmbeddedProviderPrepare } from './embeddedProvider';
+import { embeddedPeerRepoDir } from '../model/embeddedPeer';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'EmbeddedHost';
@@ -429,7 +430,9 @@ export class EmbeddedHost {
         'DSH_OHOS_WORKSPACE': workspaceRoot(context),
         'DSH_OHOS_APP_LOG': payloadRoot(context) + '/' + APP_LOG,
         'DSH_OHOS_MAILBOX': mailboxDir(context),
-        'DSH_OHOS_USER_ROOT': USER_ROOT
+        'DSH_OHOS_USER_ROOT': USER_ROOT,
+        // b66 阶段一：内嵌 dsh-dots 插件的仓库只读指针（<filesDir>/git-repo），不建目录、不写入。
+        'DSH_OHOS_APP_REPO_DIR': embeddedPeerRepoDir(context.filesDir)
       };
       // provider env 与既有的 Node env 合并（只多出密钥引用项；不打印 env 对象）。
       const providerEnv: Record<string, string> = providerPrep.env;
