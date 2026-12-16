@@ -1012,8 +1012,9 @@ describe('D. b64：电脑回执小字 + ack-aware pending + Markdown Phase-1 渲
     assert.equal(/@State[^\n]*(RenderBlock|RenderSpan|parseAssistantText)/.test(DETAIL_CODE), false,
       '不得把解析结果缓存在 @State 上（每次渲染现算，见 chatRender 文件头口径）');
 
-    // (3) 块分发齐全：六种块各有一条分支，顺序与模型判别式一一对应（缺一条即该块静默丢失）。
-    for (const kind of ['paragraph', 'heading', 'blockquote', 'unorderedList', 'orderedList', 'codeBlock']) {
+    // (3) 块分发齐全：七种块各有一条分支，顺序与模型判别式一一对应（缺一条即该块静默丢失）。
+    //     b67 点名 retarget：模型联合新增 table，这里把 table 加入同一个循环（既有六条断言一条不减）。
+    for (const kind of ['paragraph', 'heading', 'blockquote', 'unorderedList', 'orderedList', 'codeBlock', 'table']) {
       assert.match(body, new RegExp(`block\\.type === '${kind}'`),
         `MessageBody 必须有 ${kind} 分支`);
     }
@@ -1051,6 +1052,78 @@ describe('D. b64：电脑回执小字 + ack-aware pending + Markdown Phase-1 渲
     assert.match(spanText, /copyOption\(CopyOptions\.LocalDevice\)/,
       'SpanText 的 Text 必须保留 copyOption(LocalDevice)（长按可复制渲染后文本）');
     assert.match(spanText, /width\('100%'\)/, 'SpanText 必须占满行宽（段落/标题/列表条目同一形态）');
+  });
+
+  test('CDA-15b 表格块（b67 Phase-2a）：原生 Row/Column 单元格，表头加粗软底，token 边框，无 HTML/Web/点击', () => {
+    const body = blockOf(DETAIL_CODE, 'MessageBody(text: string) {');
+
+    // (1) 分发与顺序：table 分支读模型的 header / rows；表头行先铺，再从 block.rows 逐行铺正文。
+    assert.match(body, /block\.type === 'table'/, 'MessageBody 必须有 table 分支');
+    const tableAt = body.indexOf("block.type === 'table'");
+    assert.ok(tableAt >= 0, '必须能定位 table 分支');
+    const tableBranch = body.slice(tableAt);
+    assert.match(tableBranch, /block\.header/, 'table 分支必须读模型给的 block.header');
+    assert.match(tableBranch, /block\.rows/, 'table 分支必须读模型给的 block.rows');
+    assert.match(tableBranch, /Column\(\)/, '表格块必须用 Column 纵向铺行');
+    assert.match(tableBranch, /RADIUS\.\w+/, '表格外框必须用 RADIUS 圆角令牌');
+    assert.match(tableBranch, /this\.TableRow\(\s*block\.header,\s*true\s*\)/,
+      '表头行必须先渲染（header + 表头标志 true → 加粗 + brand_soft 软底）');
+    assert.match(tableBranch, /ForEach\(\s*block\.rows,/, '正文行必须逐行 ForEach block.rows');
+    assert.match(tableBranch, /this\.TableRow\(\s*\w+,\s*false\s*\)/, '正文行必须以非表头标志渲染');
+    assert.ok(tableBranch.indexOf('block.header') < tableBranch.indexOf('block.rows'),
+      '表头行必须排在正文行之前（先 header，后 rows）');
+
+    // (2) 行构建器（本批定义的名字）：Row + ForEach 等分单元格；表头软底。
+    const tableRow = blockOf(DETAIL_CODE, 'TableRow(cells: RenderSpan[][], isHeader: boolean) {');
+    assert.match(tableRow, /\bRow\(\)/, '表格行必须用 Row（Grid 禁入；见下）');
+    assert.match(tableRow, /ForEach\(/, '表格行必须逐格铺排单元格');
+    assert.match(tableRow, /this\.TableCell\(\s*cellSpans,\s*isHeader\s*\)/,
+      '单元格委托 TableCell 构建器（行内样式只有一份）');
+    assert.match(tableRow, /isHeader\s*\?\s*\$r\('app\.color\.brand_soft'\)/,
+      '表头行背景必须是 brand_soft 令牌（正文行落 page_background）');
+
+    // (3) 单元格构建器：Text + SpanRun（复用已有行内样式），等分列宽、换行、左对齐、边框、复制。
+    const tableCell = blockOf(DETAIL_CODE, 'TableCell(spans: RenderSpan[], isHeader: boolean) {');
+    assert.match(tableCell, /\bText\(\)/, '单元格必须是 Text 组件');
+    assert.match(tableCell, /ForEach\(/, '单元格必须遍历 spans');
+    assert.match(tableCell, /this\.SpanRun\(\s*span\.text,[\s\S]*?,\s*isHeader\s*\)/,
+      '单元格必须复用 SpanRun，并把表头标志作为 forceBold（CDA-15 已钉 forceBold → FontWeight.Bold）');
+    assert.match(tableCell, /layoutWeight\(1\)/, '每个单元格必须 layoutWeight(1) 等分列宽');
+    assert.match(tableCell, /\(CopyOptions\.LocalDevice\)/, '单元格必须 copyOption(LocalDevice) 复制该格渲染文本');
+    assert.equal(/maxLines\(1\)|TextOverflow\.Ellipsis/.test(tableCell), false,
+      '单元格必须换行，禁止单行省略截断');
+    assert.match(tableCell, /textAlign\(TextAlign\.Start\)/, '单元格一律左对齐');
+    assert.equal(/textAlign\(TextAlign\.(Center|End)\)/.test(tableCell), false,
+      '单元格不得居中/右对齐');
+    assert.match(tableCell, /app\.color\.grid_line/, '单元格边框必须用 grid_line 令牌');
+    for (const token of ['SPACING.', 'FONT.', 'LINE_HEIGHT.']) {
+      assert.match(tableCell, new RegExp(token.replace('.', '\\.')),
+        `表格单元格必须使用 ${token} 令牌（不写裸数值）`);
+    }
+    const tablePath = tableBranch + tableRow + tableCell;
+    assert.equal(/#[0-9a-fA-F]{3,8}/.test(tablePath), false,
+      '表格路径不得硬编码十六进制颜色（必须走 $r 令牌）');
+    assert.equal(/\.fontSize\(\s*\d/.test(tableCell), false, '表格单元格不得写裸数字字号（必须用 FONT 令牌）');
+    assert.equal(/\.lineHeight\(\s*\d/.test(tableCell), false, '表格单元格不得写裸数字行高（必须用 LINE_HEIGHT 令牌）');
+
+    // (4) 原生路径禁令：表格路径（全页同此纪律）不得有 Grid/Web/RichText/ImageSpan，
+    //     也不得拼 HTML（innerHTML/createElement/document.*）——单元格内容只进 Text/Span。
+    for (const forbidden of ['Grid', 'Web', 'RichText', 'ImageSpan']) {
+      assert.equal(new RegExp(`\\b${forbidden}\\b`).test(DETAIL_CODE), false,
+        `ChatDetail 不得出现 ${forbidden}（表格必须是原生 Text/Span；数学/图渲染不在本批）`);
+    }
+    assert.equal(/innerHTML|createElement|document\./.test(DETAIL_CODE), false,
+      'ChatDetail 不得拼 HTML（无 innerHTML/createElement/document.*；原生 Text/Span 不需要转义引擎）');
+
+    // (5) Phase-1 纪律在表格批次保持不变（不重复实现、不缓存、不点按、不假渲染）。
+    assert.equal((DETAIL_CODE.match(/parseAssistantText\(/g) ?? []).length, 1,
+      'parseAssistantText 全页仍只能有一个调用点（表格不另解析）');
+    assert.equal(/@State[^\n]*(RenderBlock|RenderSpan|parseAssistantText)/.test(DETAIL_CODE), false,
+      '仍不得把 RenderBlock/RenderSpan/解析结果缓存在 @State 上');
+    assert.equal(/\.onClick\(/.test(DETAIL_CODE), false,
+      '全页仍不得出现 .onClick(（表格单元格也不挂点击）');
+    assert.equal(/katex|mermaid/i.test(DETAIL_CODE), false,
+      'ChatDetail 仍不得出现 katex/mermaid（表格批次不引入假公式/假图）');
   });
 
   test('CDA-16 回执与 pending：ackIndex 普通字段同趟刷新，唯一 countUndelivered 调用点只在成功路径重算，小字只挂本地气泡', () => {

@@ -939,7 +939,12 @@ struct ChatDetail {
    *   模型不保留原号），条目左内边距 `SPACING.sm` 作最小悬挂缩进；
    * - codeBlock：等宽原文 + 软底（`brand_soft` + `RADIUS.sm` + `SPACING.sm` 边距）。
    *   `lang`（含 katex / mermaid）只在模型里保留，页面**不**假装渲染成公式/图——
-   *   一律惰性原样显示，Phase-1 无语言标签（标签行徒增噪声，待真渲染时再议）。
+   *   一律惰性原样显示，Phase-1 无语言标签（标签行徒增噪声，待真渲染时再议）；
+   * - table（b67 Phase-2a）：原生表格——表头行先铺、再逐行铺正文。块用 `Column`、行用 `Row`
+   *   （自动高度），单元格一律 `layoutWeight(1)` 等分列宽并自动换行；不用 `Grid`、不做横向
+   *   滚动（列/行/单元格上限与格式不合法时的字面回退都由模型层把住）。表头加粗并铺
+   *   `brand_soft` 软底，单元格边框用 `grid_line`；每格是带 `Span` 子组件的 `Text`，长按复制
+   *   这一格渲染后的文本（整表复制不在本批）。
    * 空块列表（空文本）渲染不出任何东西，消息本身已在上游被丢弃。
    */
   @Builder
@@ -1003,6 +1008,22 @@ struct ChatDetail {
               .backgroundColor($r('app.color.brand_soft'))
               .borderRadius(RADIUS.sm)
               .copyOption(CopyOptions.LocalDevice)
+          } else if (block.type === 'table') {
+            // 表头行先铺，再逐行铺正文；外层圆角走既有 RADIUS 令牌。
+            Column() {
+              this.TableRow(block.header, true)
+              ForEach(
+                block.rows,
+                (rowCells: RenderSpan[][], rowIndex: number) => {
+                  this.TableRow(rowCells, false)
+                },
+                (rowCells: RenderSpan[][], rowIndex: number) => `tr-${blockIndex}-${rowIndex}`
+              )
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .borderRadius(RADIUS.sm)
+            .clip(true)
           }
         },
         (block: RenderBlock, blockIndex: number) => `blk-${blockIndex}-${block.type}`
@@ -1075,6 +1096,61 @@ struct ChatDetail {
         .fontStyle(italic ? FontStyle.Italic : FontStyle.Normal)
         .fontColor(url.length > 0 ? $r('app.color.brand') : $r('app.color.text_primary'))
     }
+  }
+
+  /**
+   * 表格行（b67 Phase-2a）：`Row` + 自动高度铺一行单元格，表头行与正文行共用这一份。
+   *
+   * 表头标志只做两件事：行底铺 `brand_soft`（正文行落 `page_background`），并把标志交给
+   * 单元格作 `forceBold`。单元格 `layoutWeight(1)` 等分列宽——不用 `Grid`（`List` 内的
+   * `Grid` 需要显式高度），也不横向滚动（列数上限与超限回退由模型层把住）。
+   * 参数是基础类型/数组，遵守 `@Builder` 传对象按值快照的口径（见 `MessageRow` 注释）。
+   */
+  @Builder
+  TableRow(cells: RenderSpan[][], isHeader: boolean) {
+    Row() {
+      ForEach(
+        cells,
+        (cellSpans: RenderSpan[], cellIndex: number) => {
+          this.TableCell(cellSpans, isHeader)
+        },
+        (cellSpans: RenderSpan[], cellIndex: number) => `td-${cellIndex}`
+      )
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+    .backgroundColor(isHeader ? $r('app.color.brand_soft') : $r('app.color.page_background'))
+  }
+
+  /**
+   * 表格单元格（b67 Phase-2a）：一个 `Text` 承载该格的 `RenderSpan[]`，行内样式完全复用
+   * `SpanRun`（不复制解析与样式映射）；`isHeader` 作 `forceBold`，表头一律加粗。
+   *
+   * 版式：`layoutWeight(1)` 等分列宽，`Text` 自动换行（不设单行截断/省略号），一律左对齐；
+   * 空 span 数组就是一个空白格。边框用 `grid_line`，间距/字号/行高全走既有令牌。
+   * 复制语义与既有正文一致、按格生效：`copyOption(LocalDevice)` 长按复制该格渲染后的文本
+   * （整表复制不在本批）。
+   */
+  @Builder
+  TableCell(spans: RenderSpan[], isHeader: boolean) {
+    Text() {
+      ForEach(
+        spans,
+        (span: RenderSpan) => {
+          this.SpanRun(span.text, span.bold === true, span.italic === true, span.code === true,
+            span.url === undefined ? '' : span.url, isHeader)
+        },
+        (span: RenderSpan, spanIndex: number) => `span-${spanIndex}`
+      )
+    }
+    .fontSize(FONT.body)
+    .lineHeight(LINE_HEIGHT.body)
+    .fontColor($r('app.color.text_primary'))
+    .textAlign(TextAlign.Start)
+    .layoutWeight(1)
+    .padding({ top: SPACING.xs, bottom: SPACING.xs, left: SPACING.sm, right: SPACING.sm })
+    .border({ width: DIVIDER, color: $r('app.color.grid_line') })
+    .copyOption(CopyOptions.LocalDevice)
   }
 
   /**
