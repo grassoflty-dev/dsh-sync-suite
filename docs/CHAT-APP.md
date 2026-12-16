@@ -7,16 +7,20 @@
 > 电脑上人建的会话仍然只读；通道设计与边界见 `docs/CHAT-SEND-PATH.md`，登记见 `docs/MODULES.md` §7.37，
 > 评审见 `docs/REVIEW-b52.md`（r1 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**，六项已在修复轮关闭；**r2 由第二名独立评审追加在文末**）。
 
+> **b69 起（2026-12-16）**：首页左轨合并为三节（`本地 DSH` 默认 / `日程` / `远程 DSH`），`DotsPane` / `CloudChatPane` 合并为单一 `LocalDshPane`；Dots 不再是 app 级入口，而是内嵌宿主里创建时选定的 `Dots 模式` 预设（`dots`），`chat` 预设显示名为 `官方对话`。本文 §1 / §2 / §3.1 / §4 / §5 / §9.2 / §9.3 的现行描述已按此更新，旧批次记录保留原样；宿主对端页改名 `同步会话` 与上游边界见 §10。
+
 ## 1. 入口与路由
 
 | 位置 | 行为 |
 | --- | --- |
-| 设置页「数据」组之后、「关于」之前 | 一行「云端对话（只读 ›）」→ `router.pushUrl('pages/Chats')` |
+| 首页左轨「本地 DSH」（默认） | 合并面板 `pages/panes/LocalDshPane.ets`：`打开本地 DSH`（内嵌宿主入口）+ `同步会话（只读）` 合并列表（两种预设，行带模式徽章）+ `新建电脑端会话`；点行 → `pages/ChatDetail`（只传 `{id}`）。旧 `dots` / `云端对话` 两节已不存在 |
+| 设置页（P1 时期入口；历史记录，现行入口见上一行） | 一行「云端对话（只读 ›）」→ `router.pushUrl('pages/Chats')` |
 | `pages/Chats` | 会话列表；点行 → `router.pushUrl('pages/ChatDetail', { params: { id } })` |
 | `pages/ChatDetail` | 只读会话正文；返回按钮 → `router.back()` |
 
 - **首页页头不动**：仍只有「今天」+「⚙ 设置」（`tools/test/indexHeader.test.mjs` 守着）。
-- **设置页只加一行入口**：会话列表不塞进设置页（设置页是「改配置」，会话是「反复来读」）。
+- **b69 左轨**：首页只有三节 `本地 DSH`（默认 / 返回目标，id `localDsh`）、`日程`、`远程 DSH`，设置齿轮不变；旧 `dots` / `cloudChat` section 值只在内存且一律回落 `本地 DSH`。
+- **P1 时期的设置入口（历史记录）**：当时设置页只加一行入口，会话列表不塞进设置页（设置页是「改配置」，会话是「反复来读」）；现行主入口是上一行 `本地 DSH`。
 - 路由登记：`entry/src/main/resources/base/profile/main_pages.json` **与**
   `entry/src/harmony/resources/base/profile/main_pages.json` 都要加这两页。
   后者是鸿蒙构建的实际清单（`tools/overlay.mjs` 把 `entry/src/harmony/**` 覆盖到
@@ -31,8 +35,9 @@
 | `model/chatDeclaration.ts` | b40 纯逻辑（零 SDK import）：声明 id / 路径 / 上传窄例外 / 字节构造 / fail-closed 解析 / 标题校验 / `DECLARED_DETAIL`（全仓唯一一句现状句） |
 | `services/chatStore.ets` | 只读 IO：`listChats()` / `loadChat(id)`，读 `<filesDir>/git-repo/chats/**` **与** `chat-declarations/*.json`；会话载荷**一个字节都不写** |
 | `services/chatDeclarationStore.ets` | b40 平板的**唯一**声明写口：`declare(title, kind)`（单飞 + 提交锁 + tmp/回读/rename/终态回读）、待恢复记录、触发既有周期 |
-| `components/ChatCreateSheet.ets` | 「新建云端对话」弹层正文：标题输入 + 种类选择（`纯云端对话` / `dots 对话`） |
-| `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；云端分段含新建入口 |
+| `components/ChatCreateSheet.ets` | 「新建电脑端会话」弹层正文：标题输入 + 种类选择（`官方对话` / `Dots 模式`）；声明 kind 仍 `chat` / `dots`，`declaredKind` 与提交不变 |
+| `pages/panes/LocalDshPane.ets` | 首页合并面板：`打开本地 DSH` + `同步会话（只读）` 合并列表（两种预设，行带模式徽章）+ `新建电脑端会话`；保留只读目标事实行；`DotsPane` / `CloudChatPane` 已删除 |
+| `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；分段 `官方对话` / `Dots 模式`，含新建入口 `新建电脑端会话`；页面标题仍 `云端对话` |
 | `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡；b60 起气泡与转录用户气泡同形、无小字，转录到达后按关联键退场，b64 起 ack 到达后同一气泡可带「已送达」标签），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
 | `components/ChatComposer.ets` | b52 输入区（薄渲染层）：`TextArea`（写入期间 `.enabled(!this.busy)` 锁住；b63 起 2→6 行自适应高度、b64 起超 6 行框内滚动——双参 `maxLines(6,{overflowMode:SCROLL})` + 显式 `.textOverflow(TextOverflow.Clip)`，高度封顶不变）+ 计数 + 原因行 + 失败危险行 + **记录没写成的警告行**（`app.color.warning`，排在失败行与发送键之间）+ 发送键；**自己一句文案都不写**（全部来自 `model/chatComposer.ts`），无 toast / 定时器 / 动画 |
 | `model/chatComposer.ts` | b52 输入区的闸门与全部文案（冻结文案，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`；b60 删除 `LOCAL_BUBBLE_CAPTION` 后每颗本机气泡不再另挂小字）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**composer 模型里没有送达词汇**（b64 起全页唯一的「已送达」标签常量 `DELIVERED_TAG` 住在 `model/chatConversation.ts`，只凭 ack 在本地气泡上渲染，见 §5） |
@@ -58,19 +63,28 @@
 
 第一次进来的用户几乎必然是这个状态，所以必须**说清事实**，不能只写「暂无数据」：
 
-```
-还没有云端对话。
-先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。
-```
-
-dots 分段同构（`pages/panes/DotsPane.ets` 的 `EMPTY_DOTS_TITLE` / `EMPTY_DOTS_DETAIL`；b60 起该面板也有「新建 dots 对话」入口——弹层默认打开在 dots 分段，弹层里仍可改选种类——但空态这两句始终只陈述事实、仍不渲染按钮，见 §9.2）：
+**b69 更新（2026-12-16）**：页面分段改名为预设显示名，空态随之改名；旧的 `纯云端对话` / `dots 对话` 文案已不存在。
 
 ```
-还没有 dots 对话。
-先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。
+还没有官方对话。
+先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。
 ```
 
-b46 改的是这两句的第二段：旧句「之后云端会话会在后台自动同步过来」把电脑写成了建造方，新句先说本机可新建（云端 / dots 各自的说法）、再说内容随后台同步到达。
+`Dots 模式` 分段（`pages/Chats.ets` 的 `EMPTY_DOTS_TITLE` / `EMPTY_DOTS_DETAIL`；两段都只陈述事实、仍不渲染按钮，见 §9.2）：
+
+```
+还没有 Dots 模式。
+Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。
+```
+
+首页合并面板 `LocalDshPane` 另有自己的空态（`EMPTY_LOCAL_DSH_TITLE` / `EMPTY_LOCAL_DSH_DETAIL`）：
+
+```
+还没有同步会话。
+先在设置里配置仓库；电脑端会话可以在本页新建（选择「官方对话」或「Dots 模式」），内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。
+```
+
+b46 当时改的是这两句的第二段：旧句「之后云端会话会在后台自动同步过来」把电脑写成了建造方，新句先说本机可新建（云端 / dots 各自的说法）、再说内容随后台同步到达。（b46 的旧文案已由 b69 改名 / 合并替代；历史说明保留。）
 
 **这两段空态不渲染按钮**（产品规则：不要有同步或导出按钮）。空态的契约是
 「**空态有出路：真按钮，或没有可点的东西时给一句事实**」——这里走后者，事实句写在 `detail` 里，
@@ -113,7 +127,9 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
 ## 4. 列表页（`pages/Chats.ets`）
 
 - 骨架 `PageLayout(title:'云端对话', subtitle:…)`：返回按钮可用；副标题是「只读 · 共 N 个会话」
-  （有搜索词时补「筛选出 K 个」）。
+  （有搜索词时补「筛选出 K 个」）；页面标题仍 `云端对话`（b69 残留）。
+- 顶部分段（b69）：默认左 `官方对话`、右 `Dots 模式`；标签取 `model/chatConversation.ts` 的
+  `KIND_LABEL_CLOUD` / `KIND_LABEL_DOTS`；新建按钮文案 `新建电脑端会话`（两段都渲染，弹层默认 = 当前分段）。
 - 搜索框：`filterChats`（**标题子串、大小写不敏感**；空/纯空白查询 = 全部），右侧「清空」。
 - 列表行 = 标题（最多 2 行 + 省略号）+ 右侧「只读」徽章 + 摘要行
   `chatSummaryLine(entry)` → `2026-11-18 14:03 · 42 条消息`；行高 ≥ `TOUCH_MIN`，整行可点。
@@ -125,8 +141,10 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
 
 ## 5. 详情页（`pages/ChatDetail.ets`）
 
-- `PageLayout(title: 会话标题, subtitle: '只读 · <updatedAt>')`（`meta.title` 缺失回落「云端会话」，
-  `updatedAt` 走 `formatChatTime`）。
+- `PageLayout(title: 会话标题, subtitle: subtitleOf(sessionKind, updatedText, sendable))`（`meta.title` 缺失回落「云端会话」，
+  `updatedAt` 走 `formatChatTime`）。b69 起标签经 `model/chatConversation.ts` 的 `KIND_LABEL_CLOUD='官方对话'` /
+  `KIND_LABEL_DOTS='Dots 模式'`（旧 `云端对话` / `dots 对话` 标签不再出现），副标题为
+  `官方对话 · 只读|可发消息 · <时间>` 或 `Dots 模式 · 只读|可发消息 · <时间>`；`sendable` 默认 `false`（只读）。
 - **顶部固定一条说明**（在滚动区之外，滚到哪都看得见），b52 起按会话分两句、样式逐字节相同：
   只读会话 = 「这是从 Git 同步来的只读会话，不能在这里继续对话」（`model/chatConversation.NOTICE_READ_ONLY`，
   原先是页面里的字面量，b52 逐字搬进模型）；`tab-` 会话 = 「本页显示从共享仓库同步过来的记录；这里写下的消息会先进共享仓库，
@@ -145,7 +163,7 @@ b46 改的是这两句的第二段：旧句「之后云端会话会在后台自�
   blocked 的永留计）；只有 `N > 0` 时那一行才画，`N <= 0` 时不画、也不画「0 条」；`load()` 成功路径、
   `refreshTranscript()` 替换闸内（对账后）、发送成功与 `aboutToAppear`/`onPageShow` 都重算，失败重读保留旧值
   （b62 的「完成不清点」陈旧窗口由此修复，b64 真机 FRAME-C 已证计数清零）。转录到达后本地条目按纯函数 `reconcileLocalTexts`（`model/chatList.ts:1078`）退场：带 tp-id 只认转录行 `promptId === id` 的精确键（`promptId` 来自导出侧 `data.source.rpcId`，见 `docs/MODULES.md` §7.45），无 id 才按文本 + 出现顺序回退；**blocked 的 prompt 永不进转录、永不退场**；退场只发生在 `load()` 成功路径与 `refreshTranscript()` 的替换闸内（§5 末条），失败与 0 条刷新不碰本地条目。**其余会话（电脑上人建的）仍然没有输入框、没有发送入口**，底部那一块
-  按**有没有归一化后的远程目标**二选一（b48C 起；b47 曾按会话种类二选一，已被用户纠正）：有目标 → 「在电脑上继续」（远程控制页，`ChatDetail.ets:1005` 的 `converse.visible`），**云端会话与 dots 会话一样都有**——判据是纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，只与目标有关、与种类无关；没有目标 → 一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。dots 相对云端多出来的**不是对话入口**，而是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要 `kind === 'dots'`、有目标实例、且该实例的授权表里显式列出 `session.prompt`）。本页只消费 `converse`：平板解析不到「这个地址属于实例表里的哪个实例」（`instanceGrantStore.grantedTools()` 要一个 `targetInstanceId`），所以 `ChatDetail.ets:822` 的 `remoteGate()` 显式传空授权表；`dotsTool` 由**纯模型 `model/dotsTargetFacts.ts`** 消费（b53 起：它把设置里的地址、实例表投影与**目标实例**的授权组合成 dots 面板要展示的两个事实，面板 `pages/panes/DotsPane.ets` 只渲染结果），本页仍只消费 `converse`。种类（页头副标题用）只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：不渲染禁用样式的假入口。）
+  按**有没有归一化后的远程目标**二选一（b48C 起；b47 曾按会话种类二选一，已被用户纠正）：有目标 → 「在电脑上继续」（远程控制页，`ChatDetail.ets:1005` 的 `converse.visible`），**云端会话与 dots 会话一样都有**——判据是纯模型 `model/remoteCapability.remoteGateStateOf()` 的 `converse`，只与目标有关、与种类无关；没有目标 → 一句事实「本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。」。dots 相对云端多出来的**不是对话入口**，而是按目标实例的远程控制工具授权（同一模型的 `dotsTool`：要 `kind === 'dots'`、有目标实例、且该实例的授权表里显式列出 `session.prompt`）。本页只消费 `converse`：平板解析不到「这个地址属于实例表里的哪个实例」（`instanceGrantStore.grantedTools()` 要一个 `targetInstanceId`），所以 `ChatDetail.ets:822` 的 `remoteGate()` 显式传空授权表；`dotsTool` 由**纯模型 `model/dotsTargetFacts.ts`** 消费（b53 起：它把设置里的地址、实例表投影与**目标实例**的授权组合成 dots 面板要展示的两个事实，面板（b69 起为合并的 `LocalDshPane`）只渲染结果），本页仍只消费 `converse`。种类（页头副标题用）只从 `chatStore.loadChat()` 的 `preset`（载荷已发布）或 `chatStore.declarationPresetOf(id)`（声明行，映射在纯模型 `declaredPresetOf` 里）读，读不到就是云端（fail-closed）。（b47 版式：不渲染禁用样式的假入口。）
 - 排版：**对齐 demo 的形状——user 右侧气泡 + assistant 左侧整行**。只有 user 侧上气泡
   （宽度上限 `USER_BUBBLE_MAX_WIDTH`，提问通常很短，不会挤掉行宽），`我` 的身份由位置表达、
   不再重复一行角色小字；assistant / system / other 整行铺满，角色小字照旧（`助手` / `系统` / `其他`），
@@ -293,11 +311,11 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
 
 ### 9.2 平板写入路径（谁在什么时候写）
 
-1. 云端对话面板 / `pages/Chats` 的云端分段 → 弹层 `components/ChatCreateSheet.ets`（标题输入 + **种类选择**：
-   `纯云端对话` / `dots 对话`，词与分段逐字相同、默认 = 打开弹层时所处的分段）。输入框只住在这个组件里。
-   b60 起 dots 面板（`pages/panes/DotsPane.ets`）也有自己的入口「新建 dots 对话」：同一张弹层、同一套回调，
-   打开时默认 `initialSegment = 'dots'`（面板常量 `PANE_SEGMENT`）；云端入口不变（默认 `cloud`）。
-   两个入口两个默认、分工不合并——用户在弹层里仍可改选另一种类，sheet 的切换逻辑两边共用、未动（见 `docs/MODULES.md` §7.45）。
+1. 合并面板 `LocalDshPane` 的 `新建电脑端会话` / `pages/Chats` 的同一按钮 → 弹层 `components/ChatCreateSheet.ets`
+   （标题输入 + **种类选择**：`官方对话` / `Dots 模式`，词与预设显示名逐字相同、默认 = 打开弹层时所处的分段）。
+   输入框只住在这个组件里。b69 起 `DotsPane` / `CloudChatPane` 已删除，不再有各自的「新建 dots 对话」入口；
+   合并面板入口默认 `initialSegment = 'cloud'`（`LocalDshPane` 的 `PANE_SEGMENT`），`pages/Chats` 仍传当前分段。
+   用户在弹层里仍可改选另一种类，sheet 的切换逻辑两边共用、未动（见 `docs/MODULES.md` §7.45）。
 2. `services/chatDeclarationStore.declare(title, kind)` 是**唯一**写口：单飞（双击不铸两个 id）→ 校验标题与 kind →
    取**与 `hideChat` 同一把**提交锁（`bridgeGitRunner.withWriteLock`）→ 铸不撞名的 `tab-<16hex>`（最多 3 次）→
    写 `<id>.json.tmp-<ts>` → 回读 → rename → **终态回读**。`ok:true` 只在磁盘上的字节与这条声明逐字一致之后成立；
@@ -313,7 +331,7 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
 * 声明行自带**派生** preset（声明 `chat` → 分段 `cloud`、`dots` → `dots`），因此 `filterChatPreset` 不会把它丢掉；
   它的 `updatedAt` 由 `createdAt` 换算、`messageCount` 0、`sha256` 为空。
 * 声明行的详情句逐字是 b46 那一句 `已创建；内容会随后台同步到达`（`DECLARED_DETAIL`，`model/chatDeclaration.ts:62`，
-  全仓唯一一份）；创建成功的 toast（`Chats.ets` / `panes/CloudChatPane.ets`）、两段列表行第二行的现状句与 `pages/ChatDetail`
+  全仓唯一一份）；创建成功的 toast（`Chats.ets` / `panes/LocalDshPane.ets`）、两段列表行第二行的现状句与 `pages/ChatDetail`
   的声明行正文读的都是这一份常量，页面不许再写第二句。
   这句话陈述两件事：**(a)** 这台平板**记下了**这条会话——写声明文件、再把同一事实记进仓库之外的本机记录（§9.5 第 1 条），
   就是平板这一侧的全部动作；会话对象本身仍由 DSH 宿主在之后的同步里铸造（`docs/CHAT-DECLARATION.md` §1 判定 (b)）；**(b)** 会话内容会随后台同步到达。
@@ -373,3 +391,17 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
    本轮唯一的 live 证据是宿主探针（`docs/VERIFICATION.md` §15.26）。
 
 > **b68 交叉引用（2026-12-16，Stage 2；不改本节任何通道）**：本节只描述 `chat-declarations/` 的「平板新建 → 电脑建会话」声明通道。平板本地 DSH 会话的可见性走**另一条**路径：内嵌 `dsh-dots` 只暂存，平板应用把 `chat-sessions/<ownDeviceId>/<sessionId>/{meta.json,session.jsonl}` 提交到共享仓库，电脑端只读查看（`docs/CHAT-SYNC.md`「Stage 2」、`docs/DATA-CONTRACT.md` §10.2、`docs/VERIFICATION.md` §15.50）。本地 DSH 会话**不写** `chat-declarations/`；页面入口文案 `云端对话 → 本地 DSH` 保持不变。真机「真实平板本地会话 → 电脑可见」仍 `unverified`。
+
+> **b69 交叉引用（2026-12-16）**：首页入口已合并为单一 `本地 DSH` 分段（左轨三节，默认 `本地 DSH`）；`DotsPane` / `CloudChatPane` 已删除，合并列表 `同步会话（只读）` 同时显示两种预设；`打开本地 DSH` 仍走同一本机宿主入口。Dots 不再是 app 级功能，而是内嵌宿主里创建时选择的 `Dots 模式` 预设（`chat` 预设显示名 `官方对话`），宿主首轮后拒绝切换；`pages/Chats` 的分段 / 按钮 / 空态已同步改名（页面标题仍 `云端对话`）。详见 `docs/VERIFICATION.md` §15.51、`docs/MODULES.md` §7.55 与本文 §10。
+
+## 10 b69：Dots 作为内嵌宿主会话模式与对端页改名（2026-12-16）
+
+> 本节只追加，记录 b69 后的**现行**状态；§1–§9 的历史批次说明保留。设计 / 全量验证见 `docs/VERIFICATION.md` §15.51 与 `docs/MODULES.md` §7.55。
+
+- **入口**：首页左轨恰三节 `本地 DSH`（默认 / 返回目标，id `localDsh`）/ `日程` / `远程 DSH`，设置齿轮不变；旧 `dots` / `cloudChat` section 值只在内存并回落 `本地 DSH`。`DotsPane` / `CloudChatPane` 已删除，唯一合并面板 `LocalDshPane` 提供 `打开本地 DSH`、`同步会话（只读）`（`chatStore.listChats()`、两种预设、`updated` 排序 + 时间分组、行带 `官方对话` / `Dots 模式` 徽章、只读）与 `新建电脑端会话`（声明种类 `chat` / `dots`）。
+- **保留**：合并面板保留原只读目标事实 `dots 权限（只读）：…`、禁用的 `发指令（…）` 与 `同步会话只读查看，暂不能发指令。`；声明流 / `ChatCreateSheet` 的校验与 typed 失败不变；`ChatDetail.ets` / `LocalHost.ets` / `LocalProvider.ets` / `SettingsApi.ets` / 两份 `main_pages.json` 未触及；chat / dots 同步、对端只读页、远程控制、声明 / prompts / acks、日程不变，会话保留冻结 preset。
+- **Dots 是宿主里的模式（创建时选）**：内嵌宿主是上游 rc.3；插件只对该宿主做已声明槽位与文案改动，不修补上游。Dots 是 `dots` 预设、显示名 `Dots 模式`（`chat` 预设显示名 `官方对话`；内建 `标准模式` 继续可见）。模式只在宿主新建会话时通过预设 chip 选择；宿主在首轮后拒绝换 preset，应用没有 preset / session URL 路由、不能预选模式；界面文案绝不暗示创建后可切换。宿主新建会话的预设名单在 vc1000027 真机上观测为 6 项（含 `官方对话` / `Dots 模式`）。
+- **宿主视觉标记**：插件只新增两个已声明槽位注册（既有 `main` / `sidebar.panellist` / 唯一 `settings.section` 保留，`inject` 仍 `['slots','locale']`）：`sidebar.session.row.trailing` 的行尾紧凑 `✦`（`Dots 模式` 可访问名 / title）与 `conversation.session.header.actions` 的业务蓝 `Dots 模式` pill；组件用标准 `useSessions` prop 读 `projectionValues.agentPreset`，只对 `dots` 渲染，其它 / 缺失 fail-safe 返回 `null`。宿主用 `--dsw-alias-state-business-primary` / `tertiary`；app 徽章用 `$r('app.color.brand')` on `$r('app.color.brand_soft')`（官方中性 `text_secondary` / `control_fill`），不用琥珀色。
+- **对端页**：标题从 `电脑端会话` 改为 `同步会话` / `Sync sessions`；列表行与读视图按有效 preset 显示中性 `官方对话` / 业务蓝 `Dots 模式` 徽章（读侧 `peer.mode.*`；`peer.preset.*` 保留为未用键）。只读 / 无 composer / owner 标签 / 冲突标 / 来源 key 语义不变；`peer.empty` / `peer.emptyHint` / `peer.unavailable` / `peer.missing` / `peer.continueOnOwner` 仍保留 `电脑端` 措辞，标题改名是本次批准范围。
+- **上游边界**：插件改不了上游原生行 DOM / 字号 / 时间 / 标题、header 布局 / 动作几何、转录 / composer / Markdown、hero chip 布局、内建预设名 / 隐藏内建、URL 路由；原生行上的模式标记在 hover / focus / 菜单打开时隐藏。改名后原生中性预设标签也读 `Dots 模式`，业务蓝 pill 是视觉区分、不是新信息（已批准）。
+- **真机 / 未验证**：vc1000027 已装机并只读冒烟（详情见 `docs/VERIFICATION.md` §15.51 H）；**宿主侧栏 dots 行尾 `✦` 与会话 header pill 在真机上未观测（宿主无本地 dots 会话）→ `unverified`**；对端页模式徽章已观测。`dsh-home/sessions` shell `Permission denied`；本地会话 → PC 发布 / 平板端 / 冲突 / 预设选择后发送的持久化仍 `unverified`。

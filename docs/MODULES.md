@@ -187,6 +187,11 @@
 | `mod-app-peer-publish` | 应用排空暂存 → `chat-sessions/<ownDeviceId>/...` + 盖章 meta；冲突不写保留暂存；成功 push 后清理；上传白名单第 4 窄例外 + 桥 protect / addCommit 精确 own-device 四形状；`GitSyncService` 接线 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；`tsc` exit 0、`.ets` 已由 Rule-9 构建 / 未装机 / 真机端到端 unverified | （Lead 填） | 提交前回滚 = 删除 `model/peerPublish.ts` / `tools/test/peerPublish.test.mjs` / `tools/test/peerRoundtrip.test.mjs`，还原 `model/syncUploadScope.ts`、`rawfile/git/git-bridge.js`、`services/GitSyncService.ets`、`tools/test/fastForwardWorktree.test.mjs` 与文档登记（`.ets` 回滚后须重新编译）；提交后 `git revert <hash>` | 依赖 `mod-plugin-peer-export`（暂存形状）、`mod-plugin-peer-tablet-contract`（镜像谓词）、既有 `v2Git` 周期 / 上传白名单 / 桥；无下游 | 本文 §7.54.4；`docs/CHAT-SYNC.md` Stage 2 §2/§3/§6；`docs/DATA-CONTRACT.md` §10.2；`tools/test/peerPublish.test.mjs`（23 例）、`peerRoundtrip.test.mjs`（5 例） |
 | `mod-app-version-1000026` | `AppScope/app.json5` 的 `versionCode` 1000025→1000026（本批 HAP / 装机版本） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；已构建 / 已装机 vc1000026 / 真机发布链路部分 unverified | （Lead 填） | 提交前回滚 = 改回 1000025；提交后 `git revert <hash>`（回滚后产物版本号回到 1000025，不能与已装机 1000026 混用） | 独立版本行；被 `mod-app-peer-publish` 的发布构建 / 装机消费；无下游 | 本文 §7.54.5；`docs/VERIFICATION.md` §15.50 G/H |
 
+| `mod-plugin-dots-mode` | b69 Dots 作为内嵌宿主会话模式：`cordis.patch.yml` 仅两行显示名（`Chat`→`官方对话`、`Dots`→`Dots 模式`，preset id / plugins / prompts / tools 不变）；`src/client.js` 新增 `dots-mode-row-mark`（`sidebar.session.row.trailing`, order 40）与 `dots-mode-header-pill`（`conversation.session.header.actions`, order 20）两个声明槽位注册（3→5，`inject` 仍 `['slots','locale']`；标准 `useSessions` 读 `projectionValues.agentPreset`，只对 `dots` 渲染、缺失 fail-safe `null`；行尾 `✦` / header `Dots 模式` pill）；对端页标题 `同步会话` 与模式徽章；业务蓝 token；locale 141→143 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；`dist` 与 `src` 逐字节一致（评审）；已随 b69 载荷 / Rule-9 构建并装机 vc1000027；真机 dots 行尾标记与 header pill `unverified` | （Lead 填） | 提交前回滚 = 还原 `packages/dsh-dots/{cordis.patch.yml,src/client.js,dist/client.js,locale/zh.json,locale/en.json}` 与九份既有测试 retarget，删除新 `test/client-dots-mode.test.mjs`，撤销本文 §1/§7.55.1 与 `docs/VERIFICATION.md` §15.51、`docs/CHAT-APP.md` §10 登记（`dist` 必须随 `src` 同回滚；载荷需重新生成）；提交后 `git revert <hash>` | 无上游补丁；只新增已声明槽位（3→5），既有 `main` / `sidebar.panellist` / 唯一 `settings.section` 保留；被 b69 载荷 / 构建消费，宿主需重载才生效；无下游 | 本文 §7.55.1 / §7.55 门；`docs/VERIFICATION.md` §15.51 C/E/G；`docs/CHAT-APP.md` §10；`packages/dsh-dots/test/client-dots-mode.test.mjs`（7 例） |
+| `mod-app-entry-merge` | b69 左轨 4→3 节（`本地 DSH` 默认 / `日程` / `远程 DSH`，旧 `dots` / `cloudChat` id 归一默认；齿轮不变）；`DotsPane` + `CloudChatPane` 合并为 `LocalDshPane`（唯一 `打开本地 DSH` 双条件门控 + `同步会话（只读）` 合并列表两种预设 / 模式徽章 / 无分段过滤 + `新建电脑端会话` 弹层 `官方对话` / `Dots 模式`）；保留原只读目标授权行、禁用发指令与新建声明流；`Chats` / `ChatDetail` 显示名同步更新；两旧面板删除 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；`tsc` exit 0；`.ets` 已由 Rule-9 构建（`build-20261216-222839.log`）/ 已装机 vc1000027 并只读冒烟；宿主 dots 标记等见 §7.55 未验证 | （Lead 填） | 提交前回滚 = 删除 `pages/panes/LocalDshPane.ets` / `tools/test/localDshPane.test.mjs`，还原 `ShellRail.ets` / `Home.ets` / `ChatCreateSheet.ets` / `model/chatConversation.ts` / `pages/Chats.ets`，恢复被删除的 `pages/panes/DotsPane.ets` / `CloudChatPane.ets` 并逐条还原 20 份测试 retarget，撤销文档登记（`.ets` 回滚后须重新编译）；提交后 `git revert <hash>` | 依赖 `mod-embed-host` / `mod-embed-prepare-ux`（`LocalHost` 与 `embeddedHost.statusLine` 门控）、`mod-embed-guards`（入口守卫）、既有 `chatStore.listChats()` / `chatDeclarationStore`；被 `mod-app-version-1000027` 的构建 / 装机消费；无下游 | 本文 §7.55.2 / §7.55 门；`docs/VERIFICATION.md` §15.51 B/F/H；`docs/CHAT-APP.md` §1–§5/§9/§10；`docs/UI-DESIGN.md` §12 追加覆盖 |
+| `mod-app-version-1000027` | `AppScope/app.json5` 第 5 行 `versionCode` 1000026→1000027（本批 HAP / 装机版本） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；已构建 / 已装机 vc1000027 / 真机冒烟见 §7.55 | （Lead 填） | 提交前回滚 = 改回 1000026；提交后 `git revert <hash>`（回滚后产物版本号回到 1000026，不能与已装机 1000027 混用） | 独立版本行；被 `mod-app-entry-merge` 的构建 / 装机消费；无下游 | 本文 §7.55.3；`docs/VERIFICATION.md` §15.51 G/H |
+| `mod-b69-docs` | b69 文档登记：`docs/VERIFICATION.md` §15.51、`docs/MODULES.md` §1 四行 / §7.55、`docs/CHAT-APP.md` 活动入口 / UI 段 + §10、`docs/UI-DESIGN.md` §12 追加覆盖；`docs/CHAT-DEMO-INTEGRATION.md` 为历史计划未改 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；纯文档，未参与构建 / 测试 / 设备门禁 | （Lead 填） | 纯文档：删除 §15.51、§1 四行 / §7.55、`CHAT-APP` b69 增量与 §10、还原 `UI-DESIGN` §12 追加；提交后 `git revert <hash>` | 依赖四个代码 / 版本模块（数字与落地一致）；无代码下游 | 本文 §7.55.4；`docs/VERIFICATION.md` §15.51 K |
+
 `mod-v2-dual-read` 已被 `mod-v2-dual-write-off` 取代，见契约 §13。
 
 > **2026-11-20 v2-only 订正**：`mod-v2-dual-write-off` 的**激活部分**（`timeline.v2WriteEnabled` 显式激活闸、readMode 翻转、激活失败拒绝）已被 `mod-v2-only` 取代，见契约 §9/§10/§11。
@@ -2939,3 +2944,106 @@ PC 侧加一句「已送达」也不行：它对发送方（平板）不可见�
 - 提交前回滚：按 §1 各行删除 / 还原对应模块路径（`.ets` 回滚后须重新编译；插件模块回滚必须同批回滚 `dist`）；文档按 §7.54.6 删除增量。
 - 提交后回滚顺序（逆序）：先 `mod-b68-docs`，再 `mod-app-version-1000026`（`git revert` 后重出 HAP），再 `mod-app-peer-publish`（`.ets` 重编 + 重出 HAP），再 `mod-plugin-peer-page-stage2`、`mod-plugin-peer-read-tablet`、`mod-plugin-peer-export`、最后 `mod-plugin-peer-tablet-contract`（插件各笔须各自重建 / 校验 `dist`）。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b68/{contract-export,read-page,app-publish,fix-idempotence,gates,payload,build,device}/`、`.tmp/b68/review/{REVIEW,DELTA-REVIEW}.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261216-202429.log`；`项目理解.md` 由 Designer 维护，本批未改。
+
+## 7.55 b69 批次：合并 dots 与云端会话为单一「本地 DSH」入口 + Dots 作为内嵌宿主会话模式（2026-12-16；代码/测试待 Lead 提交；HEAD `f875876`）
+
+**与 §7.54 的关系（先读这段）**：本节是**新的 b69 批次**，不是 b68 的增量。落盘时 HEAD `f875876`（== `origin/main`）；b69 的 **45 条代码 / 测试路径**在 worktree 未提交（40 modified + 2 deleted + 3 untracked）；四个模块（`mod-plugin-dots-mode` / `mod-app-entry-merge` / `mod-app-version-1000027` / `mod-b69-docs`）**均待 Lead 提交（hash TBD）**。§7.49–§7.54 正文按纪律不改写；b68 Stage 2（`chats/` PC→平板只读、`chat-sessions/` 平板→PC 发布、对端只读页）语义不变。b69 只做 UI / 文案 / 导航合并与宿主模式标记：插件只加两个已声明槽位与显示名，应用外壳 4→3 节、两个旧面板合并，无 schema / 事件 / preset id / 仓库 / 存量状态变化（纯 UI 回滚）。设计依据 `.tmp/b69/ENTRY-MERGE-DESIGN.md`；**真机已构建 / 签名 / 安装 / 冒烟到 vc1000027，但宿主 dots 行尾 `✦` 与 header pill `Dots 模式` 仍 `unverified`**（见未验证节）。
+
+| 模块 id | 一句话 | 文件数 | 状态 |
+| --- | --- | --- | --- |
+| `mod-plugin-dots-mode` | 预设显示名 `官方对话` / `Dots 模式`；两个声明槽位的行尾 `✦` / header pill；对端页 `同步会话` 与模式徽章；业务蓝 token；locale 141→143 | 15 | 待 Lead 提交（hash TBD） |
+| `mod-app-entry-merge` | 左轨 4→3 节；`DotsPane` + `CloudChatPane` → 单一 `LocalDshPane`；同步会话合并列表 + 模式徽章 + 新建弹层；保留只读目标授权行 / 声明流 | 29 | 待 Lead 提交（hash TBD） |
+| `mod-app-version-1000027` | `AppScope/app.json5` 第 5 行 `versionCode` 1000026→1000027 | 1 | 待 Lead 提交（hash TBD） |
+| `mod-b69-docs` | 本文件 §1 四行 / §7.55 + `VERIFICATION` §15.51 + `CHAT-APP` 活动段 / §10 + `UI-DESIGN` §12 追加覆盖 | 4 | 待 Lead 提交（hash TBD） |
+
+**§7.55.1 `mod-plugin-dots-mode`（15 路径，待 Lead 提交）**
+
+- **路径**：`packages/dsh-dots/cordis.patch.yml`（+2/−2；只第 32 行 `name: Chat`→`官方对话`、第 106 行 `name: Dots`→`Dots 模式`）、`src/client.js`（+129/−12）、`dist/client.js`（同量重建）、`locale/zh.json` / `locale/en.json`（各 +5/−3，141→143 键）、新 `test/client-dots-mode.test.mjs`（7 例）、九份既有测试 additive retarget（清单见“门”表后的说明）。
+- **只加声明槽位**：显式注册 3→5；新 `sidebar.session.row.trailing`（id `dots-mode-row-mark`, order 40）与 `conversation.session.header.actions`（id `dots-mode-header-pill`, order 20）；既有 `main` / `sidebar.panellist` / 唯一 `settings.section` 保留；`inject` 仍 `['slots','locale']`。组件用标准 `useSessions` prop 读 `projectionValues.agentPreset`，仅 `dots` 渲染，缺失 / 其它 fail-safe 返回 `null`；行尾 `✦`（`role="img"`、`aria-label` / `title`=`Dots 模式`）；header pill `Dots 模式`。
+- **显示名 / 对端页**：`chat` 预设显示名 `官方对话`、`dots` 显示名 `Dots 模式`（id / plugins / prompts / tools / persona / compaction 不变；内建 `标准模式` 不隐藏）；对端页标题 `同步会话` / `Sync sessions`，列表行与读视图按有效 preset 显示中性 `官方对话` / 业务蓝 `Dots 模式` 徽章；`peer.preset.*` 保留为未用键；新增 `peer.mode.official` / `peer.mode.dots`；zh / en 键集合严格一致（143）。
+- **强调色 / 上游限制**：宿主只用 `--dsw-alias-state-business-primary` / `--dsw-alias-state-business-tertiary`，不硬编码色值；app 侧 `Dots 模式` 用 `$r('app.color.brand')` on `$r('app.color.brand_soft')`、`官方对话` 用 `text_secondary` / `control_fill`，不用琥珀色。内嵌宿主 Web UI 是上游 rc.3；插件改不了上游原生行 DOM / 字号 / 时间 / 标题、header 布局 / 动作几何、转录 / composer / Markdown、hero chip 布局、内建预设名 / 隐藏内建、URL 路由；模式只在创建时选（宿主首轮后拒绝换 preset）；无 preset / session URL 路由，应用不能预选；原生行上的模式标记在 hover / focus / 菜单打开时隐藏；改名后原生中性预设标签也读 `Dots 模式`，业务蓝 pill 是视觉区分（已批准）。
+- **回滚**：见 §1 该行；提交前还原 5 个既有文件 + 9 份 retarget、删除新测试；`dist` 必须随 `src` 同回滚，载荷需重新生成；提交后 `git revert <hash>`。
+
+**§7.55.2 `mod-app-entry-merge`（29 路径，待 Lead 提交）**
+
+- **路径**：新 `apps/arkui-schedule/entry/src/main/ets/pages/panes/LocalDshPane.ets` 与 `tools/test/localDshPane.test.mjs`（9 例）；`components/shell/ShellRail.ets`（+21/−28）、`pages/Home.ets`（+36/−39）、`components/ChatCreateSheet.ets`（+8/−8）、`model/chatConversation.ts`（+5/−5）、`pages/Chats.ets`（+18/−17）；删除 `pages/panes/DotsPane.ets`（628 行）/ `CloudChatPane.ets`（465 行）；20 份测试 retarget（清单与 diff 规模见“门”后说明）。
+- **外壳**：左轨 4→3 节，固定 `本地 DSH`（`✦`, id `localDsh`）/ `日程` / `远程 DSH`；默认 / 返回 `localDsh`；旧 id `dots` / `cloudChat` 归一为默认；设置齿轮不变；Home 装配单一 `LocalDshPane`；两条既有协调器读回钩子与 `onPageShow` 推进同一 `localDshRefreshTick`；无新定时器 / 路由。
+- **合并面板**：标题 `本地 DSH`；唯一 `打开本地 DSH`（门控 `getFeatures().embeddedHost && embeddedHostPageRoute().length > 0`，路由只经平台钩子、不传 preset；状态行 `本机 DSH 已就绪` / 准备行来自 `embeddedHost.statusLine`）；唯一 `同步会话（只读）`（`chatStore.listChats()`，两种预设、不再按分段过滤，`sortChats(entries, 'updated')` + `groupChatsByTime`，徽章 `官方对话` 中性 / `Dots 模式` 品牌，行 push `pages/ChatDetail` `{id}`）；唯一 `新建电脑端会话` 打开既有 `ChatCreateSheet`；保留 `dots 权限（只读）：…`、禁用 `发指令（…）` 与 `同步会话只读查看，暂不能发指令。`；无新定时器 / 路由；加载 / 空 / 错误 / 列表四态与空态 `showAction: false`。
+- **文案 / 删除**：`ChatCreateSheet` 标题 `新建电脑端会话`、选项 `官方对话` / `Dots 模式`（`declaredKind` / 提交不变）；`chatConversation.ts` `KIND_LABEL_CLOUD='官方对话'` / `KIND_LABEL_DOTS='Dots 模式'`（`ChatDetail` 副标题用）；`Chats.ets` 分段 `官方对话` / `Dots 模式`、按钮 `新建电脑端会话`、空态 `还没有官方对话` / `还没有 Dots 模式`，旧用户可见串绝迹（页面标题仍 `云端对话`）；删除两个旧面板的中文理由：合并为单一 `LocalDshPane`，旧面板无代码引用；保留原只读目标授权事实行与新建声明流，删除避免双实现 / 旧分段残留。
+- **未触及 / 保留**：`ChatDetail.ets` / `LocalHost.ets` / `LocalProvider.ets` / `SettingsApi.ets` / 两份 `main_pages.json`；chat / dots 同步、对端只读页、远程控制、声明 / prompts / acks、日程不变；会话保留冻结 preset；纯 UI 回滚。
+- **回滚**：见 §1 该行；`.ets` 回滚后须重新编译；提交后 `git revert <hash>`。
+
+**§7.55.3 `mod-app-version-1000027`（1 路径，待 Lead 提交）**
+
+- **唯一路径**：`apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000026→1000027（+1/−1）；无其它版本号改动。
+- **用途**：b69 的 HAP 构建 / 签名 / 装机与 `docs/VERIFICATION.md` §15.51 G/H 的版本号；未签名与已签名 HAP 实测 `app.versionCode=1000027`，装机后 `versionCode` 1000026→1000027。
+- **回滚**：提交前改回 1000026；提交后 `git revert <hash>`（回滚后版本回到 1000026，不能与已装机 1000027 混用）。
+
+**§7.55.4 `mod-b69-docs`（4 路径，待 Lead 提交）**
+
+- **路径**：`docs/VERIFICATION.md`（§15.51，append-only）、`docs/MODULES.md`（§1 四行 + §7.55）、`docs/CHAT-APP.md`（活动入口 / UI 段按 b69 更新 + 追加 §10）、`docs/UI-DESIGN.md`（§12 末尾追加 b69 覆盖段）。`docs/CHAT-DEMO-INTEGRATION.md` 是「v1 计划，未实现」的历史计划文档，没有现行 rail / 面板契约可改，未改。
+- **不包含**：`项目理解.md`（Designer 维护）、任何代码 / 测试 / `.tmp`；本模块不参与构建 / 测试 / 设备门禁。文档落盘时未 stage / commit / tag / push。
+- **回滚**：提交前删除 §15.51、§7.55 与 §1 四行，删除 `CHAT-APP` 的 b69 增量与 §10、还原 `UI-DESIGN` §12 追加；提交后 `git revert <hash>`（纯文档）。
+
+**独立只读评审（两轮；均未改产品文件；均继承路由）**
+
+- 首轮 `review-b69 → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`：`.tmp/b69/review/REVIEW.md`，**PASS-WITH-NOTES**，无 P0 / P1。P2-1（部署）：payload stage 自带的 `cordis.patch.yml` 会保留旧显示名，须在载荷刷新时合并两行 `name`；**已在载荷刷新处理并 `verify-embedded-payload` exit 0**（见载荷表）。P2-2（文案）：未改的 `pages/Chats.ets` 与改名后的共享 `ChatCreateSheet` 不一致；**已由 `fix-b69-copy` 关闭**。P3：改名后宿主原生中性预设标签也读 `Dots 模式`；两个协调器钩子推进同一 tick；`peer.preset.*` 未用键 + `peer.empty` 等残留 `电脑端`；合并面板保留 `dots 权限（只读）`；`Chats.ets` 页面标题仍 `云端对话`；legacy fallback `pages/Index.ets` 仍 `纯云端对话` / `与 dots 对话`。
+- 增量 `review-b69-copy → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`：`.tmp/b69/review/DELTA-REVIEW.md`，**P2-2 CLOSED** —— 无新 P0 / P1 / P2；旧字符串已从用户可见文案（及原始源文件）消失；retarget 守卫等价或更强；评审自跑 59/59。
+- 首轮评审自跑：插件定向 42/42、app 定向 96/96、`tsc` exit 0、`validate-app` 8/8。
+
+**门（最终树，`.tmp/b69/`）**
+
+| 门 | 结果 | 证据 |
+| --- | --- | --- |
+| 插件全量 | `node --test "test/*.test.mjs"` → **1445 tests / 1440 pass / 0 fail / 5 skipped**（本次无 TGR-04 flake） | `.tmp/b69/plugin/full-suite.log` |
+| 插件定向 | 13 文件 **112/112**；首轮评审自跑 **42/42** | 批次记录 / `.tmp/b69/review/REVIEW.md` |
+| App RED → 合并后 | 源码合并后 **17** 个测试文件失败（旧面板 / 旧分段 / 旧标签）→ 合并后 **4169 tests / 584 suites / 4169 pass / 0 fail / 0 skipped**，`OH3` + `OH3b` 通过 | `.tmp/b69/app/{REPORT.md,suite.log}` |
+| 文案修复 | 红探针 **8** 项失败 → **0** 失败；新增 `CCP-08`；最终 App 全量 **4170 tests / 584 suites / 4170 pass / 0 fail / 0 skipped**；定向 **85/85**；增量评审 **59/59** | `.tmp/b69/copy-fix/{red-probe.log,suite.log,targeted.log}`、`.tmp/b69/review/DELTA-REVIEW.md` |
+| `dist` 新鲜度 | `dist/client.js` 与 `src/client.js` 逐字节一致（评审） | `.tmp/b69/review/REVIEW.md` |
+| App `tsc` | exit 0 | `.tmp/b69/copy-fix/tsc-exit.txt` |
+| `validate-app` | **8/8**（JSON5/JSON **72**、相对 import **754**、main 静态 import **1017**、页面 **12**、rawfile/git **2** 个文件） | `.tmp/b69/copy-fix/validate-app.log` |
+| overlay | `applied=false` / `orphans=0` | `.tmp/b69/copy-fix/overlay-status.log` |
+
+- **插件 retarget（additive）**：新 `test/client-dots-mode.test.mjs`（7 例）；既有 9 份：`client-peer-page` +60/−6、`locale` +19/−9、`client-single-section` +16/−9、`client-lean-inventory` +6/−2、`client-render` +10/−4、`client-remote-render` +15/−6、`lean-panel-guard` +18/−11、`rollback-ux` +5/−2、`sync-control-audit` +5/−4（3→5 注册数、新 id / order / locale 等按名替换或增强；未删除 / 放宽断言）。
+- **App retarget**：新 `tools/test/localDshPane.test.mjs`（9 例）；20 份：`chatCreateCopy` +72/−42、`chatDeclarationUi` +82/−76、`chatDemoAlign` +16/−16、`chatHideWriteScope` +9/−5、`cloudCopyParity` +27/−25、`dotsPaneTarget` +6/−4、`embeddedHost` +24/−10、`embeddedPrepare` +6/−8、`emptyStateDoctrine` +68/−76、`homeEntries` +11/−9、`homeGlobalRefresh` +17/−25、`indexHeader` +90/−114、`instanceList` +3/−1、`modSettingsCloudNoConfig` +19/−16、`paneLayout` +109/−90、`redactionSurface` +3/−3、`remoteOutcome` +3/−1、`shellLayout` +129/−109、`structureGuards` +33/−31、`uiTokens` +64/−66（等价或更强的按名替换；报告计数的删除均为测试文案 retarget）。
+
+**载荷 / Rule-9 构建 / 签名（`.tmp/b69/{payload,build}`）**
+
+| 项 | 事实 |
+| --- | --- |
+| 版本模块 | `mod-app-version-1000027`：`AppScope/app.json5` 第 5 行 `versionCode` 1000026→1000027 |
+| 载荷 | 旧 **99,794,516 B / 19,987 members / sha `66079f7108ac003093f0315fd392b323b5a0326d0f942d952cdd4fc0c048f90f`** → 新 **99,796,120 B / 19,987 members / sha `9f51132cd84021405b6344df091cae0e2fc9482a0523e0c335b2f503c3c075af`**；`dsh.version` = `9f51132cd84021405b6344df091cae0e2fc9482a0523e0c335b2f503c3c075af 19987 353665418 2026-12-16T14:25:52.997Z` |
+| tar 对旧归档 | same 19,983；changed **4**（`dsh/node_modules/dsh-dots/{cordis.patch.yml,dist/client.js,locale/en.json,locale/zh.json}`）；added 0 / removed 0，全在 `dsh/node_modules/dsh-dots/` 内 |
+| P2-1 stage cordis | stage 刷新前 sha `d5a70d984c1ec8ae49e98fccf9f789ea24669fbb91ad90eff527bb87b807699c` / 8580 B → 合并两行显示名后 sha `d31f17f9e0a4837444ebba4440ed4b586ae48d2897b37fbd4d9ee0be65d46236` / 8595 B；stage diff 仅两行 `name`；仓库 sha `c11311795bb01e4fe42c11ebdd1eaa610d7f1d0809d4067cce04b2f8317bb5b3`；处置后 repo-vs-stage 仅剩 stage-only 的 `allowLocalRepo: true` 块 |
+| 载荷验证 | `verify-embedded-payload` exit 0（`declaredMatches` true、`memberCount` 19,987、dots compared **92**、missing 0、different 0、`expectedLocalDelta`=`dsh/node_modules/dsh-dots/cordis.patch.yml`、`ok` true）；payload 文件已 gitignore（无 tracked 变化） |
+| Rule-9 构建 | 日志 `apps/arkui-schedule/.build-logs/build-20261216-222839.log` **110,490 B**，mtime `2026-12-16 22:32:29.100`；`Finished :entry:default@CompileArkTS... after 1 min 29 s 227 ms`，`UP-TO-DATE` 计数 **0**（= EXECUTED）；`BUILD SUCCESSFUL in 3 min 34 s 353 ms`；`42 tasks in total: 32 executed, 10 up-to-date`；`ERROR` 计数 **0**；控制台 `Payload: dsh.tar.gz sha256 对账通过`、覆盖层 `覆盖 4 个、新建 12 个`、`applied=false`、`✓ 产物验收通过`；包装器 exit 0（无挂起）；单独 `verify-hap` exit 0；overlay 最终 `applied=false` / `orphans=0` |
+| 未签名 HAP | **152,417,608 B** / **47 条目** / sha256 `e1c5d52ca75cfa3b6a8538cea350ff52b7ce6ab061df0be3f118189db1d21f41` / mtime `2026-12-16 22:31:44.350` / `versionCode=1000027` / 载荷 `9f51132c…` |
+| 签名（v1 legacy，仅复现） | attempt 1 exit 1：`[sign-hap] 密码无法打开 keystore：检查 -StorePass / signing/pass.txt（不要打印密码）`；attempt 2 exit 0：`Sign Hap success!` / `verify permission sign success.` / `verify-app success`；泄露 v1 key 警告逐字保留；只读泄露扫描 **57 文件 / 0 命中**（payload 27 + build 30，无口令进入捕获） |
+| 已签名 HAP | **152,497,899 B** / **48 条目** / sha256 `27336e01d65dcc54fa8bac3b1905aa44ae470d0d2aab8ccfe0e1234287fdb21b` / mtime `2026-12-16 22:33:58.462` / `versionCode=1000027`；**未复制到 `dist-harmony`** |
+
+**装机 / 冒烟 / 设备观察（`.tmp/b69/device/`）**
+
+| 项 | 事实 |
+| --- | --- |
+| Preflight | 平板 `192.168.1.6:33023` 可达、亮屏解锁、电量 **57%**（`chargingStatus:0`）、原装 vc1000026 |
+| 装机 | 唯一一次 `hdc -t 192.168.1.6:33023 install -r <signed>`，exit 0，`msg:install bundle successfully.` / `AppMod finish` |
+| 应用字段 | `versionCode` **1000026→1000027**、`minCompatibleVersionCode` 1000026→1000027、`updateTime` **1797424635158→1797431913320**、`installTime` 1794720327159 与 `firstInstallTime` 1794719972407 不变 |
+| 数据保全 | timeline 20 文件 manifest sha 相同（文件 sha `1e4ed160…`）；探针 `top.fellow99.dsh.DshDesktopArk` 的 `bm dump` 逐字节相同（`b8b54c91…`）；`chats` **7** / `chat-prompts` **10**；`chat-sessions/` 与 `peer-export/` 安装前后均 ABSENT |
+| 冒烟（vc1000027） | `aa start` → `start ability successfully.`；Home / `本地 DSH` 面板；左轨恰 3 个内容节 + 设置：`✦ 本地 DSH`（默认）、`▤ 日程`、`◈ 远程 DSH`、`⚙ 设置`，无 dots / 云端对话节；面板标题 `本地 DSH`，保留 `发指令（dots 还不能控制电脑上的远程 DSH）` / `同步会话只读查看，暂不能发指令。` / `dots 权限（只读）：…`；一个 `打开本地 DSH` + `本机 DSH 已就绪`、一个 `新建电脑端会话`、一个 `同步会话（只读）`（组 `7 天内`）与 3 行 `b59复测 · Dots 模式 · 2026-12-12 11:56 · 15 条消息` / `测试 · Dots 模式 · 2026-12-12 09:51 · 2 条消息` / `测试 · 官方对话 · 2026-12-12 09:51 · 4 条消息`；无旧分段 tab |
+| 新建 / 详情 | 弹层标题 `新建电脑端会话`、选项 `官方对话` / `Dots 模式`、`取消`（未创建声明）；`ChatDetail` 副标题 `Dots 模式 · 可发消息 · 2026-12-12 11:56` / `官方对话 · 可发消息 · 2026-12-12 09:51`，内容渲染、无表格节点、返回可用 |
+| 内嵌宿主 | 点 `打开本地 DSH` → 宿主新会话屏；侧栏 pinned 入口 `同步会话`（无 `电脑端会话`）、会话树只有 `workspace` / `新会话`；对端页标题 `同步会话`，3 行带 `Dots 模式` ×2 / `官方对话` ×1 徽章与 `电脑端` owner，页脚 `显示本机上次同步到的内容，不是实时。`；打开 `b59复测` 只读（`只读视图；继续对话请回到电脑端的 DSH。`），**95 节点 / 0 可编辑 / 0 `发送`**；host hero chip `标准模式`，只读预设 roster **6** 项（含 `官方对话` / `Dots 模式` 与描述），未选择 / 未发送 / 未创建会话；未打开 provider / API 页、未读密钥 |
+| 结论 / 最终不变式 | timeline 20 文件 manifest / 探针 sha / `chats` 7 / `chat-prompts` 10 / `chat-sessions` 与 `peer-export` ABSENT 均与安装前一致；应用停在 Home；`dsh-home/sessions` shell `Permission denied`（内容不可观察）；本机 dots 行尾 `✦` / header pill 真机未观测（无本地 dots 会话） |
+
+**未验证 / 下一步**
+
+- **宿主 dots 行尾 `✦` 与会话 header pill `Dots 模式`：`unverified`** —— host 侧栏只有 `workspace` / `新会话`，无本地 dots 会话（provider 未配置）；未强行创建。对端页的模式徽章是本次观察到的 dots 区别。
+- **`dsh-home/sessions` 内容与「零写入」：`unverified`** —— shell `Permission denied`，不可直接枚举（仅由空暂存区 / 空 `chat-sessions/` 推断）。
+- **平板本机会话 → PC 发布 / 平板对端行 / `平板端` / 冲突：`unverified`** —— 无可发布的本地会话；`chat-sessions/` 与 `peer-export/` 均 ABSENT。
+- **预设选择后发送的持久化：`unverified`** —— 只读打开过 roster，未选择、未发送。排队中的 b68 e2e（本地回答 + 表格 + 发布 + PC 显示）仍卡在 provider 行 `未配置`（21:18–21:21 观察），且 PC DSH 自 18:21:12 起运行、早于 b68 插件 → `unverified-awaiting-restart`；不属 b69。
+
+**回滚 / 提交状态**
+
+- 落盘时 HEAD `f875876`（== `origin/main`）；b69 **45 条代码 / 测试路径**均为未提交（40 modified + 2 deleted + 3 untracked），`git diff --cached` 为空；四个模块与 `mod-b69-docs` **均待 Lead 提交（hash TBD）**；本批文档未 stage / commit / tag / push，未改 `项目理解.md`。
+- 提交前回滚：按 §1 各行删除 / 还原对应模块路径（`.ets` 回滚后须重新编译；插件模块回滚必须同批回滚 `dist`；载荷 / HAP 相应重出）；文档按 §7.55.4 删除增量。
+- 提交后回滚顺序（逆序）：先 `mod-b69-docs`，再 `mod-app-version-1000027`（重出 HAP），再 `mod-app-entry-merge`（`.ets` 重编），最后 `mod-plugin-dots-mode`（重建 / 校验 `dist` 并刷新载荷 / 重出 HAP）。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b69/{app,review,plugin,copy-fix,payload,build,device}/`（含 `review/{REVIEW,DELTA-REVIEW}.md`、`device/REPORT.md`、`app/REPORT.md`）；设计备忘 `.tmp/b69/ENTRY-MERGE-DESIGN.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261216-222839.log`；`项目理解.md` 由 Designer 维护，本批未改。
