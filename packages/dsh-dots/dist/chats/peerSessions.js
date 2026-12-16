@@ -231,6 +231,35 @@ export function parsePeerTranscript(text, expectedId) {
         return null;
     return { preset: effective, messages };
 }
+/**
+ * b68 Stage-2：投影里**冻结 header** 的 `agentPreset`（只认 `chat`/`dots`，与 `presetOf` 同一张表）。
+ *
+ * 只读第一条 `type:"session"` 行，返回其原始 `agentPreset`；无 header / 未知 preset / 坏行返回
+ * `null`（不抛、不带出正文）。它只用于把新信封 `meta.agentPreset` 与 header 冻结值对齐；
+ * 展示用「有效 preset」仍由 `parsePeerTranscript()` 判定（后续 `agent-preset/selected` 可覆盖）。
+ */
+export function frozenHeaderPresetOf(text) {
+    if (typeof text !== 'string' || text === '')
+        return null;
+    for (const line of text.split('\n')) {
+        if (line.trim() === '')
+            continue;
+        let parsed;
+        try {
+            parsed = JSON.parse(line);
+        }
+        catch {
+            return null;
+        }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+            return null;
+        const raw = parsed;
+        if (raw.type !== 'session')
+            continue;
+        return presetOf(raw.agentPreset);
+    }
+    return null;
+}
 /** 原始字节的 sha256（与导出器 `meta.sha256` 同一口径：对最终 JSONL 字节计算）。 */
 export function sha256Hex(data) {
     return createHash('sha256').update(data).digest('hex');
