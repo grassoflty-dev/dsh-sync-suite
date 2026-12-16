@@ -371,3 +371,5 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
    这条路径没有用户可见文案，属诊断信息。
 5. 真机端到端「平板新建 → 电脑建会话 → 导出回来出现在列表」**尚未跑过**：需要电脑端加载新 `dist`（重启 DSH）与一台可达的平板。
    本轮唯一的 live 证据是宿主探针（`docs/VERIFICATION.md` §15.26）。
+
+> **b68 交叉引用（2026-12-16，Stage 2；不改本节任何通道）**：本节只描述 `chat-declarations/` 的「平板新建 → 电脑建会话」声明通道。平板本地 DSH 会话的可见性走**另一条**路径：内嵌 `dsh-dots` 只暂存，平板应用把 `chat-sessions/<ownDeviceId>/<sessionId>/{meta.json,session.jsonl}` 提交到共享仓库，电脑端只读查看（`docs/CHAT-SYNC.md`「Stage 2」、`docs/DATA-CONTRACT.md` §10.2、`docs/VERIFICATION.md` §15.50）。本地 DSH 会话**不写** `chat-declarations/`；页面入口文案 `云端对话 → 本地 DSH` 保持不变。真机「真实平板本地会话 → 电脑可见」仍 `unverified`。

@@ -28,6 +28,8 @@
     index.jsonl              # 导出器拥有的只追加投影（外加平板的隐藏 op 行）
   chat-declarations/         # b40：平板新建云端会话的「声明」，一文件一事实（见 §10.1）
     tab-0123456789abcdef.json
+  chat-sessions/             # b68：平板→电脑发布的只读投影信封（见 §10.2）
+    <ownerDeviceId>/<sessionId>/{meta.json,session.jsonl}
 ```
 
 > `chat-declarations/` **不属于 `chats/`**，也不是 `chats/index.jsonl` 的一行：它由平板（唯一写者）一文件一写，
@@ -98,6 +100,8 @@
 | --- | --- | --- | --- |
 | `E_NO_PEER_REPO` | **RPC 专用（只读对端）** | 对端仓库不可用：`DSH_OHOS_APP_REPO_DIR` 缺失 / 空 / 非绝对，或目录不存在 / 不可读（`details.reason`：`env-missing` / `repo-unavailable`） | `src/chats/peerRead.ts` `resolvePeerRoot()` |
 | `E_PEER_BAD_RECORD` | **RPC 专用（只读对端）** | 对端会话记录无效：meta 校验失败 / `meta.sha256` 与 `session.jsonl` 不符 / 转录损坏 / 超过 4 MiB（`details.reason` 为静态值，如 `bad-meta` / `hash-mismatch` / `bad-transcript` / `peer-session-too-large`） | `src/chats/peerRead.ts` `loadRecord()` / `readPeerSession()` |
+
+> 2026-12-16 追加（b68 Stage 2 平板→电脑只读路径；只增不改）：上述两个码继续沿用，`E_NO_PEER_REPO` 新增 `details.reason='pc-repo-unavailable'`（PC 模式读插件工作副本缺失）；`E_VALIDATION` 新增 `peer-session-owner-invalid`（`readPeerSession` 传入非法 `ownerDeviceId`）；`E_NOT_FOUND` 用于该路径缺失记录。本批不新增错误码，也不改变任何既有码语义。
 
 ## 3. 日程 JSONL
 
@@ -402,6 +406,32 @@ devices/phone-a/
   任何不满足 ⇒ 忽略并计数（电脑端 `E_DECLARATION_INVALID`）。
 - **与 `chats/` 的关系**：声明先出现（平板写），会话载荷后出现（电脑导出）。`chats/<id>/` 一旦存在，
   声明就是可删的冗余（durability 模块在 `meta.json` 出现后删除它）；列表以导出条目为准。
+
+### 10.2 `chat-sessions/`（b68：平板→电脑发布；新信封）
+
+> 2026-12-16 追加（append-only；设计依据 `.tmp/b65/PEER-VISIBILITY-PLAN.md` §3.2 / §4，行为与限制见
+> `docs/CHAT-SYNC.md`「Stage 2」节，验证见 `docs/VERIFICATION.md` §15.50）。**本批代码 / 测试 / 文档均待 Lead 提交（hash TBD）。**
+
+```
+<repo>/
+  chat-sessions/
+    <ownerDeviceId>/           # ^[a-z0-9][a-z0-9-]{0,31}$；写入方 = 该所有者设备
+      <sessionId>/             # ^[A-Za-z0-9._-]{1,200}$，非 . / ..；= DSH header id，不编码不改名
+        meta.json
+        session.jsonl
+```
+
+- **归属与例外**：这是平板应用拥有的**新投影命名空间**，不是 `chats/` 的扩展、不是接管制（无 lease / 无转移 / 无续写），也不是日程时间线数据。它是 `DATA-CONTRACT-v2`「时间线无设备命名空间」规则的**刻意例外**；只承载聊天投影可见性，**不含任何可合并的日程数据**。
+- **唯一写者**：`chat-sessions/<ownerDeviceId>/**` 只由对应所有者的平板应用（`GitBridgeHost`，经既有同步周期）写；内嵌 `dsh-dots` 只在仓库外 `<filesDir>/dsh-home/peer-export/` 暂存，PC 插件与本机页面只读。应用只允许写自己的 deviceId 前缀；桥的 `protectPathsFromJson` / `addCommit` 精确放行 `chat-sessions/<config.deviceId>/<sessionId>/(meta\.json|session\.jsonl)`，拒绝跨设备、额外文件、`.tmp` / `.bak`、`..`、反斜杠、绝对路径、盘符与其它命名空间。
+- **无共享索引**：列表由读者扫描 `chat-sessions/*/*/meta.json`；不新增追加索引，也不在 `chat-sessions/` 记隐藏语义。
+- **`meta.json`（最终，应用盖章）**：恰好以下键、按键序、紧凑 JSON + 一个 LF：
+  `schemaVersion:1`, `sessionId`, `ownerDeviceId`, `ownerHost:"tablet-embedded"`, `agentPreset`（`chat`|`dots`，冻结 header 值）,
+  `title`, `createdAt`, `updatedAt`, `messageCount`, `sha256`, `workspaceName`, `redactions`，可选 `model`（未知时整个省略）。未知 / 多余键 fail-closed。
+  - `ownerDeviceId` 必须等于路径段；`sessionId` 必须等于目录名与首行 header `id`；`agentPreset` 必须等于投影首行冻结 header preset；显示 preset = 有效 preset（header 门 + 后续 `agent-preset/selected` 都保持 `chat` / `dots`）；`standard` / 未知永不发布。
+  - `sha256` = `session.jsonl` 字节的 sha256；`messageCount` = 已发布 `user/message` + `assistant/message` 行数；`workspaceName` 仅 basename；**无 `cwd` / 绝对路径 / 凭据**。
+  - **`updatedAt` = 源会话文件 mtime 的 ISO 串**（生产路径；注入时钟仅测试）：清理暂存后重新导出字节相同，避免 meta-only 重发布。
+- **`session.jsonl`**：与 `chats/<id>/session.jsonl` **逐字节相同**的既有 `buildChatExport` 投影（单一 allow-list / 来源白名单 / preset 门）。它只是只读视图，**永不导入**任何 `$DSH_HOME/sessions`，原始 `session.v4.jsonl.zstd` 永不进仓库。
+- **暂存形状（仓库外）**：`<DSH_HOME>/peer-export/<sessionId>/{session.jsonl,staged.json}`；`staged.json` = 最终 meta 去掉 `ownerDeviceId` / `ownerHost`，无 deviceId / lease / owner 字段；应用校验 sha、严格键集与 preset 后盖章并写入命名空间。应用发布前若同 id 已存在于 `chats/` 或其他设备命名空间则**不写**并保留暂存；显示侧对同 id 跨来源列出两行并标 `collision:true`，绝不合并。
 
 ## 11. `devices/registry.jsonl`（设备编号登记表，App 写，跨设备共享）
 

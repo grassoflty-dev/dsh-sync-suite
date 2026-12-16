@@ -4327,3 +4327,114 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - `mod-app-version-1000025`：代码侧为 `app.json5` 一行；提交前回滚 = 改回 1000024；提交后 `git revert <hash>`（回滚后产物版本号回到 1000024，不能与已装机 1000025 混用）。
 - `mod-b67-docs`：提交前回滚 = 删除 §15.49、`docs/MODULES.md` §7.53 与 §1 四行，并撤销 §15.47 D / §15.48 D 的回填、`docs/CHAT-APP.md` / `docs/CHAT-DEMO-INTEGRATION.md` 的增量；提交后 `git revert <hash>`（纯文档）。回填改动属于本模块（`docs/VERIFICATION.md` 内），不单列模块。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b67/table-model/`、`.tmp/b67/table-ui/`、`.tmp/b67/fix-precedence/`、`.tmp/b67/fix-parity/`、`.tmp/b67/gates/`、`.tmp/b67/gates2/`、`.tmp/b67/gates3/`、`.tmp/b67/review/{REVIEW,DELTA-REVIEW,FINAL-REVIEW}.md`、`.tmp/b67/build/`、`.tmp/b67/build2/`、`.tmp/b67/build3/`、`.tmp/b67/build4/`、`.tmp/b67/device/REPORT.md`、`.tmp/b67/device-install/REPORT.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261216-183135.log`。`项目理解.md` 由 Designer 维护，本批未改。
+
+### 15.50 b68 批次：peer 可见性 Stage 2（平板→电脑发布：插件暂存导出 + 应用私有命名空间发布 + 电脑端只读对端页扩展）+ 真机装机复核（2026-12-16；append-only）
+
+> 编号说明：§15.49 已是本文件最后一个小节，本节取下一个空号 **§15.50**，不重编、不改写 §15.1–§15.49。本批（b68）在 Stage 1（§15.48）之上落地 **Stage 2：平板→电脑发布** —— 内嵌插件只暂存导出（`$DSH_HOME/peer-export`）、平板应用把记录写入私有命名空间 `chat-sessions/<ownDeviceId>/<sessionId>/{meta.json,session.jsonl}` 并扩展上传白名单 / 桥保护 / 清理、PC 端只读对端页扩展（列表 + 详情 `ownerDeviceId`、`collision` 标记、owner 标签）。落盘时 HEAD `4ec0417`（== `origin/main`）；Stage 2 的 **31 条代码 / 测试路径**在 worktree 未提交；六个代码 / 版本模块（`mod-plugin-peer-tablet-contract` / `mod-plugin-peer-export` / `mod-plugin-peer-read-tablet` / `mod-plugin-peer-page-stage2` / `mod-app-peer-publish` / `mod-app-version-1000026`）与 `mod-b68-docs` **均待 Lead 提交（hash TBD）**；本节只改授权文档（本节 + `docs/CHAT-SYNC.md` Stage 2 节 + `docs/DATA-CONTRACT.md` / `docs/DATA-CONTRACT-v2.md` 新信封登记 + `docs/MODULES.md` §1 六行 / §7.54 + `docs/CHAT-APP.md` 一句交叉引用），未 stage / commit / tag / push；未改任何代码 / 测试 / `项目理解.md` / `.tmp`。**真实平板本地 chat/dots 会话 → PC 可见仍 `unverified`**（见 H/I），本批不宣称该链路真机通过。
+
+**A. 契约：新信封印章与投影（设计依据 `.tmp/b65/PEER-VISIBILITY-PLAN.md` §2.2–2.4 / §3.2–3.4 / §4 / §5 / §7.1 / §7.4）**
+
+- **路径**：`chat-sessions/<ownerDeviceId>/<sessionId>/{meta.json,session.jsonl}`；`ownerDeviceId` 匹配 `^[a-z0-9][a-z0-9-]{0,31}$`（写入方 = 对应所有者设备），`sessionId` 匹配 `^[A-Za-z0-9._-]{1,200}$` 且非 `.` / `..`（= DSH header id，不编码不改名）。**无共享索引**：列表由读者扫描 `chat-sessions/*/*/meta.json`。
+- **最终 `meta.json`**（平板应用盖章时写）：恰好这些键、按键序、紧凑 JSON + 一个 LF：`schemaVersion:1`, `sessionId`, `ownerDeviceId`, `ownerHost:"tablet-embedded"`, `agentPreset`（`chat`|`dots`，冻结 header 值）, `title`, `createdAt`, `updatedAt`, `messageCount`, `sha256`, `workspaceName`, `redactions`，可选 `model`（未知时整个省略）。未知 / 多余键 fail-closed。
+- **预设门**：`meta.agentPreset` 必须等于投影首行 `session` 的冻结 header preset；页面显示的 `preset` = **有效 preset**（Stage-1 口径：冻结 header 门 + 后续 `agent-preset/selected` 都必须保持 `chat` / `dots`）。`standard` 与未知 preset **永不发布**。
+- **暂存记录**：`<DSH_HOME>/peer-export/<sessionId>/{session.jsonl,staged.json}`（平板侧 `<filesDir>/dsh-home/peer-export/`）；`staged.json` = 最终 meta 键集去掉 `ownerDeviceId` / `ownerHost`（无 deviceId / lease / owner 字段；严格 allow-list）。应用盖章 `ownerDeviceId` = 自身仓库 deviceId、`ownerHost:'tablet-embedded'`。`meta.sha256` 对 `session.jsonl` 字节；`messageCount` = 已发布 user/assistant 行数；`workspaceName` 仅 basename；**无 `cwd` / 路径 / 凭据**。
+- **投影复用**：`session.jsonl` 与 `chats/<id>/session.jsonl` **逐字节相同**，由既有 `buildChatExport` / `exportChats.ts` 单一内部投影函数产生（单一 allow-list / 来源 / preset 门，不建第二套允许表）；暂存调用 `buildChatExport` 原样并丢弃其 chats meta 中的 `deviceId` / `lease`。投影只是只读视图，**永不导入**任何 `$DSH_HOME/sessions`；原始 `session.v4.jsonl.zstd` 永不进仓库。
+- **`updatedAt` 语义**：生产路径 = 源会话文件 mtime 的 ISO 串（注入时钟仅测试），保证清理暂存后重新导出逐字节相同（无 meta-only 抖动）；mtime 只是内容代理（见 D 的限制）。暂存跳过应用 / 桥会拒绝的 id（含 `..` 子串、含 `.tmp-` / `.bak-` 子串、以 `.tmp` / `.bak` 结尾）。Stage-1 `chats/` 解析与 `PeerMeta` 不变，`peerSessions.ts` 仅新增 `frozenHeaderPresetOf`。
+- **契约登记**：`docs/DATA-CONTRACT.md` 新增 §10.2（`chat-sessions/` 信封；§2.3 追加沿用错误码的 Stage-2 说明）、`docs/DATA-CONTRACT-v2.md` 新增 §2.1（对时间线「无设备命名空间」规则的刻意、范围受限例外：仅聊天投影，无任何可合并日程数据）与 §11 例外清单追加；行为见 `docs/CHAT-SYNC.md` Stage 2 节。
+
+**B. 模块与暂存 / 排空 / 清理流程（全部待 Lead 提交，hash TBD）**
+
+| 模块 id | 路径与规模 | 职责 |
+| --- | --- | --- |
+| `mod-plugin-peer-tablet-contract` | `packages/dsh-dots/src/chats/peerTabletSessions.ts`（新 378 行）、`src/chats/peerSessions.ts`（+25 additive `frozenHeaderPresetOf`）、`dist/chats/peerTabletSessions.js`（新）、`dist/chats/peerSessions.js`、`test/peer-tablet-contract.test.mjs`（新 15 tests） | 新信封路径 / id / meta 严格键集与键序 / owner·path·header 一致性 / preset 门 / hash·count |
+| `mod-plugin-peer-export` | `packages/dsh-dots/src/chats/peerExport.ts`（新约 211 行）、`src/index.ts`（+9 embedded-only `apply` 钩子）、`dist/chats/peerExport.js`（新）、`dist/index.js`、`test/peer-export.test.mjs`（新 11 tests，PE-1..PE-11） | 只读扫描 `$DSH_HOME/sessions`，用既有投影写 `<DSH_HOME>/peer-export/`；无 git / 无仓库写；`apply`（env 门控）与 `peerList` 触发 |
+| `mod-plugin-peer-read-tablet` | `packages/dsh-dots/src/chats/peerRead.ts`（+357/−58）、`src/rpc.ts`（+23/−6）、`dist/chats/peerRead.js`、`dist/rpc.js`、`test/peer-read.test.mjs`（additive retarget）、新 `test/peer-read-tablet.test.mjs`、新 `test/peer-roundtrip.test.mjs` | PC 模式只读工作副本 `chat-sessions/`（根解析、列表、详情 `ownerDeviceId`、`collision:true`、无写 / 无 git / 无 controller import） |
+| `mod-plugin-peer-page-stage2` | `packages/dsh-dots/src/client.js`（+53/−12）、`dist/client.js`、`locale/{zh,en}.json`（各 +3，138→141 键）、`test/client-peer-page.test.mjs`、`test/locale.test.mjs` | owner 标签 `电脑端` / `平板端`、冲突徽标、按来源 key、平板读取带 `ownerDeviceId`；无 composer / 定时器 / 新 slot；`settings.section` 仍恰好一个 |
+| `mod-app-peer-publish` | 新 `apps/arkui-schedule/entry/src/main/ets/model/peerPublish.ts`（471 行）、`model/syncUploadScope.ts`（+75/−13）、`rawfile/git/git-bridge.js`（+703/−7）、`services/GitSyncService.ets`（+30/−1）、新 `tools/test/peerPublish.test.mjs`（926 行）、新 `tools/test/peerRoundtrip.test.mjs`（448 行）、`tools/test/fastForwardWorktree.test.mjs`（+11/−5 additive retarget） | 排空暂存 → `chat-sessions/<ownDeviceId>/...`、冲突不写保留暂存、清理、上传白名单第 4 窄例外与桥精确 protect / addCommit |
+| `mod-app-version-1000026` | `apps/arkui-schedule/AppScope/app.json5`（+1/−1；第 5 行 `versionCode` 1000025→1000026） | 本批 HAP / 装机版本号 |
+| `mod-b68-docs` | 本文件 §15.50、`docs/CHAT-SYNC.md` Stage 2、`docs/DATA-CONTRACT.md` §1/§2.3 注/§10.2、`docs/DATA-CONTRACT-v2.md` §2/§2.1/§11、`docs/MODULES.md` §1 六行/§7.54、`docs/CHAT-APP.md` 交叉引用 | 文档登记（待 Lead 提交，hash TBD） |
+
+- **插件暂存**：内嵌宿主 `apply`（env `DSH_OHOS_APP_REPO_DIR` 非空才启用；fire-and-forget；不新增 timer / effect）与内嵌宿主每次 `peerList` RPC 触发；RPC 侧错误吞掉、不打断页面；PC 宿主无这些 env，**惰性**。
+- **应用排空**：在既有 `v2Git('alignWorktree')` 内——fetch / ff / align 之后、union / status / addCommit 之前；桥新增 ops `peerPublish` / `peerPublishCleanup`；应用校验 `staged.json` 严格契约、`sha256` 对 `session.jsonl` 字节、`agentPreset ∈ {chat,dots}`；原子写最终 `meta.json` + `session.jsonl`；`meta` 缺 / 不完整目标被修复；**发布只经应用既有同步触发**（无新调度）。
+- **清理**：只在**成功 `push` 之后**执行；仅当目标字节等于已提交记录、blob 存在于 HEAD 才删暂存；push 失败 / 冲突保留暂存；空暂存目录无害（P3-4）。
+- **冲突**：应用发布前若同 id 已存在于 `chats/` 或其他设备命名空间则**不写**、保留暂存并本地报告冲突（best-effort，仓库可能陈旧）；显示侧同 id 跨来源两行并标 `collision:true`，**绝不合并**。**无 lease / 无所有权转移 / 无续接**；对端会话永不成为本机会话。
+
+**C. 读路径与页面（PC 侧 + 平板）**
+
+- **根解析**：非空（trim 后）`DSH_OHOS_APP_REPO_DIR` → 内嵌模式（Stage-1 行为；非法 → `E_NO_PEER_REPO`，不回落本机）；缺失 / 空 → PC 模式只读解析插件 v2 工作副本：`DSH_DOTS_REPO_ROOT` > 已弃用 `DSH_DOTS_APP_FILES_DIR` > `<DSH_HOME>/dots/repos/<repoHash>/git-repo`（`repoUrl` 只读来自 `<DSH_HOME>/dots/settings.json`）；读路径无 mkdir / 探测 / 写 / git；缺失 → `E_NO_PEER_REPO`，`details.reason='pc-repo-unavailable'`。
+- **列表**：内嵌模式不变（仅折叠 `chats/index.jsonl`，不扫 `chat-sessions`；索引缺失 → 空）；PC 模式先 `chats/` 行（折叠序）再平板行（按 `ownerDeviceId`、`sessionId` 排序）；行 `{id,title,preset,owner:'pc'|'tablet',ownerDeviceId?,messageCount,updatedAt}`；平板行带 `ownerDeviceId`；`collision:true` 只在冲突时出现，否则省略；畸形记录列表跳过、详情 typed 错误；符号链接与大小守卫。
+- **详情 `readPeerSession(id, ownerDeviceId?)`**：省略 → `chats/` 路径（隐藏语义；`E_NOT_FOUND`）；提供则须通过 `isSafeOwnerDeviceId`，否则 `E_VALIDATION`（`peer-session-owner-invalid`）；读 `chat-sessions/`，返回 `owner:'tablet'` + `ownerDeviceId`；错误 `E_NOT_FOUND` / `E_PEER_BAD_RECORD`；`chat-sessions/` 无索引 / 隐藏语义；无会话控制器 import。
+- **客户端页**：owner 标签 `电脑端` / `平板端`、冲突徽标、按来源 key 的行；平板读取发 `{id, ownerDeviceId}`、PC 读取发 `{id}`；无 composer / 输入框 / 定时器 / 新 slot；`settings.section` 仍恰好一个；新增 3 个 locale 键 `peer.owner.tablet`、`peer.collision`、`peer.continueOnTablet`（zh / en 138→141 键）。页脚沿用 `显示本机上次同步到的内容，不是实时。`
+- **延迟预算**：PC 周期（~5 分钟）+ 应用触发 + 页面刷新；既有同步周期不变，不新增传输；页面无推送、仅挂载 / 手动刷新。
+
+**D. 应用发布 / 桥白名单与接受的限制**
+
+- `syncUploadScope.ts` 放行 `chat-sessions/<deviceId>/<sessionId>/{meta.json,session.jsonl}` 作为**第 4 个窄例外**（始终随周期；归一化别名仍不可上传；字面量优先覆盖既有例外）：只允许**自己的 deviceId**。
+- `git-bridge.js` 的 `protectPathsFromJson(raw, deviceId)` 与 `addCommit` 精确接受 `chat-sessions/<config.deviceId>/<sessionId>/(meta\.json|session\.jsonl)`；**拒绝**跨设备、额外文件、`.tmp-` / `.bak-`、`..`、反斜杠、绝对路径、盘符、`chats/**`、`chat-prompts/**`、`chat-declarations/**`、`devices/**`；应用侧与桥侧谓词有对拍测试。
+- `GitSyncService.ets`：`configure` 给桥盖上传 deviceId；`v2DirtyPaths` 刷新；`v2Git` 在 alignWorktree 之后调 `peerPublish`、成功 push 之后调 `peerPublishCleanup`。`.ets` 已由 Rule-9 构建验证（见 G）。
+- **未受影响的命名空间**：PC `chats/**` / `chat-prompts/**` / `chat-acks/**` / `chat-declarations/**` 与时间线 / `devices/**` 语义及写者不变。
+- **已接受的限制（P3，不修）**：P3-1 `meta.json` 读取无大小上限（只 cap `session.jsonl` 与索引）；P3-3 `apply` / `peerList` 两个暂存触发无 single-flight 且每会话固定 `.tmp` 名（并发可能重复 IO / 最后写覆盖；投影与 sha 相同，`updatedAt` 已改 mtime 后一致）；P3-4 清理只挂在成功 push、无独立清理周期，空暂存目录保留并被后续报 incomplete；mtime 是内容代理（仅元数据 mtime 变化会产生一次 meta-only 重发布；同一 mtime tick 内内容变化不更新 `updatedAt` 但 sha / `messageCount` 仍触发重发布）；若 `info.mtime` 非有限值 `buildChatExport` 回退墙钟（当前 `stat.mtimeMs` 来源不可达）。
+- **既有测试 retarget**：`fastForwardWorktree.test.mjs`（FF-05 / FF-10 / FF-14）与插件 `peer-read` / `client-peer-page` / `locale` 等为 additive retarget；**未删除或放宽任何断言**（超出命名 additive retarget 范围之外无弱化）。
+
+**E. 独立只读评审（均继承路由；均未改产品文件）**
+
+- 首轮 `review-b68 → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`：`.tmp/b68/review/REVIEW.md`，**PASS-WITH-NOTES**，无 P0 / P1。P2-1：暂存清理丢失唯一幂等记忆，后续导出给所有已发布记录写新 `updatedAt`（meta-only 重发布抖动）；P3-1：`meta.json` 读无上限；P3-2：应用暂存 id 谓词比发布 / 上传谓词宽；P3-3：无 single-flight / 固定 `.tmp` 名；P3-4：清理只挂成功 push / 空暂存目录残留。
+- 增量 `review-b68-fix → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`：`.tmp/b68/review/DELTA-REVIEW.md`，**PASS** —— **P2-1 CLOSED**（`updatedAt` = 源 mtime；清理暂存 + 重导逐字节相同；内容变化仍传播；注入时钟仍生效）、**P3-2 CLOSED**（谓词对齐），无新 P0 / P1 / P2；残留 **P3-1 / P3-3 / P3-4 接受不修** + 新 P3 注（mtime 内容代理；非有限 mtime 回退墙钟不可达）。评审自跑契约 + 导出 **26/26**。
+
+**F. 测试 red → green 与门（数字来自留存捕获）**
+
+- **契约 + 导出**：红为 import-level（新增 dist 模块前缺文件，**0 tests**）→ 绿 **24 tests = 15 contract + 9 export**；PE-10 / PE-11 落盘后导出测试 **11**，最终 contract + export **26/26**；fix-lane 红 **9/11 pass / 2 fail = PE-10, PE-11** → 绿 **26/26**（`.tmp/b68/{contract-export,fix-idempotence}/`）。
+- **读 / 页车道**：红 **41 tests / 26 pass / 15 fail** → 绿 **41/41**；插件全量 **1435 / 1430 pass / 0 fail / 5 skipped**（`.tmp/b68/read-page/`）。
+- **App 车道**：`peerPublish.test.mjs` **23/23**；`peerRoundtrip.test.mjs` 初态 4 pass / 1 skip（RT-03 待读侧）→ 读 + 修复后 **5/5**；受影响既有测试 **103/103**；app 全量 **4160 / 4159 pass / 1 skip** → RT-03 env 修复后 **4160 / 4160 pass / 0 skip**（`.tmp/b68/app-publish/`）。
+- **Fix 车道**：插件全量 **1437 tests / 1432 pass / 0 fail / 5 skipped**（TGR-04 通过）。
+- **最终门（`.tmp/b68/gates/`）**：
+
+| 门 | 结果 |
+| --- | --- |
+| 插件构建 | exit 0；重建 `dist` 无变化；fix-lane 重建 SHA 快照仅 `dist/chats/peerExport.js` 变化；最终构建无漂移 |
+| 插件全量 | 首跑 **1435 / 1429 pass / 1 fail / 5 skipped**——唯一失败 `TGR-04 startPeriodic...`（`test/v2-trigger-stamp.test.mjs`，150 ms 计时窗口断言；全量负载下的既有计时 flake，隔离单跑 11/11 两次通过、fix-lane 全量通过）；干净重跑 **1435 / 1430 pass / 0 fail / 5 skipped** |
+| App `tsc` | exit 0 |
+| App 全量 | **4160 tests / 582 suites / 4160 pass / 0 fail / 0 skipped**；`OH3` + `OH3b` 通过（最终树在 RT-03 env 修复后测得；`peerExport` 的 `updatedAt` 改动发生在最终插件闸门重跑之前） |
+| `validate-app` | **8/8**（JSON5/JSON 72、相对 import 767、main 静态导入 1035、页面 12、rawfile/git 2） |
+| overlay | `applied=false` / `orphans=0`；fixture 残留为空 |
+
+**G. 载荷刷新 / Rule-9 构建 / 签名（`.tmp/b68/{payload,build}/`）**
+
+- **版本模块** `mod-app-version-1000026`：`apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000025→1000026。
+- **载荷**：旧 **99,783,814 B / 19,985 members / sha `ef3e7dc11a0e88a42399b23817f902ec9dbc1552848c4a3914dc9ade9db3254a`** → 新 **99,794,516 B / 19,987 members / sha `66079f7108ac003093f0315fd392b323b5a0326d0f942d952cdd4fc0c048f90f`**；`dsh.version` = `66079f7108ac003093f0315fd392b323b5a0326d0f942d952cdd4fc0c048f90f 19987 353659280 2026-12-16T12:15:12.785Z`。
+- **tar 对旧归档**：added 2（`dist/chats/peerExport.js`、`dist/chats/peerTabletSessions.js`）、changed 7（`dist/chats/peerRead.js`、`peerSessions.js`、`dist/client.js`、`dist/index.js`、`dist/rpc.js`、`locale/en.json`、`locale/zh.json`）、removed 0，全部在 `dsh/node_modules/dsh-dots/` 内；stage `cordis.patch.yml` 保留（`allowLocalRepo: true`）；`verify-embedded-payload` exit 0（dots compared **92**、missing 0、different 0、`declaredMatches` true、`ok` true）；payload 文件已 gitignore（无 tracked 变化）。
+- **Rule-9 构建**：日志 `apps/arkui-schedule/.build-logs/build-20261216-202429.log`，**111,711 B**，mtime `2026-12-16 20:29:28.467`；`Finished :entry:default@CompileArkTS... after 2 min 14 s 12 ms`；`UP-TO-DATE :entry:default@CompileArkTS` 计数 **0**（= EXECUTED）；`BUILD SUCCESSFUL in 4 min 37 s 203 ms`；`42 tasks in total: 32 executed, 10 up-to-date`；`ERROR` 计数 **0**。控制台：`Payload: dsh.tar.gz sha256 对账通过`、覆盖层 `覆盖 4 个、新建 12 个`、`applied=false`、`✓ 产物验收通过`；包装器 exit 0；单独 `verify-hap` exit 0；overlay 最终 `applied=false` / `orphans=0`。
+- **未签名 HAP**：**152,466,853 B** / **47 条目** / sha256 `0aeb823ad0ba32e6aabc898997820e0b1f21328dffab525705d11934d2086107` / mtime `2026-12-16 20:28:42.513` / `versionCode=1000026` / 载荷 `66079f71…`。
+- **签名（v1 legacy，仅复现；口令从不打印、捕获无口令）**：attempt 1 exit 1，逐字 `[sign-hap] 密码无法打开 keystore：检查 -StorePass / signing/pass.txt（不要打印密码）`；attempt 2 exit 0，`Sign Hap success!` / `verify permission sign success.` / `verify-app success`；泄露 v1 key 警告逐字保留；只读泄露扫描 **42 文件 / 0 命中**。
+- **已签名 HAP**：**152,545,503 B** / **48 条目** / sha256 `116848d2ae11bde5e069125927a162dfd46da477eb713ddc3c9e4859dba757b9` / mtime `2026-12-16 20:30:47.528` / `versionCode=1000026`；**未复制到 `dist-harmony`**。
+
+**H. 真机安装 / 冒烟 / 设备观察（`.tmp/b68/device/`）**
+
+- **Preflight**：平板 `192.168.1.6:33023` 可达（`hdc tconn` OK）、亮屏解锁、电量 **87%**（`chargingStatus:0`）、原装 vc1000025。
+- **安装**：唯一一次 `hdc -t 192.168.1.6:33023 install -r <signed>`，exit 0，`msg:install bundle successfully.` / `AppMod finish`；应用字段 `versionCode` **1000025→1000026**、`updateTime` **1797418047941→1797424635158**、`installTime` 1794720327159 与 `firstInstallTime` 1794719972407 不变。
+- **数据保全**：`timeline` 20 文件 manifest sha 相同（文件 sha `1e4ed160…182fa`）；探针 `top.fellow99.dsh.DshDesktopArk` 的 `bm dump` 逐字节相同（`b8b54c91…39959`）；`chats` **7** / `chat-prompts` **10** 不变。
+- **冒烟（vc1000026）**：`aa start` → `start ability successfully.`；首页短暂 `本机 DSH 准备中：正在解包载荷` → `本机 DSH 已就绪`；`云端对话 → 本地 DSH → 打开侧边栏 → 电脑端会话` 列出同一 **3** 条 PC 会话：`测试 电脑端 · Dots · 共 2 条消息 · 更新于 12-12 09:51`、`b59复测 电脑端 · Dots · 共 15 条消息 · 更新于 12-12 11:56`、`测试 电脑端 · Chat · 共 4 条消息 · 更新于 12-12 09:51`；页脚 `显示本机上次同步到的内容，不是实时。`；打开 `b59复测` 转录：**94 节点 / 0 可编辑·输入节点 / 0 `发送` 节点**（按钮仅 `返回` / `打开侧边栏` / 空系统按钮）；只读；返回 Home。未发送消息、未创建会话、未打开 provider / API 页。
+- **设备观察**：`<filesDir>/git-repo/chat-sessions/` 在同步等待后、重开对端页后、最终三次检查均为 **ABSENT**；`<filesDir>/dsh-home/peer-export/` **ABSENT**；零暂存 / 零发布记录；`dsh-home/sessions` shell **`Permission denied`**（内容不可观察）。
+- **结论**：内嵌宿主加载了新载荷、提供对端页、暂存钩子运行后产出零记录；**真实平板本地 chat/dots 会话 → PC 可见：`unverified`** —— 缺少一个可发布的平板本地 chat/dots 会话（provider 已配置 + 真实用户回合产生冻结 chat/dots header 的会话）；未观察到、未注入合成会话；PC 侧对真实平板记录的实时读取同样 `unverified`（仅 fixture 往返测试证明）。
+
+**I. `unverified` 清单 / 下一步**
+
+- **真实平板本地 chat/dots 会话 → PC 可见：`unverified`**——当前真机无已配置 provider 产生的真实可发布会话；`chat-sessions/` 与 `peer-export/` 均为空。下一步（用户动作）：配置 provider / API Key，创建真实 chat / dots 本地 DSH 会话并发起一轮；触发平板同步，确认 `chat-sessions/<tabletDeviceId>/<sessionId>/{meta.json,session.jsonl}` 已提交推送；PC 拉取后确认对端页出现平板行 / 转录只读、且 PC 侧 `chats/**` 与 `$DSH_HOME/sessions` 未被写入。
+- **PC 侧对真实平板记录的实时读取**：`unverified`（fixture 往返证明通过，真实设备记录未观测）。
+- **`dsh-home/sessions` 内容与零写入证明**：shell `Permission denied`，不可直接枚举 ⇒ `unverified`（仅由空暂存区 / 空 `chat-sessions/` 推断）。
+- **真机新文案 / 冲突标**：平板行、`平板端` 标签、冲突徽标、`peer.owner.tablet` 等尚未在设备出现（本批设备观察无平板本地记录）。
+- **接受的 P3**：`meta.json` 大小上限、single-flight、清理时机 / 空暂存目录、mtime 代理与不可达的非有限 mtime 回退均未修（见 D）。
+- 文档改动不参与构建 / 测试 / 设备门禁；`validate-app` 只校验工程事实、不校验本文数字。
+
+**J. 披露 / 同意决定（Lead 决定，记录在案）**
+
+- **默认发布 ON**：平板**自己的** `chat` / `dots` 会话默认发布（与 PC 自动导出同一原则）；本批**不新增**应用内 opt-in 开关 / UI。仅 `chat` / `dots`；`standard` 与未知 preset 永不发布。
+- **明文披露**：共享仓库中的转录是**永久明文**（即使 `git revert` 也删不掉 Git 历史中的 blob）；既有 `docs/CHAT-SYNC.md` 的明文 / 历史披露同样适用于 `chat-sessions/`。原始 `session.v4.jsonl.zstd` 永不进仓库，凭据 / 绝对路径不进信封；投影只是只读视图，永不导入会话存储。
+
+**K. 回滚 / 提交状态 / 证据指针**
+
+- **状态**：落盘时 HEAD `4ec0417`（== `origin/main`）；worktree 中本批 **31 条代码 / 测试路径** 未提交（20 modified + 11 untracked）；`git diff --cached` 为空；六个代码 / 版本模块与 `mod-b68-docs` **均待 Lead 提交（hash TBD）**；本批文档未 stage / commit / tag / push；未改 `项目理解.md`（Designer 维护）与任何 `.tmp`。
+- **回滚**：
+  - 代码 / 测试模块提交前 = 按 `docs/MODULES.md` §1 对应行删除新增文件 / 还原修改路径（`.ets` 回滚后须重新编译；插件模块回滚必须同批回滚 `dist`）；提交后按逆序 `git revert <hash>`：`mod-app-version-1000026`（重出 HAP）→ `mod-app-peer-publish`（`.ets` 重编 + 重出 HAP）→ `mod-plugin-peer-page-stage2` → `mod-plugin-peer-read-tablet` → `mod-plugin-peer-export` → `mod-plugin-peer-tablet-contract`。
+  - `mod-b68-docs`：提交前删除 §15.50、`docs/CHAT-SYNC.md` Stage 2 节、`docs/MODULES.md` §1 六行 / §7.54、两份 DATA-CONTRACT 增量并还原 `docs/CHAT-APP.md` 交叉引用；提交后 `git revert <hash>`（纯文档）。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b68/{contract-export,read-page,app-publish,fix-idempotence,gates,review,payload,build,device}/`（含 `review/{REVIEW,DELTA-REVIEW}.md`、`device/REPORT.md`）；构建日志 `apps/arkui-schedule/.build-logs/build-20261216-202429.log`；设计参考 `.tmp/b65/PEER-VISIBILITY-PLAN.md`。`项目理解.md` 由 Designer 维护，本批未改。

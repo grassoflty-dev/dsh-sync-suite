@@ -545,3 +545,97 @@ b55 把 `deny` 装到**视图求值必然经过**的那一层：chat preset 自�
 6. **没有 UI**：本轮只交付 RPC；App 侧列表/详情并行开发中。`chats/` 的租约/乐观锁/只读浏览标记全部未实现。
 7. **`chatExportStatus` 的 `pending` 用目录名比 id**：本机会话 id 取自目录名，与 header 的 `id` 在合法文件上相等；
    若某文件 header id 与目录名不一致，`pending` 可能误记（导出时以 header id 为准，`buildChatExport` 内已断言路径安全）。
+
+---
+
+## Stage 2（b68，2026-12-16）：平板→电脑发布（`chat-sessions/`）
+
+> 本节是 `chats/` 接管制设计（§1–§9）之外的**新投影信封**，append-only，不改写前文任何决定。会话的权威日志永远只在所有者宿主；对端只读投影，**永不导入、永不续写**。设计依据 `.tmp/b65/PEER-VISIBILITY-PLAN.md` §2.2–2.4 / §3.2–3.4 / §4 / §5 / §7.1 / §7.4（git-ignored）；数据形状钉在 `docs/DATA-CONTRACT.md` §10.2，验证与未验证项见 `docs/VERIFICATION.md` §15.50。**本批代码 / 测试 / 文档均待 Lead 提交（hash TBD）**。
+
+### 1. 新信封契约
+
+```
+<repo>/
+  chat-sessions/
+    <ownerDeviceId>/             # ^[a-z0-9][a-z0-9-]{0,31}$（平板应用的仓库 deviceId）
+      <sessionId>/               # ^[A-Za-z0-9._-]{1,200}$，非 . / ..；= DSH header id，不编码不改名
+        meta.json
+        session.jsonl
+```
+
+- **无共享索引**：列表由读者扫描 `chat-sessions/*/*/meta.json` 得出；不新增另一份可并写的追加文件。
+- **最终 `meta.json`**（应用把暂存记录排空进命名空间时写）：恰好这些键、按键序、紧凑 JSON + 一个 LF：
+  `schemaVersion:1`, `sessionId`, `ownerDeviceId`, `ownerHost:"tablet-embedded"`, `agentPreset`（`chat`|`dots`，冻结 header 值）,
+  `title`, `createdAt`, `updatedAt`, `messageCount`, `sha256`, `workspaceName`, `redactions`，可选 `model`（未知时整个省略）。
+  未知 / 多余键 fail-closed 拒绝。
+- **preset 双门**：`meta.agentPreset` 必须等于投影首行 `session` 的冻结 header preset；页面显示的 `preset` = **有效 preset**（Stage-1 口径：冻结 header 门 + 后续 `agent-preset/selected` 都必须保持 `chat` / `dots`）。`standard` 与未知 preset **永不发布**。
+- `sha256` = `session.jsonl` 字节的 sha256；`messageCount` = 已发布的 `user/message` + `assistant/message` 行数；`workspaceName` 只允许 basename；**无 `cwd` / 绝对路径 / 凭据**。
+- **`session.jsonl`**：与 `chats/<id>/session.jsonl` **逐字节相同**的既有 `buildChatExport` 投影（单一 allow-list / 来源白名单 / preset 门，不建第二张表）；由 `exportChats.ts` 里同一个内部投影函数产生。暂存调用 `buildChatExport` 原样，并丢弃它产出的 chats `meta` 中的 `deviceId` / `lease`。
+- **只是视图**：投影永不写进任何 `$DSH_HOME/sessions`，永不交给会话控制器 `open('write')`；原始 `session.v4.jsonl.zstd` 永不进仓库。
+- **`updatedAt`（生产路径）= 源会话文件 mtime 的 ISO 串**（时钟注入仅测试用）：暂存被清理后重新导出的字节仍相同，不产生 meta-only 抖动。mtime 只是内容代理，限制见 §7。
+- **暂存侧跳过**应用 / 桥会拒绝的 id：含 `..` 子串、含 `.tmp-` / `.bak-` 子串、以 `.tmp` / `.bak` 结尾。Stage-1 的 `chats/` 解析与 `PeerMeta` 不变；`peerSessions.ts` 仅新增 `frozenHeaderPresetOf`。
+
+### 2. 所有权：无租约 / 无转移
+
+| 路径 | 唯一写者 | 其他人 |
+| --- | --- | --- |
+| `chat-sessions/<ownDeviceId>/**` | 平板应用（`GitBridgeHost`，经既有同步周期） | 内嵌插件只暂存；PC 插件只读；页面只读 |
+| `chat-sessions/<otherDeviceId>/**` | 对应所有者 | 平板应用 / PC 插件永不写 |
+| `<filesDir>/dsh-home/peer-export/**`（仓库外，`$DSH_HOME/peer-export`） | 内嵌 `dsh-dots` 插件 | 应用只排空；PC 不碰 |
+| `chats/**`、`chat-prompts/**`、`chat-acks/**`、`chat-declarations/**` | 既有写者不变 | 新路径不改 |
+| 时间线 / `devices/**` | 既有写者不变 | 新路径不改 |
+
+- **无 lease、无所有权转移、无续接**：新信封没有租约对象，没有接管动作；对端页也不提供续写（不 import 会话控制器）。`chat-declarations/` 的 `tab-` 请求通道与 §1–§9 租约设计不受影响。
+- **发布冲突**：应用发布前读已同步仓库；同 id 若已在 `chats/<id>/` 或其他设备命名空间出现，**不写**、暂存保留并本地报告冲突（best-effort，仓库可能陈旧）。
+- **显示冲突**：页面按 `(命名空间, sessionId)` 而非仅 id 识别；同 id 跨来源两行都列出并标 `collision:true`，**绝不合并**、不静默去重、不提供续接。
+- **默认发布**：Lead 决定——平板**自己的** `chat` / `dots` 会话默认发布（与 PC 自动导出同一原则；本批不新增应用内 opt-in 开关 / UI）；仅 `chat` / `dots`，`standard` 与未知永不发布。
+- **明文披露**：共享仓库中的转录是**永久明文**（即使 `git revert` 也删不掉历史 blob）；既有云端对话的明文 / 历史披露同样适用于本信封。
+
+### 3. 暂存 → 排空 → 清理
+
+```
+<filesDir>/dsh-home/peer-export/
+  <sessionId>/
+    session.jsonl       # 与最终投影相同的字节
+    staged.json         # = 最终 meta 去掉 ownerDeviceId / ownerHost；无 deviceId / lease / owner 字段；严格 allow-list
+```
+
+- 内嵌插件只写 `$DSH_HOME/peer-export`（`DSH_OHOS_APP_REPO_DIR` 非空时启用；见 §4）；先 tmp 后 rename，`staged.json` 最后落盘；**不写仓库、不调 git**。`staged.json` 与最终 meta 的键集差异只在无 `ownerDeviceId` / `ownerHost`，**禁止** deviceId / lease / owner 字段。
+- 应用只接受完整记录：两文件都在、`staged.json` 严格契约通过、`staged.json.sha256` 等于 `session.jsonl` 字节、`agentPreset ∈ {chat,dots}`；否则留给下一轮。缺 `meta.json` 或只有 `session.jsonl` 的不完整目标会被修复。
+- 通过后应用**盖章** `ownerDeviceId` = 本机仓库 deviceId、`ownerHost:'tablet-embedded'`，写入 `chat-sessions/<ownDeviceId>/<sessionId>/`；`session.jsonl` 原样拷贝；原子写（tmp + rename）。
+- 排空在应用**既有** `v2Git('alignWorktree')` 内：fetch / ff / align 之后、union / status / addCommit 之前；桥新增 ops `peerPublish` / `peerPublishCleanup`。**不新增调度**：发布只经应用既有同步触发。
+- **清理**只在**成功 `push` 之后**：`peerPublishCleanup` 仅当目标字节等于已提交记录、blob 存在于 HEAD 时才删暂存；冲突或 push 失败保留暂存；空暂存目录无害（见 P3-4）。
+
+### 4. 触发与延迟
+
+- **内嵌插件**在 `apply` 时暂存（env `DSH_OHOS_APP_REPO_DIR` 非空才启用；fire-and-forget；无新 timer / effect），并在内嵌宿主收到 `peerList` RPC 时暂存；RPC 侧错误吞掉、不打断页面。PC 宿主无这些 env，**惰性**。
+- **PC 侧**：既有 5 分钟 v2 周期与预算不变，不新增传输 / 通道；对端页页脚仍为 `显示本机上次同步到的内容，不是实时。`
+- **端到端延迟最终一致**：PC 周期（~5 分钟）+ 平板应用触发 + 提交推送 + PC 拉取 + 页面刷新的组合，不是实时；页面只做挂载 / 手动刷新（无推送）。
+
+### 5. 读路径与页面
+
+- **根解析**：
+  - `DSH_OHOS_APP_REPO_DIR` **非空（trim 后）** → 内嵌模式（Stage-1 行为）；非法 / 不可用 → `E_NO_PEER_REPO`，**不回落**本机配置。
+  - 缺失 / 空 → PC 模式：只读解析插件 v2 工作副本——`DSH_DOTS_REPO_ROOT` > 已弃用 `DSH_DOTS_APP_FILES_DIR` > `<DSH_HOME>/dots/repos/<repoHash>/git-repo`（`repoUrl` 只读来自 `<DSH_HOME>/dots/settings.json`）；**读路径不 mkdir / 不探测 / 不写 / 不调 git**；缺失 → `E_NO_PEER_REPO`，`details.reason='pc-repo-unavailable'`。
+- **列表**：内嵌模式不变（只看折叠后的 `chats/index.jsonl`，不扫描 `chat-sessions`；索引缺失 → 空列表）。PC 模式先 `chats/` 行（折叠序），再平板行（按 `ownerDeviceId`、`sessionId` 排序）；行结构 `{id,title,preset,owner:'pc'|'tablet',ownerDeviceId?,messageCount,updatedAt}`，平板行带 `ownerDeviceId`；`collision:true` 只在冲突时出现，否则省略。列表中畸形记录跳过，读详情给 typed 错误；拒绝符号链接、守大小上限。
+- **详情 `readPeerSession(id, ownerDeviceId?)`**：省略 `ownerDeviceId` → 原 `chats/` 路径（保留隐藏语义；`E_NOT_FOUND`）；提供则必须通过 `isSafeOwnerDeviceId`，否则 `E_VALIDATION`（`peer-session-owner-invalid`）；读 `chat-sessions/`，返回 `owner:'tablet'` + `ownerDeviceId`；错误 `E_NOT_FOUND` / `E_PEER_BAD_RECORD`。`chat-sessions/` 无索引 / 无隐藏语义；整条路径无会话控制器 import。
+- **页面**：owner 标签 `电脑端` / `平板端`、冲突徽标、按来源 key 的行；平板读取发 `{id, ownerDeviceId}`，电脑读取发 `{id}`；无 composer / 输入框、无定时器、无新 slot；`settings.section` 仍恰好一个；新增 3 个 locale 键 `peer.owner.tablet`、`peer.collision`、`peer.continueOnTablet`（zh / en 138→141 键）。
+
+### 6. 应用白名单 / 桥保护（仅自己的命名空间）
+
+- `syncUploadScope.ts` 把 `chat-sessions/<deviceId>/<sessionId>/{meta.json,session.jsonl}` 作为**第 4 个窄例外**放行（归一化别名仍不可上传；字面量优先覆盖既有例外）：只允许**自己的 deviceId**。
+- `git-bridge.js` 的 `protectPathsFromJson(raw, deviceId)` 与 `addCommit` 精确接受 `chat-sessions/<config.deviceId>/<sessionId>/(meta\.json|session\.jsonl)`；**拒绝**跨设备、额外文件、`.tmp-` / `.bak-`、`..`、反斜杠、绝对路径、盘符、`chats/**`、`chat-prompts/**`、`chat-declarations/**`、`devices/**`。应用侧与桥侧谓词有对拍测试。
+- `GitSyncService.ets`：`configure` 给桥盖上传 deviceId；`v2DirtyPaths` 刷新；`v2Git` 在 alignWorktree 之后调 `peerPublish`，成功 push 之后调 `peerPublishCleanup`。`.ets` 已由 Rule-9 构建验证。
+
+### 7. 已知限制（接受的 P3 / 说明）
+
+- **P3-1**：`meta.json` 读取**无大小上限**（只 cap `session.jsonl` 与索引）；fail-closed，但会完整读入内存。
+- **P3-2（已修）**：应用暂存 id 谓词与发布 / 上传谓词的分歧已对齐（`.tmp` / `.bak` / `..`）；见评审 delta。
+- **P3-3**：`apply` 与 `peerList` 两个暂存触发之间**没有 single-flight**，每会话用固定 `.tmp` 名；并发下可能重复 IO / 最后写覆盖（投影与 sha 相同；`updatedAt` 已改 mtime，不再有差异）。
+- **P3-4**：清理只挂在成功 push 上（无独立清理周期）；空暂存目录保留，会被后续报告为 incomplete，无害。
+- **mtime 代理**：元数据式 mtime 变化（拷贝 / touch）会引起一次 meta-only 重发布（内容与 sha 不变）；同一 mtime tick 内的内容变化不更新 `updatedAt`（但 sha / messageCount 仍触发重新发布）。若 `info.mtime` 非有限数，`buildChatExport` 回退墙钟；当前 `stat.mtimeMs` 来源不可达。
+
+### 8. 未验证（`unverified`）
+
+- **真实平板本地 chat/dots 会话 → PC 可见：`unverified`** —— 真机未观察到可发布的平板本地会话（需已配置 provider + 真实用户回合产出冻结 `chat` / `dots` header 的会话）；未注入合成会话。PC 侧对真实平板记录的实时读取同样 `unverified`（仅 fixture 往返测试证明）。
+- 真机已确认：内嵌宿主加载了新载荷、可打开对端页、暂存钩子产出零记录；`<filesDir>/git-repo/chat-sessions/` 与 `<filesDir>/dsh-home/peer-export/` 均缺席；`dsh-home/sessions` shell 不可读（`Permission denied`）。

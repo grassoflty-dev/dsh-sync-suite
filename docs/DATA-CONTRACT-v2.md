@@ -32,6 +32,8 @@ v2 替换的是 v1 的**日程时间线域**：`devices/<deviceId>/schedules/*.j
   chats/                         # 不变（接管制，v1 §10）
   chat-declarations/             # b40：平板新建云端会话的声明（一文件一事实，v1 §10.1）
     tab-0123456789abcdef.json
+  chat-sessions/                 # b68：平板→电脑发布的投影（设备命名空间是时间线规则的刻意例外，§2.1）
+    <ownerDeviceId>/<sessionId>/{meta.json,session.jsonl}
 ```
 
 > `chat-declarations/` 由平板单写（唯一写者）、电脑端只读采纳；它**不是** `chats/` 的一部分，也**不是**
@@ -46,6 +48,24 @@ v2 替换的是 v1 的**日程时间线域**：`devices/<deviceId>/schedules/*.j
 | 无根索引 | **没有根 `index.json`**（Designer 决策）：全局索引会让每次保存写同一文件（持续合并争用）并引入漂移的第二事实来源。逃生口：若将来确有全局索引需求，只能在本地**派生**（内存 / 本机缓存），永不提交进仓库，也不作为写入目标 | 写入路径集合不含仓库根级 `index.json` |
 | 分支 | 固定 `main`；配置同步载荷与 `chats/` 路径不变；写前必须断言当前分支与 upstream 均为 `main`（§11） | 分支为 `feature/x` 时写操作返回 `E_BRANCH_MISMATCH` 且零写入 |
 | 日期目录 | `timeline/<date>/` 的 `<date>` 必须是合法日历日 `YYYY-MM-DD`；读侧遇非法目录名跳过并计数，不崩溃 | 目录 `2026-13-99` 被跳过，计数 +1，其他日正常读取 |
+
+### 2.1 `chat-sessions/`（b68 平板→电脑发布）：时间线「无设备命名空间」的刻意例外
+
+> 2026-12-16 追加（append-only；设计依据 `.tmp/b65/PEER-VISIBILITY-PLAN.md` §3.2 / §4，数据形状详见
+> `docs/DATA-CONTRACT.md` §10.2，行为与限制见 `docs/CHAT-SYNC.md`「Stage 2」，验证见 `docs/VERIFICATION.md` §15.50）。
+> **本批代码 / 测试 / 文档均待 Lead 提交（hash TBD）。**
+
+```
+<repo>/
+  chat-sessions/<ownerDeviceId>/<sessionId>/{meta.json,session.jsonl}
+```
+
+- **为什么是例外**：`chat-sessions/` 是聊天投影的**可见性信封**，不属于 `timeline/**`、不承载任何可合并的日程数据、不参与 §9 同步周期 / union / outbox 或 §11 `assertWritable()` 写路径。它按所有者设备命名空间（`ownerDeviceId` 匹配 `^[a-z0-9][a-z0-9-]{0,31}$`），是为了让「唯一写者」可按键路径检查；这是对上方「无设备命名空间」时间线规则的**刻意、范围受限的例外**，不改变 `timeline/**` 本身的无设备目录设计。
+- **写者**：只有对应所有者的平板应用（`GitBridgeHost`，经既有同步周期）写自己的前缀；内嵌插件只在仓库外 `<filesDir>/dsh-home/peer-export/` 暂存；PC 插件与页面只读。桥只精确放行 `chat-sessions/<config.deviceId>/<sessionId>/(meta\.json|session\.jsonl)`，拒绝跨设备 / 额外文件 / `.tmp` / `.bak` / `..` / 反斜杠 / 绝对路径 / 盘符。
+- **契约**：无共享索引（列表扫 `chat-sessions/*/*/meta.json`）；最终 meta 恰好
+  `schemaVersion:1, sessionId, ownerDeviceId, ownerHost:"tablet-embedded", agentPreset("chat"|"dots"), title, createdAt, updatedAt, messageCount, sha256, workspaceName, redactions`，可选 `model`；紧凑 JSON + LF，未知键 fail-closed。
+  `session.jsonl` 是既有 `buildChatExport` 投影（与 `chats/` 逐字节相同），仅只读视图，永不导入 `$DSH_HOME/sessions`；原始日志永不进仓库。
+- **无 lease / 无转移**：不写 `lease`，没有接管 / 续写路径；发布冲突不写并保留暂存；显示冲突按 `(命名空间, sessionId)` 列出两行并标 `collision:true`，绝不合并。`chats/`、`chat-declarations/` 与 `devices/**` 语义全部不变。
 
 ## 3. `records.json` 形状
 
@@ -313,7 +333,7 @@ v2 替换的是 v1 的**日程时间线域**：`devices/<deviceId>/schedules/*.j
 
 > `schedule_*` 命名提醒：本表第 5/6 行的插件 `schedule_*` 是**日历 / 时间线（经 git）**；DSH 宿主同名的 `schedule_*` 是**设备本地定时任务**，永不进仓库、不在此表内。命名守卫全文见 `docs/PLUGIN-GAPS.md` §1.1，改名计划见 `docs/MODULES.md` 的 `mod-plugin-timeline-tool-rename` 行。
 
-**例外清单**：`chats/` 与配置同步载荷文件（`cordis.patch.yml` 等）**不受 `timeline/**` 只读约束**——未知 schema 时只停 `timeline/**`，这些路径可继续按 v1 语义读写（§1 范围不变）。可测：schemaVersion=99 时写 chats 成功、写 timeline 失败。
+**例外清单**：`chats/` 与配置同步载荷文件（`cordis.patch.yml` 等）**不受 `timeline/**` 只读约束**——未知 schema 时只停 `timeline/**`，这些路径可继续按 v1 语义读写（§1 范围不变）。可测：schemaVersion=99 时写 chats 成功、写 timeline 失败。**b68 追加**：`chat-sessions/` 同样不受 `timeline/**` 只读约束（它是聊天投影的信封，唯一写者为对应所有者的平板应用；PC 插件只读），不进入本表任何 timeline 写路径。
 
 **分支断言（P2-12）**：阶段 0 同时断言当前分支与 upstream 均为 `main`；插件 `bridge.ts:423` 仍从 settings 读 `settings.branch`，v2 一律忽略该值，不匹配报 `E_BRANCH_MISMATCH`，零写入。可测：settings.branch='dev' 且当前分支为 main → 仍按 main 执行、不报分支错；实际 checkout 到 dev → 报 `E_BRANCH_MISMATCH`。
 
