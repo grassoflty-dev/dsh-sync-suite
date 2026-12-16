@@ -14,6 +14,8 @@ import type { ChatExportOutcome, ChatExportStatus } from './chats/index.js'
 import { exportChatsToRepo, normalizeLimit, readChatExportStatus } from './chats/index.js'
 // b66 Stage-1：对端（PC `chats/` 投影）只读读取；只认 DSH_OHOS_APP_REPO_DIR，绝不写。
 import { listPeerSessions, readPeerSession } from './chats/peerRead.js'
+// b68 Stage-2：仅嵌入宿主在 peerList 时触发导出/暂存（只写 $DSH_HOME/peer-export，不写仓库/git）。
+import { isEmbeddedHost, runPeerExportStaging } from './chats/peerExport.js'
 import { collectLocal, isFileInScope, pluginsOf, serializeManifest, SYNC_FILE_NAMES } from './engine/collect.js'
 import type { CollectResult } from './engine/collect.js'
 import { diffFiles, diffText } from './engine/diff.js'
@@ -1082,20 +1084,35 @@ export function createRpcService(options: RpcServiceOptions = {}): RpcService {
   }
 
   /* ------------------------------------------------------------------ */
-  /* b66 Stage-1：对端（PC `chats/` 投影）只读视图                          */
+  /* b66 Stage-1 / b68 Stage-2：对端只读视图（PC `chats/` + tablet 信封）   */
   /*                                                                    */
-  /* 严格只读；仓库根只来自 DSH_OHOS_APP_REPO_DIR（peerRead 内部解析）；    */
-  /* 不写仓库、不碰本机会话目录/会话控制器、不回落到插件自身配置的仓库。     */
+  /* 严格只读仓库：嵌入模式读 DSH_OHOS_APP_REPO_DIR 指针，PC 模式读插件自己  */
+  /* 的 v2 共享工作副本（规则全在 peerRead 内部）；不写仓库、不碰本机会话    */
+  /* 目录/会话控制器。嵌入模式 peerList 额外做一次导出/暂存（只写 peer-export，*/
+  /* 不写仓库/git），PC 模式不触发。                                       */
   /* ------------------------------------------------------------------ */
 
-  /** 对端会话列表（`{ sessions: [{id,title,preset,owner,messageCount,updatedAt}] }`）。 */
+  /**
+   * 对端会话列表（`{ sessions: [...] }`；PC 模式含 tablet 行与 collision 标记）。
+   *
+   * b68 Stage-2：**只在嵌入宿主**（`DSH_OHOS_APP_REPO_DIR` 非空）先触发一次导出/暂存，
+   * 让平板 App 下一轮同步能排空本机新会话；幂等、失败吞掉、绝不进列表错误（列表仍只读仓库）。
+   * PC 模式不触发（PC 的会话由 PC 自己导出，不存在平板命名空间）。
+   */
   async function peerList(): Promise<Awaited<ReturnType<typeof listPeerSessions>>> {
+    if (isEmbeddedHost(process.env)) {
+      try {
+        await runPeerExportStaging()
+      } catch {
+        /* 暂存失败不影响只读列表；不写日志、不把路径/正文带进 RPC */
+      }
+    }
     return await listPeerSessions()
   }
 
-  /** 对端会话详情（`{ session: {id,title,preset,owner,messageCount,messages} }`）；入参 `{ id }`。 */
+  /** 对端会话详情（`{ session }`）；入参 `{ id, ownerDeviceId? }`（省略 ownerDeviceId = 只读 chats/）。 */
   async function peerRead(payload: Record<string, unknown>): Promise<Awaited<ReturnType<typeof readPeerSession>>> {
-    return await readPeerSession(payload.id)
+    return await readPeerSession(payload.id, payload.ownerDeviceId)
   }
 
   /* ------------------------------------------------------------------ */

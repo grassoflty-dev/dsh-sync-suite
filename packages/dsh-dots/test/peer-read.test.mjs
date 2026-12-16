@@ -1,47 +1,74 @@
 /**
- * b66 Stage-1 `peerList` / `peerRead`（PC → 平板只读）的 IO + RPC 测试。
+ * b66 Stage-1 + b68 Stage-2：`peerList` / `peerRead` 只读读取的 IO + RPC 测试。
  *
- * 全部使用临时目录里的假仓库；**绝不读真实的 `~/.dsh`**，不联网、不写任何仓库字节。
- * 被测对象是编译产物 `dist/chats/peerRead.js` 与 `dist/rpc.js`（前置：`node scripts/build.mjs`）。
+ * 全部夹具都在仓库 `.tmp/b68/fixture/` 下；PC 模式测试一律把 `DSH_DOTS_REPO_ROOT`
+ * 指向夹具工作根，并把 `DSH_HOME` 隔离到夹具目录，**绝不读真实的 `~/.dsh`**；
+ * 不联网、不写仓库字节。被测对象是编译产物 `dist/chats/peerRead.js` 与 `dist/rpc.js`
+ * （前置：`node scripts/build.mjs`）。
  *
  * 钉住的合同：
- *  - 仓库根只来自 `process.env.DSH_OHOS_APP_REPO_DIR`；缺失/空/相对/不存在 → E_NO_PEER_REPO，
- *    插件自己已配置的仓库工作副本绝不能被当成 peer 读（无自回落）；
- *  - 列表只走 `chats/index.jsonl` 的折叠投影（顺序一致、隐藏排除、坏行跳过），索引缺失为空列表；
+ *  - 根解析：`DSH_OHOS_APP_REPO_DIR` 存在（非空 trimmed）→ 内嵌模式，只读该指针仓库；
+ *    指针非法/目录不存在 → E_NO_PEER_REPO（绝不回落到插件工作副本）；该 env 缺失/空 →
+ *    PC 模式，只读插件自己的 v2 工作副本（`DSH_DOTS_REPO_ROOT` → 废弃
+ *    `DSH_DOTS_APP_FILES_DIR` → 默认 `<DSH_HOME>/dots/repos/<repoHash>/git-repo`），不创建目录；
+ *  - 列表：内嵌模式只走 `chats/index.jsonl` 的折叠投影（Stage-1 原样）；PC 模式再加
+ *    `chat-sessions/<ownerDeviceId>/<sessionId>/meta.json` 扫描（排序、坏记录跳过、同名冲突标记在 tablet 测试里细测）；
  *  - 只有仔细读过的聊天/点会话可见（冻结 header + 有效 preset 双重门）；standard 永不出现；
  *  - 坏 meta / 坏 session / hash 不符：列表跳过，直接读 → E_PEER_BAD_RECORD / E_PEER_BAD_RECORD；
  *  - id 穿越/非法 → E_VALIDATION；不存在 → E_NOT_FOUND；
- *  - 严格只读：调用前后仓库文件列表 + sha256 + mtime 一字不变；源码不含任何写 API 与
- *    `$DSH_HOME`/sessions/session-controller 引用；错误文案不泄露正文、标题或绝对路径。
+ *  - 严格只读：调用前后仓库文件列表 + sha256 + mtime 一字不变；读路径源码不含任何写 API、
+ *    mkdir/rename/git 或会话域引用；错误文案不泄露正文、标题或绝对路径。
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import { createRpcService } from '../dist/rpc.js'
-import { PEER_REPO_ENV, peerRepoRootOf } from '../dist/chats/peerRead.js'
+import { PEER_REPO_ENV, listPeerSessions, peerRepoRootOf } from '../dist/chats/peerRead.js'
 import { repoHash } from '../dist/engine/paths.js'
 
 const ENV_KEY = 'DSH_OHOS_APP_REPO_DIR'
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(HERE, '..', '..', '..')
+const FIXTURE_ROOT = path.join(REPO_ROOT, '.tmp', 'b68', 'fixture')
 
 /* -------------------------------------------------------------------------- */
 /* 临时目录 / 服务 / 环境指针                                                    */
 /* -------------------------------------------------------------------------- */
 
 async function tempDir(t, prefix = 'dsh-peer-read-') {
-  const dir = await mkdtemp(path.join(tmpdir(), prefix))
+  await mkdir(FIXTURE_ROOT, { recursive: true })
+  const dir = await mkdtemp(path.join(FIXTURE_ROOT, prefix))
   t.after(async () => {
     await rm(dir, { recursive: true, force: true }).catch(() => {})
   })
   return dir
 }
 
+/** 显式设置并还原一组环境变量（undefined = 删除）；PC 模式测试必须显式设置根。 */
+function useEnv(t, changes) {
+  const saved = {}
+  for (const [key, value] of Object.entries(changes)) {
+    saved[key] = process.env[key]
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+}
+
 async function setupService(t) {
   const home = await tempDir(t, 'dsh-peer-home-')
+  // 隔离 DSH_HOME：内嵌模式下 RPC peerList 会触发导出/暂存；测试里必须是夹具目录而非真实 ~/.dsh。
+  useEnv(t, { DSH_HOME: path.join(home, '.dsh') })
   const service = createRpcService({ homeDir: home, allowLocalRepo: true })
   t.after(async () => {
     await service.dispose()
@@ -157,28 +184,22 @@ async function writeRecord(root, id, sessionText, options = {}) {
 /* 1. 环境指针 / 无自回落                                                        */
 /* -------------------------------------------------------------------------- */
 
-test('PR-1: 环境指针缺失/空/相对/目录不存在 → E_NO_PEER_REPO；插件自配仓库工作副本绝不当作 peer', async (t) => {
+test('PR-1: 嵌入模式只看 env 指针仓库、绝不回落；env 缺失/空走 PC 模式读本机共享工作副本', async (t) => {
   assert.equal(PEER_REPO_ENV, ENV_KEY)
-  const { home, service } = await setupService(t)
+  const { service } = await setupService(t)
+  useEnv(t, { DSH_DOTS_REPO_ROOT: undefined, DSH_DOTS_APP_FILES_DIR: undefined })
 
-  // 给插件配置一个本地仓库，并把一条合法 chats 记录种进它自己的工作副本。
-  const configuredRepo = await tempDir(t, 'dsh-peer-configured-')
-  const settings = {
-    repoUrl: configuredRepo,
-    platform: 'custom',
-    authMode: 'https',
-    deviceId: 'pc-a',
-    branch: 'main',
-    scope: { config: true, providers: true, plugins: true, mcp: true },
-  }
-  const saved = await service.handleRpc({ action: 'saveSettings', settings })
-  assert.equal(saved.ok, true, JSON.stringify(saved))
-  const workDir = path.join(home, '.dsh', 'dots', 'work', repoHash(configuredRepo))
-  await ensureChats(workDir)
-  const selfText = sessionTextOf('self-1', 'chat', [userEvent('自己'), assistantEvent('自己的回答')])
-  await writeRecord(workDir, 'self-1', selfText)
+  // PC 模式夹具：DSH_DOTS_REPO_ROOT=<workRoot>，仓库在 <workRoot>/git-repo。
+  const pcWorkRoot = await tempDir(t, 'dsh-peer-pcwork-')
+  const pcRepo = path.join(pcWorkRoot, 'git-repo')
+  await ensureChats(pcRepo)
+  await writeRecord(
+    pcRepo,
+    'pc-1',
+    sessionTextOf('pc-1', 'chat', [userEvent('本机'), assistantEvent('本机回答')]),
+  )
 
-  // 另一个真正配置为 peer 的仓库。
+  // 另一个真正配置为嵌入宿主 peer 的仓库。
   const peerRepo = await tempDir(t, 'dsh-peer-repo-')
   await ensureChats(peerRepo)
   await writeRecord(
@@ -187,31 +208,105 @@ test('PR-1: 环境指针缺失/空/相对/目录不存在 → E_NO_PEER_REPO；�
     sessionTextOf('peer-1', 'chat', [userEvent('对端'), assistantEvent('对端的回答')]),
   )
 
-  usePeerEnv(t, undefined)
-  const noEnv = await service.handleRpc({ action: 'peerList' })
-  assert.equal(noEnv.ok, false)
-  assert.equal(noEnv.error.code, 'E_NO_PEER_REPO')
-  const readNoEnv = await service.handleRpc({ action: 'peerRead', id: 'self-1' })
-  assert.equal(readNoEnv.ok, false)
-  assert.equal(readNoEnv.error.code, 'E_NO_PEER_REPO')
-  assert.equal(JSON.stringify(noEnv).includes('self-1'), false, '不得自读插件工作副本')
-  assert.equal(JSON.stringify(noEnv).includes(configuredRepo), false, '错误里不得回显仓库路径')
+  process.env.DSH_DOTS_REPO_ROOT = pcWorkRoot
 
-  for (const bad of ['', '   ', 'relative/path', path.join(peerRepo, 'does-not-exist')]) {
+  // env 缺失 / 空串 / 空白 → PC 模式，只读本机共享工作副本。
+  for (const absent of [undefined, '', '   ']) {
+    if (absent === undefined) delete process.env[ENV_KEY]
+    else process.env[ENV_KEY] = absent
+    const pcList = await service.handleRpc({ action: 'peerList' })
+    assert.equal(pcList.ok, true, JSON.stringify(pcList))
+    assert.deepEqual(pcList.data.sessions.map((item) => item.id), ['pc-1'])
+    const pcRead = await service.handleRpc({ action: 'peerRead', id: 'pc-1' })
+    assert.equal(pcRead.ok, true, JSON.stringify(pcRead))
+    assert.equal(pcRead.data.session.owner, 'pc')
+  }
+
+  // env 存在但非法（相对路径 / 目录不存在）→ E_NO_PEER_REPO，绝不回落到 PC 工作副本。
+  for (const bad of ['relative/path', path.join(pcWorkRoot, 'does-not-exist')]) {
     process.env[ENV_KEY] = bad
     const res = await service.handleRpc({ action: 'peerList' })
     assert.equal(res.ok, false, `env=${JSON.stringify(bad)} 应为错误`)
     assert.equal(res.error.code, 'E_NO_PEER_REPO')
+    const readRes = await service.handleRpc({ action: 'peerRead', id: 'pc-1' })
+    assert.equal(readRes.ok, false)
+    assert.equal(readRes.error.code, 'E_NO_PEER_REPO')
+    assert.equal(JSON.stringify(res).includes('pc-1'), false, '嵌入模式不得读取 PC 工作副本')
+    assert.equal(JSON.stringify(res).includes(pcWorkRoot), false, '错误里不得回显仓库路径')
   }
+
   assert.equal(peerRepoRootOf({}), '')
   assert.equal(peerRepoRootOf({ [ENV_KEY]: 'relative' }), '')
   assert.equal(peerRepoRootOf({ [ENV_KEY]: `  ${peerRepo}  ` }), peerRepo)
 
-  // 配了 env 后只看到 peer 仓库，永远看不到插件自己的 self-1。
+  // env 指向真正的 peer 仓库：只看 peer 仓库，永远看不到 PC 工作副本。
   process.env[ENV_KEY] = peerRepo
   const list = await service.handleRpc({ action: 'peerList' })
   assert.equal(list.ok, true, JSON.stringify(list))
   assert.deepEqual(list.data.sessions.map((item) => item.id), ['peer-1'])
+})
+
+test('PR-1b: PC 根优先级 DSH_DOTS_REPO_ROOT → 废弃 DSH_DOTS_APP_FILES_DIR → 默认 <DSH_HOME>/dots/repos/<repoHash>/git-repo；只读不创建', async (t) => {
+  const root = await tempDir(t, 'dsh-peer-roots-')
+  const dshHome = path.join(root, 'dsh-home')
+  const repoUrl = 'https://example.invalid/fixture.git'
+  const defaultRepo = path.join(dshHome, 'dots', 'repos', repoHash(repoUrl), 'git-repo')
+  await ensureChats(defaultRepo)
+  await writeRecord(
+    defaultRepo,
+    'default-1',
+    sessionTextOf('default-1', 'chat', [userEvent('默认根'), assistantEvent('默认回答')]),
+  )
+  await mkdir(path.join(dshHome, 'dots'), { recursive: true })
+  await writeFile(
+    path.join(dshHome, 'dots', 'settings.json'),
+    `${JSON.stringify({ repoUrl })}\n`,
+    'utf8',
+  )
+
+  useEnv(t, {
+    DSH_HOME: dshHome,
+    [ENV_KEY]: undefined,
+    DSH_DOTS_REPO_ROOT: undefined,
+    DSH_DOTS_APP_FILES_DIR: undefined,
+  })
+
+  // 默认：只读 <DSH_HOME>/dots/repos/<repoHash>/git-repo，且不新建任何目录。
+  const before = await snapshotTree(dshHome)
+  const defaultList = await listPeerSessions()
+  assert.deepEqual(defaultList.sessions.map((item) => item.id), ['default-1'])
+  assert.deepEqual(await snapshotTree(dshHome), before, '只读解析不得创建/改写任何文件或目录')
+
+  // 废弃别名生效（等价于旧 DSH_DOTS_APP_FILES_DIR 通道）。
+  const aliasRoot = path.join(root, 'alias-root')
+  const aliasRepo = path.join(aliasRoot, 'git-repo')
+  await ensureChats(aliasRepo)
+  await writeRecord(aliasRepo, 'alias-1', sessionTextOf('alias-1', 'chat', [userEvent('别名')]))
+  process.env.DSH_DOTS_APP_FILES_DIR = aliasRoot
+  const aliasList = await listPeerSessions()
+  assert.deepEqual(aliasList.sessions.map((item) => item.id), ['alias-1'])
+
+  // 新 env 优先于废弃别名。
+  const overrideRoot = path.join(root, 'override-root')
+  const overrideRepo = path.join(overrideRoot, 'git-repo')
+  await ensureChats(overrideRepo)
+  await writeRecord(overrideRepo, 'override-1', sessionTextOf('override-1', 'chat', [userEvent('覆盖')]))
+  process.env.DSH_DOTS_REPO_ROOT = overrideRoot
+  const overrideList = await listPeerSessions()
+  assert.deepEqual(overrideList.sessions.map((item) => item.id), ['override-1'])
+
+  // 工作副本不存在 → E_NO_PEER_REPO（静态原因，错误里不含路径 / 夹具 id）。
+  process.env.DSH_DOTS_REPO_ROOT = path.join(root, 'missing-worktree')
+  await assert.rejects(
+    () => listPeerSessions(),
+    (error) => {
+      assert.equal(error.code, 'E_NO_PEER_REPO')
+      assert.equal(error.details && error.details.reason, 'pc-repo-unavailable')
+      assert.equal(JSON.stringify(error).includes(root), false, '错误里不得回显路径')
+      assert.equal(JSON.stringify(error).includes('default-1'), false, '错误里不得泄露记录 id')
+      return true
+    },
+  )
 })
 
 /* -------------------------------------------------------------------------- */
@@ -461,6 +556,7 @@ async function snapshotTree(root) {
       const abs = path.join(dir, entry.name)
       const key = rel === '' ? entry.name : `${rel}/${entry.name}`
       if (entry.isDirectory()) {
+        out[key] = { type: 'dir' }
         await walk(abs, key)
       } else if (entry.isFile()) {
         const [buffer, info] = await Promise.all([readFile(abs), stat(abs)])
@@ -499,36 +595,77 @@ test('PR-6: peerList + peerRead 前后仓库文件列表 / sha256 / mtime 完全
   assert.deepEqual(after, before, '只读调用不得新增/删除/改写任何仓库文件')
 })
 
-test('PR-7: 源码守卫：新模块无写 API / 无 DSH_HOME / 无 sessions 读 / 无 session-controller；复用导出器谓词', () => {
+test('PR-7: 源码守卫：读路径无写 API / mkdir / rename / git / 会话域；PC 根只做纯路径计算', () => {
   const pkgDir = path.resolve(import.meta.dirname, '..')
   const pure = readFileSync(path.join(pkgDir, 'src', 'chats', 'peerSessions.ts'), 'utf8')
   const io = readFileSync(path.join(pkgDir, 'src', 'chats', 'peerRead.ts'), 'utf8')
+  const tabletPure = readFileSync(path.join(pkgDir, 'src', 'chats', 'peerTabletSessions.ts'), 'utf8')
 
-  for (const [name, text] of [['peerSessions.ts', pure], ['peerRead.ts', io]]) {
+  for (const [name, text] of [
+    ['peerSessions.ts', pure],
+    ['peerTabletSessions.ts', tabletPure],
+    ['peerRead.ts', io],
+  ]) {
     assert.equal(
       /\b(?:writeFile|appendFile|mkdir|rename|unlink|truncate|createWriteStream|copyFile|rmdir|chmod|utimes|symlink|link)\s*\(/.test(text),
       false,
       `${name} 不得调用任何写 API`,
     )
     assert.equal(/\brm\s*\(/.test(text), false, `${name} 不得调用 rm`)
-    for (const banned of ['DSH_HOME', 'readSessions', 'readSessionEvents', 'listLocalSessions', 'sessionController', 'sessionPrompt', 'adopt']) {
+    for (const banned of [
+      'readSessions', 'readSessionEvents', 'listLocalSessions', 'sessionController', 'sessionPrompt', 'adopt',
+      'child_process', 'execFile', 'spawn(',
+    ]) {
       assert.equal(text.includes(banned), false, `${name} 不得出现 ${banned}`)
     }
   }
-  // 纯模块不碰 fs；必须 import 导出器的既有谓词/表，而不是复制第二份。
-  assert.equal(pure.includes('node:fs'), false, 'peerSessions 必须无 fs IO')
-  assert.match(pure, /from '\.\/exportChats\.js'/, 'peerSessions 必须复用导出器谓词/表')
+  // 纯模块不碰 fs / 不碰会话存储；必须 import 导出器的既有谓词/表，而不是复制第二份。
+  for (const [name, text] of [['peerSessions.ts', pure], ['peerTabletSessions.ts', tabletPure]]) {
+    assert.equal(text.includes('node:fs'), false, `${name} 必须无 fs IO`)
+    assert.match(text, /from '\.\/exportChats\.js'/, `${name} 必须复用导出器谓词/表`)
+  }
+  assert.equal(pure.includes('DSH_HOME'), false, 'peerSessions 不得碰宿主存储')
   assert.match(pure, /\bisPublishablePresetHeader\b/, '必须复用发布 preset 谓词')
   assert.match(pure, /\bpublishableEventOf\b/, '必须复用发布事件投影谓词')
+  assert.match(tabletPure, /\bparseTabletPeerRecord\b/, '新信封契约必须由共享解析函数提供')
 
-  // IO 模块只从 env 读仓库根；import 面不含插件自身的 settings/paths/git/sync。
+  // 读路径只从 env 计算仓库根（含 PC 默认根定位 DSH_HOME）；import 面不含插件自身
+  // settings/paths/git/sync/repoRoot/repoPath/peerExport（那些模块带写 API，不得进入读路径）。
   const imports = [...io.matchAll(/^import[\s\S]*?from\s+'[^']+'\s*$/gm)].map((match) => match[0]).join('\n')
-  for (const banned of ['engine/settings', 'engine/paths', 'engine/git', 'sync/', 'readSessions', 'settings']) {
+  for (const banned of [
+    'engine/settings', 'engine/paths', 'engine/git', 'sync/', 'repoRoot', 'repoPath', 'peerExport',
+    'readSessions', 'settings', 'node:child_process',
+  ]) {
     assert.equal(imports.includes(banned), false, `peerRead 不得 import ${banned}`)
   }
-  assert.match(io, /process\.env/, 'peerRead 只经环境变量解析仓库根')
+  // fs/promises 只允许读 API；写/mkdir/rename 等名字连 import 都不许出现。
+  const fsImport = /import\s*\{([^}]*)\}\s*from\s*'node:fs\/promises'/.exec(io)
+  assert.ok(fsImport, 'peerRead 必须从 node:fs/promises 读取')
+  const fsNames = fsImport[1].split(',').map((name) => name.trim()).filter((name) => name !== '')
+  assert.ok(fsNames.length > 0)
+  for (const name of fsNames) {
+    assert.ok(
+      ['lstat', 'readFile', 'readdir', 'realpath', 'stat'].includes(name),
+      `peerRead 只允许 import 只读 fs API，收到 ${name}`,
+    )
+  }
+  assert.equal(
+    /(?:^|\n)import\s+(?!type\s)[^;]*from\s+'node:fs'/.test(io),
+    false,
+    'peerRead 不得 import 同步 fs 值 API（含写/探测 API；type-only 导入可接受）',
+  )
+  assert.equal(/\bfrom\s+'node:child_process'/.test(io), false, 'peerRead 不得 import git/子进程')
+  // 读路径不得出现宿主会话存储路径或会话控制器。
+  assert.equal(/['"`]sessions['"`]/.test(io), false, 'peerRead 不得读宿主 sessions 目录')
+  assert.equal(io.includes('DSH_HOME'), true, 'PC 模式需要 DSH_HOME 定位插件共享工作副本')
+  assert.match(io, /DSH_DOTS_REPO_ROOT/, 'PC 模式必须支持 DSH_DOTS_REPO_ROOT')
+  assert.match(io, /DSH_DOTS_APP_FILES_DIR/, 'PC 模式必须保留废弃别名 DSH_DOTS_APP_FILES_DIR')
+  assert.match(io, /process\.env/, 'peerRead 经环境变量解析仓库根')
   assert.equal(io.includes('engine/errors.js'), true, 'peerRead 使用现有 typed 错误机制')
   assert.match(io, /E_NO_PEER_REPO/)
   assert.match(io, /E_PEER_BAD_RECORD/)
   assert.match(io, /E_NOT_FOUND/)
+  assert.match(io, /from '\.\/peerTabletSessions\.js'/, '读路径必须复用新信封契约')
+  assert.match(io, /\bparseTabletPeerRecord\b/, '读路径必须用共享解析校验 tablet 记录')
+  assert.match(io, /\bCHAT_SESSIONS_DIR\b/, '读路径必须使用契约常量而非字面量')
 })
