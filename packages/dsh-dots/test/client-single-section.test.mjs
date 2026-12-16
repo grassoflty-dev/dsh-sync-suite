@@ -45,13 +45,16 @@ test('dist/client.js 只注册一个 settings.section', () => {
   )
 })
 
-test('dist/client.js 恰好三个显式注册：main + sidebar.panellist + settings.section', () => {
-  // b66 Stage-1：对端只读会话页新增 main / sidebar.panellist；settings.section 仍恰好一个。
-  assert.equal(matches(builtText, /ctx\.slots\.inject\(/g), 3, '必须恰好三次 slot 注入')
-  assert.equal(matches(builtText, /ctx\.slots\.register\(/g), 3, '必须恰好三次显式注册')
+test('dist/client.js 恰好五个显式注册：既有三个 + 两个 Dots 模式 list 条目', () => {
+  // b66 Stage-1：对端只读会话页新增 main / sidebar.panellist；
+  // retarget（b69 mod-plugin-dots-mode）：再追加行尾标记与 header pill；settings.section 仍恰好一个。
+  assert.equal(matches(builtText, /ctx\.slots\.inject\(/g), 5, '必须恰好五次 slot 注入')
+  assert.equal(matches(builtText, /ctx\.slots\.register\(/g), 5, '必须恰好五次显式注册')
   assert.equal(matches(builtText, /name:\s*'main'/g), 1, "name: 'main' 必须恰好一次")
   assert.equal(matches(builtText, /name:\s*'sidebar\.panellist'/g), 1, "name: 'sidebar.panellist' 必须恰好一次")
   assert.equal(matches(builtText, /name:\s*'settings\.section'/g), 1, "name: 'settings.section' 必须恰好一次")
+  assert.equal(matches(builtText, /name:\s*'sidebar\.session\.row\.trailing'/g), 1, "name: 'sidebar.session.row.trailing' 必须恰好一次")
+  assert.equal(matches(builtText, /name:\s*'conversation\.session\.header\.actions'/g), 1, "name: 'conversation.session.header.actions' 必须恰好一次")
   assert.match(builtText, /const PEER_PANEL_ID = 'dots-peer'/, '对端面板 id 必须是 dots-peer')
   assert.match(
     builtText,
@@ -204,15 +207,19 @@ function textOf(node) {
   return ''
 }
 
-test('运行时：三个显式注册，settings.section 仍恰好一个，label 为 DSH-dots', async () => {
+test('运行时：五个显式注册，settings.section 仍恰好一个，label 为 DSH-dots', async () => {
   const mod = await loadClient()
   const { sections, registrations, injects } = applyAndCapture(mod)
-  assert.deepEqual(injects, ['main', 'sidebar.panellist', 'settings.section'], '必须恰好注入这三个 slot')
-  assert.equal(registrations.length, 3, '运行时必须恰好三个显式注册')
+  const expected = [
+    'main', 'sidebar.panellist', 'settings.section',
+    'sidebar.session.row.trailing', 'conversation.session.header.actions'
+  ]
+  assert.deepEqual(injects, expected, '必须恰好注入这五个 slot')
+  assert.equal(registrations.length, 5, '运行时必须恰好五个显式注册')
   assert.deepEqual(
     registrations.map((entry) => entry.options.name),
-    ['main', 'sidebar.panellist', 'settings.section'],
-    '注册的名称与顺序固定：main → sidebar.panellist → settings.section'
+    expected,
+    '注册的名称与顺序固定：既有三个 → 两个 Dots 模式 list 条目'
   )
   assert.equal(sections.length, 1, '运行时必须只有一个 settings.section')
   assert.equal(sections[0].options.id, 'dots')

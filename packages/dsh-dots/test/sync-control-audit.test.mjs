@@ -375,7 +375,8 @@ async function loadPanel() {
           register(options, component) { registers.push({ options, component }); return function () {} }
         }
       })
-      assert.equal(registers.length, 3, 'loader 必须恰好注册三个 slot 组件（main + sidebar.panellist + settings.section）')
+      // retarget（b69 mod-plugin-dots-mode）：新增行尾标记与 header pill 两个 list 条目。
+      assert.equal(registers.length, 5, 'loader 必须恰好注册五个 slot 组件（既有三个 + 两个 Dots 模式 list 条目）')
       const section = registers.find((entry) => entry.options.name === 'settings.section')
       assert.ok(section, '必须注册 settings.section 组件')
       return { Panel: section.component, injects, registers }
@@ -668,9 +669,9 @@ test('PLUGIN-3: clicking EVERY shipped button issues no banned sync RPC action',
 
 test('PLUGIN-4: dormant legacy SettingsPanel is not registered (its controls are provably unreachable)', () => {
   const src = readFileSync(clientSrcPath, 'utf8')
-  // b66 Stage-1：三个显式注册（main + sidebar.panellist + settings.section）；settings 仍恰好一个。
-  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 3, '必须恰好三个 slot 注入')
-  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 3, '必须恰好三个显式注册')
+  // b66 Stage-1 + b69：五个显式注册（既有三个 + 两个 Dots 模式 list 条目）；settings 仍恰好一个。
+  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 5, '必须恰好五个 slot 注入')
+  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 5, '必须恰好五个显式注册')
   const registration = sliceRegion(src, 'ctx.slots.register(', 'return { inject: inject, apply: apply }')
   assert.equal(
     (src.match(/name:\s*'settings\.section'/g) || []).length,

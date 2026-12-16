@@ -240,8 +240,11 @@ async function loadLeanPanel() {
         slots: {
           inject(name, cb) {
             assert.ok(
-              ['main', 'sidebar.panellist', 'settings.section'].includes(name),
-              `本插件只注入这三个 slot，收到: ${name}`
+              [
+                'main', 'sidebar.panellist', 'settings.section',
+                'sidebar.session.row.trailing', 'conversation.session.header.actions'
+              ].includes(name),
+              `本插件只注入这五个 slot，收到: ${name}`
             )
             cb()
             return function () {}
@@ -311,8 +314,11 @@ function renderSections(mod) {
     slots: {
       inject(name, cb) {
         assert.ok(
-          ['main', 'sidebar.panellist', 'settings.section'].includes(name),
-          `本插件只注入这三个 slot，收到: ${name}`
+          [
+            'main', 'sidebar.panellist', 'settings.section',
+            'sidebar.session.row.trailing', 'conversation.session.header.actions'
+          ].includes(name),
+          `本插件只注入这五个 slot，收到: ${name}`
         )
         cb()
         return function () {}
@@ -327,8 +333,11 @@ function renderSections(mod) {
   mod.apply(ctx)
   assert.deepEqual(
     all.map((entry) => entry.options.name),
-    ['main', 'sidebar.panellist', 'settings.section'],
-    '三个显式注册的名称与顺序固定'
+    [
+      'main', 'sidebar.panellist', 'settings.section',
+      'sidebar.session.row.trailing', 'conversation.session.header.actions'
+    ],
+    '五个显式注册的名称与顺序固定（既有三个 + 两个 Dots 模式 list 条目）'
   )
   return sections
 }

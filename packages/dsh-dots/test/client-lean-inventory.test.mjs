@@ -144,8 +144,12 @@ async function loadMergedPanel() {
         }
       }
       mod.apply(ctx)
-      assert.deepEqual(injects, ['main', 'sidebar.panellist', 'settings.section'], '三个 slot 注入固定')
-      assert.deepEqual(names, ['main', 'sidebar.panellist', 'settings.section'], '三个显式注册固定')
+      // retarget（b69 mod-plugin-dots-mode）：新增行尾标记与 header pill 两个 list 条目。
+      assert.deepEqual(injects, [
+        'main', 'sidebar.panellist', 'settings.section',
+        'sidebar.session.row.trailing', 'conversation.session.header.actions'
+      ], '五个 slot 注入固定')
+      assert.deepEqual(names, injects, '五个显式注册固定')
       assert.ok(Panel, '必须注册 settings.section 组件')
       return Panel
     })()

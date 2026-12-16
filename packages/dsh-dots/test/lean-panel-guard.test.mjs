@@ -129,7 +129,8 @@ async function loadPanel() {
           register(options, component) { registers.push({ options, component }); return function () {} }
         }
       })
-      assert.equal(registers.length, 3, 'loader 必须恰好注册三个 slot 组件（main + sidebar.panellist + settings.section）')
+      // retarget（b69 mod-plugin-dots-mode）：新增行尾标记与 header pill 两个 list 条目。
+      assert.equal(registers.length, 5, 'loader 必须恰好注册五个 slot 组件（既有三个 + 两个 Dots 模式 list 条目）')
       const section = registers.find((entry) => entry.options.name === 'settings.section')
       assert.ok(section, '必须注册 settings.section 组件')
       return { Panel: section.component, injects, registers }
@@ -301,17 +302,23 @@ async function click(mount, label) {
 /* ========================================================================== */
 test('G1: exactly one settings.section registration with the exact shipped id/label/order', async () => {
   const { injects, registers } = await loadPanel()
-  // b66 Stage-1：新增 main + sidebar.panellist；settings.section 仍恰好一个。
+  // b66 Stage-1：新增 main + sidebar.panellist；b69 再追加两个 Dots 模式 list 条目；settings.section 仍恰好一个。
   assert.deepEqual(
     injects,
-    ['main', 'sidebar.panellist', 'settings.section'],
-    '插件必须恰好注入这三个 slot'
+    [
+      'main', 'sidebar.panellist', 'settings.section',
+      'sidebar.session.row.trailing', 'conversation.session.header.actions'
+    ],
+    '插件必须恰好注入这五个 slot'
   )
-  assert.equal(registers.length, 3, '插件必须恰好注册三个显式条目')
+  assert.equal(registers.length, 5, '插件必须恰好注册五个显式条目')
   assert.deepEqual(
     registers.map((entry) => entry.options.name),
-    ['main', 'sidebar.panellist', 'settings.section'],
-    '注册名称与顺序固定：main → sidebar.panellist → settings.section'
+    [
+      'main', 'sidebar.panellist', 'settings.section',
+      'sidebar.session.row.trailing', 'conversation.session.header.actions'
+    ],
+    '注册名称与顺序固定：main → sidebar.panellist → settings.section → 两个 Dots 模式 list 条目'
   )
   const reg = registers.find((entry) => entry.options.name === 'settings.section')
   assert.ok(reg, '必须恰好有一个 settings.section')
@@ -333,8 +340,8 @@ test('G1: exactly one settings.section registration with the exact shipped id/la
   assert.equal(main.options.key, icon.options.id, 'main.key 必须等于 sidebar.panellist.id')
   assert.equal(icon.options.label(), zh['peer.title'], '侧边栏标签必须取 peer.title')
   const src = readFileSync(clientSrcPath, 'utf8')
-  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 3, '必须恰好三次 slot 注入')
-  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 3, '必须恰好三次显式注册')
+  assert.equal((src.match(/ctx\.slots\.inject\s*\(/g) || []).length, 5, '必须恰好五次 slot 注入')
+  assert.equal((src.match(/ctx\.slots\.register\s*\(/g) || []).length, 5, '必须恰好五次显式注册')
   assert.equal((src.match(/name:\s*'settings\.section'/g) || []).length, 1, 'settings.section 注册必须恰好一次')
 })
 
@@ -604,8 +611,8 @@ test('G8: no token plaintext in tree or console; copy writes only compact DSHDOT
 /* ========================================================================== */
 test('G9: single registered view; dormant SettingsPanel/RemotePanel deleted (never mountable)', async () => {
   const { registers } = await loadPanel()
-  // b66 Stage-1：三个显式注册中仍只有一个 settings.section（main/sidebar.panellist 是只读对端页）。
-  assert.equal(registers.length, 3, '三个显式注册')
+  // b66 Stage-1 + b69：五个显式注册中仍只有一个 settings.section（其余是只读对端页与 Dots 模式标记）。
+  assert.equal(registers.length, 5, '五个显式注册')
   assert.equal(
     registers.filter((entry) => entry.options.name === 'settings.section').length,
     1,

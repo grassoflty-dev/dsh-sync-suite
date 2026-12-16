@@ -148,7 +148,9 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
     'peer.messages', 'peer.updated', 'peer.workspace', 'peer.role.user', 'peer.role.assistant',
     'peer.error', 'peer.integrity', 'peer.tooLarge',
     // b68 Stage-2：双来源对端页 —— 平板 owner 标签、同名冲突徽标、平板端继续说明。
-    'peer.collision', 'peer.continueOnTablet'
+    'peer.collision', 'peer.continueOnTablet',
+    // b69 mod-plugin-dots-mode：会话模式徽标（官方对话 / Dots 模式）与 Dots 会话标记文案。
+    'peer.mode.official', 'peer.mode.dots'
   ]
   for (const [lang, dict] of [['en', en], ['zh', zh]]) {
     for (const key of shippedKeys) {
@@ -182,8 +184,9 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   // b66 Stage-1：新增 `peer.*` 23 个只读对端会话页 key（无工具行，故不含 `peer.tool.*`）→ **138**。
   // b68 Stage-2：双来源对端页新增 `peer.owner.tablet`（平板端 owner 标签）、
   // `peer.collision`（同名冲突徽标）、`peer.continueOnTablet`（平板端继续说明）→ **141**。
+  // b69 mod-plugin-dots-mode：新增会话模式徽标 `peer.mode.official` / `peer.mode.dots` → **143**。
   // 精确计数同时阻止整批复活与误删；新 key 还必须在上面逐条点名，改名会当场失败。
-  assert.equal(Object.keys(en).length, 141, `locale 应恰好 141 个 shipped key，实际 ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 143, `locale 应恰好 143 个 shipped key，实际 ${Object.keys(en).length}`)
   // b66 Stage-1：对端页占位符 key 必须带占位符并中英各自翻译。
   for (const [key, placeholder] of [
     ['peer.messages', '{n}'], ['peer.updated', '{stamp}'], ['peer.workspace', '{name}'],
@@ -198,13 +201,20 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   for (const key of ['peer.title', 'peer.empty', 'peer.emptyHint', 'peer.unavailable', 'peer.localCopy',
     'peer.refresh', 'peer.back', 'peer.retry', 'peer.continueOnOwner', 'peer.continueOnTablet', 'peer.missing',
     'peer.noMessages', 'peer.owner.pc', 'peer.owner.tablet', 'peer.collision',
+    'peer.mode.official', 'peer.mode.dots',
     'peer.role.user', 'peer.role.assistant', 'peer.integrity', 'peer.tooLarge']) {
     assert.notEqual(en[key], zh[key], `${key} 中英文案必须各自翻译，不许照抄`)
   }
   assert.match(zh['peer.unavailable'], /不可用/, '不可用态必须明说「不可用」')
   assert.match(en['peer.unavailable'], /[Uu]navailable/, 'en 不可用态必须明说 unavailable')
-  assert.equal(zh['peer.title'], '电脑端会话')
-  assert.equal(en['peer.title'], 'PC sessions')
+  // retarget（b69 mod-plugin-dots-mode）：并入「本地 DSH」后页面标题改为同步会话（PC + 平板来源）。
+  assert.equal(zh['peer.title'], '同步会话')
+  assert.equal(en['peer.title'], 'Sync sessions')
+  // b69：模式徽标精确字面（官方对话 / Dots 模式）。
+  assert.equal(zh['peer.mode.official'], '官方对话')
+  assert.equal(en['peer.mode.official'], 'Official chat')
+  assert.equal(zh['peer.mode.dots'], 'Dots 模式')
+  assert.equal(en['peer.mode.dots'], 'Dots mode')
   // b68 Stage-2：owner 标签必须是「电脑端 / 平板端」（en PC / Tablet）。
   assert.equal(zh['peer.owner.pc'], '电脑端')
   assert.equal(en['peer.owner.pc'], 'PC')
@@ -212,11 +222,11 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   assert.equal(en['peer.owner.tablet'], 'Tablet')
   assert.match(zh['peer.collision'], /同名/)
   assert.match(en['peer.collision'], /Same id/i)
-  // preset 是产品标识（Chat / Dots），两种语言都保留原文。
-  assert.equal(zh['peer.preset.chat'], 'Chat')
-  assert.equal(en['peer.preset.chat'], 'Chat')
-  assert.equal(zh['peer.preset.dots'], 'Dots')
-  assert.equal(en['peer.preset.dots'], 'Dots')
+  // retarget（b69 mod-plugin-dots-mode）：preset 显示名跟随产品改名（官方对话 / Dots 模式），key 保留。
+  assert.equal(zh['peer.preset.chat'], '官方对话')
+  assert.equal(en['peer.preset.chat'], 'Official chat')
+  assert.equal(zh['peer.preset.dots'], 'Dots 模式')
+  assert.equal(en['peer.preset.dots'], 'Dots mode')
   // b50：投递那 8 条与采纳那 11 条同一条纪律——都要带 `{code}` 占位符、都要中英各自翻译。
   for (const key of [
     'lean.chatPrompt.invalid', 'lean.chatPrompt.sessionNotReady', 'lean.chatPrompt.sessionUnknown',

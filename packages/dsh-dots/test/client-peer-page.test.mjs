@@ -2,8 +2,9 @@
  * b66 Stage-1 — 对端（电脑端 chats/ 投影）只读会话页的客户端守卫。
  *
  * 钉住：
- *  1) apply(ctx) 恰好注册三个 slot：main（key=dots-peer）+ sidebar.panellist
- *     （id=dots-peer / order=20 / label=peer.title）+ 既有的唯一 settings.section。
+ *  1) apply(ctx) 注册五个 slot：main（key=dots-peer）+ sidebar.panellist
+ *     （id=dots-peer / order=20 / label=peer.title）+ 既有的唯一 settings.section
+ *     + b69 追加的 sidebar.session.row.trailing / conversation.session.header.actions。
  *  2) 页面只读：mount 调 peerList，开行调 peerRead；无输入框 / 发送 / 继续对话 /
  *     路由 / iframe / dangerouslySetInnerHTML；请求 action 只可能是 peerList / peerRead。
  *  3) 状态：loading / list / empty / unavailable / error（missing / integrity /
@@ -285,15 +286,19 @@ function assertOnlyPeerActions(calls) {
 
 test('注册：三个 slot 与既有唯一 settings.section 精确不变', async () => {
   const { injects, registrations, Page } = await loadModule()
+  // retarget（b69 mod-plugin-dots-mode）：新增行尾标记与 header pill 两个 list 条目。
   assert.deepEqual(
     injects,
-    ['main', 'sidebar.panellist', 'settings.section'],
-    '必须恰好注入 main / sidebar.panellist / settings.section'
+    [
+      'main', 'sidebar.panellist', 'settings.section',
+      'sidebar.session.row.trailing', 'conversation.session.header.actions'
+    ],
+    '必须恰好注入 main / sidebar.panellist / settings.section / 两个 Dots 模式 list 条目'
   )
   assert.deepEqual(
     registrations.map((entry) => entry.options.name),
-    ['main', 'sidebar.panellist', 'settings.section'],
-    '三个显式注册，顺序固定'
+    injects,
+    '五个显式注册，顺序固定'
   )
   const main = registrations[0]
   const panel = registrations[1]
@@ -357,6 +362,19 @@ test('列表：标题 / owner / preset / 消息数 / 更新时间，只有刷新
   assert.ok(text.includes('Dots session'), '必须显示第二个标题')
   assert.ok(text.includes(zh['peer.owner.pc']), '必须显示 owner 标签（电脑端）')
   assert.ok(text.includes(zh['peer.preset.chat']) && text.includes(zh['peer.preset.dots']), '必须显示 preset 标签')
+  // b69 mod-plugin-dots-mode：标题为同步会话，行上显示模式徽标（官方中性 / Dots 业务蓝）。
+  assert.ok(text.includes(zh['peer.title']), '必须显示同步会话标题')
+  assert.equal(zh['peer.title'], '同步会话')
+  const modeBadges = nodesOf(tree).filter((node) => node.props && node.props['data-peer-badge'] === 'mode')
+  assert.equal(modeBadges.length, 2, '每行必须恰好一个模式徽标')
+  assert.equal(textOf(modeBadges[0]), zh['peer.mode.official'], 'chat 行徽标为官方对话')
+  assert.equal(modeBadges[0].props['data-peer-mode'], 'official')
+  assert.equal(textOf(modeBadges[1]), zh['peer.mode.dots'], 'dots 行徽标为 Dots 模式')
+  assert.equal(modeBadges[1].props['data-peer-mode'], 'dots')
+  assert.match(modeBadges[1].props.style.color, /var\(--dsw-alias-state-business-primary\)/, 'Dots 徽标前景用业务蓝 primary')
+  assert.match(modeBadges[1].props.style.background, /var\(--dsw-alias-state-business-tertiary\)/, 'Dots 徽标背景用业务蓝 tertiary')
+  assert.match(modeBadges[1].props.style.border, /var\(--dsw-alias-state-business-primary\)/, 'Dots 徽标边框用业务蓝 primary')
+  assert.equal(/business/.test(String(modeBadges[0].props.style.color)), false, '官方行保持中性，不用业务蓝')
   assert.ok(text.includes(zh['peer.messages'].replace('{n}', '3')), '必须显示 meta 的消息数')
   assert.ok(text.includes(zh['peer.updated'].replace('{stamp}', '01-02 03:04')), '必须显示更新时间')
   assert.ok(text.includes(zh['peer.localCopy']), '必须显示「非实时」静态说明')
@@ -399,6 +417,42 @@ test('开行：调用 peerRead，按 user/assistant 顺序渲染纯文本（含 
   assert.equal(nodesOf(tree).filter((node) => node.type === 'b').length, 0, 'HTML 标签不得被解析为节点')
   assertReadOnlyTree(tree)
   assert.deepEqual(calls.map((c) => c.action), ['peerList', 'peerRead'], '只允许 peerList + peerRead')
+  mounted.unmount()
+})
+
+test('b69：只读视图显示模式徽标（dots → Dots 模式 + 业务蓝），只读/无 composer 不变', async () => {
+  const dotsRead = {
+    ok: true,
+    data: {
+      session: {
+        ...READ_OK.data.session,
+        id: 's2',
+        title: 'Dots session',
+        preset: 'dots',
+        messages: [{ role: 'user', text: 'add a schedule' }]
+      }
+    }
+  }
+  const { mounted, calls } = await renderPage({
+    peerList: listOf([
+      { id: 's2', title: 'Dots session', preset: 'dots', owner: 'pc', messageCount: 1, updatedAt: '2020-01-03T04:05:06' }
+    ]),
+    peerRead: dotsRead
+  })
+  await buttonOf(mounted.tree, 'row').props.onClick()
+  await settle()
+  const tree = mounted.tree
+  assert.equal(tree.props['data-peer'], 'read')
+  const badges = nodesOf(tree).filter((node) => node.props && node.props['data-peer-badge'] === 'mode')
+  assert.equal(badges.length, 1, '只读视图必须恰好一个模式徽标')
+  assert.equal(textOf(badges[0]), zh['peer.mode.dots'], 'dots 只读视图徽标为 Dots 模式')
+  assert.equal(badges[0].props['data-peer-mode'], 'dots')
+  assert.match(badges[0].props.style.color, /var\(--dsw-alias-state-business-primary\)/)
+  assert.match(badges[0].props.style.background, /var\(--dsw-alias-state-business-tertiary\)/)
+  assert.ok(textOf(tree).includes(zh['peer.owner.pc']), '只读视图仍显示 owner 标签')
+  assert.ok(textOf(tree).includes(zh['peer.continueOnOwner']), '只读继续说明保留')
+  assertReadOnlyTree(tree)
+  assertOnlyPeerActions(calls)
   mounted.unmount()
 })
 

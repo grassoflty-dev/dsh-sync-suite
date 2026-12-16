@@ -106,8 +106,11 @@ function renderPanel(mod, which) {
     slots: {
       inject(name, cb) {
         assert.ok(
-          ['main', 'sidebar.panellist', 'settings.section'].includes(name),
-          `本插件只注入这三个 slot，收到: ${name}`
+          [
+            'main', 'sidebar.panellist', 'settings.section',
+            'sidebar.session.row.trailing', 'conversation.session.header.actions'
+          ].includes(name),
+          `本插件只注入这五个 slot，收到: ${name}`
         )
         cb()
         return function () {}
@@ -200,10 +203,13 @@ test('Card/Field 不得再用 arguments 取 children（React 不会这样传）'
 test('merged panel：同步组精简为地址/令牌/状态/一个动作（旧断言 retarget，旧能力 UI-dormant）', async () => {
   const { mod } = await loadClient()
   const { tree, registered } = renderPanel(mod)
-  assert.equal(registered.length, 3, '三个显式注册：main + sidebar.panellist + settings.section')
+  assert.equal(registered.length, 5, '五个显式注册：既有三个 + Dots 模式行尾/header 两个 list 条目')
   assert.deepEqual(
     registered.map((options) => options.name),
-    ['main', 'sidebar.panellist', 'settings.section'],
+    [
+      'main', 'sidebar.panellist', 'settings.section',
+      'sidebar.session.row.trailing', 'conversation.session.header.actions'
+    ],
     '注册名称与顺序固定'
   )
   assert.equal(

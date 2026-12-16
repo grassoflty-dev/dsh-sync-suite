@@ -29,7 +29,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: chat
-        name: Chat
+        name: 官方对话
         description: 纯对话模式：只有对话与上下文压缩，无文件读写、无 shell、无搜索、无第三方工具。
         order: 4
         plugins:
@@ -103,7 +103,7 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: dots
-        name: Dots
+        name: Dots 模式
         description: dots 模式：对话并可按需读取和调整用户的日程与定时任务，所有操作以实际执行结果为准。
         order: 5
         plugins:

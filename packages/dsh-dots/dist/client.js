@@ -195,7 +195,7 @@ window.__ModuleLoader__.load({
       "lean.remote.start.failed": "监听启动失败",
       "lean.remote.listener-failed": "监听已失效（{code}）：{message}。面板不再显示「正在接受连接」。请点「停止接受连接」再点「开始接受连接」；若反复失败，请检查端口是否已被别的程序占用、网卡是否还连着。",
       // b66 Stage-1 / b68 Stage-2：对端（电脑端 chats/ 投影 + 平板端信封）只读会话页；无工具行，故不含 peer.tool.*。
-      "peer.title": "电脑端会话",
+      "peer.title": "同步会话",
       "peer.loading": "加载中…",
       "peer.empty": "还没有电脑端会话",
       "peer.emptyHint": "电脑端推送会话后，这里会显示本机最近同步到的只读副本。",
@@ -211,8 +211,11 @@ window.__ModuleLoader__.load({
       "peer.owner.pc": "电脑端",
       "peer.owner.tablet": "平板端",
       "peer.collision": "同名会话（来源不同）",
-      "peer.preset.chat": "Chat",
-      "peer.preset.dots": "Dots",
+      "peer.preset.chat": "官方对话",
+      "peer.preset.dots": "Dots 模式",
+      // b69 mod-plugin-dots-mode：会话模式徽标 / 行尾标记 / header pill 的文案。
+      "peer.mode.official": "官方对话",
+      "peer.mode.dots": "Dots 模式",
       "peer.messages": "共 {n} 条消息",
       "peer.updated": "更新于 {stamp}",
       "peer.workspace": "工作区：{name}",
@@ -372,7 +375,7 @@ window.__ModuleLoader__.load({
       "lean.remote.start.failed": "Listener failed to start",
       "lean.remote.listener-failed": "Listener failed ({code}): {message}. The panel no longer claims it is accepting. Click “Stop accepting connections”, then “Start accepting connections”; if it keeps failing, check whether another program took the port or the network adapter is still connected.",
       // b66 Stage-1 / b68 Stage-2: read-only peer (PC chats/ + tablet envelopes) page; no tool rows, so no peer.tool.*.
-      "peer.title": "PC sessions",
+      "peer.title": "Sync sessions",
       "peer.loading": "Loading…",
       "peer.empty": "No PC sessions yet",
       "peer.emptyHint": "Once the PC publishes sessions, their last synced read-only copy appears here.",
@@ -388,8 +391,11 @@ window.__ModuleLoader__.load({
       "peer.owner.pc": "PC",
       "peer.owner.tablet": "Tablet",
       "peer.collision": "Same id from different sources",
-      "peer.preset.chat": "Chat",
-      "peer.preset.dots": "Dots",
+      "peer.preset.chat": "Official chat",
+      "peer.preset.dots": "Dots mode",
+      // b69 mod-plugin-dots-mode: mode badge / row mark / header pill copy.
+      "peer.mode.official": "Official chat",
+      "peer.mode.dots": "Dots mode",
       "peer.messages": "{n} messages",
       "peer.updated": "Updated {stamp}",
       "peer.workspace": "Workspace: {name}",
@@ -2007,15 +2013,35 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------
     const PEER_PANEL_ID = 'dots-peer'
 
+    // b69 mod-plugin-dots-mode：Dots 模式 = 会话 preset 的只读视觉标记。
+    // 只读业务蓝 token（light/dark 由宿主主题定义），新代码不写任何硬编码色值。
+    const DOTS_MODE_TOKENS = {
+      accent: 'var(--dsw-alias-state-business-primary)',
+      accentSoft: 'var(--dsw-alias-state-business-tertiary)'
+    }
+
     const PEER_STYLES = {
       root: Object.assign({}, S.root, { gap: 12 }),
       head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
       title: { fontSize: 16, fontWeight: 600, margin: 0, color: C.labelPrimary },
       note: { fontSize: 11.5, margin: 0, color: C.labelTertiary, lineHeight: 1.5 },
       meta: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: C.labelTertiary },
+      badges: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
       badge: {
         alignSelf: 'flex-start', fontSize: 11, padding: '2px 6px', borderRadius: 999,
         border: '1px solid ' + C.borderL2, color: C.labelTertiary, background: C.bgFloat
+      },
+      // Dots 模式：业务蓝 pill；官方对话：中性 pill（官方行保持不抢眼）。
+      badgeDots: {
+        display: 'inline-flex', alignItems: 'center', alignSelf: 'center', fontSize: 11, fontWeight: 500,
+        lineHeight: 1.4, padding: '1px 7px', borderRadius: 999, whiteSpace: 'nowrap',
+        border: '1px solid ' + DOTS_MODE_TOKENS.accent, color: DOTS_MODE_TOKENS.accent,
+        background: DOTS_MODE_TOKENS.accentSoft
+      },
+      badgeOfficial: {
+        display: 'inline-flex', alignItems: 'center', alignSelf: 'center', fontSize: 11, fontWeight: 500,
+        lineHeight: 1.4, padding: '1px 7px', borderRadius: 999, whiteSpace: 'nowrap',
+        border: '1px solid ' + C.borderL2, color: C.labelSecondary, background: C.bgFloat
       },
       actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
       row: {
@@ -2057,8 +2083,19 @@ window.__ModuleLoader__.load({
       return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0
     }
 
-    function peerPresetKey(preset) {
-      return preset === 'dots' ? 'peer.preset.dots' : 'peer.preset.chat'
+    /** 会话模式文案 key：dots 模式走业务蓝 pill，官方对话/未知值走中性 pill。 */
+    function peerModeKey(preset) {
+      return preset === 'dots' ? 'peer.mode.dots' : 'peer.mode.official'
+    }
+
+    /** 对端页的模式徽标（只读文本，非交互）。 */
+    function peerModeBadge(preset, translate) {
+      const dots = preset === 'dots'
+      return h('span', {
+        style: dots ? PEER_STYLES.badgeDots : PEER_STYLES.badgeOfficial,
+        'data-peer-badge': 'mode',
+        'data-peer-mode': dots ? 'dots' : 'official'
+      }, translate(peerModeKey(preset)))
     }
 
     /** owner 标签 / 继续说明的 locale key：只认 'tablet'，其余（含缺省）按电脑端处理。 */
@@ -2223,7 +2260,6 @@ window.__ModuleLoader__.load({
         const sessionOwner = asText(s.owner) === 'tablet' ? 'tablet' : 'pc'
         const metaParts = [
           tr(peerOwnerKey(sessionOwner)),
-          tr(peerPresetKey(s.preset)),
           tr('peer.messages', { n: peerCount(s.messageCount) })
         ]
         const stamp = fmtStamp(asText(s.updatedAt), Date.now())
@@ -2233,7 +2269,9 @@ window.__ModuleLoader__.load({
           { style: PEER_STYLES.root, 'data-peer': 'read' },
           backBtn,
           h('h3', { style: PEER_STYLES.title }, asText(s.title) || asText(s.id)),
-          h('div', { style: PEER_STYLES.meta }, metaParts.join(' · ')),
+          h('div', { style: PEER_STYLES.meta },
+            peerModeBadge(s.preset, tr),
+            h('span', null, metaParts.join(' · '))),
           h('p', { style: PEER_STYLES.note }, tr(peerContinueKey(sessionOwner))),
           h('p', { style: PEER_STYLES.note }, tr('peer.localCopy')),
           messages.length === 0
@@ -2301,7 +2339,6 @@ window.__ModuleLoader__.load({
             const stamp = fmtStamp(asText(r.updatedAt), Date.now())
             const metaParts = [
               tr(peerOwnerKey(rowOwner)),
-              tr(peerPresetKey(r.preset)),
               tr('peer.messages', { n: peerCount(r.messageCount) })
             ]
             if (stamp) metaParts.push(tr('peer.updated', { stamp: stamp }))
@@ -2321,7 +2358,9 @@ window.__ModuleLoader__.load({
                 onClick: function () { openSession(id, rowDeviceId) }
               },
               h('span', { style: PEER_STYLES.rowTitle }, asText(r.title) || id),
-              collisionBadge,
+              h('span', { style: PEER_STYLES.badges },
+                peerModeBadge(r.preset, tr),
+                collisionBadge),
               h('span', { style: PEER_STYLES.meta }, metaParts.join(' · '))
             )
           }),
@@ -2334,6 +2373,70 @@ window.__ModuleLoader__.load({
 
     // 供新测试直接对拍错误映射（纯函数，无副作用）。
     PeerSessionsPage.peerErrorView = peerErrorView
+
+    // ------------------------------------------------------------------
+    // b69 mod-plugin-dots-mode：会话行尾 / header 的 Dots 模式标记组件。
+    //
+    // 官方对话 / 标准模式等其它 preset 一律不渲染（行尾保持中性，header 交给上游中性
+    // preset label）。preset 只经框架标准 hook `useSessions`（每个 scope 都提供）从
+    // `state.byId[sessionId].projectionValues.agentPreset` 读取，与上游 AgentPresetLabel
+    // 同一读法；不 import 宿主内部模块、不访问 Cordis sessions 服务。
+    // 行尾 seat 由上游在 hover / focus / menu 打开时隐藏（inline、非交互）。
+    // 标记不可点击：preset 只在创建时可选，首轮后宿主拒绝切换，这里绝不暗示可切换。
+    // ------------------------------------------------------------------
+    const DOTS_MODE_STYLES = {
+      rowMark: {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        flex: '0 0 auto', fontSize: 11, lineHeight: 1, color: DOTS_MODE_TOKENS.accent,
+        userSelect: 'none', cursor: 'default'
+      },
+      headerPill: {
+        display: 'inline-flex', alignItems: 'center', fontSize: 11, fontWeight: 500,
+        lineHeight: 1.4, padding: '1px 7px', borderRadius: 999, whiteSpace: 'nowrap',
+        border: '1px solid ' + DOTS_MODE_TOKENS.accent,
+        color: DOTS_MODE_TOKENS.accent, background: DOTS_MODE_TOKENS.accentSoft
+      }
+    }
+
+    /** 读取会话当前 preset（标准 useSessions hook；未知 / 缺失一律空串）。 */
+    function sessionAgentPreset(props) {
+      const useSessions = props && props.useSessions
+      const sessionId = props && typeof props.sessionId === 'string' ? props.sessionId : ''
+      if (typeof useSessions !== 'function' || sessionId === '') return ''
+      const value = useSessions(function (state) {
+        const summary = state && state.byId ? state.byId[sessionId] : null
+        return summary && summary.projectionValues ? summary.projectionValues.agentPreset : undefined
+      })
+      return typeof value === 'string' ? value : ''
+    }
+
+    /** 侧栏会话行尾：仅 Dots 会话渲染紧凑 ✦（可访问名 Dots 模式）。 */
+    function DotsSessionRowMark(props) {
+      const preset = sessionAgentPreset(props)
+      if (preset !== 'dots') return null
+      const tr = makeT(props)
+      const label = tr('peer.mode.dots')
+      return h('span', {
+        style: DOTS_MODE_STYLES.rowMark,
+        'data-dots-mode': 'row-mark',
+        role: 'img',
+        'aria-label': label,
+        title: label
+      }, '✦')
+    }
+
+    /** 会话 header：仅 Dots 会话渲染业务蓝 pill `Dots 模式`。 */
+    function DotsSessionHeaderPill(props) {
+      const preset = sessionAgentPreset(props)
+      if (preset !== 'dots') return null
+      const tr = makeT(props)
+      const label = tr('peer.mode.dots')
+      return h('span', {
+        style: DOTS_MODE_STYLES.headerPill,
+        'data-dots-mode': 'header-pill',
+        title: label
+      }, label)
+    }
 
     // ------------------------------------------------------------------
     // Plugin body
@@ -2392,6 +2495,20 @@ window.__ModuleLoader__.load({
             locale: NS
           },
           DotsPanel
+        )
+      })
+      // b69 mod-plugin-dots-mode：Dots 会话的行尾标记与会话 header pill。
+      // 两个都是 list 条目，只在 agentPreset === 'dots' 时渲染；官方 / 其它 preset 返回 null。
+      ctx.slots.inject('sidebar.session.row.trailing', function () {
+        return ctx.slots.register(
+          { name: 'sidebar.session.row.trailing', id: 'dots-mode-row-mark', order: 40, locale: NS },
+          DotsSessionRowMark
+        )
+      })
+      ctx.slots.inject('conversation.session.header.actions', function () {
+        return ctx.slots.register(
+          { name: 'conversation.session.header.actions', id: 'dots-mode-header-pill', order: 20, locale: NS },
+          DotsSessionHeaderPill
         )
       })
     }

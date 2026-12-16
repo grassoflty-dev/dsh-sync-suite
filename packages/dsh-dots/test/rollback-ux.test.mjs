@@ -447,8 +447,11 @@ function registerPanel(mod) {
     slots: {
       inject(name, cb) {
         assert.ok(
-          ['main', 'sidebar.panellist', 'settings.section'].includes(name),
-          `本插件只注入这三个 slot，收到: ${name}`
+          [
+            'main', 'sidebar.panellist', 'settings.section',
+            'sidebar.session.row.trailing', 'conversation.session.header.actions'
+          ].includes(name),
+          `本插件只注入这五个 slot，收到: ${name}`
         )
         cb()
         return function () {}
