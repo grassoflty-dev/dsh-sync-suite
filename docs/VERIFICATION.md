@@ -4118,6 +4118,7 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - **截至本节落盘，尚未输入 API Key，也没有捕获任何「本地 DSH」chat-preset 会话、消息或助手回复。** 因此「密钥被宿主解析、模型菜单非空、一条消息得到回复」全部 **PENDING / `unverified`**，等用户实测后回填。
 - **给用户的精确路径**：`设置 → API 配置 → 本机 DSH 模型` → 选 AI 源、确认模型 id（仅「自定义」才填 baseURL）、在密码框输入 API Key → `保存`；然后**完全关闭并重新打开应用**（宿主只在下次启动时应用新路由与密钥；`node::Start` 每进程一次）；再 `云端对话 → 本地 DSH` → 新建**一个**本地 `chat` 预设会话 → 发一条短消息 → 捕获助手回复。密钥由用户本人输入，代理不接触、不打印。
 - **已知会让该证明不成立的边界**（照实登记）：应用内配置只影响**下一次**宿主启动；运行中的宿主不会热更新；配置有效但 key 缺席时不再写 app overlay（P2-1 修复后的行为），因此「只配模型不配 key」不会出现半套路由。
+- **回填（2026-12-16 18:29–18:35 真机，vc1000024）**：平板 `192.168.1.6:33023` 可达、亮屏解锁；电量 97%→96%（`chargingStatus: 0`）。`设置 → API 配置` 的 `本机 DSH 模型` 行显示 **`未配置`**（只读该行状态；该行/子页未打开，未读取任何密钥）。因此本次**未创建**本地 `chat` 预设会话、**未发送**任何消息、**未捕获**助手回复 → 上面的「PENDING / `unverified`」结论**不变**，仍等用户本人输入 API Key 并**完全关闭并重新打开应用**后回填（路径见上）。证据：`.tmp/b67/device/REPORT.md` §3、§5；`.tmp/b67/device-install/REPORT.md` §6。
 
 **E. Peer 可见性方案：设计记录，未实现（`.tmp/b65/PEER-VISIBILITY-PLAN.md`，56,603 B / 477 行）**
 
@@ -4208,6 +4209,7 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - 平板可达（`hdc` 目标 `192.168.1.6:33023`；车道记录电量 59%，无捕获），但**屏幕锁定**：`aa start -b com.itwill.schedule -a EntryAbility` 失败，逐字 `Error Code:10106102  Error Message:The device screen is locked during the application launch, unlock screen failed.`（`.tmp/b66/device/proof/aa-start-error.txt`）。**没有唤醒 / 解锁**，就此停下。因此下列全部 **PENDING / `unverified`**：内嵌 rc.3 是否加载新 `dsh-dots` 客户端、侧栏图标与 `电脑端会话` 页是否出现、是否在 provider **未配置**时可打开、7 个 PC `chats` 是否只读列出、打开一条转录是否无 composer、是否零写 `$DSH_HOME/sessions`、时间线 20/20 与探针是否保持不变。
 - **计划（尚未执行）**：provider 不配置 → `云端对话` → `本地 DSH` → 侧栏 `电脑端会话` → 期望列出设备上 7 个 PC 会话（只读）→ 打开一条转录 → 无 composer → `dsh-home/sessions` 计数 / 哈希（可读则必须不变，不可读则如实记 `unverified`）→ 时间线 20/20 与探针不变。
 - **b65 遗留仍 PENDING**：用户侧 API Key 输入 + 一条本地 `chat` 预设会话的消息与助手回复仍未捕获（用户动作），与 b66 设备证明一起待解锁后补做。
+- **回填（2026-12-16 18:29–18:35 真机，vc1000024；18:47:54 起在 vc1000025 装机后冒烟复验）——以下为已观测事实，上面的 PENDING 段落保留**：平板可达、亮屏解锁（vc1000024 观察段电量 97%→96%；18:44–18:46 安装前 vc1000024 电量 95%，`chargingStatus: 0`）。`设置 → API 配置` 的 `本机 DSH 模型` 行显示 **`未配置`**（该行/子页未打开，未读取任何密钥）。在 host **未配置** 的前提下，`云端对话 → 本地 DSH → 打开侧边栏 → 电脑端会话` 页打开成功，列出 **3** 条会话：`测试 电脑端 · Dots · 共 2 条消息 · 更新于 12-12 09:51`、`b59复测 电脑端 · Dots · 共 15 条消息 · 更新于 12-12 11:56`、`测试 电脑端 · Chat · 共 4 条消息 · 更新于 12-12 09:51`；页脚逐字 `显示本机上次同步到的内容，不是实时。`。打开 `b59复测` 转录：标题 `b59复测`、元数据 `电脑端 · Dots · 共 15 条消息 · 更新于 12-12 11:56`、只读说明逐字 `只读视图；继续对话请回到电脑端的 DSH。`；user/assistant 消息正常渲染（Markdown 标记按纯文本显示）；**无 composer / 写控件**（可编辑/输入节点 0 个、`发送` 节点 0 个；按钮只有 `返回`、`打开侧边栏` 与一个空系统按钮）；点 `返回` 回到同 3 行的列表。**7 与 3 的口径**：`chats/` 下 3 个会话目录 × {`meta.json`,`session.jsonl`} + `index.jsonl` = **7 个文件**，`index.jsonl` 里是 3 个唯一已发布会话 id；另两个 `tab-*` 目录为空/仅本机。**同一列表与转录在 vc1000025 装机后的冒烟中再次观测到。** 不变式：`timeline` **20/20** 文件 manifest sha 前后相同（`.tmp/b67/device/before/timeline_sha.txt` 与 `after/timeline_sha.txt`，烟测后 `final/timeline_sha.txt` 亦相同）、探针 `top.fellow99.dsh.DshDesktopArk` 的 `bm dump` 逐字节相同、`chats` **7** / `chat-prompts` **10** 不变；应用 `bm dump` 在 vc1000024 观察段前后逐字节相同（装机后的应用 `bm dump` 变化仅限版本相关与 `updateTime` 字段，见 §15.49 H）。`dsh-home/sessions` 目录 **`Permission denied`**（shell 不可读）→ 其内容与「零写入」证明仍 **`unverified`**。证据：`.tmp/b67/device/REPORT.md` §4、§6；`.tmp/b67/device-install/REPORT.md` §4、§5；`proof/a-07-peer-list-0.json`、`proof/a-08-transcript-0.json`、`smoke/04-peer-list-00.json`、`smoke/05-transcript-00.json`。b65 遗留：同一观察里 `本机 DSH 模型` 仍 `未配置`，未创建本地 `chat` 预设会话、未发送消息 → **仍 PENDING / `unverified`**。
 
 **E. 渲染器 Phase-2 决策备忘（仅设计；`.tmp/b66/RENDERER-PHASE2-MEMO.md`，43,061 B / 431 行）**
 
@@ -4235,3 +4237,93 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - **本追加只改四份文档**：`docs/VERIFICATION.md`（本节，append-only）、`docs/MODULES.md`（§1 五行 + §7.52）、`docs/CONTRACT.md` §2.3 与 `docs/DATA-CONTRACT.md` §2.3（两个 RPC 专用错误码，P2-1 option a）。**未改** `项目理解.md`、任何代码 / 测试、`.tmp` 内容、git index；**未 stage、未 commit、未 push**。
 - **当前树**：HEAD `91010a0`（== `origin/main`），代码工作树干净；四个模块提交与 tag 均已落：`19b2b1d`、`74219ef`、`3475649`、`91010a0`；`mod-b66-docs` 待 Lead 提交。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b66/STAGE1-RECON.md`、`.tmp/b66/RENDERER-PHASE2-MEMO.md`、`.tmp/b66/peer-read/`、`.tmp/b66/peer-page/`、`.tmp/b66/peer-pointer/`、`.tmp/b66/review-stage1/REVIEW.md`、`.tmp/b66/review-stage1/redprobe.txt`、`.tmp/b66/evidence/`（`payload.{before,after,diff}.json`、`package-payload.out`、`embed-payload.out`、`dots-stage.diff.json`）、`.tmp/b66/gates/`、`.tmp/b66/build/`、`.tmp/b66/device/`；构建日志 `apps/arkui-schedule/.build-logs/build-20261216-012707.log`。落盘后复跑 `validate-app` 仍为 **8/8、exit 0**（JSON5/JSON 72、相对 import 765、main 静态 import 1033、页面 12、rawfile/git 2），捕获 `.tmp/b66/docs/validate-app.txt`；四份文档改动不影响该门。
+
+### 15.49 b67 批次：原生 ArkUI 管道表渲染（Phase-2a T1）+ 真机复核（表格渲染 unverified）（2026-12-16；append-only）
+
+> 编号说明：§15.48 已是本文件最后一个小节，本节取下一个空号 **§15.49**，不重编、不改写 §15.1–§15.48。本批（b67）从 `.tmp/b66/RENDERER-PHASE2-MEMO.md` 的 T1 获批：**只做原生 ArkUI 管道表**；数学（KaTeX）与 Mermaid **未实现、仍延后**（§15.48 E 的备忘不变）。本节同时记录 2026-12-16 对 §15.48 D 与 §15.47 D 的真机回填（回填正文见对应 D 段）。落盘时 HEAD `2b3c9bf`（== `origin/main`），工作树为 b67 的 5 条代码路径；四个模块 `mod-app-table-model` / `mod-app-table-ui` / `mod-app-version-1000025` / `mod-b67-docs` 均**待 Lead 提交（hash TBD）**；本节只改四份文档，未 stage / commit / tag / push。**表格在真机上的渲染仍 `unverified`**（见 J）。
+
+**A. 设计 / 契约（`model/chatRender.ts`，`mod-app-table-model`）**
+
+- **新块**：`TableBlock { type:'table'; header: RenderSpan[][]; rows: RenderSpan[][][] }` 加入 `RenderBlock`（`chatRender.ts:127-136`）；四个新导出上限 `CHAT_RENDER_MAX_TABLE_COLUMNS=8`、`CHAT_RENDER_MAX_TABLE_ROWS=40`、`CHAT_RENDER_MAX_TABLE_CELLS=400`、`CHAT_RENDER_MAX_TABLE_CELL_CHARS=500`（`:152-161`）；既有四个上限（20000 / 200 / 200 / 100）与既有导出不变。
+- **GFM 管道表识别**：在「本会是段落」的表头行 H 上、且 H 含至少一个结构性 `|`、下一行 D 为分隔行（同一拆格器拆出 ≥1 格、每格 trim 后匹配 `^:?-+:?$`；D 与 H 的格数可以不同，以便触发回落）时成立一次「表尝试」；吞 H、D 与 D 之后连续的**非空、Phase-1 块种类为段落且含结构性 `|`** 的行；标题 / 列表 / 引用 / 围栏等块行（即使含 `|`）**结束表格且不被吞**。首尾可选外层 `|` 剥离；`:---` / `:---:` / `---:` 接受但**对齐一律忽略**（模型无对齐字段）；1 列表格合法。
+- **拆格与转义**：结构性管道判据在 `hasTablePipe` 与 `splitTableRow` 两处统一采用 **GFM 反斜杠连续计数奇偶**：`|` 前紧邻的连续反斜杠为偶数（含 0）→ 分隔管道，奇数 → 被转义、不拆格（`\\|` 里 `|` 是分隔符，`\\\|` 里不是）；反引号代码跨度优先，跨度内 `|` 一律不拆。拆格后只做 `\|` → 字面 `|` 的还原（**代码跨度内同样还原**）；其余反斜杠原样保留，**不做通用 Markdown 反斜杠反转义**（边界照实记录）。每格 trim 后用**既有 Phase-1 行内解析器**产出 spans（单一解析器，不另建）；空单元为 `[]`。
+- **上限**：表头 1–8 列、正文 1–40 行、总格数（表头+正文）≤ 400、每格 trim 后原文 ≤ 500 字；正文每行格数必须等于表头格数；整表至少一格非空。
+- **fail-closed**：任何一次已被识别为表尝试的失败（分隔行/表头格数不符、零正文行、正文行格数不符、全空、超上限、解析不确定）→ 把**整组已吞内容**（H + D + 已吞的段落类正文行）作为**一个段落**、**一个纯文本 span** `{ text: 原行以 '\n' 连接 }` 输出：不做行内解析、不丢任何字符、绝不吐半张表、绝不抛；结束表格的块行不并入回落，交回主循环按 Phase-1 解析。非表格的含管道散文保持 Phase-1 段落行为；围栏内的表形文本仍是 `codeBlock`；引用 / 列表容器内的表格不在本子集内。
+- **两处评审修复**：① 表体块级优先级闸门（首轮 P3-3：表体只吞段落类行，标题/列表/引用/围栏结束表格且不进回落）；② `\\|` 奇偶（首轮 P2-1：两处拆格判据统一 GFM 反斜杠连续计数）。
+
+**B. 页面（`pages/ChatDetail.ets`，`mod-app-table-ui`）**
+
+- `MessageBody` 新增 `block.type === 'table'` 分支（`:1011-1027`）：外层 `Column`（`RADIUS.sm`、裁剪）、先 `TableRow(block.header, true)` 再 `ForEach(block.rows)`；`TableRow`（`:1110-1123`）用自动高度 `Row`，表头行底 `brand_soft`、正文行底 `page_background`，顶部对齐；`TableCell`（`:1135-1154`）是一个 `Text`，`Span` 子组件复用既有 `SpanRun`（`:1086-1099`，不复制解析/样式映射），表头 `isHeader` 作 `forceBold`（加粗），`layoutWeight(1)` 等分列宽、`FONT.body` / `LINE_HEIGHT.body`、左对齐、不设单行截断/省略号（自动换行）。
+- 令牌与边框：`SPACING` / `FONT` / `LINE_HEIGHT` / `RADIUS.sm`；单元格边框 `{ width: DIVIDER, color: $r('app.color.grid_line') }`（`:1152`）；无裸 hex / 裸字号。
+- 复制：每格 `copyOption(CopyOptions.LocalDevice)`（`:1153`）——长按复制**该格渲染后的文本**（沿用 b64 的「渲染后文本」复制口径）；**整表复制不在本批**。
+- 范围/守卫：唯一 `parseAssistantText(text)` 调用点（`:954`）；无 `@State` 解析缓存；无 `Grid` / `Web` / `RichText` / `ImageSpan` / HTML / `.onClick(`；无 katex / mermaid；无新依赖、无新 rawfile、无页面入口改动。
+
+**C. 模块与暂存（均待 Lead 提交；hash TBD）**
+
+| 模块 | 路径 | 规模 |
+| --- | --- | --- |
+| `mod-app-table-model` | `apps/arkui-schedule/entry/src/main/ets/model/chatRender.ts`、`apps/arkui-schedule/tools/test/chatRender.test.mjs` | 2 路径；`+323/−8`、`+471/−7` |
+| `mod-app-table-ui` | `apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets`、`apps/arkui-schedule/tools/test/chatDemoAlign.test.mjs` | 2 路径；`+77/−1`、`+75/−2` |
+| `mod-app-version-1000025` | `apps/arkui-schedule/AppScope/app.json5` | 1 路径；`+1/−1`（`versionCode` 1000024→1000025；无其它版本号改动） |
+| `mod-b67-docs` | `docs/VERIFICATION.md`、`docs/MODULES.md`、`docs/CHAT-APP.md`、`docs/CHAT-DEMO-INTEGRATION.md` | 4 路径（含 §15.47 D / §15.48 D 回填与本节） |
+
+- 提交哈希不臆造：上述三个代码模块与文档模块**都尚未提交**；落盘时 HEAD 仍 `2b3c9bf`，`git diff --cached` 为空。`项目理解.md` 由 Designer 维护，不在本批。
+
+**D. 测试 red → green（红先行；数字来自留存捕获）**
+
+- `chatRender.test.mjs`：基线 31 tests → 最终 **72 tests / 15 suites**（`node --test tools/test/chatRender.test.mjs`）。允许的重靶只有：导出面键表（现在 = `parseAssistantText` + 四个旧上限 + 四个新上限）、旧的「表格不解析」用例改为合法表格用例、文件头注释；未删除/未放宽其它既有断言。
+- 原始红（`.tmp/b67/table-model/red.txt`，实现落盘前）：**tests 59 / pass 39 / fail 20**；39 pass = 29 条未改动的旧用例 + **10 条新增即绿**（其中 8 条钉住旧段落/回落行为，2 条钉住围栏/块级优先）；20 fail = 2 条重靶旧用例 + 18 条新用例。绿：**59 / 59**（`table-model/green.txt`）；`tsc` exit 0（`red-tsc.txt` / `tsc.txt`）。
+- 表体优先级修复（`.tmp/b67/fix-precedence/`）：红 **66 tests / 61 pass / 5 fail** → 绿 **66/66**；`tsc` exit 0。
+- 反斜杠奇偶修复（`.tmp/b67/fix-parity/`）：红 **72 / 69 pass / 3 fail**（恰好三条偶数反斜杠用例）→ 绿 **72/72**；`tsc` exit 0。
+- `chatDemoAlign.test.mjs`：基线 16 tests → 最终 **17 tests**；CDA-15 的块种类循环 6→7 种（仅追加 `table`，六种旧种类全保留）+ 新增 CDA-15b 表格守卫；红 **17 tests / 15 pass / 2 fail** → 绿 **17/17**（`.tmp/b67/table-ui/{baseline,red,green}.txt`）。
+
+**E. 门（最终树，`.tmp/b67/gates3/`）**
+
+| 门 | 结果 |
+| --- | --- |
+| `tsc -p apps/arkui-schedule/tools/tsconfig.json` | exit 0；捕获 `tsc.txt` 为 **0 字节**（成功静默形态；按 §0.1 规则 4，退出码 0 来自车道记录，0 字节捕获本身不算证据） |
+| `chatRender.test.mjs` | **tests 72 / suites 15 / pass 72 / fail 0 / skipped 0**（`chatRender.txt`） |
+| `chatDemoAlign.test.mjs` | **tests 17 / suites 4 / pass 17 / fail 0**（`chatDemoAlign.txt`） |
+| App 全量 | **tests 4132 / suites 579 / pass 4132 / fail 0 / skipped 0**；`OH3` 与 `OH3b` 均通过（`app-suite.txt`） |
+| `validate-app` | **8/8**（JSON5/JSON 72 个、相对 import 765 条、main 静态 import 1033 条、页面 12 个、rawfile/git 2 个；`validate-app.txt`） |
+| overlay | `applied=false`、`orphans=0`（`overlay-status.txt`） |
+
+**F. 独立只读评审（三轮；评审未改产品文件）**
+
+- 首轮 `review-b67 → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`：`.tmp/b67/review/REVIEW.md`，**PASS-WITH-NOTES**，无 P0/P1。P2-1：`\\|` 奇偶缺陷（`hasTablePipe` / `splitTableRow` 只判紧邻一个反斜杠）；P3-1：400 格上限在 8×40 上限下不可达（最大 328），其用例同时越过 40 行上限、标题后被改成诚实说明；P3-2：表后段落类管道散文被并入表体、格数不符时整表回落（符合契约，但缺配对用例）；P3-3：块级优先级只闸了表头，表体会吞含管道的标题/列表/引用/围栏行；P3-4：CDA-15b 守卫覆盖缺口（当日无空绿）。
+- 增量评审 `review-b67-fix`：`.tmp/b67/review/DELTA-REVIEW.md`，表体块级优先级修复已验证（7 条新用例；红 61/66 → 绿 66/66；`tsc` exit 0）。残留 P3：分隔行槽位接受列表形状 `- | -`；零正文表 + 块行 → 仅 H+D 的字面段落 + 块行（现已由测试钉住）；`TableBlock` 文档措辞小瑕。
+- 终审 `review-b67-final2`：`.tmp/b67/review/FINAL-REVIEW.md`，**PASS-WITH-NOTES**；P2-1 与优先级缺陷均 **CLOSED**，当前四路径增量无 P0/P1/P2；残留 P3：400 格上限不可达（常量按契约保留；文件头「全部是可测的契约常量」对该常量略夸大）、表后管道散文吸收（符合契约）、分隔行槽位接受 `- | -`、CDA-15b 守卫缺口（无当前空绿）、`TableBlock` 文档措辞小瑕。评审自跑模型 72/72、守卫 17/17 + 探针。接受的 P3 已登记、不修。
+
+**G. Rule-9 构建 / 签名（最终 `.tmp/b67/build4/`）**
+
+- **构建**：日志 `apps/arkui-schedule/.build-logs/build-20261216-183135.log`，**111,608 B**，mtime **2026-12-16 18:36:25.422**。逐字 `> hvigor Finished :entry:default@CompileArkTS... after 1 min 55 s 396 ms`；`UP-TO-DATE :entry:default@CompileArkTS` 计数 **0**（= EXECUTED）；`> hvigor BUILD SUCCESSFUL in 4 min 1 s 746 ms`；`42 tasks in total: 23 executed, 19 up-to-date`；`\bERROR\b` 行数 **0**。控制台逐字 `Payload: dsh.tar.gz sha256 对账通过`、`已应用鸿蒙覆盖层：覆盖 4 个、新建 12 个`、`✓ 产物验收通过`、`Exit code: 0`；包装器 `build.exit` = 0。单独复跑 `verify-hap.mjs` exit 0 + `✓ 产物验收通过`；构建前/后/after overlay 均 `applied=false` / `orphans=0`；构建前后 `git status` 相同 5 路径。
+- **运维注记**：build3（14:18–14:20，`.tmp/b67/build3/`）在中途被打断，覆盖层停在 `applied=true`；Designer 于 ~18:26 用 `node tools/overlay.mjs restore` 还原（删除 12 个新建文件、写回 4 个备份，`git status` 回到 5 路径），随后才跑 build4（build3 目录未见还原捕获；build4 的 `overlay-before.txt` 证实 18:28:33 时 `applied=false` / `orphans=0`）。更早的已签名 HAP（`.tmp/b67/build/` 13:52–13:57 的修复前产物，sha `a8bf2665…`；`.tmp/b67/build2/` 14:05–14:08 的仅优先级修复产物，sha `edb02d41…`）均已被取代，只有 build4 的产物是最终；build4 的 `signed-hap-pre.txt` 记录同一路径上被覆盖的旧签名包即 `edb02d41…`（152,473,170 B / mtime 14:15:34）。build4 包装器 exit 0 后，仍挂着的构建衍生 hvigor 守护进程（node PID 30920 / 29444、java 31612）已停止以释放捕获管道（`.tmp/b67/build4/lingering-daemons.txt`，`Remaining after stop: 0`）。
+- **未签名 HAP**：`entry-default-unsigned.hap`，**152,393,678 B**，47 条目，sha256 `59752e3b8138dab9f801548be7a575b8bbcfce1ab532f972a4471b534fb94233`，mtime 2026-12-16 18:35:54.084，包内 `app.versionCode=1000025`，`main_pages` 15 页含 `pages/LocalProvider`，载荷 `dsh.version` = `ef3e7dc11a0e88a42399b23817f902ec9dbc1552848c4a3914dc9ade9db3254a 19985 353618953 2026-12-15T16:59:46.481Z`（`build4/unsigned-hap.txt`）。
+- **签名（v1 legacy，仅复现；口令从不打印、捕获中无口令；leak-check 复核 32 文件 0 命中）**：attempt 1 exit 1，逐字 `[sign-hap] 密码无法打开 keystore：检查 -StorePass / signing/pass.txt（不要打印密码）`（`pass.txt` 是已文档化的 v2 口令）；attempt 2 exit 0：`Sign Hap success!`、`verify permission sign success.`、`verify-app success`。泄露 v1 key 警告逐字保留：`WARNING: [sign-hap] WARNING -AllowLegacyV1Key: using LEAKED v1 signing key (compromised private key) - reproduce-only, never ship or publish with this key`。落盘时以只读脚本复跑口令泄露检查（`.tmp/b67/build4/leak-check.mjs`，只打印计数）：`filesScanned=32` / `matchCount=0` / `clean=true`。
+- **已签名 HAP**：`entry-default-unsigned-signed.hap`，**152,472,488 B**，48 条目（含 `.pages.info`），sha256 `8b05cd0704b026dd968e8e13eb561b253addc47b609fa3d9afbf316c7b1d6bc0`，mtime 2026-12-16 18:40:03.903，`versionCode=1000025`，载荷同上（`build4/signed-hap.txt`）。**未复制到 `dist-harmony`**。
+
+**H. 真机安装 + 冒烟（`.tmp/b67/device-install/`）**
+
+- 平板 `192.168.1.6:33023` 可达、亮屏解锁、电量 95%（`chargingStatus: 0`）；18:47:27 唯一一次 `hdc -t 192.168.1.6:33023 install -r <signed>`（安装输出捕获 mtime 18:47:27.351），exit 0；`install.out` 逐字 `[Info]App install path:… msg:install bundle successfully.` / `AppMod finish`。
+- 应用级字段：`versionCode` **1000024→1000025**、`updateTime` **1797356445970→1797418047941**、`installTime` **1794720327159** 与 `firstInstallTime` **1794719972407** 不变。
+- 数据保全：`timeline` **20/20** 文件逐文件 sha256 相同；探针 `top.fellow99.dsh.DshDesktopArk` 的 `bm dump` 逐字节相同；`chats` **7** / `chat-prompts` **10** 不变（`before/` 与 `after/`）。
+- 冒烟（`aa start` 捕获 mtime 18:47:54；`smoke/`）：`aa start -b com.itwill.schedule -a EntryAbility` → `start ability successfully.`；应用首页在 vc1000025 可见；`云端对话 → 本地 DSH → 打开侧边栏 → 电脑端会话` 列出 3 条只读会话；打开转录后控制扫描 **94 节点、0 个可编辑/输入节点、0 个 `发送` 节点**（按钮只有 `返回` / `打开侧边栏` 与一个空系统按钮）；点 `返回` 回列表；最终 `timeline` / 探针 / 计数不变（`final/`）。**未发送消息、未创建本地会话、未读取 API Key**；未卸载/清数据、未写沙箱、未重启 DSH。
+
+**I. 设备侧证明回填（2026-12-16 18:29–18:35，vc1000024；详见 §15.47 D / §15.48 D 的回填段）**
+
+- **b66 peer 只读页在 host 未配置下观察 PASS**：`设置 → API 配置` 的 `本机 DSH 模型` 行显示 `未配置`（该行/子页未打开、未读取密钥）；`云端对话 → 本地 DSH → 打开侧边栏 → 电脑端会话` 列出 3 条会话（`测试 电脑端 · Dots · 共 2 条消息 · 更新于 12-12 09:51`、`b59复测 电脑端 · Dots · 共 15 条消息 · 更新于 12-12 11:56`、`测试 电脑端 · Chat · 共 4 条消息 · 更新于 12-12 09:51`），页脚 `显示本机上次同步到的内容，不是实时。`；打开 `b59复测` 转录：只读说明 `只读视图；继续对话请回到电脑端的 DSH。`、user/assistant 消息（Markdown 按纯文本）、无 composer / 写控件（0 可编辑节点、0 `发送`）；`返回` 回到列表。
+- **7 与 3 的口径**：`chats/` 下 3 个会话目录 × {`meta.json`,`session.jsonl`} + `index.jsonl` = 7 个**文件**；`index.jsonl` 里是 3 个唯一已发布 id（另两个 `tab-*` 目录为空/仅本机）。页面的 3 行与已发布会话一致。
+- **不变式**：`timeline` 20 文件 manifest sha 前后相同、探针 `bm dump` 逐字节相同、`chats` 7 / `chat-prompts` 10 不变、应用 `bm dump` 逐字节相同；`dsh-home/sessions` 目录 `Permission denied`（shell 不可读）→ 其内容与「零写入」证明 **`unverified`**。
+- **b65 本地 chat 证明仍 PENDING / `unverified`**：`本机 DSH 模型` 仍 `未配置`（无 API Key），未创建本地 chat-preset 会话、未发送消息；待用户本人输入密钥并完全重启应用后回填。
+
+**J. unverified / 未验证清单（不据本节宣称通过）**
+
+- **b67 表格真机渲染：`unverified`**——现有可用转录中没有带表格的消息（备忘的语料扫描 0 表格），provider 仍 `未配置`（无密钥），也未合成或发送表格消息；只在用户输入密钥并出现真实表格消息（或明确授权 fixture）后才有条件复验。单元格换行、列宽分配、长 CJK/URL 换行、逐格长按复制、表头/正文边框与消息列表内高度均未在设备上观察。
+- **未验证的相邻面**：ArkTS / HAP 的其它未在本批执行的行为；peer 页面未观察项（侧栏命中区域等）；`dsh-home/sessions` 内容 / 零写入；b65 API Key 输入与一条本地会话回复；Android no-op（仅静态 / 源码守卫）；数学 / Mermaid（未实现，仍惰性）；文档本身不参与构建 / 测试门禁（`validate-app` 只校验工程事实，不校验本文数字）。
+
+**K. 回滚 / 提交（全部代码与文档模块均待 Lead 提交；hash TBD）**
+
+- `mod-app-table-model` / `mod-app-table-ui`：在 HEAD `2b3c9bf` 之上为纯增量；提交前回滚 = 丢弃这 4 条路径的 b67 增量（模型/页面/两份测试恢复到基线，模型 31 tests、守卫 16 tests）；提交后 `git revert <hash>`；`.ets` 回滚后须重新编译，模型回滚后须重跑测试。
+- `mod-app-version-1000025`：代码侧为 `app.json5` 一行；提交前回滚 = 改回 1000024；提交后 `git revert <hash>`（回滚后产物版本号回到 1000024，不能与已装机 1000025 混用）。
+- `mod-b67-docs`：提交前回滚 = 删除 §15.49、`docs/MODULES.md` §7.53 与 §1 四行，并撤销 §15.47 D / §15.48 D 的回填、`docs/CHAT-APP.md` / `docs/CHAT-DEMO-INTEGRATION.md` 的增量；提交后 `git revert <hash>`（纯文档）。回填改动属于本模块（`docs/VERIFICATION.md` 内），不单列模块。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b67/table-model/`、`.tmp/b67/table-ui/`、`.tmp/b67/fix-precedence/`、`.tmp/b67/fix-parity/`、`.tmp/b67/gates/`、`.tmp/b67/gates2/`、`.tmp/b67/gates3/`、`.tmp/b67/review/{REVIEW,DELTA-REVIEW,FINAL-REVIEW}.md`、`.tmp/b67/build/`、`.tmp/b67/build2/`、`.tmp/b67/build3/`、`.tmp/b67/build4/`、`.tmp/b67/device/REPORT.md`、`.tmp/b67/device-install/REPORT.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261216-183135.log`。`项目理解.md` 由 Designer 维护，本批未改。

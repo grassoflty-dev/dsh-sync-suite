@@ -297,6 +297,11 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
 > 行号以 b47 最终树为准。合并评审（docs/REVIEW-b47-merged.md §5 P3-9）指出原表有 4 处漂移，已更正为：ChatDetail.ets **440**（MessageRow）/ **534**（DeclaredPending）/ **610**（ContinueOnPc）/ **644**（ReadOnlySlotNote）/ **689**（底部二选一的 gate）；Chats.ets **545**（行尾删除按钮）/ **614**（空态）；CloudChatPane.ets **237**（列表）/ **340**（新建按钮）。
 > **b52 之后 `pages/ChatDetail.ets`（+259 / −37，1021 行）的 b47 行号整体后移**，表内该文件的旧行号（`:428` / `:522` / `:634` / `:668` / `:689`）不再对应工作树：当前是 `:635`（`MessageRow`）/ `:737`（`DeclaredPending`）/ `:849`（`ContinueOnPc`）/ `:884`（`ReadOnlySlotNote`）/ `:987-1010`（底部三选一）；**第 6 行已按当前值改写**（`:1006` / `:1008`）。`model/chatConversation.ts` 的 `subtitleOf` 现在在 `:95`（第 4 行的 `:50` 是 b47 旧号）。
 
+> **2026-12-16 状态更新（b67；在此处起覆盖 §9.2 第 5 行与 §9.4 第 2 项的「缺口 / 未验证」部分，原表与原句保留）**：
+> ① **Markdown / 代码块 / 表格**：Phase-1 子集已在 b64 由原生 `model/chatRender.ts` + `pages/ChatDetail.ets` 落地（不只纯文本）；**b67 追加 Phase-2a T1 GFM 管道表**，仍是原生 ArkUI（`TableBlock` → `TableRow` / `TableCell`，0 rawfile、无 WebView、无新依赖；上限 8 列 / 40 行 / 400 格 / 每格 500 字，畸形 / 超限整组原文 fail-closed 回落；表头加粗 + 品牌软底、`grid_line` 边框、逐格长按复制该格渲染文本、整表复制不在范围）。设计依据 `.tmp/b66/RENDERER-PHASE2-MEMO.md` 的 T1；证据与边界见 `docs/VERIFICATION.md` §15.49。**`docs/CHAT-APP.md` §5 已同步**。
+> ② **数学（KaTeX）与 Mermaid**：**仍未实现、仍延后**——`$…$` / `$$…$$` 按纯文本，```katex / ```mermaid 围栏仍按惰性 `codeBlock` 原样显示；`.tmp/b66/RENDERER-PHASE2-MEMO.md` 的 M1（仅 display-math 的 KaTeX 0.16.22，隔离 WebView）只是**未来选项**，不是当前实现，也仍不是 v1 授权；§4 的「删除项」与 §5 的「不得移进外壳」等要求不变。
+> ③ **表格真机渲染 `unverified`**：现有可用转录没有带表格的消息（语料扫描 0 表格），provider 仍 `未配置`（无 API Key），本批未合成 / 发送表格消息；故 §9.4 第 2 项的「HarmonyOS WebView 对 KaTeX / Mermaid 的支持度」问题仅对**推迟中的数学 / Mermaid 外壳路径**仍然适用，表格已改走原生 T1，不再需要 WebView 验证。
+
 ### 9.3 本批（b47）落地了什么 / 故意没落地什么
 
 **落地**（一个模块 `mod-app-chat-demo-align`，文件清单见 `docs/MODULES.md` 的登记行）：
@@ -320,6 +325,7 @@ openCapability(kind: CapabilityKind): Promise<CapabilityAck>;
    没有设备截图；`docs/VERIFICATION.md` 的对应小节里标 `unverified`。
 2. demo 的 `dist/` 体积、KaTeX/Mermaid 在 HarmonyOS WebView 的支持度（沿用 §8 的未验证清单，
    本批没有新增证据）。
+   - **2026-12-16 更新（b67）**：表格已改为原生 ArkUI T1（不涉 WebView / `dist/`）；KaTeX/Mermaid 仍未实现、仍延后，WebView 支持度问题只对那条推迟的未来路径保留；表格真机渲染 `unverified`；详见本节 §9.2 表后的状态更新块与 `docs/VERIFICATION.md` §15.49。
 3. 「打开停在最新」在长会话（>200 条）与冷启动下的实际时序：`scrollEdge` 在布局前的忽略行为是
    ArkUI 的既有语义，本仓没有设备级证据。
 4. b52 输入区的真机行为（写盘期间锁住输入区的体感、警告行是否看得见、键盘弹起/收起与滚动位置的配合）
