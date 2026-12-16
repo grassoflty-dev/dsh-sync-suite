@@ -31,6 +31,8 @@ import type { V2SyncRuntime } from './sync/bootstrap.js'
 // 平板创建请求的宿主适配：惰性解析 sessionController，preset 固定 'chat' 只在这个适配器里出现。
 import { hostSessionAdopterOf } from './chats/adopt.js'
 import { hostPromptControllerOf } from './chats/promptDelivery.js'
+// b68 Stage-2：仅内嵌宿主（平板）启动时做一次导出/暂存；只写 $DSH_HOME/peer-export，不碰仓库/git。
+import { isEmbeddedHost, runPeerExportStaging } from './chats/peerExport.js'
 
 export interface PluginConfig {
   /** 覆盖 `~`（测试/多用户场景）；默认取 `os.homedir()` 或 `DSH_HOME`。 */
@@ -323,4 +325,11 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
     // （绝不假装送进去了）。**不新增** inject 项、不新增 ctx.effect。
     promptHost: hostPromptControllerOf(() => sessionControllerOf(ctx)),
   }, false)
+
+  // b68 Stage-2（mod-plugin-peer-export）：仅平板内嵌宿主（有 DSH_OHOS_APP_REPO_DIR 指针）启动时
+  // 触发一次导出/暂存；PC 上完全没有这个环境变量 ⇒ 不触发、不建暂存目录。fire-and-forget + 吞错：
+  // 绝不阻塞/打断 apply；不新增 ctx.effect、定时器、RPC，也不写仓库/git（只写 $DSH_HOME/peer-export）。
+  if (isEmbeddedHost(process.env)) {
+    void runPeerExportStaging().catch(() => undefined)
+  }
 }
