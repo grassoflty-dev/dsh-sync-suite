@@ -1,5 +1,6 @@
 /**
- * 「云端对话」助手正文的 **Markdown Phase-1 纯解析器**（零 SDK import、无 IO、绝不抛）。
+ * 「云端对话」助手正文的 **Markdown 纯解析器**（Phase-1 子集 + Phase-2a 原生 GFM 管道表；
+ * 零 SDK import、无 IO、绝不抛）。
  *
  * 在流水线里的位置（b59/b60 契约，本文件一律不碰）：
  * `model/chatList.ts` 的 `toMessages()` / `contentText()` 先把事件流过滤成最终的
@@ -9,7 +10,8 @@
  * 按值快照，见 `pages/ChatDetail.ets` 的 `MessageRow` 注释）。
  *
  * 子集口径（`docs/CHAT-DEMO-INTEGRATION.md` §9 的 demo 差距 + b62 parity 报告 Phase-1 的部署）：
- * - 块：段落、ATX 标题（只 1–3 级）、无序/有序列表、引用（扁平 spans）、三反引均围栏代码块；
+ * - 块：段落、ATX 标题（只 1–3 级）、无序/有序列表、引用（扁平 spans）、三反引均围栏代码块、
+ *   Phase-2a T1 的 GFM 管道表（见下）；
  * - 行内：`**粗**`、`*斜*`、`` `代码` ``、`[文字](url)` 链接（只认 http/https，大小写不敏感；
  *   url 只作为数据给出，**本模型不打开任何链接**，点不点、怎么点归页面决定）；
  * - `_斜_`、`__粗__`、`***三重***` 一律**不**解析（下划线在技术文本里多半是标识符）；
@@ -17,8 +19,29 @@
  *   如 `{bold:true, code:true}`），强调永不嵌套；不闭合/空内容/空白相邻的标记全部原样字面；
  * - 段内软换行保留为 '\n'（不按 CommonMark 折成空格：聊天文本按行读，且用户气泡与转录
  *   气泡共用同一条渲染路径，敲进气泡的行不能被并行）；
- * - 表格、`####` 及以下标题、列表懒续行、嵌套列表**不在子集内**：表格原样段落，
- *   四级标题原样段落，缩进列表条目摊平进同一表；
+ * - **表格（Phase-2a T1，native-only：无 HTML/WebView/新依赖）**：
+ *   表头行 H 含至少一个未转义、且不在反引号代码跨度内的 `|`，紧邻下一行 D 为分隔行
+ *   （同一拆格器拆出 ≥1 格、每格 trim 后匹配 `^:?-+:?$`）时成立一次「表尝试」；
+ *   缺 D 或 D 不成形 → 不算尝试，H 与后续行仍按 Phase-1 普通段落处理（行内解析照常）。
+ *   尝试一旦成立：吞 H、D 和 D 后连续的「非空、Phase-1 块种类为段落（`blockKindOf` 为
+ *   `paragraph`）且含这种 `|`」的行；空行、无这种 `|` 的行，以及标题/引用/列表/围栏等
+ *   Phase-1 块行（即使含 `|`）都结束表格，交回主循环按各自 Phase-1 规则解析；首尾可选 `|` 剥离；
+ *   拆格只认未转义且在代码跨度外的 `|`：紧邻 `|` 之前的连续反斜杠个数为偶数（含 0）时该 `|`
+ *   是结构管道，奇数时被转义、不拆格（GFM 口径：`\\|` 中 `|` 是分隔符，`\\\|` 中不是；
+ *   反引号代码跨度优先，跨度内的 `|` 一律不拆格）；拆格后只做 `\|` → 字面 `|` 的统一还原
+ *   （代码跨度内也还原），`\\` 等其余反斜杠原样保留、不做通用反斜杠反转义；每格 trim 后用
+ *   同一 Phase-1 行内解析器产出 spans，空单元为 `[]`。
+ *   `:---` / `:---:` / `---:` 只判语法合法，**对齐一律忽略**（全左对齐，模型不输出对齐字段）；
+ *   1 列表格合法。上限：表头 1–8 列、正文 1–40 行、总格数（表头+正文）≤ 400、每格 trim 后
+ *   原文 ≤ 500 字；正文每行格数必须等于表头格数。表头/分隔行格数不符、零正文行、正文某行
+ *   格数不符、全表单元皆空、任一上限超出或任何解析不确定 → **整组原文回落（fail-closed）**：
+ *   H、D 与全部已吞的段落类正文行合成一个段落块、单个纯文本 span `{ text: 原行以 '\n' 连接 }`，
+ *   不做行内解析、不丢任何字符（`|`、`**`、反斜杠、空白逐字保留）；结束表格的块行不并入回落，
+ *   仍由 Phase-1 正常解析；绝不吐半张表、绝不抛。
+ *   表尝试只在「本会是段落」的行上识别，表体吞行同样只收段落类行：围栏代码（表留在代码内）、
+ *   标题、引用、列表的 Phase-1 块处理在表起点与表体边界都优先；引用/列表容器内的表格不在子集内。
+ * - `####` 及以下标题、列表懒续行、嵌套列表**不在子集内**：四级标题原样段落，
+ *   缩进列表条目摊平进同一表；
  * - **KaTeX / Mermaid 不渲染**：`$…$` 是纯文本，```katex / ```mermaid 围栏一律出
  *   `codeBlock` 并原样保留 lang——这是惰性回落（原文可读、零执行面）。页面层**不得**
  *   把这些块假装渲染成公式/图（假渲染禁区，与「不许伪造流式」同一条纪律）；
@@ -29,7 +52,8 @@
  *   真实回复远小于此，闸只挡异常输入，截断保字符在前段）；
  * - 块数 > 200 → 前 199 块正常解析，其余并进最后一块原文段落（总数 ≤ 200，尾巴不丢字）；
  * - 每块 span > 200 → 超限尾部折成一个无样式 span（字符不丢，样式只保前段）；
- * - 每张列表 > 100 条 → 按 100 切成多块（条目总数不丢）。
+ * - 每张列表 > 100 条 → 按 100 切成多块（条目总数不丢）；
+ * - 表格：表头 1–8 列 / 正文 1–40 行 / 总格 ≤ 400 / 每格原文 ≤ 500 字 → 超限整组原文回落（见上）。
  * 扫描全部用 `indexOf` 单遍推进（无回溯正则、无 lookbehind），复杂度近线性。
  *
  * 纯函数：不改入参、无状态；非字符串入参（JS 调用方越界）返回 `[]`。
@@ -93,9 +117,22 @@ export interface CodeBlock {
   text: string;
 }
 
+/**
+ * GFM 管道表（Phase-2a T1，native-only）：header[c] 是表头第 c 格的 spans，
+ * rows[r][c] 是第 r 行第 c 格的 spans；空单元为 `[]`。对齐一律忽略（全左对齐），
+ * 模型不携带对齐字段；行内样式由既有 Phase-1 行内解析器产出。
+ * 表只在段落类行上起表；表头/正文行之后紧跟的标题、列表、引用、围栏等 Phase-1 块行
+ * （即使含 `|`）会结束表格，由 Phase-1 正常解析，不并入表格。
+ */
+export interface TableBlock {
+  type: 'table';
+  header: RenderSpan[][];
+  rows: RenderSpan[][][];
+}
+
 /** 解析输出的一块（判别式在 `type` 上，页面按块分发渲染）。 */
 export type RenderBlock =
-  ParagraphBlock | HeadingBlock | UnorderedListBlock | OrderedListBlock | BlockquoteBlock | CodeBlock;
+  ParagraphBlock | HeadingBlock | UnorderedListBlock | OrderedListBlock | BlockquoteBlock | CodeBlock | TableBlock;
 
 // ---------------------------------------------------------------- 上限常量
 
@@ -110,6 +147,18 @@ export const CHAT_RENDER_MAX_SPANS_PER_BLOCK: number = 200;
 
 /** 每张列表的条目上限：超出按此切块。 */
 export const CHAT_RENDER_MAX_LIST_ITEMS: number = 100;
+
+/** 表格列数上限（表头单元格数；1–8 列合法）。 */
+export const CHAT_RENDER_MAX_TABLE_COLUMNS: number = 8;
+
+/** 表格正文行数上限（1–40 行合法）。 */
+export const CHAT_RENDER_MAX_TABLE_ROWS: number = 40;
+
+/** 表格总格数上限（表头格 + 正文格；8×40 内最大 328，400 为防御性上界）。 */
+export const CHAT_RENDER_MAX_TABLE_CELLS: number = 400;
+
+/** 表格每格上限（trim 后原文，单位同输入上限的字符数）。 */
+export const CHAT_RENDER_MAX_TABLE_CELL_CHARS: number = 500;
 
 // ---------------------------------------------------------------- 行分类（块级正则，全锚行首，无回溯风险）
 
@@ -130,6 +179,9 @@ const RE_ORDERED: RegExp = /^[ \t]*\d{1,9}[.)][ \t]+(.*)$/;
 
 /** 围栏语言词：字母数字与 `_ + . -`，余者当无语言（防 ``` 串冒充语言）。 */
 const RE_LANG: RegExp = /^[A-Za-z0-9_+.-]+$/;
+
+/** 表格分隔行单元：`:---` / `:---:` / `---:` 都合法（对齐只判语法、不保留）。 */
+const RE_TABLE_DELIM: RegExp = /^:?-+:?$/;
 
 type LineKind = 'blank' | 'fence' | 'heading' | 'quote' | 'unordered' | 'ordered' | 'paragraph';
 
@@ -230,6 +282,167 @@ function blockKindOf(line: string): LineKind {
     return 'ordered';
   }
   return 'paragraph';
+}
+
+// ---------------------------------------------------------------- 表格拆格/判形（Phase-2a T1）
+
+/**
+ * 一行是否含至少一个「未转义、且不在反引号代码跨度内」的 `|`（表头/正文行的判据）。
+ * 转义按 GFM 反斜杠奇偶判定：`|` 前连续反斜杠为偶数（含 0）→ 未转义；奇数 → 转义。
+ * 反引号跨度与 Phase-1 行内解析同口径：单个 ` 后找到同行的下一个 `（内容非空）即算代码跨度。
+ */
+function hasTablePipe(line: string): boolean {
+  let index: number = 0;
+  while (index < line.length) {
+    const ch: string = line.charAt(index);
+    if (ch === '`') {
+      const close: number = line.indexOf('`', index + 1);
+      if (close > index + 1) {
+        index = close + 1;
+        continue;
+      }
+      index++;
+      continue;
+    }
+    if (ch === '\\') {
+      let runEnd: number = index;
+      while (runEnd < line.length && line.charAt(runEnd) === '\\') {
+        runEnd++;
+      }
+      if (runEnd < line.length && line.charAt(runEnd) === '|') {
+        // 偶数个反斜杠 → 管道是结构分隔符；奇数个 → 最后一个反斜杠转义该管道，跳过它。
+        if ((runEnd - index) % 2 === 0) {
+          return true;
+        }
+        index = runEnd + 1;
+        continue;
+      }
+      index = runEnd;
+      continue;
+    }
+    if (ch === '|') {
+      return true;
+    }
+    index++;
+  }
+  return false;
+}
+
+/** `\|` → 字面 `|`（整格统一还原，包括代码跨度内；其余反斜杠原样保留，不做通用反斜杠反转义）。 */
+function unescapeTablePipes(text: string): string {
+  let out: string = '';
+  let index: number = 0;
+  while (index < text.length) {
+    if (text.charAt(index) === '\\' && text.charAt(index + 1) === '|') {
+      out += '|';
+      index += 2;
+      continue;
+    }
+    out += text.charAt(index);
+    index++;
+  }
+  return out;
+}
+
+/**
+ * 一行 → 单元格原文（已去 `\|` 转义、已 trim；空单元为 ''）。
+ * 拆格口径：整行 trim 后剥可选首尾 `|`；分隔只认未转义、且不在反引号代码跨度内的 `|`
+ * （代码跨度识别与 Phase-1 行内解析同口径）。转义按 GFM 反斜杠奇偶判定：`|` 前连续反斜杠
+ * 为偶数（含 0）→ 结构管道、拆格；奇数 → 最后一个反斜杠转义该 `|`、不拆格。`\|` 先保留、
+ * 拆完统一反转义（只还原 `\|`，其余反斜杠原样保留）。孤立 `|`（无内容）拆出 0 格。
+ */
+function splitTableRow(line: string): string[] {
+  const trimmed: string = line.trim();
+  const segments: string[] = [];
+  let current: string = '';
+  let index: number = 0;
+  while (index < trimmed.length) {
+    const ch: string = trimmed.charAt(index);
+    if (ch === '`') {
+      const close: number = trimmed.indexOf('`', index + 1);
+      if (close > index + 1) {
+        current += trimmed.slice(index, close + 1);
+        index = close + 1;
+        continue;
+      }
+      current += ch;
+      index++;
+      continue;
+    }
+    if (ch === '\\') {
+      let runEnd: number = index;
+      while (runEnd < trimmed.length && trimmed.charAt(runEnd) === '\\') {
+        runEnd++;
+      }
+      const run: string = trimmed.slice(index, runEnd);
+      if (runEnd < trimmed.length && trimmed.charAt(runEnd) === '|') {
+        current += run;
+        if ((runEnd - index) % 2 === 1) {
+          // 奇数个反斜杠：最后一个转义该管道，管道留在当前单元格内（拆完统一还原 `\|`）。
+          current += '|';
+        } else {
+          // 偶数个反斜杠：管道是结构分隔符；反斜杠原样留在刚收的单元格里。
+          segments.push(current);
+          current = '';
+        }
+        index = runEnd + 1;
+        continue;
+      }
+      current += run;
+      index = runEnd;
+      continue;
+    }
+    if (ch === '|') {
+      segments.push(current);
+      current = '';
+      index++;
+      continue;
+    }
+    current += ch;
+    index++;
+  }
+  segments.push(current);
+
+  // 可选首尾管道：整行 trim 后首字符为 `|`（首字符不可能被转义/已在代码跨度内）→ 丢首空段；
+  // 末尾为结构管道时拆分会自然给出空尾段，丢掉它；被转义的结尾 `|`（奇数个反斜杠）时尾段
+  // 非空（含反斜杠与 `|`），不会被误剥。
+  if (trimmed.length > 0 && trimmed.charAt(0) === '|' && segments.length > 0) {
+    segments.shift();
+  }
+  if (trimmed.length > 0 && trimmed.charAt(trimmed.length - 1) === '|' &&
+      segments.length > 0 && segments[segments.length - 1].length === 0) {
+    segments.pop();
+  }
+  const cells: string[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    cells.push(unescapeTablePipes(segments[i]).trim());
+  }
+  return cells;
+}
+
+/** 分隔行判形：拆出 ≥1 格，且每格（已 trim）都匹配 `^:?-+:?$`；不要求外层 `|`。 */
+function isTableDelimiterLine(line: string): boolean {
+  const cells: string[] = splitTableRow(line);
+  if (cells.length === 0) {
+    return false;
+  }
+  for (let i = 0; i < cells.length; i++) {
+    if (!RE_TABLE_DELIM.test(cells[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 表尝试起点：H 含表头管道，且紧邻下一行 D 为分隔行（只在段落起点由调用方使用）。 */
+function isTableAttemptStart(lines: string[], index: number): boolean {
+  if (index < 0 || index + 1 >= lines.length) {
+    return false;
+  }
+  if (!hasTablePipe(lines[index])) {
+    return false;
+  }
+  return isTableDelimiterLine(lines[index + 1]);
 }
 
 // ---------------------------------------------------------------- 行内扫描
@@ -429,6 +642,96 @@ function parseInlineFull(text: string): RenderSpan[] {
   return capSpans(parseInline(text, false, false, true));
 }
 
+// ---------------------------------------------------------------- 表格尝试（Phase-2a T1）
+
+interface TableAttemptResult {
+  block: ParagraphBlock | TableBlock;
+  consumed: number;
+}
+
+/**
+ * 解析一次已成立的表尝试（调用方保证 H 的下一行是分隔行）。
+ * 先吞组（H、D、D 后连续的「段落类且含表管道」正文行；遇空行、无管道行或标题/列表/引用/
+ * 围栏等 Phase-1 块行即停，块行留给主循环按 Phase-1 解析），再做全部校验；任一失败 →
+ * 整组原文一个段落块（单 span、不做行内解析、不 trim、不丢字符；只含 H、D 与已吞正文行，
+ * 不含结束表格的块行）。只有全部校验通过才逐格出行内 spans。
+ */
+function parseTableAttempt(lines: string[], start: number): TableAttemptResult {
+  let cursor: number = start + 2;
+  // 表体只吞 Phase-1 段落类行：标题/列表/引用/围栏（即使含 |）结束表格，交回主循环解析。
+  while (cursor < lines.length && blockKindOf(lines[cursor]) === 'paragraph' && hasTablePipe(lines[cursor])) {
+    cursor++;
+  }
+  const consumed: number = cursor - start;
+  const rawLines: string[] = lines.slice(start, cursor);
+  const fallbackParagraph: ParagraphBlock = {
+    type: 'paragraph',
+    spans: [{ text: rawLines.join('\n') }]
+  };
+  const fallback: TableAttemptResult = { block: fallbackParagraph, consumed: consumed };
+
+  const headerCells: string[] = splitTableRow(lines[start]);
+  const delimiterCells: string[] = splitTableRow(lines[start + 1]);
+  const bodyLineCount: number = cursor - (start + 2);
+  if (headerCells.length < 1 || headerCells.length > CHAT_RENDER_MAX_TABLE_COLUMNS) {
+    return fallback;
+  }
+  if (delimiterCells.length !== headerCells.length) {
+    return fallback;
+  }
+  if (bodyLineCount < 1 || bodyLineCount > CHAT_RENDER_MAX_TABLE_ROWS) {
+    return fallback;
+  }
+  if (headerCells.length + bodyLineCount * headerCells.length > CHAT_RENDER_MAX_TABLE_CELLS) {
+    return fallback;
+  }
+
+  // 每格（trim 后原文、已去 \|）≤ 500 字；全表至少一格非空；正文每行格数必须等于表头。
+  let hasContent: boolean = false;
+  for (let c = 0; c < headerCells.length; c++) {
+    if (headerCells[c].length > CHAT_RENDER_MAX_TABLE_CELL_CHARS) {
+      return fallback;
+    }
+    if (headerCells[c].length > 0) {
+      hasContent = true;
+    }
+  }
+  const bodyRows: string[][] = [];
+  for (let r = 0; r < bodyLineCount; r++) {
+    const cells: string[] = splitTableRow(lines[start + 2 + r]);
+    if (cells.length !== headerCells.length) {
+      return fallback;
+    }
+    for (let c = 0; c < cells.length; c++) {
+      if (cells[c].length > CHAT_RENDER_MAX_TABLE_CELL_CHARS) {
+        return fallback;
+      }
+      if (cells[c].length > 0) {
+        hasContent = true;
+      }
+    }
+    bodyRows.push(cells);
+  }
+  if (!hasContent) {
+    return fallback;
+  }
+
+  const header: RenderSpan[][] = [];
+  for (let c = 0; c < headerCells.length; c++) {
+    header.push(parseInlineFull(headerCells[c]));
+  }
+  const rows: RenderSpan[][][] = [];
+  for (let r = 0; r < bodyRows.length; r++) {
+    const rowSpans: RenderSpan[][] = [];
+    for (let c = 0; c < bodyRows[r].length; c++) {
+      rowSpans.push(parseInlineFull(bodyRows[r][c]));
+    }
+    rows.push(rowSpans);
+  }
+  const block: TableBlock = { type: 'table', header: header, rows: rows };
+  return { block: block, consumed: consumed };
+}
+
 // ---------------------------------------------------------------- 主入口
 
 /**
@@ -539,13 +842,25 @@ export function parseAssistantText(text: string): RenderBlock[] {
       continue;
     }
 
-    // 段落：连收非空白行，任一特殊块行（标题/列表/引用/围栏）即打断在它之前。
+    // 表尝试只在本会是段落的行上识别（围栏/标题/引用/列表已在上方分流）；
+    // 成立则先吞整组，校验失败也按整组原文回落出一个段落块，不吐半张表。
+    if (kind === 'paragraph' && isTableAttemptStart(lines, index)) {
+      const attempt: TableAttemptResult = parseTableAttempt(lines, index);
+      blocks.push(attempt.block);
+      index += attempt.consumed;
+      continue;
+    }
+
+    // 段落：连收非空白行，任一特殊块行（标题/列表/引用/围栏）或表尝试起点即打断在它之前。
     const parts: string[] = [];
     while (index < lines.length) {
       if (isBlankLine(lines[index])) {
         break;
       }
-      if (parts.length > 0 && blockKindOf(lines[index]) !== 'paragraph') {
+      if (blockKindOf(lines[index]) !== 'paragraph') {
+        break;
+      }
+      if (isTableAttemptStart(lines, index)) {
         break;
       }
       parts.push(lines[index].trim());
