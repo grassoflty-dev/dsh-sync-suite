@@ -4,16 +4,17 @@
  * ## 布局（唯一一层 flex 分割）
  * `Row { ShellRail(...), Stack (panes).layoutWeight(1) }` —— 整页只有这一处
  * 用 `layoutWeight` 做横向切分；内容区是一个 **Stack**（不是固定高度 Column），
- * 四个分段面板叠放其中，各自内部用自己的 `Scroll` 承载滚动。没有嵌套的
+ * 三个分段面板叠放其中，各自内部用自己的 `Scroll` 承载滚动。没有嵌套的
  * 固定高度 Column 去包住内容区，也没有 PageLayout 那种「固定页头 + 内容」
  * 的外壳（那会多出一层 flex）。内容区自身 `.height('100%')` 撑满，滚动归面板。
  *
  * ## 分段保活（keep-alive）
- * 四个**外部组件**在 Stack 里全部实例化，从不写 `if/else` 条件渲染；
+ * 三个**外部组件**在 Stack 里全部实例化，从不写 `if/else` 条件渲染；
  * 非当前分段通过 `active` prop → 面板自己的
  * `.visibility(active ? Visibility.Visible : Visibility.Hidden)` 隐藏
  * （Hidden 仍留在组件树上，不卸载）。因此每个面板自己的 @State、滚动位置、选中态
- * 在切换分段后仍然存在。S3 已把四个 @Builder 抽成 pages/panes/*.ets，接线原样保留。
+ * 在切换分段后仍然存在。b69 起 `DotsPane` 与 `CloudChatPane` 合并为 `LocalDshPane`
+ * （本地 DSH：宿主入口 + 只读同步会话列表 + 新建电脑端会话），分段 4 → 3。
  *
  * ## 断点 / 抽屉
  * 与 `Index.ets` / `PageLayout.ets` 同一套机制：根容器 `onAreaChange` 拿宽高，
@@ -24,13 +25,13 @@
  * 点分段或点蒙层关闭；抽屉里的 ShellRail 用 `Visibility.None` 挂起（不占布局）。
  *
  * ## 返回
- * `onBackPress()`：当前不在 dots 时先回 dots 并吃掉本次返回（true）；
- * 已在 dots 则放行（false），由系统退出。
+ * `onBackPress()`：当前不在 localDsh 时先回 localDsh 并吃掉本次返回（true）；
+ * 已在 localDsh 则放行（false），由系统退出。
  *
  * ## 深链
  * `aboutToAppear()` 读 `router.getParams()` 的可选 `section` / `id`。
- * `section` 只认 S1 的四个合法 id（`dots / schedule / instances / cloudChat`），
- * 其余回落 dots；`id` 原样传给每个面板组件（日程面板保留，三个占位预留）。
+ * `section` 只认 S1 的三个合法 id（`localDsh / schedule / instances`），
+ * 其余（含旧的 `dots` / `cloudChat`）回落 localDsh；`id` 原样传给每个面板组件。
  */
 import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
@@ -67,15 +68,13 @@ import {
 import { ShellRail } from '../components/shell/ShellRail';
 import type { ShellSection } from '../components/shell/ShellRail';
 import {
-  SHELL_SECTION_CLOUD_CHAT,
-  SHELL_SECTION_DOTS,
   SHELL_SECTION_INSTANCES,
+  SHELL_SECTION_LOCAL_DSH,
   SHELL_SECTION_SCHEDULE
 } from '../components/shell/ShellRail';
-import { DotsPane } from './panes/DotsPane';
+import { LocalDshPane } from './panes/LocalDshPane';
 import { SchedulePane } from './panes/SchedulePane';
 import { InstancesPane } from './panes/InstancesPane';
-import { CloudChatPane } from './panes/CloudChatPane';
 import { kickEmbeddedPrepare } from '../common/platformFeatures';
 
 // ---------------------------------------------------------------- 外壳页面
@@ -92,24 +91,23 @@ const BRIDGE_HOST_SIZE: number = 1;
  */
 const EMBEDDED_PREPARE_KICK_MS: number = 800;
 
-/** 路由 `section` 参数的严格归一：未知值一律回落 dots（id 真值来自 S1）。 */
+/** 路由 `section` 参数的严格归一：未知值（含旧的 dots / cloudChat）一律回落 localDsh（id 真值来自 S1）。 */
 function parseSection(value: string | undefined): ShellSection {
   if (
-    value === SHELL_SECTION_DOTS ||
+    value === SHELL_SECTION_LOCAL_DSH ||
     value === SHELL_SECTION_SCHEDULE ||
-    value === SHELL_SECTION_INSTANCES ||
-    value === SHELL_SECTION_CLOUD_CHAT
+    value === SHELL_SECTION_INSTANCES
   ) {
     return value as ShellSection;
   }
-  return SHELL_SECTION_DOTS;
+  return SHELL_SECTION_LOCAL_DSH;
 }
 
 @Entry
 @Component
 struct Home {
-  /** 当前分段（默认 dots；真值来自 S1 的 ShellSection）。 */
-  @State section: ShellSection = SHELL_SECTION_DOTS;
+  /** 当前分段（默认 localDsh；真值来自 S1 的 ShellSection）。 */
+  @State section: ShellSection = SHELL_SECTION_LOCAL_DSH;
   /** 深链携带的 id，原样传给每个面板组件。 */
   @State deepLinkId: string = '';
   /** 断点（与 Index 一致：onAreaChange + resolveBreakpoint）。 */
@@ -145,8 +143,12 @@ struct Home {
    */
   @State globalRefreshing: boolean = false;
   @State scheduleRefreshTick: number = 0;
-  @State dotsRefreshTick: number = 0;
-  @State cloudChatRefreshTick: number = 0;
+  /**
+   * b69：`dots` 与 `云端对话` 合并为一张同步会话列表（`LocalDshPane`），两个旧读回 tick
+   * 合并为一个 `localDshRefreshTick`；周期的两个既有钩子（reloadDots / reloadCloudChat）
+   * 都推进这同一个 tick，列表一次重读即覆盖两类会话。
+   */
+  @State localDshRefreshTick: number = 0;
   @State statusRefreshTick: number = 0;
 
   // ---------------------------------------------------------------- 静默触发（mod-sync-silence-phase-b）
@@ -180,10 +182,11 @@ struct Home {
         this.scheduleRefreshTick = this.scheduleRefreshTick + 1;
       },
       reloadDots: (): void => {
-        this.dotsRefreshTick = this.dotsRefreshTick + 1;
+        // b69：dots + 云端对话已合并为一张同步会话列表，两个既有读回钩子都推进同一个 tick。
+        this.localDshRefreshTick = this.localDshRefreshTick + 1;
       },
       reloadCloudChat: (): void => {
-        this.cloudChatRefreshTick = this.cloudChatRefreshTick + 1;
+        this.localDshRefreshTick = this.localDshRefreshTick + 1;
       },
       commitStatus: (cycle: RefreshCycleResult | null): void => {
         // 状态存储最后写；typed 失败原因原样落进 syncStatusStore，只有一个渲染点。
@@ -251,7 +254,7 @@ struct Home {
       }
     } catch (error) {
       // 没有参数 / 参数类型不对都走默认值，不让外壳初始化失败
-      this.section = SHELL_SECTION_DOTS;
+      this.section = SHELL_SECTION_LOCAL_DSH;
       this.deepLinkId = '';
     }
   }
@@ -272,10 +275,9 @@ struct Home {
     // 删实例后返回首页：保活的实例面板靠这个 tick 重读，不显示已删行。
     this.instancesShowTick = this.instancesShowTick + 1;
     // mod-app-chat-pane-readback / mod-app-refresh-v2-path：Chats 页下拉现在跑 v2 周期并与本页共用
-    // 单飞协调器，但首页不在前台时钩子写的是当时的面板状态，回到首页仍必须无条件重读两个本地 chat 索引。
+    // 单飞协调器，但首页不在前台时钩子写的是当时的状态，回到首页仍必须无条件重读同步会话索引。
     // 只推进 tick（面板 @Watch 里纯本地重读），不跑网络 / 不跑第二个周期 / 不建定时器 / 不弹 toast。
-    this.dotsRefreshTick = this.dotsRefreshTick + 1;
-    this.cloudChatRefreshTick = this.cloudChatRefreshTick + 1;
+    this.localDshRefreshTick = this.localDshRefreshTick + 1;
     // 冷启动请求只在进程第一次生效；这里再调也不会多跑一个周期（无定时器 / 无轮询）。
     homeStartupSync.request();
     // 前台恢复（mod-sync-silence-phase-b）：选 Home.onPageShow 而不是 EntryAbility.onForeground——
@@ -478,7 +480,7 @@ struct Home {
   }
 
   /**
-   * 返回键：不在 dots 时先回 dots 并吃掉本次返回；已在 dots 则放行退出。
+   * 返回键：不在 localDsh 时先回 localDsh 并吃掉本次返回；已在 localDsh 则放行退出。
    * 抽屉开着时先收抽屉，同样吃掉本次返回。
    */
   onBackPress(): boolean {
@@ -486,8 +488,8 @@ struct Home {
       this.drawerOpen = false;
       return true;
     }
-    if (this.section !== SHELL_SECTION_DOTS) {
-      this.section = SHELL_SECTION_DOTS;
+    if (this.section !== SHELL_SECTION_LOCAL_DSH) {
+      this.section = SHELL_SECTION_LOCAL_DSH;
       return true;
     }
     return false;
@@ -565,13 +567,13 @@ struct Home {
             compact: false
           })
         }
-        // 内容区：唯一的 layoutWeight(1)；四个面板叠放，全部常驻，
+        // 内容区：唯一的 layoutWeight(1)；三个面板叠放，全部常驻，
         // 只有 active 的那个可见，滚动由各面板自己的 Scroll 承担。
         Stack({ alignContent: Alignment.TopStart }) {
-          DotsPane({
+          LocalDshPane({
             deepLinkId: this.deepLinkId,
-            active: this.section === SHELL_SECTION_DOTS,
-            globalRefreshTick: this.dotsRefreshTick
+            active: this.section === SHELL_SECTION_LOCAL_DSH,
+            globalRefreshTick: this.localDshRefreshTick
           })
           SchedulePane({
             deepLinkId: this.deepLinkId,
@@ -584,11 +586,6 @@ struct Home {
             deepLinkId: this.deepLinkId,
             active: this.section === SHELL_SECTION_INSTANCES,
             showTick: this.instancesShowTick
-          })
-          CloudChatPane({
-            deepLinkId: this.deepLinkId,
-            active: this.section === SHELL_SECTION_CLOUD_CHAT,
-            globalRefreshTick: this.cloudChatRefreshTick
           })
         }
         .width('100%')
@@ -609,7 +606,7 @@ struct Home {
           })
       }
       // compact 分段入口：页头抽成面板自己的组件后，开抽屉的 ☰ 上提到 root Stack，
-      // 四个分段都能用它；抽屉展开时隐藏，避免与蒙层重叠。
+      // 三个分段都能用它；抽屉展开时隐藏，避免与蒙层重叠。
       if (this.isCompact() && !this.drawerOpen) {
         Text('☰')
           .fontSize(FONT.title)

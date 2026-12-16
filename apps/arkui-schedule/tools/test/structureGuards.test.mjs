@@ -48,7 +48,7 @@ const PAGE_API = join(APP_ROOT, 'entry', 'src', 'main', 'ets', 'pages', 'Setting
 const PAGE_HOME = join(APP_ROOT, 'entry', 'src', 'main', 'ets', 'pages', 'Home.ets');
 const SHELL_RAIL = join(APP_ROOT, 'entry', 'src', 'main', 'ets', 'components', 'shell', 'ShellRail.ets');
 const ENTRY_ABILITY = join(APP_ROOT, 'entry', 'src', 'main', 'ets', 'entryability', 'EntryAbility.ets');
-const PANE_FILES = ['SchedulePane', 'InstancesPane', 'CloudChatPane', 'DotsPane']
+const PANE_FILES = ['SchedulePane', 'InstancesPane', 'LocalDshPane']
   .map((name) => join(APP_ROOT, 'entry', 'src', 'main', 'ets', 'pages', 'panes', `${name}.ets`));
 const HOME_CODE = stripComments(readFileSync(PAGE_HOME, 'utf8'));
 const RAIL_CODE = stripComments(readFileSync(SHELL_RAIL, 'utf8'));
@@ -293,12 +293,15 @@ describe('结构断言：@State 至少被读一次 / issue 必须有渲染落点
         `InstancesPane.${field} 必须进死状态扫描（删除状态同样受「@State 至少被读一次」约束）`);
     }
     assert.ok(fields.length > 100, `@State 总数 ${fields.length} 明显偏少`);
-    // S3：四个面板下沉到 pages/panes/，必须全部进扫描文件集（旧三占位只有 @Prop；
-    // mod-shell-cloud-chat-pane / mod-shell-dots-pane 落真后 CloudChatPane 与 DotsPane 也产生 @State，
-    // 它们的死状态同样受上方 unreadStateFields 检查；这里仍直接查 componentFiles() 以保证覆盖面）。
+    // S3：面板下沉到 pages/panes/，必须全部进扫描文件集（b69 起旧 CloudChatPane / DotsPane 合并为
+    // LocalDshPane；合并面板的 @State 同样受上方 unreadStateFields 检查）。
     const scanned = new Set(componentFiles().map((file) => relToEts(file)));
-    for (const pane of ['SchedulePane', 'InstancesPane', 'CloudChatPane', 'DotsPane']) {
+    for (const pane of ['SchedulePane', 'InstancesPane', 'LocalDshPane']) {
       assert.ok(scanned.has(`main/ets/pages/panes/${pane}.ets`), `必须扫到面板 ${pane}.ets`);
+    }
+    for (const gone of ['CloudChatPane', 'DotsPane']) {
+      assert.equal(scanned.has(`main/ets/pages/panes/${gone}.ets`), false,
+        `已合并删除的旧面板 ${gone}.ets 不得留在扫描树里`);
     }
   });
 });
@@ -355,27 +358,31 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
     }
   });
 
-  test('SG-S3 四节平级顺序表 + 齿轮行与回调装配，齿轮不是第五个 section', () => {
+  test('SG-S3 三节平级顺序表 + 齿轮行与回调装配，齿轮不是第四个 section', () => {
     const order = /SHELL_SECTION_ORDER: ShellSectionInfo\[\] = \[([\s\S]*?)\];/.exec(RAIL_CODE);
     assert.ok(order, '必须存在 SHELL_SECTION_ORDER 顺序表');
     const ids = [...order[1].matchAll(/SHELL_INFO_([A-Z_]+)/g)].map((match) => match[1]);
-    assert.deepEqual(ids, ['DOTS', 'SCHEDULE', 'INSTANCES', 'CLOUD_CHAT'],
-      '顺序固定为 dots / schedule / instances / cloudChat');
+    assert.deepEqual(ids, ['LOCAL_DSH', 'SCHEDULE', 'INSTANCES'],
+      '顺序固定为 localDsh / schedule / instances（b69 合并后三节）');
+    assert.match(RAIL_CODE, /export type ShellSection = 'localDsh' \| 'schedule' \| 'instances';/,
+      'ShellSection 只允许三个合法 id，旧 dots / cloudChat 必须绝迹');
     const build = RAIL_CODE.slice(RAIL_CODE.indexOf('  build() {'));
-    assert.match(build, /ForEach\(SHELL_SECTION_ORDER,[\s\S]{0,140}this\.SectionRow\(info\)/, '四节共用一个顺序表');
-    assert.equal((build.match(/this\.SectionRow\(/g) ?? []).length, 1, '不手写第五个节行');
+    assert.match(build, /ForEach\(SHELL_SECTION_ORDER,[\s\S]{0,140}this\.SectionRow\(info\)/, '三节共用一个顺序表');
+    assert.equal((build.match(/this\.SectionRow\(/g) ?? []).length, 1, '不手写第四个节行');
     assert.match(build, /Divider\(\)[\s\S]{0,200}this\.SettingsRow\(\)/, '齿轮行在分隔线之后');
     const settingsRow = RAIL_CODE.slice(RAIL_CODE.indexOf('  SettingsRow() {'));
     assert.match(settingsRow, /\.onClick\(\(\) => \{\s*\n\s*this\.onOpenSettings\(\);/, '齿轮只发 onOpenSettings');
     assert.match(HOME_CODE, /onOpenSettings: \(\): void => \{\s*\n\s*this\.openSettings\(\);/, '父页接住齿轮事件');
     const fired = RAIL_CODE.match(/this\.onOpenSettings\(\)/g) ?? [];
     assert.equal(fired.length, 1, 'rail 只在齿轮行 onClick 发一次事件，不得自行跳页或重复触发');
+    assert.equal(/SHELL_SECTION_DOTS|SHELL_SECTION_CLOUD_CHAT/.test(HOME_CODE + RAIL_CODE), false,
+      '旧 section 常量不得残留');
   });
 
-  test('SG-S4 四面板的 id / active props 与 Home 的四处装配双向齐全', () => {
-    assert.equal(PANE_FILES.length, 4, '四个面板文件必须齐全');
-    const calls = [...HOME_CODE.matchAll(/\b(?:Dots|Schedule|Instances|CloudChat)Pane\(\{/g)];
-    assert.equal(calls.length, 4, 'Home 必须装配四个面板（不卸载）');
+  test('SG-S4 三面板的 id / active props 与 Home 的三处装配双向齐全', () => {
+    assert.equal(PANE_FILES.length, 3, '三个面板文件必须齐全（b69 合并后旧两 chat 面板 → LocalDshPane）');
+    const calls = [...HOME_CODE.matchAll(/\b(?:LocalDsh|Schedule|Instances)Pane\(\{/g)];
+    assert.equal(calls.length, 3, 'Home 必须装配三个面板（不卸载）');
     for (const file of PANE_FILES) {
       const code = stripComments(readFileSync(file, 'utf8'));
       const name = structNameOf(file);
@@ -388,11 +395,11 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
       assert.ok(keys !== null, `${name} 装配点必须有属性区`);
       // mod-home-list-instant-refresh：日程面板多一个 showTick（Home.onPageShow 的 show 信号）。
       // mod-app-instance-delete-in-settings：InstancesPane 多一个 showTick（删实例返回首页后重读）。
-      // mod-home-global-refresh：三个 git 依赖面板（日程 / dots / 云端）再多一个 globalRefreshTick，
+      // mod-home-global-refresh：b69 合并后只有一个同步会话面板 LocalDshPane，接收单个 globalRefreshTick；
       // 日程因状态行最后重读再多一个 statusRefreshTick。旧 key 全部保留，只补新增项（更严）。
       const expected = name === 'SchedulePane'
         ? ['active', 'deepLinkId', 'globalRefreshTick', 'showTick', 'statusRefreshTick']
-        : (name === 'DotsPane' || name === 'CloudChatPane')
+        : name === 'LocalDshPane'
           ? ['active', 'deepLinkId', 'globalRefreshTick']
           : ['active', 'deepLinkId', 'showTick'];
       assert.deepEqual([...keys].sort(), expected, '少传 = 保活/深链/即时刷新断线；多传 = 名字拼错被静默忽略');
@@ -443,21 +450,16 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
       '宽屏常驻轨与 compact 抽屉轨都必须把齿轮事件接到 openSettings');
   });
 
-  // mod-shell-dots-pane（新增正向守卫）/ mod-dots-readonly（retarget，收紧）：scaffold 只有两个 @Prop；
-  // 落真后五个 @State 必须在渲染树里真被读到（chats→ForEach(groupChatsByTime(this.chats)) 外层 + 内层 ForEach(group.chats)、errorText→条件+ErrorState.why、
-  // loading→条件、grantLine→授权 Text、refusalReason→发指令 Text），对外契约一字未改。
-  // D2 retarget：旧断言钉四个字段；新增的 refusalReason 必须同样有真渲染落点（不放宽）。
-  // b60 retarget（SG-S7，old→new，收紧）：dots 面板新增与云端面板同款的新建弹层三态
-  // （creating→按钮/sheet 的 busy、createReason→sheet 的 reason、showCreateSheet→bindSheet 开关），
-  // 恰好五态改为恰好八态；三态新增同样必须有渲染落点（不放宽），其余五态断言原样保留。
-  test('SG-S7 dots 面板落真 + 只读授权行：八个 @State 都有渲染落点，props / 保活 / 单一 aboutToAppear 不变', () => {
-    const file = PANE_FILES.find((path) => path.endsWith('DotsPane.ets'));
+  // mod-shell-dots-pane / mod-dots-readonly（b69 retarget）：原 DotsPane 与 CloudChatPane 合并为
+  // LocalDshPane；只读授权行、八个 @State、单一 aboutToAppear 与渲染落点断言逐条原样保留，只换文件锚点。
+  test('SG-S7 合并面板 LocalDshPane 落真 + 只读授权行：八个 @State 都有渲染落点，props / 保活 / 单一 aboutToAppear 不变', () => {
+    const file = PANE_FILES.find((path) => path.endsWith('LocalDshPane.ets'));
     const code = stripComments(readFileSync(file, 'utf8'));
     const fields = collectStateFields(componentFiles()).filter((item) =>
-      item.file.endsWith('pages/panes/DotsPane.ets'));
+      item.file.endsWith('pages/panes/LocalDshPane.ets'));
     assert.deepEqual(fields.map((item) => item.field).sort(),
       ['chats', 'createReason', 'creating', 'errorText', 'grantLine', 'loading', 'refusalReason', 'showCreateSheet'],
-      'dots 面板必须恰好声明这八个 @State（不多不少）');
+      'LocalDshPane 必须恰好声明这八个 @State（不多不少）');
     for (const field of ['chats', 'createReason', 'creating', 'errorText', 'grantLine', 'loading', 'refusalReason', 'showCreateSheet']) {
       assert.ok(fieldUsage(code, field).reads > 0, `@State ${field} 必须被渲染树读到（不是死状态）`);
     }
@@ -472,10 +474,10 @@ describe('结构断言：外壳装配（Home ↔ ShellRail）', () => {
       'Hidden 保活接线保留');
     assert.equal((code.match(/aboutToAppear\(/g) ?? []).length, 1, '只读一次：只有一个 aboutToAppear');
     assert.equal(/onPageShow\(/.test(code), false, '无 onPageShow');
-    const at = HOME_CODE.indexOf('DotsPane({');
-    assert.ok(at >= 0, 'Home 必须装配 DotsPane');
-    // mod-home-global-refresh：dots 多了全局读回 tick；旧的两个 prop 仍在（收紧，不放宽）。
-    assert.deepEqual([...passedKeys(HOME_CODE.slice(at), 'DotsPane')].sort(),
+    const at = HOME_CODE.indexOf('LocalDshPane({');
+    assert.ok(at >= 0, 'Home 必须装配 LocalDshPane');
+    // mod-home-global-refresh：合并面板接收单个 localDsh 读回 tick；旧两面板各一个 tick 合并为一个（不放宽）。
+    assert.deepEqual([...passedKeys(HOME_CODE.slice(at), 'LocalDshPane')].sort(),
       ['active', 'deepLinkId', 'globalRefreshTick'],
       '装配 props 双向齐全（少传 = 保活/深链/全局读回断线）');
     assert.match(code, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '真实会话数组必须经 ForEach 渲染');

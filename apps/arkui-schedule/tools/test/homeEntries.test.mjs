@@ -178,8 +178,10 @@ describe('mod-home-entries · kind 投影与分段过滤', () => {
     const errorAt = CHATS_BODY.indexOf('this.ErrorBlock()');
     const searchAt = CHATS_BODY.indexOf('this.SearchBar()');
     assert.ok(segmentAt >= 0 && segmentAt < errorAt && segmentAt < searchAt, '分段必须在错误态 / 搜索框之前');
-    const labels = [...KIND_SEGMENT.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
-    assert.deepEqual(labels, ['纯云端对话', 'dots 对话'], '顶部分段文案');
+    const labels = [...KIND_SEGMENT.matchAll(/label: (KIND_LABEL_[A-Z]+)/g)].map((m) => m[1]);
+    assert.deepEqual(labels, ['KIND_LABEL_CLOUD', 'KIND_LABEL_DOTS'], '顶部分段文案复用共享显示名常量（官方对话 / Dots 模式）');
+    assert.ok(CHATS.includes("import { KIND_LABEL_CLOUD, KIND_LABEL_DOTS } from '../model/chatConversation';"),
+      '顶部分段必须从 chatConversation 复用预设显示名常量');
     assert.ok(KIND_SEGMENT.includes("this.kind === 'cloud' ? 'secondary' : 'ghost'"));
     assert.ok(KIND_SEGMENT.includes("this.kind === 'dots' ? 'secondary' : 'ghost'"));
     assert.equal((KIND_SEGMENT.match(/this\.applyQuery\(\)/g) ?? []).length, 2, '切段只重算内存过滤');
@@ -273,8 +275,8 @@ describe('mod-home-entries · 布局回归：列表必须拿到余量（§15.12 
 
 describe('mod-home-entries · 两段空态文案', () => {
   test('两段各有独立标题，且都显式不渲染按钮', () => {
-    assert.match(CHATS, /const EMPTY_CLOUD_TITLE: string = '还没有云端对话';/);
-    assert.match(CHATS, /const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';/);
+    assert.match(CHATS, /const EMPTY_CLOUD_TITLE: string = '还没有官方对话';/);
+    assert.match(CHATS, /const EMPTY_DOTS_TITLE: string = '还没有 Dots 模式';/);
     assert.ok(EMPTY_CLOUD.includes('EMPTY_CLOUD_TITLE') && EMPTY_CLOUD.includes('EMPTY_CLOUD_DETAIL'));
     assert.ok(EMPTY_DOTS.includes('EMPTY_DOTS_TITLE') && EMPTY_DOTS.includes('EMPTY_DOTS_DETAIL'));
     // Lead 已否决同步 / 导出按钮：两态都显式 opt-out，且不再有按钮文案 / 回调 / 刷新动作。
@@ -291,14 +293,14 @@ describe('mod-home-entries · 两段空态文案', () => {
   test('文案说明电脑端创建路径与只读现状，不渲染假行', () => {
     // b46：云端事实句逐字钉住——句子不能说成电脑在替用户创建（那样本页看起来在等 PC 同意），
     // 而是本页新建后内容随后台同步到达；电脑上以 Chat 模式新建仍保留，算额外来源、不是前置条件。
-    assert.match(CHATS, /const EMPTY_CLOUD_DETAIL: string =\s*'先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';/,
-      '云端空态逐字给出 b46 的事实句（本页新建 → 内容随后台同步到达，不让电脑当创建者；电脑端 Chat 预设只算额外来源）');
-    // b40（old→new，收紧；不是删除）：dots 也能在本页声明（新建弹层里选「dots 对话」），
+    assert.match(CHATS, /const EMPTY_CLOUD_DETAIL: string =\s*'先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';/,
+      '官方对话空态逐字给出事实句（本页新建 → 内容随后台同步到达，不让电脑当创建者；电脑端官方对话预设只算额外来源）');
+    // b40（old→new，收紧；不是删除）：Dots 模式也能在本页声明（新建弹层里选「Dots 模式」），
     // 所以旧句「dots 会话要在电脑上以 Dots 模式新建」不再成立。新钉子双向：
     // (a) 必须说出本页声明的路径并逐字点名弹层里的选项；(b) 必须仍保留电脑端 Dots 预设这条来源；
     // (c) 旧「只能在电脑建」的说法必须绝迹。
-    assert.match(CHATS, /dots 会话也可以在本页新建（在新建弹层里选「dots 对话」）/,
-      'dots 空态必须说出 b40 真实存在的本页声明路径，并逐字点名弹层里的「dots 对话」选项');
+    assert.match(CHATS, /Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」）/,
+      'Dots 模式空态必须说出 b40 真实存在的本页声明路径，并逐字点名弹层里的「Dots 模式」选项');
     assert.match(CHATS, /电脑上以 Dots 模式新建的会话也会同步过来/,
       'dots 空态必须仍说明电脑端 Dots 预设新建的会话会同步过来');
     assert.equal(/dots 会话要在电脑上以 Dots 模式新建/.test(CHATS), false,

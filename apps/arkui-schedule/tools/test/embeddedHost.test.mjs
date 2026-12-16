@@ -17,11 +17,13 @@ import { GENERATED_PATHS } from '../overlay.mjs';
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const repoRoot = resolve(appRoot, '..', '..');
 const read = (rel) => readFileSync(join(appRoot, rel), 'utf8');
+const stripSrc = (source) => source
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^\s*\/\/.*$/gm, '');
 
 const ENTRY = read('entry/src/main/ets/entryability/EntryAbility.ets');
 const HOME = read('entry/src/main/ets/pages/Home.ets');
-const CLOUD = read('entry/src/main/ets/pages/panes/CloudChatPane.ets');
-const DOTS = read('entry/src/main/ets/pages/panes/DotsPane.ets');
+const LOCAL_DSH = read('entry/src/main/ets/pages/panes/LocalDshPane.ets');
 const SHARED_PF = read('entry/src/main/ets/common/platformFeatures.ets');
 const HARMONY_PF = read('entry/src/harmony/ets/common/platformFeatures.ets');
 const MODULE = read('entry/src/main/module.json5');
@@ -37,14 +39,26 @@ test('P1a: 应用启动路径不启动内嵌宿主（EntryAbility 只经平台�
     '内嵌宿主服务只能存在于 harmony 覆盖树，不得落入共享源码');
 });
 
-test('P1a: 懒启动入口只在云端/dots 面板，且走平台钩子（共享层零字面量）', () => {
-  for (const [name, src, preset] of [['CloudChatPane', CLOUD, 'chat'], ['DotsPane', DOTS, 'dots']]) {
-    assert.match(src, /label: '本地 DSH'/, `${name} 应有「本地 DSH」入口按钮`);
-    assert.match(src, new RegExp(`'preset': '${preset}'`), `${name} 应传本分段 preset 意图`);
-    assert.match(src, /embeddedHostPageRoute\(\)/, `${name} 路由须经平台钩子`);
-    assert.equal(src.includes('pages/LocalHost'), false, `${name} 共享层不得出现宿主页路径字面量`);
-    assert.equal(src.includes('@fellow99/'), false, `${name} 共享层不得 import 宿主 HAR`);
-  }
+test('P1a: 懒启动入口只在合并后的本地 DSH 面板（恰好一处），且走平台钩子（共享层零字面量）', () => {
+  const src = LOCAL_DSH;
+  assert.equal((src.match(/label: '打开本地 DSH'/g) ?? []).length, 1,
+    '合并后的本地 DSH 面板必须恰好一处「打开本地 DSH」入口按钮');
+  assert.equal((src.match(/embeddedHostPageRoute\(\)/g) ?? []).length >= 1, true,
+    '路由须经平台钩子');
+  assert.equal(/embeddedHostPageRoute\(\)\.length > 0/.test(src), true,
+    '入口必须用平台钩子路由非空门控');
+  assert.equal(/getFeatures\(\)\.embeddedHost/.test(src), true,
+    '入口必须同时受能力开关门控');
+  assert.equal(src.includes('pages/LocalHost'), false, '共享层不得出现宿主页路径字面量');
+  assert.equal(src.includes('@fellow99/'), false, '共享层不得 import 宿主 HAR');
+  // b69 合并入口：宿主内新建会话时选模式（Dots 模式 / 官方对话），app 不预选也不传 preset 路由参数。
+  assert.equal(/['"]preset['"]/.test(stripSrc(src)), false,
+    '合并入口不得向宿主传 preset 启动意图（宿主无 preset 路由，模式在宿主内创建时选）');
+  // 旧的两个面板文件已合并删除，不得有第二处宿主入口。
+  assert.equal(existsSync(join(appRoot, 'entry/src/main/ets/pages/panes/DotsPane.ets')), false,
+    '旧 DotsPane 已合并删除');
+  assert.equal(existsSync(join(appRoot, 'entry/src/main/ets/pages/panes/CloudChatPane.ets')), false,
+    '旧 CloudChatPane 已合并删除');
   assert.match(SHARED_PF, /export function embeddedHostPageRoute\(\): string \{\s*\n\s*return '';/,
     '共享平台钩子在 Android 侧必须返回空串（入口不渲染）');
   assert.match(HARMONY_PF, /return 'pages\/LocalHost';/, '鸿蒙平台钩子应返回真实路由');

@@ -8,9 +8,9 @@
 //
 // 本文件钉住的批准句（逐字，全角标点，不许在测试里改写——要改先改 Designer 的批准）：
 //   NEW_DECLARED_DETAIL   = 已在本机创建；内容会随后台同步到达（b48 起；b46 的「已创建」是平板证明不了的那半句）
-//   NEW_CLOUD_EMPTY       = 先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。
+//   NEW_CLOUD_EMPTY       = 先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。
 //   NEW_DOTS_PANE_EMPTY   = 先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。
-//   NEW_CHATS_DOTS_EMPTY  = dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。
+//   NEW_CHATS_DOTS_EMPTY  = Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。
 //   KEPT_DECLARED_TITLE   = 这个会话的内容还没同步过来（诚实的「内容还没到本机」状态，b46 不动它）
 //
 // 审计出的旧句（**只针对「新建」这条路径**，由 Designer 逐文件审计得出，不是拿正则扫全 App 扫出来的）：
@@ -51,17 +51,17 @@ import { ETS_ROOT, readEts, stripComments } from './helpers/etsSource.mjs';
 /** 何时何地都只有这一句现状句：本机已经创建，内容随后台同步到达。 */
 const NEW_DECLARED_DETAIL = '已在本机创建；内容会随后台同步到达';
 
-/** 云端空态（Chats.ets 与 CloudChatPane.ets 必须逐字节相同）。 */
+/** 官方对话空态（Chats.ets，b69 文案改用「官方对话」/「Dots 模式」后保持同一事实句）。 */
 const NEW_CLOUD_EMPTY =
-  '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
-/** dots 分段空态（b60 起本面板有了默认 dots 的新建入口；本句逐字保留——它说的「在新建弹层里选「dots 对话」创建」对该入口仍为真，不在本批改文案）。 */
-const NEW_DOTS_PANE_EMPTY =
-  '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+/** b69 合并面板空态（LocalDshPane：一张同步会话列表 + 新建电脑端会话；模式只在创建时选）。 */
+const NEW_LOCAL_DSH_EMPTY =
+  '先在设置里配置仓库；电脑端会话可以在本页新建（选择「官方对话」或「Dots 模式」），内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
-/** Chats 页 dots 段空态（本页能新建，所以逐字点名弹层里的选项）。 */
+/** Chats 页 Dots 模式段空态（本页能新建，所以逐字点名弹层里的选项）。 */
 const NEW_CHATS_DOTS_EMPTY =
-  'dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
+  'Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
 
 /** b40 的诚实句：内容**还没到本机**。它说的是事实，不是审批，b46 必须原样留着。 */
 const KEPT_DECLARED_TITLE = '这个会话的内容还没同步过来';
@@ -103,19 +103,17 @@ const APPROVAL_SHAPES = [
 
 const MODEL_DECLARATION = 'main/ets/model/chatDeclaration.ts';
 const PAGE_CHATS = 'main/ets/pages/Chats.ets';
-const PANE_CLOUD = 'main/ets/pages/panes/CloudChatPane.ets';
-const PANE_DOTS = 'main/ets/pages/panes/DotsPane.ets';
+const PANE_LOCAL_DSH = 'main/ets/pages/panes/LocalDshPane.ets';
 const PAGE_DETAIL = 'main/ets/pages/ChatDetail.ets';
 const SHEET_CREATE = 'main/ets/components/ChatCreateSheet.ets';
 const STORE_DECLARATION = 'main/ets/services/chatDeclarationStore.ets';
 const MODEL_LIST = 'main/ets/model/chatList.ts';
 
-/** 八份在范围内的文件（顺序固定：报错信息可对照）。 */
+/** b69：DotsPane / CloudChatPane 合并为 LocalDshPane，扫描範囲从 8 份收敛为 7 份（少一个面板文件，其余六份不变）。 */
 const SCOPED_FILES = [
   MODEL_DECLARATION,
   PAGE_CHATS,
-  PANE_CLOUD,
-  PANE_DOTS,
+  PANE_LOCAL_DSH,
   PAGE_DETAIL,
   SHEET_CREATE,
   STORE_DECLARATION,
@@ -189,8 +187,8 @@ function builderRegion(code, name) {
 }
 
 describe('新建会话文案（已在本机创建；内容会随后台同步到达）', () => {
-  test('CCP-01 八份在范围内的文件都可读，扫描集合恰好 8 份', () => {
-    assert.equal(SCOPED_FILES.length, 8, '扫描集合就是审计过的这八份，多一份少一份都要先改审计');
+  test('CCP-01 七份在范围内的文件都可读，扫描集合恰好 7 份（b69 两面板合并后少一份）', () => {
+    assert.equal(SCOPED_FILES.length, 7, '扫描集合就是审计过的这七份，多一份少一份都要先改审计');
     const unreadable = [];
     for (const item of SCOPED) {
       if (item.error !== '') {
@@ -199,15 +197,15 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
         unreadable.push(`${item.rel} [空文件]`);
       }
     }
-    assert.deepEqual(unreadable, [], `八份文件必须都可读，否则后面的「绝迹」断言是空转：\n${unreadable.join('\n')}`);
-    assert.equal(SCOPED.length, 8, `扫描集合长度必须恰好是 8（实测 ${SCOPED.length}），不许 vacuous pass`);
-    // 八份各自都真的读到了内容（长度只是下限，不是精确断言：源文件会继续长大）。
+    assert.deepEqual(unreadable, [], `七份文件必须都可读，否则后面的「绝迹」断言是空转：\n${unreadable.join('\n')}`);
+    assert.equal(SCOPED.length, 7, `扫描集合长度必须恰好是 7（实测 ${SCOPED.length}），不许 vacuous pass`);
+    // 七份各自都真的读到了内容（长度只是下限，不是精确断言：源文件会继续长大）。
     for (const item of SCOPED) {
       assert.ok(item.source.length > 100, `${item.rel} 的内容短得不像一份源码（${item.source.length} 字符），先确认读的是对的文件`);
     }
   });
 
-  test('CCP-02 旧句与审批 / 排队词汇在这八份文件的代码里绝迹', () => {
+  test('CCP-02 旧句与审批 / 排队词汇在这七份文件的代码里绝迹', () => {
     const violations = [];
     for (const item of SCOPED) {
       if (item.error !== '') {
@@ -242,15 +240,14 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
     }
   });
 
-  // b60 retarget（CCP-04，old→new，收紧）：「两处」→「三处」——DotsPane 自 b60 起是第三个
-  // 新建面（弹层默认 dots），其成功 toast 同样必须逐字读模型那一句且恰好一次。
-  test('CCP-04 三处成功 toast 各自恰好一次，且逐字用模型那一句', () => {
+  // b69 retarget（CCP-04，old→new，收缩覆盖面到合并后的两个新建面）：
+  // DotsPane / CloudChatPane 合并为 LocalDshPane，成功 toast 与 Chats 页各恰好一次、逐字读模型那一句。
+  test('CCP-04 两处成功 toast 各自恰好一次，且逐字用模型那一句', () => {
     // 逐字节写死形状：多一个空格、换成双引号、自己拼同义句都不算。
     const toast = 'promptAction.showToast({ message: DECLARED_DETAIL })';
     const cases = [
       ['pages/Chats.ets', PAGE_CHATS],
-      ['pages/panes/CloudChatPane.ets', PANE_CLOUD],
-      ['pages/panes/DotsPane.ets', PANE_DOTS]
+      ['pages/panes/LocalDshPane.ets', PANE_LOCAL_DSH]
     ];
     for (const [label, rel] of cases) {
       const code = stripComments(sourceOf(rel));
@@ -259,28 +256,23 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
     }
   });
 
-  test('CCP-05 三处空态文案逐字对齐 b48 批准句，电脑只是额外来源', () => {
+  test('CCP-05 面板与 Chats 空态文案逐字钉住批准句，电脑只是额外来源', () => {
     const chats = sourceOf(PAGE_CHATS);
-    const cloudPane = sourceOf(PANE_CLOUD);
-    const dotsPane = sourceOf(PANE_DOTS);
+    const localDsh = sourceOf(PANE_LOCAL_DSH);
 
-    const paneCloudEmpty = stringConst(cloudPane, 'EMPTY_CLOUD_DETAIL');
+    const paneLocalEmpty = stringConst(localDsh, 'EMPTY_LOCAL_DSH_DETAIL');
     const chatsCloudEmpty = stringConst(chats, 'EMPTY_CLOUD_DETAIL');
-    const paneDotsEmpty = stringConst(dotsPane, 'EMPTY_DOTS_DETAIL');
     const chatsDotsEmpty = stringConst(chats, 'EMPTY_DOTS_DETAIL');
 
-    // 云端句：两页逐字节相同，并逐字等于批准句（全角标点 / 空格 / 句号都不许漂移）。
-    assert.equal(paneCloudEmpty, NEW_CLOUD_EMPTY, `CloudChatPane.EMPTY_CLOUD_DETAIL 必须逐字等于批准句，实测「${paneCloudEmpty}」`);
+    // 官方对话句保持同一事实句（b69 只换标签名词）。
     assert.equal(chatsCloudEmpty, NEW_CLOUD_EMPTY, `Chats.EMPTY_CLOUD_DETAIL 必须逐字等于批准句，实测「${chatsCloudEmpty}」`);
-    assert.equal(paneCloudEmpty, chatsCloudEmpty, '云端空态两处必须逐字节相同（含全角标点与空格）');
-    // dots 两句各自逐字等于批准句（b60 不改本句：面板句说弹层路径、Chats 句说本页路径，两句仍各自逐字钉住）。
-    assert.equal(paneDotsEmpty, NEW_DOTS_PANE_EMPTY, `DotsPane.EMPTY_DOTS_DETAIL 必须逐字等于批准句，实测「${paneDotsEmpty}」`);
+    // b69 合并面板空态：逐字钉住新批准句，同时点名两个模式与创建时选择语义。
+    assert.equal(paneLocalEmpty, NEW_LOCAL_DSH_EMPTY, `LocalDshPane.EMPTY_LOCAL_DSH_DETAIL 必须逐字等于批准句，实测「${paneLocalEmpty}」`);
     assert.equal(chatsDotsEmpty, NEW_CHATS_DOTS_EMPTY, `Chats.EMPTY_DOTS_DETAIL 必须逐字等于批准句，实测「${chatsDotsEmpty}」`);
 
     const sentences = [
-      ['CloudChatPane.EMPTY_CLOUD_DETAIL', paneCloudEmpty],
       ['Chats.EMPTY_CLOUD_DETAIL', chatsCloudEmpty],
-      ['DotsPane.EMPTY_DOTS_DETAIL', paneDotsEmpty],
+      ['LocalDshPane.EMPTY_LOCAL_DSH_DETAIL', paneLocalEmpty],
       ['Chats.EMPTY_DOTS_DETAIL', chatsDotsEmpty]
     ];
     for (const [label, detail] of sentences) {
@@ -290,11 +282,15 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
       }
     }
 
-    // 电脑端只是**额外**来源：这两段必须各留一句「以 X 模式新建」的真话。
-    assert.equal(paneCloudEmpty.includes('以 Chat 模式新建'), true, `云端空态必须保留电脑端作为额外来源的那句，实测「${paneCloudEmpty}」`);
-    assert.equal(chatsCloudEmpty.includes('以 Chat 模式新建'), true, `Chats 云端空态必须保留电脑端作为额外来源的那句，实测「${chatsCloudEmpty}」`);
-    assert.equal(paneDotsEmpty.includes('以 Dots 模式新建'), true, `dots 空态必须保留电脑端作为额外来源的那句，实测「${paneDotsEmpty}」`);
+    // 电脑端只是**额外**来源：面板与 Chats 两句都保留电脑端创建路径的真话。
+    assert.equal(chatsCloudEmpty.includes('以「官方对话」新建'), true, `Chats 官方对话空态必须保留电脑端作为额外来源的那句，实测「${chatsCloudEmpty}」`);
+    assert.equal(paneLocalEmpty.includes('以「官方对话」或「Dots 模式」新建'), true,
+      `本地 DSH 空态必须保留电脑端作为额外来源的两模式句，实测「${paneLocalEmpty}」`);
     assert.equal(chatsDotsEmpty.includes('以 Dots 模式新建'), true, `Chats dots 空态必须保留电脑端作为额外来源的那句，实测「${chatsDotsEmpty}」`);
+    // 模式只在创建时选择：空态句不得出现创建后切换 / 改动模式的措辞。
+    for (const toggle of ['切换模式', '切换为', '改为 Dots', '改为官方', '创建后切换']) {
+      assert.equal(paneLocalEmpty.includes(toggle), false, `本地 DSH 空态不得暗示创建后切换模式「${toggle}」，实测「${paneLocalEmpty}」`);
+    }
   });
 
   test('CCP-06 诚实的「内容还没同步过来」详情锚点原样保留并仍被渲染', () => {
@@ -322,7 +318,7 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
   test('CCP-07 旧句在五份文案所有者的原文里也绝迹（注释同样不许复述）', () => {
     // 与 CCP-02 的分工：CCP-02 扫「剥注释后的代码」（管用户可见文案），CCP-07 扫原文（管注释叙事）。
     // 注释里要提这段历史，写「b39 旧句」即可，不要把旧句再抄一遍——抄一遍就又被下一次搜索当成现行文案。
-    const ownerFiles = [MODEL_DECLARATION, PAGE_CHATS, PANE_CLOUD, PANE_DOTS, PAGE_DETAIL];
+    const ownerFiles = [MODEL_DECLARATION, PAGE_CHATS, PANE_LOCAL_DSH, PAGE_DETAIL];
     const rawShapes = ['已写进共享仓库', '电脑下次同步会建好'];
     const violations = [];
     for (const rel of ownerFiles) {
@@ -335,5 +331,39 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
     }
     assert.deepEqual(violations, [],
       `五份文案所有者的原文里不得再复述旧句（共 ${violations.length} 处）：\n${violations.join('\n')}`);
+  });
+
+  test('CCP-08 Chats.ets / ChatCreateSheet.ets 采用新标签与按钮，旧标签绝迹，不引入切换模式 / 本地创建话术', () => {
+    const chatsRaw = sourceOf(PAGE_CHATS);
+    const sheetRaw = sourceOf(SHEET_CREATE);
+    const chats = stripComments(chatsRaw);
+    const sheet = stripComments(sheetRaw);
+
+    // Chats 页顶部分段复用共享预设显示名常量（官方对话 / Dots 模式），主按钮为合并面板同名入口。
+    assert.ok(chats.includes("import { KIND_LABEL_CLOUD, KIND_LABEL_DOTS } from '../model/chatConversation';"),
+      'Chats.ets 必须从 chatConversation 引入共享预设显示名常量');
+    assert.equal(countOf(chats, 'label: KIND_LABEL_CLOUD'), 1, '顶部分段左侧必须用 KIND_LABEL_CLOUD（官方对话）');
+    assert.equal(countOf(chats, 'label: KIND_LABEL_DOTS'), 1, '顶部分段右侧必须用 KIND_LABEL_DOTS（Dots 模式）');
+    assert.equal(countOf(chats, "label: '新建电脑端会话'"), 1, '新建入口必须恰好一处「新建电脑端会话」');
+    assert.ok(chats.includes('官方对话') && chats.includes('Dots 模式'), 'Chats.ets 空态文案必须点名官方对话 / Dots 模式');
+
+    // 弹层标题与合并面板入口同名。
+    assert.equal(countOf(sheet, "const SHEET_TITLE: string = '新建电脑端会话';"), 1,
+      'ChatCreateSheet 标题必须是「新建电脑端会话」');
+
+    // 旧文案（含注释）在两份文件里绝迹。
+    for (const old of ['纯云端对话', 'dots 对话', 'Dots 对话', '新建云端对话']) {
+      assert.equal(chatsRaw.includes(old), false, `pages/Chats.ets 不得残留旧文案「${old}」（含注释）`);
+      assert.equal(sheetRaw.includes(old), false, `ChatCreateSheet.ets 不得残留旧文案「${old}」（含注释）`);
+    }
+
+    // 不暗示「创建后切换模式」或「本地创建会话」（与合并面板同一纪律）。
+    for (const [label, code] of [['pages/Chats.ets', chats], ['ChatCreateSheet.ets', sheet]]) {
+      for (const forbidden of ['切换模式', '切换为', '改为 Dots', '改为官方', '创建后切换', '创建后修改', '创建后更改',
+        '本机创建', '本地创建', '在本地 DSH 创建', '本地会话']) {
+        assert.equal(code.includes(forbidden), false,
+          `${label} 不得出现创建后切换 / 本地创建话术「${forbidden}」`);
+      }
+    }
   });
 });

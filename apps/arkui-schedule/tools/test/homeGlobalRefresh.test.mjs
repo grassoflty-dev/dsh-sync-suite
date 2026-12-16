@@ -35,8 +35,7 @@ const { GlobalRefreshCoordinator, GLOBAL_REFRESH_ACTION } =
 
 const HOME = stripComments(readEts('main/ets/pages/Home.ets'))
 const SCHEDULE = stripComments(readEts('main/ets/pages/panes/SchedulePane.ets'))
-const DOTS = stripComments(readEts('main/ets/pages/panes/DotsPane.ets'))
-const CLOUD = stripComments(readEts('main/ets/pages/panes/CloudChatPane.ets'))
+const LOCAL_DSH = stripComments(readEts('main/ets/pages/panes/LocalDshPane.ets'))
 const MODEL = stripComments(readEts('main/ets/model/homeGlobalRefresh.ts'))
 const WRITER = stripComments(readEts('main/ets/services/recordWriter.ets'))
 
@@ -213,7 +212,7 @@ test('HGR-07 外壳 owns 唯一 Refresh 容器，包住整个外壳（竖屏 / �
   assert.doesNotMatch(onRefreshing, /promptAction|showToast/, '转圈复位路径零 toast')
 })
 
-test('HGR-08 四个读回钩子在 Home 登记，tick 传给三个保活面板；布局纪律不变', () => {
+test('HGR-08 四个读回钩子在 Home 登记，tick 传给保活面板；布局纪律不变', () => {
   const appear = memberBody(HOME, 'aboutToAppear')
   assert.match(appear, /globalRefreshCoordinator\.configure\(\{/, 'Home 登记完整钩子')
   const order = ['runCycle', 'markSyncing', 'reloadSchedule', 'reloadDots', 'reloadCloudChat', 'commitStatus']
@@ -223,16 +222,15 @@ test('HGR-08 四个读回钩子在 Home 登记，tick 传给三个保活面板�
     assert.ok(at > previous, `Home 钩子 ${key} 顺序错乱 / 缺失`)
     previous = at
   }
-  assert.match(HOME, /DotsPane\(\{[\s\S]{0,260}globalRefreshTick: this\.dotsRefreshTick/)
-  assert.match(HOME, /CloudChatPane\(\{[\s\S]{0,260}globalRefreshTick: this\.cloudChatRefreshTick/)
+  assert.match(HOME, /LocalDshPane\(\{[\s\S]{0,260}globalRefreshTick: this\.localDshRefreshTick/)
   assert.match(HOME, /SchedulePane\(\{[\s\S]{0,300}globalRefreshTick: this\.scheduleRefreshTick/)
   assert.match(HOME, /SchedulePane\(\{[\s\S]{0,320}statusRefreshTick: this\.statusRefreshTick/)
   // 唯一 flex 切分不变：Refresh 包在外层，不新增 layoutWeight / 固定高度 Column
   assert.equal((HOME.match(/layoutWeight\(1\)/g) ?? []).length, 1, '仍只有一处结构性 flex 切分')
 })
 
-test('HGR-09 三个保活面板暴露 tick 读回钩子；只读盘、零第二周期、零 toast', () => {
-  for (const [name, source] of [['DotsPane', DOTS], ['CloudChatPane', CLOUD], ['SchedulePane', SCHEDULE]]) {
+test('HGR-09 两个保活面板（合并后的本地 DSH + 日程）暴露 tick 读回钩子；只读盘、零第二周期、零 toast', () => {
+  for (const [name, source] of [['LocalDshPane', LOCAL_DSH], ['SchedulePane', SCHEDULE]]) {
     assert.match(source, new RegExp(`@Prop @Watch\\('onGlobalRefreshTick'\\) globalRefreshTick: number = 0;`),
       `${name} 必须暴露全局读回 tick`)
     const watcher = memberBody(source, 'onGlobalRefreshTick')
@@ -533,8 +531,7 @@ function detectShowChatReadback(source) {
   const code = stripComments(source)
   const body = memberBody(code, 'onPageShow')
   const bumps = [
-    { key: 'dotsRefreshTick', statement: 'this.dotsRefreshTick = this.dotsRefreshTick + 1;' },
-    { key: 'cloudChatRefreshTick', statement: 'this.cloudChatRefreshTick = this.cloudChatRefreshTick + 1;' }
+    { key: 'localDshRefreshTick', statement: 'this.localDshRefreshTick = this.localDshRefreshTick + 1;' }
   ]
   const findings = bumps.map(({ key, statement }) => {
     const at = body.indexOf(statement)
@@ -561,7 +558,7 @@ function detectShowChatReadback(source) {
   }
 }
 
-test('HGR-15 冷却窗口内返回首页仍重读两个 chat 面板（规则守卫：真实树 + 红探针同探测器）', async () => {
+test('HGR-15 冷却窗口内返回首页仍重读合并后的同步会话面板（规则守卫：真实树 + 红探针同探测器）', async () => {
   // 三条件在同一处构造：周期已完成 + 冷却中 + 返回；断言表达的是规则，不是字面量化石。
   // (a) 周期已完成：数据已在磁盘。mod-app-refresh-v2-path 之后，Chats 页下拉也走同一个单飞协调器
   //     （不再是绕过协调器的 v1 pullNow），所以那条路径周期内的读回钩子会推进 tick；
@@ -576,11 +573,11 @@ test('HGR-15 冷却窗口内返回首页仍重读两个 chat 面板（规则守�
     'Chats 页不得再跑 v1 pull（绕过协调器）')
   const appear = memberBody(HOME, 'aboutToAppear')
   assert.match(appear,
-    /reloadDots: \(\)(:\s*void)? => \{[\s\S]{0,160}dotsRefreshTick = this\.dotsRefreshTick \+ 1;/,
-    '协调器的 dots 读回钩子才推进 dots tick')
+    /reloadDots: \(\)(:\s*void)? => \{[\s\S]{0,200}localDshRefreshTick = this\.localDshRefreshTick \+ 1;/,
+    '协调器的 dots 读回钩子推进合并后的 localDsh tick')
   assert.match(appear,
-    /reloadCloudChat: \(\)(:\s*void)? => \{[\s\S]{0,180}cloudChatRefreshTick = this\.cloudChatRefreshTick \+ 1;/,
-    '协调器的云端读回钩子才推进 cloud tick')
+    /reloadCloudChat: \(\)(:\s*void)? => \{[\s\S]{0,200}localDshRefreshTick = this\.localDshRefreshTick \+ 1;/,
+    '协调器的云端读回钩子同样推进合并后的 localDsh tick（一张列表覆盖 chat + dots）')
 
   // (b) 冷却中：用真实常量 / 真函数证明 shouldRunForegroundTrigger 在 5 分钟内返回 false。
   //     syncTriggerPolicy.ts:14 定义 FOREGROUND_MIN_AGE_MS，:35-50 用 age >= 它作判据。
@@ -601,32 +598,27 @@ test('HGR-15 冷却窗口内返回首页仍重读两个 chat 面板（规则守�
 
   // (c) 返回：Home.onPageShow() 执行——即使 (a) 已落地、(b) 挡住了前台周期，面板也必须重读。
   const real = detectShowChatReadback(HOME)
-  assert.equal(real.findings.find((item) => item.key === 'dotsRefreshTick')?.topLevel, true,
-    '返回首页必须无条件顶层推进 dotsRefreshTick（重读 dots 本地索引）')
-  assert.equal(real.findings.find((item) => item.key === 'cloudChatRefreshTick')?.topLevel, true,
-    '返回首页必须无条件顶层推进 cloudChatRefreshTick（重读云端本地索引）')
+  assert.equal(real.findings.find((item) => item.key === 'localDshRefreshTick')?.topLevel, true,
+    '返回首页必须无条件顶层推进 localDshRefreshTick（重读合并后的同步会话本地索引）')
   assert.equal(real.hasForegroundCall, true, 'void this.maybeForegroundSync(); 必须保留')
   assert.equal(real.hasTimer, false, 'onPageShow 不得引入定时器 / 轮询')
 
-  // 红探针：把 dots bump 塞进冷却 if 分支——同一个探测器必须拒绝它（否则守卫是空跑）。
+  // 红探针：把 localDsh bump 塞进冷却 if 分支——同一个探测器必须拒绝它（否则守卫是空跑）。
   const RED_PROBE = `
 struct RedProbe {
   onPageShow(): void {
     this.scheduleShowTick = this.scheduleShowTick + 1;
     this.instancesShowTick = this.instancesShowTick + 1;
     if (this.inForegroundCooldown()) {
-      this.dotsRefreshTick = this.dotsRefreshTick + 1;
+      this.localDshRefreshTick = this.localDshRefreshTick + 1;
     }
-    this.cloudChatRefreshTick = this.cloudChatRefreshTick + 1;
     void this.maybeForegroundSync();
   }
 }`
   const red = detectShowChatReadback(RED_PROBE)
-  assert.equal(red.findings[0].topLevel, false, '红探针：冷却 if 分支里的 dots bump 不是顶层')
+  assert.equal(red.findings[0].topLevel, false, '红探针：冷却 if 分支里的 localDsh bump 不是顶层')
   assert.equal(red.ok, false, '红探针必须被拒绝：分支内重读在冷却期内不会发生')
 
   // 保活面板仍不得自己拿 onPageShow（paneLayout / shellLayout / uiTokens 三条守卫的事实）。
-  for (const [name, source] of [['DotsPane', DOTS], ['CloudChatPane', CLOUD]]) {
-    assert.equal(/onPageShow\s*\(/.test(source), false, `${name} 不得新增 onPageShow`)
-  }
+  assert.equal(/onPageShow\s*\(/.test(LOCAL_DSH), false, 'LocalDshPane 不得新增 onPageShow')
 })

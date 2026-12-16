@@ -138,35 +138,35 @@ function blockOf(source, header) {
 }
 
 describe('A. 纯模型：种类标签 / 副标题 / 底部那句话 + 远程能力闸的对等判据', () => {
-  test('CDA-01 种类标签与列表页顶部分段逐字同词；未知值不升级成 dots', () => {
-    assert.equal(KIND_LABEL_CLOUD, '云端对话', '云端标签必须与列表分段的词逐字相同');
-    assert.equal(KIND_LABEL_DOTS, 'dots 对话', 'dots 标签必须与列表分段的词逐字相同');
+  test('CDA-01 种类标签与预设显示名同源（官方对话 / Dots 模式）；未知值不升级成 dots', () => {
+    assert.equal(KIND_LABEL_CLOUD, '官方对话', '官方对话（chat 预设）标签必须逐字是「官方对话」');
+    assert.equal(KIND_LABEL_DOTS, 'Dots 模式', 'Dots 模式（dots 预设）标签必须逐字是「Dots 模式」');
     assert.equal(kindLabelOf('cloud'), KIND_LABEL_CLOUD);
     assert.equal(kindLabelOf('dots'), KIND_LABEL_DOTS);
-    // 运行期不会有第三个值；真出现了也只能落到云端（保守侧），绝不冒充 dots。
-    assert.equal(kindLabelOf('other'), KIND_LABEL_CLOUD, '未知种类必须回落云端，不能升级成 dots');
+    // 运行期不会有第三个值；真出现了也只能落到官方对话（保守侧），绝不冒充 dots。
+    assert.equal(kindLabelOf('other'), KIND_LABEL_CLOUD, '未知种类必须回落官方对话，不能升级成 Dots 模式');
   });
 
   test('CDA-02 页头副标题：`<种类> · 只读[ · <时间>]` / `<种类> · 可发消息[ · <时间>]`，缺时间不留悬空分隔符', () => {
     assert.equal(READ_ONLY_TAG, '只读');
-    assert.equal(subtitleOf('cloud', '2026-12-05 17:52'), '云端对话 · 只读 · 2026-12-05 17:52');
-    assert.equal(subtitleOf('dots', '2026-12-05 17:52'), 'dots 对话 · 只读 · 2026-12-05 17:52');
-    assert.equal(subtitleOf('cloud', ''), '云端对话 · 只读', '没有时间时不能留下「· 」');
-    assert.equal(subtitleOf('dots', ''), 'dots 对话 · 只读');
-    assert.equal(subtitleOf('cloud', '   '), '云端对话 · 只读', '纯空白时间按缺失处理');
+    assert.equal(subtitleOf('cloud', '2026-12-05 17:52'), '官方对话 · 只读 · 2026-12-05 17:52');
+    assert.equal(subtitleOf('dots', '2026-12-05 17:52'), 'Dots 模式 · 只读 · 2026-12-05 17:52');
+    assert.equal(subtitleOf('cloud', ''), '官方对话 · 只读', '没有时间时不能留下「· 」');
+    assert.equal(subtitleOf('dots', ''), 'Dots 模式 · 只读');
+    assert.equal(subtitleOf('cloud', '   '), '官方对话 · 只读', '纯空白时间按缺失处理');
     // 不许把缺时间写成「时间未知」之类的新名词（页头不是诊断面）。
     assert.equal(subtitleOf('cloud', '').includes('未知'), false);
 
     // b52（新增，不是替换）：第三参 `sendable` 只换中间那个标签，时间段的格式与两条分支逐字一致。
     const at = '2026-12-05 17:52';
     assert.equal(SENDABLE_TAG, '可发消息', '可发消息的标签是「可发消息」，不是「可发送 / 已连接」');
-    assert.equal(subtitleOf('cloud', at, true), '云端对话 · 可发消息 · ' + at);
-    assert.equal(subtitleOf('dots', at, true), 'dots 对话 · 可发消息 · ' + at);
-    assert.equal(subtitleOf('cloud', '', true), '云端对话 · 可发消息', '可发消息也遵守「缺时间不留悬空分隔符」');
-    assert.equal(subtitleOf('dots', '   ', true), 'dots 对话 · 可发消息', '纯空白时间同样按缺失处理');
+    assert.equal(subtitleOf('cloud', at, true), '官方对话 · 可发消息 · ' + at);
+    assert.equal(subtitleOf('dots', at, true), 'Dots 模式 · 可发消息 · ' + at);
+    assert.equal(subtitleOf('cloud', '', true), '官方对话 · 可发消息', '可发消息也遵守「缺时间不留悬空分隔符」');
+    assert.equal(subtitleOf('dots', '   ', true), 'Dots 模式 · 可发消息', '纯空白时间同样按缺失处理');
     // 默认值必须是 false：调用方没表态时按只读渲染（宁可少说一个能力，也不多说一个）。
-    assert.equal(subtitleOf('cloud', at), '云端对话 · 只读 · ' + at, 'sendable 默认 false');
-    assert.equal(subtitleOf('cloud', at, false), '云端对话 · 只读 · ' + at, '显式 false 与省略同义');
+    assert.equal(subtitleOf('cloud', at), '官方对话 · 只读 · ' + at, 'sendable 默认 false');
+    assert.equal(subtitleOf('cloud', at, false), '官方对话 · 只读 · ' + at, '显式 false 与省略同义');
     assert.equal(subtitleOf('cloud', at, true).includes(READ_ONLY_TAG), false,
       '可发消息的副标题不得同时写着「只读」（两个状态是互斥的）');
   });

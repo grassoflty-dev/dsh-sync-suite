@@ -1,15 +1,15 @@
 /**
  * 「新建云端会话」弹层正文（b35 引入，b40 改成声明机制）：标题输入 + **种类选择**。
  *
- * 为什么输入框只住在这里：`pages/panes/CloudChatPane.ets` 被源码守卫禁止出现 `TextInput(`（面板不得
+ * 为什么输入框只住在这里：`pages/panes/LocalDshPane.ets` 被源码守卫禁止出现 `TextInput(`（面板不得
  * 自建输入 / 假发送入口）。所以标题输入收进本组件的 `@State`，面板只装配组件并把回调交进来。
  *
  * b40（docs/CHAT-DECLARATION.md §3）：弹层里**没有**「待建会话」列表了 —— 声明行现在直接出现在
  * 会话列表里（`model/chatDeclaration` + `model/chatList.mergeDeclaredRows`，由 `services/chatStore`
  * 的列表读取合并）。所以本文件也不再有逐行「取消」：一条声明是写者自己的追加，界面不给撤回的错觉。
  *
- * 种类选择的词逐字来自 `pages/Chats.ets` 顶部分段（`纯云端对话` / `dots 对话`），但选中态**不能**照抄它的
- * 档位：顶部分段住在白底页（`page_background`），`secondary` 的灰底在那里看得见；弹层住在平台 sheet 的
+ * 种类选择的词 b69 起为预设显示名（`官方对话` / `Dots 模式`），与合并后的同步会话列表徽章同名；
+ * 选中态**不能**照抄 Chats 顶部分段的档位：顶部分段住在白底页（`page_background`），`secondary` 的灰底在那里看得见；弹层住在平台 sheet 的
  * 灰底上（与 `control_fill` 同色），同一个 `secondary` 会与底色合并，选中那段反而"消失"——b44 真机
  * 就是这样把白色胶囊画到了未选中那侧（`docs/VERIFICATION.md` §15.29.4 D-1）。所以这里按"相对所在底色"
  * 取值：**选中 = `ghost`（`surface` 白胶囊 + 品牌字）、未选中 = `secondary`（`control_fill`，与 sheet
@@ -34,14 +34,14 @@ import type { DeclarationKind } from '../model/chatDeclaration';
 import { ActionButton } from './ActionButton';
 
 /** 弹层标题（CONTRACT §3：逐字固定，页面与组件都不得改写）。 */
-const SHEET_TITLE: string = '新建云端对话';
+const SHEET_TITLE: string = '新建电脑端会话';
 
 /** 输入框占位符（CONTRACT §3 的说明句；长度上限由模型 `titleProblem` 判定，不在这里再加一条规则）。 */
 const TITLE_PLACEHOLDER: string = '会话标题，最多 80 个字';
 
-/** 种类选项的文案：与 `pages/Chats.ets` 顶部分段逐字相同（不新造名词，不写「工作 / 助手」这类别名）。 */
-const SEGMENT_CLOUD_LABEL: string = '纯云端对话';
-const SEGMENT_DOTS_LABEL: string = 'dots 对话';
+/** 种类选项的文案：b69 起与预设显示名一致（`官方对话` / `Dots 模式`），宿主内新建会话同理。 */
+const SEGMENT_CLOUD_LABEL: string = '官方对话';
+const SEGMENT_DOTS_LABEL: string = 'Dots 模式';
 
 /** 分段取值（与 `model/chatList.ChatKind` 同值；这里只当字符串用，避免把联合类型塞进 `@State`）。 */
 const SEGMENT_CLOUD: string = 'cloud';
@@ -57,7 +57,7 @@ export struct ChatCreateSheet {
   @Prop initialSegment: string = SEGMENT_CLOUD;
   /** 输入框里正在编辑的标题（组件自己持有，页面只在提交时拿到最终文本）。 */
   @State title: string = '';
-  /** 当前选中的分段（`cloud` = 纯云端对话，`dots` = dots 对话）。 */
+  /** 当前选中的分段（`cloud` = 官方对话，`dots` = Dots 模式）。 */
   @State segment: string = SEGMENT_CLOUD;
 
   /** 「创建」：把当前输入与**选中的种类**原样交给页面（trim / 长度判定只在模型里做一次）。 */

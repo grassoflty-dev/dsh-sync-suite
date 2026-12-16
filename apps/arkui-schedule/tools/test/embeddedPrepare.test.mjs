@@ -40,8 +40,7 @@ const HOST_CODE = stripComments(HOST);
 const HOME = read('entry/src/main/ets/pages/Home.ets');
 const HOME_CODE = stripComments(HOME);
 const ENTRY = read('entry/src/main/ets/entryability/EntryAbility.ets');
-const CLOUD_CODE = readCode('entry/src/main/ets/pages/panes/CloudChatPane.ets');
-const DOTS_CODE = readCode('entry/src/main/ets/pages/panes/DotsPane.ets');
+const LOCAL_DSH_CODE = readCode('entry/src/main/ets/pages/panes/LocalDshPane.ets');
 const HARMONY_PF = read('entry/src/harmony/ets/common/platformFeatures.ets');
 const SHARED_PF = read('entry/src/main/ets/common/platformFeatures.ets');
 
@@ -256,9 +255,9 @@ test('P1c-11 marker 快路径：marker 与解包目录同时在就跳过解包�
     '文案必须按 marker 分流');
 });
 
-test('P1c-12 面板读同一个状态行：@StorageLink 键三处逐字一致，且不新增 @State', () => {
+test('P1c-12 面板读同一个状态行：@StorageLink 键逐字一致，且不新增 @State', () => {
   assert.match(PREPARE, /export const PREPARE_STATUS_KEY: string = 'embeddedHost\.statusLine';/, '状态行键的定义');
-  for (const [name, code] of [['CloudChatPane.ets', CLOUD_CODE], ['DotsPane.ets', DOTS_CODE]]) {
+  for (const [name, code] of [['LocalDshPane.ets', LOCAL_DSH_CODE]]) {
     assert.match(
       code,
       /@StorageLink\('embeddedHost\.statusLine'\) embeddedPrepareLine: string = '';/,
@@ -270,9 +269,9 @@ test('P1c-12 面板读同一个状态行：@StorageLink 键三处逐字一致，
       false,
       `${name} 不得把状态行做成 @State（面板的 @State 数量是既有结构契约）`
     );
-    assert.match(code, /label: '本地 DSH'/, `${name} 的入口按钮原样保留`);
+    assert.match(code, /label: '打开本地 DSH'/, `${name} 的入口按钮逐字为「打开本地 DSH」`);
   }
-  assert.match(PREPARE_CODE, /AppStorage\.setOrCreate<string>\(PREPARE_STATUS_KEY, this\.statusLine\(\)\);/,
+  assert.match(PREPARE_CODE, /AppStorage\.setOrCreate<string>\(PREPARE_STATUS_KEY, this\.statusLine\(\)\);$/m,
     '准备服务必须把状态行写进 AppStorage');
 });
 
@@ -296,8 +295,7 @@ test('P1c-14 本次改动的文件里没有裸 hex 颜色（颜色只能走 $r �
     ['LocalHost.ets', LOCAL_HOST_CODE],
     ['embeddedPrepare.ets', PREPARE_CODE],
     ['embeddedHost.ets', HOST_CODE],
-    ['CloudChatPane.ets', CLOUD_CODE],
-    ['DotsPane.ets', DOTS_CODE]
+    ['LocalDshPane.ets', LOCAL_DSH_CODE]
   ];
   const hex = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b/g;
   for (const [name, code] of files) {

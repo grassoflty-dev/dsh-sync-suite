@@ -424,11 +424,15 @@ describe('mod-app-chat-hide：**逐条**入口与写者形状（源码守卫）'
     assert.equal(/filterByKind\(this\.chats/.test(chatsPage), false, 'Chats 页不得按索引 kind 分段');
     assert.match(chatsPage, /item\.preset === 'dots' \? 'dots' : 'chat'/, '行徽章只认投影派生字段');
     assert.equal(/item\.kind === 'dots'/.test(chatsPage), false, '行徽章不得读索引 kind');
-    for (const pane of ['DotsPane.ets', 'CloudChatPane.ets']) {
-      const text = readFileSync(join(ETS_ROOT, 'pages', 'panes', pane), 'utf8');
-      assert.match(text, /filterBySegment\(result\.entries, PANE_KIND\)/, `${pane} 按投影分段`);
-      assert.equal(/filterByKind\(result\.entries/.test(text), false, `${pane} 不得按索引 kind 分段`);
-    }
+    // b69 retarget：DotsPane / CloudChatPane 合并为 LocalDshPane；合并列表不再按分段过滤
+    // （一次展示 chat + dots 两种准入会话），但排序与徽章仍只认投影派生 preset，不读 index.kind。
+    const localDsh = readFileSync(join(ETS_ROOT, 'pages', 'panes', 'LocalDshPane.ets'), 'utf8');
+    assert.match(localDsh, /sortChats\(result\.entries, 'updated'\)/, 'LocalDshPane 合并列表按更新时间排序全部准入会话');
+    assert.equal(/filterBySegment\(|filterByKind\(/.test(localDsh), false,
+      'LocalDshPane 合并列表不再按分段过滤（chat + dots 一次展示）');
+    assert.match(localDsh, /item\.preset === 'dots' \? KIND_LABEL_DOTS : KIND_LABEL_CLOUD/,
+      '合并列表徽章只认投影派生字段 preset');
+    assert.equal(/item\.kind ===/.test(localDsh), false, '合并列表徽章不得读索引 kind');
   });
 
   test('WS-09 任何视图不得用 entry.kind 决定分段/可见性', () => {

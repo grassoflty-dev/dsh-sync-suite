@@ -39,10 +39,8 @@ const EDITOR_VIEW = readFileSync(new URL('../../entry/src/main/ets/components/Re
 // S4 外壳：`pages/Home.ets` 是真首页，`ShellRail` 是它的导航轨。
 const HOME = readFileSync(new URL('../../entry/src/main/ets/pages/Home.ets', import.meta.url), 'utf8')
 const SHELL_RAIL = readFileSync(new URL('../../entry/src/main/ets/components/shell/ShellRail.ets', import.meta.url), 'utf8')
-// S3：占位页头动作搬进各自文件，不再是 Home 的 @Builder。
-// mod-shell-instances-pane / mod-shell-cloud-chat-pane / mod-shell-dots-pane：四面板全部落真；
-// 数组保留两个下标 [0]=DotsPane、[1]=CloudChatPane，云端断言一字未动，dots 断言逐条 retarget。
-const PANE_CODES = ['DotsPane.ets', 'CloudChatPane.ets'].map((name) =>
+// b69 mod-app-entry-merge：DotsPane / CloudChatPane 合并为 LocalDshPane（唯一合并面板）。
+const PANE_CODES = ['LocalDshPane.ets'].map((name) =>
   stripComments(readFileSync(new URL(`../../entry/src/main/ets/pages/panes/${name}`, import.meta.url), 'utf8')))
 const INSTANCES_CODE = stripComments(readFileSync(
   new URL('../../entry/src/main/ets/pages/panes/InstancesPane.ets', import.meta.url), 'utf8'))
@@ -64,8 +62,7 @@ const SETTINGS_SHELL_SOURCES = [
   ['Home.ets', stripComments(HOME)],
   ['ShellRail.ets', stripComments(SHELL_RAIL)],
   ['SchedulePane.ets', INDEX_CODE],
-  ['DotsPane.ets', PANE_CODES[0]],
-  ['CloudChatPane.ets', PANE_CODES[1]],
+  ['LocalDshPane.ets', PANE_CODES[0]],
   ['InstancesPane.ets', INSTANCES_CODE]
 ]
 const settingsPushFiles = () => SETTINGS_SHELL_SOURCES
@@ -505,30 +502,30 @@ test('U-S1 外壳断点与 Index / PageLayout 同源：onAreaChange + resolveBre
   assert.equal(resolveBreakpoint(600, false), 'medium')
 })
 
-test('U-S2 外壳页头标题是分段标签；dots 保留 typed 禁用原因，日程 pane 相对日期契约仍在', () => {
-  // 旧 PaneHeader 四行调用随 S3 拆成：面板各自带标签页头 + 日程面板的真 PageLayout 页头。
-  // mod-shell-dots-pane（old→new，收紧）：旧断言只要求任意 REASON_ 常量，现在逐字钉住
-  // 今天成立的 typed 原因（发指令尚未接线），并要求禁用动作把它显示出来。
-  const labels = ['dots']
-  labels.forEach((label, index) => {
-    assert.match(PANE_CODES[index], new RegExp(`Text\\('${label}'\\)`), `缺少分段标签「${label}」`)
-    assert.equal(PANE_CODES[index].includes('指令确认闸尚未接线'), false,
-      `「${label}」不得再手写「指令确认闸尚未接线」`)
-    assert.match(PANE_CODES[index], /placeholderRefusalReason\(\{/,
-      `「${label}」禁用原因必须由 COMMAND_WORDING 纯函数派生`)
-    assert.match(PANE_CODES[index], /发指令（\$\{this\.refusalReason\}）/, `「${label}」禁用动作必须把原因渲染在 Text 上`)
-  })
-  // mod-shell-cloud-chat-pane（old→new，收紧）：云端标题仍在，禁用原因 / 占位文案绝迹。
-  assert.match(PANE_CODES[1], /Text\('云端对话'\)/, '云端面板页头仍有分段标题')
-  assert.equal(/REASON_[A-Z]+|新建对话|即将迁入/.test(PANE_CODES[1]), false,
-    '云端面板禁用原因 / 占位文案绝迹')
+test('U-S2 外壳页头标题是分段标签；合并面板保留 typed 禁用原因，日程 pane 相对日期契约仍在', () => {
+  // b69 合并：原 dots / 云端对话面板变为 LocalDshPane，标题改为「本地 DSH」，只读原因与禁用动作保留，
+  // 旧过度承诺 / 占位文案与旧两节标签绝迹。
+  const merged = PANE_CODES[0]
+  assert.match(merged, /Text\('本地 DSH'\)/, '缺少分段标签「本地 DSH」')
+  assert.equal(merged.includes('指令确认闸尚未接线'), false,
+    '合并面板不得再手写「指令确认闸尚未接线」')
+  assert.match(merged, /placeholderRefusalReason\(\{/,
+    '合并面板禁用原因必须由 COMMAND_WORDING 纯函数派生')
+  assert.match(merged, /发指令（\$\{this\.refusalReason\}）/, '合并面板禁用动作必须把原因渲染在 Text 上')
+  assert.equal(/REASON_[A-Z]+|新建对话|即将迁入/.test(merged), false,
+    '合并面板不得残留旧占位 / 旧云端禁用原因')
+  assert.match(merged, /label: '打开本地 DSH'/, '合并面板必须有唯一宿主入口「打开本地 DSH」')
+  assert.match(merged, /Text\('同步会话（只读）'\)/, '合并面板必须有「同步会话（只读）」列表标题')
+  assert.match(merged, /label: '新建电脑端会话'/, '合并面板必须有「新建电脑端会话」入口')
   assert.match(INSTANCES_CODE, /Text\('远程 DSH'\)/, '远程 DSH 仍带分段标签')
   assert.match(INSTANCES_CODE, /Text\('添加实例'\)/, '远程 DSH 主操作可点，不是禁用占位')
   assert.equal(/REASON_REMOTE|远程面板即将迁入/.test(INSTANCES_CODE), false, '远程占位原因绝迹')
   assert.match(INDEX, /title: this\.pageTitle\(\)/, '日程面板标题仍走相对日期语义')
-  assert.match(SHELL_RAIL, /label: 'dots'/)
+  assert.match(SHELL_RAIL, /label: '本地 DSH'/)
   assert.match(SHELL_RAIL, /label: '日程'/)
-  assert.match(SHELL_RAIL, /label: '云端对话'/)
+  assert.match(SHELL_RAIL, /label: '远程 DSH'/)
+  assert.equal(/label: 'dots'|label: '云端对话'|cloudChat|SHELL_SECTION_DOTS|SHELL_SECTION_CLOUD_CHAT/.test(stripComments(SHELL_RAIL)), false,
+    'ShellRail 代码不得残留旧 dots / 云端对话分段')
   assert.equal(/pageTitle\(\)|subtitleText\(\)/.test(HOME), false, '相对日期标题属于日程面板，不属于外壳')
   // 旧断言已随 S3 迁到 pages/panes/SchedulePane.ets（锚点换了，断言不动）。
   assert.match(INDEX, /subtitle: this\.subtitleText\(\)/)
@@ -560,14 +557,13 @@ test('U-S4 外壳只有一个设置出口：rail 齿轮 + 父页 openSettings，
   // 旧断言只数 Home 一处；新断言正向钉「外壳 + 四面板恰好一处，且位于 Home.ets」。
   assert.deepEqual(settingsPushFiles(), ['Home.ets'],
     '正向断言：Settings push 恰好一处、位于 Home.ets（rail 齿轮 → Home.openSettings）')
-  // mod-shell-dots-pane（old→new，收紧）：dots 正文落真后禁用输入框删除，禁用点 2 → 1；
-  // 仍逐字钉住「唯一禁用动作 = 新建对话 + typed 原因」，并禁止任何输入框 / 发送假入口复活。
+  // mod-shell-dots-pane（b69 retarget）：合并面板保留一处禁用动作（发指令），无输入框 / 发送假入口；
+  // 远程 DSH 主操作不禁用；旧云端 / dots 面板不再各占一处禁用点。
   const disabled = PANE_CODES.flatMap((code) => code.match(/\.enabled\(false\)/g) ?? [])
-  assert.equal(disabled.length, 1, '只剩 dots「新建对话」一处禁用（正文落真后 2→1）')
+  assert.equal(disabled.length, 1, '只剩合并面板「发指令」一处禁用')
   assert.equal(/TextInput\(|输入给 dots 的指令…|发送按钮/.test(PANE_CODES[0]), false,
-    'dots 面板无禁用输入框 / 假发送入口（发指令属 mod-dots-readonly）')
+    '合并面板无禁用输入框 / 假发送入口')
   assert.equal(/\.enabled\(false\)/.test(INSTANCES_CODE), false, '远程 DSH 主操作不再禁用')
-  assert.equal(/\.enabled\(false\)/.test(PANE_CODES[1]), false, '云端面板落真后无禁用假入口')
   // 旧断言「Index 页头唯一动作 ⚙ 设置」→ 新断言：日程面板页头无设置动作（去重）。
   assert.equal(/headerActionTwo|onHeaderActionTwo/.test(INDEX_CODE), false, '日程面板页头不得有设置动作')
 })
@@ -641,11 +637,10 @@ test('U-S5 设置四行根页与四个子页都不新增设置入口（U-S4 仍�
 })
 
 // mod-pane-header-nav-dedupe（新增正向守卫）：面板页头只放 pane 专属动作，换段只走 rail。
-test('U-S6 四面板页头无跨节导航：云端对话等分段只从 ShellRail 进入，实例页头只读为空 / 配置为添加实例', () => {
+test('U-S6 面板页头无跨节导航：本地 DSH / 日程 / 远程 DSH 只从 ShellRail 进入，实例页头只读为空 / 配置为添加实例', () => {
   const panes = [
     ['SchedulePane.ets', readFileSync(new URL('../../entry/src/main/ets/pages/panes/SchedulePane.ets', import.meta.url), 'utf8')],
-    ['DotsPane.ets', PANE_CODES[0]],
-    ['CloudChatPane.ets', PANE_CODES[1]],
+    ['LocalDshPane.ets', PANE_CODES[0]],
     ['InstancesPane.ets', INSTANCES_CODE]
   ]
   for (const [name, code] of panes) {
@@ -670,50 +665,53 @@ test('U-S6 四面板页头无跨节导航：云端对话等分段只从 ShellRai
   assert.match(stripComments(SHELL_RAIL), /onSelect: \(section: ShellSection\) => void/)
 })
 
-// mod-shell-dots-pane（新增正向守卫）：dots 分段落真后仍走同一套令牌 / 保活 / 唯一设置出口。
-test('U-S7 dots 面板是真列表：同款 chatStore/chatList 数据链 + ForEach 真行 + 令牌化 + 保活', () => {
-  const dots = PANE_CODES[0]
-  for (const token of ['chatStore.prepare(', 'chatStore.listChats()', 'filterBySegment(',
-    "PANE_KIND: ChatKind = 'dots'", 'sortChats(', 'chatSummaryLine(item)', 'ForEach(\n        groupChatsByTime(this.chats)']) {
-    assert.ok(dots.includes(token), `dots 面板必须复用 ${token}`)
+// mod-shell-dots-pane（b69 retarget）：合并后的本地 DSH 面板是真列表 —— 同款数据链 / 令牌 / 保活 + 合并排序。
+test('U-S7 本地 DSH 合并面板是真列表：同款 chatStore/chatList 数据链 + ForEach 真行 + 令牌化 + 保活', () => {
+  const merged = PANE_CODES[0]
+  for (const token of ['chatStore.prepare(', 'chatStore.listChats()', 'sortChats(', 'ChatListResult',
+    'chatSummaryLine(item)', 'ForEach(\n        groupChatsByTime(this.chats)']) {
+    assert.ok(merged.includes(token), `合并面板必须复用 ${token}`)
   }
+  assert.equal(/filterBySegment\(/.test(merged), false, '合并列表不得再按分段过滤（chat + dots 一次展示）')
+  assert.match(merged, /sortChats\(result\.entries, 'updated'\)/, '合并列表按更新时间倒序排序全部准入会话')
   for (const fake of ['RecordRow(', 'Checkbox(', '示例', 'Lorem', '假数据', 'ForEach([', 'ForEach({']) {
-    assert.equal(dots.includes(fake), false, `dots 面板不得出现假行「${fake}」`)
+    assert.equal(merged.includes(fake), false, `合并面板不得出现假行「${fake}」`)
   }
   for (const token of ['DIVIDER', 'FONT', 'LINE_HEIGHT', 'SPACING', 'TOUCH_MIN']) {
-    assert.match(dots, new RegExp(`\\b${token}\\b`), `dots 面板必须引用令牌 ${token}`)
+    assert.match(merged, new RegExp(`\\b${token}\\b`), `合并面板必须引用令牌 ${token}`)
   }
-  assert.equal(/(?:#[0-9A-Fa-f]{3,8}|Color\.[A-Z]|rgba?\()/.test(dots), false, 'dots 面板不得写裸色值')
-  assert.match(dots, /@Prop deepLinkId: string = '';/, '深链 prop 不变')
-  assert.match(dots, /@Prop active: boolean = true;/, 'active prop 不变')
-  assert.match(dots, /\.visibility\(this\.active \? Visibility\.Visible : Visibility\.Hidden\)/, 'Hidden 保活不变')
-  assert.equal((dots.match(/aboutToAppear\(/g) ?? []).length, 1, '只读一次：只有一个 aboutToAppear')
-  assert.equal(/onPageShow\(/.test(dots), false, '无 onPageShow')
-  assert.deepEqual(settingsPushFiles(), ['Home.ets'], 'U-S4 不削弱：dots 面板不新增设置出口')
+  assert.equal(/(?:#[0-9A-Fa-f]{3,8}|Color\.[A-Z]|rgba?\()/.test(merged), false, '合并面板不得写裸色值')
+  assert.match(merged, /@Prop deepLinkId: string = '';/, '深链 prop 不变')
+  assert.match(merged, /@Prop active: boolean = true;/, 'active prop 不变')
+  assert.match(merged, /\.visibility\(this\.active \? Visibility\.Visible : Visibility\.Hidden\)/, 'Hidden 保活不变')
+  assert.equal((merged.match(/aboutToAppear\(/g) ?? []).length, 1, '只读一次：只有一个 aboutToAppear')
+  assert.equal(/onPageShow\(/.test(merged), false, '无 onPageShow')
+  assert.equal(/setInterval\(|setTimeout\(/.test(merged), false, '不新增定时器')
+  assert.deepEqual(settingsPushFiles(), ['Home.ets'], 'U-S4 不削弱：合并面板不新增设置出口')
 })
 
-// mod-dots-readonly（新增正向守卫）：只读授权行 + 渲染原因 + 新副标题 + 零 mutation，同款令牌 / 保活。
-test('U-S8 dots 只读授权行来自 instanceGrantStore；禁用原因渲染在 Text；旧副标题绝迹；无 grant/revoke/prompt', () => {
-  const dots = PANE_CODES[0]
-  assert.match(dots, /import \{ instanceGrantStore \} from '\.\.\/\.\.\/services\/instanceGrantStore';/)
-  assert.match(dots, /instanceGrantStore\.lastProblem\(\)/)
-  assert.match(dots, /instanceGrantStore\.redacted\(nowMs\)/)
-  assert.match(dots, /Text\(this\.grantLine\)/, '授权行必须是渲染文案')
-  assert.ok(dots.includes('未授权 / 未知'), '坏信封 / 空表 fail-closed')
-  assert.match(dots, /Text\(`发指令（\$\{this\.refusalReason\}）`\)[\s\S]{0,400}\.enabled\(false\)/,
+// mod-dots-readonly（b69 retarget）：只读授权行 + 渲染原因 + 新副标题 + 零 mutation，同款令牌 / 保活。
+test('U-S8 本地 DSH 面板只读授权行来自 instanceGrantStore；禁用原因渲染在 Text；旧副标题绝迹；无 grant/revoke/prompt', () => {
+  const merged = PANE_CODES[0]
+  assert.match(merged, /import \{ instanceGrantStore \} from '\.\.\/\.\.\/services\/instanceGrantStore';/)
+  assert.match(merged, /instanceGrantStore\.lastProblem\(\)/)
+  assert.match(merged, /instanceGrantStore\.redacted\(nowMs\)/)
+  assert.match(merged, /Text\(this\.grantLine\)/, '授权行必须是渲染文案')
+  assert.ok(merged.includes('未授权 / 未知'), '坏信封 / 空表 fail-closed')
+  assert.match(merged, /Text\(`发指令（\$\{this\.refusalReason\}）`\)[\s\S]{0,400}\.enabled\(false\)/,
     '禁用原因必须与 .enabled(false) 同处渲染节点')
-  assert.equal(/console\./.test(dots), false, '原因不得只写日志')
-  assert.equal(stripComments(dots).includes('dots 可查看实例并对会话发指令，所有操作需你确认。'), false,
+  assert.equal(/console\./.test(merged), false, '原因不得只写日志')
+  assert.equal(stripComments(merged).includes('dots 可查看实例并对会话发指令，所有操作需你确认。'), false,
     '旧过度承诺副标题绝迹')
-  assert.ok(dots.includes("const DOTS_SUBTITLE: string = 'dots 只读查看会话，暂不能发指令。';"))
-  assert.match(dots, /Text\(DOTS_SUBTITLE\)/, '新副标题渲染')
+  assert.ok(merged.includes("const PANE_SUBTITLE: string = '同步会话只读查看，暂不能发指令。';"))
+  assert.match(merged, /Text\(PANE_SUBTITLE\)/, '新副标题渲染')
   for (const token of ['DIVIDER', 'FONT', 'LINE_HEIGHT', 'SPACING', 'TOUCH_MIN']) {
-    assert.match(dots, new RegExp(`\\b${token}\\b`), `授权行区域仍须引用令牌 ${token}`)
+    assert.match(merged, new RegExp(`\\b${token}\\b`), `授权行区域仍须引用令牌 ${token}`)
   }
-  assert.equal(/(?:#[0-9A-Fa-f]{3,8}|Color\.[A-Z]|rgba?\()/.test(dots), false, '不得写裸色值')
+  assert.equal(/(?:#[0-9A-Fa-f]{3,8}|Color\.[A-Z]|rgba?\()/.test(merged), false, '不得写裸色值')
   for (const api of ['instanceGrantStore.upsert(', 'instanceGrantStore.revoke(', 'upsertGrant(',
     'revokeGrant(', 'session.prompt(', 'sessionPrompt(']) {
-    assert.equal(dots.includes(api), false, `只读面板不得调用 ${api}`)
+    assert.equal(merged.includes(api), false, `只读面板不得调用 ${api}`)
   }
 })
 

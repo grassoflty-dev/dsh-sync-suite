@@ -15,7 +15,7 @@ const PAGE = readSettingsPage();
 const SOURCES = readSettingsSources();
 const STORE = readSettingsFile('services/settingsStore.ets');
 const CHATS = readSettingsFile('pages/Chats.ets');
-const PANE = readSettingsFile('pages/panes/CloudChatPane.ets');
+const PANE = readSettingsFile('pages/panes/LocalDshPane.ets');
 const CHAT_STORE = readSettingsFile('services/chatStore.ets');
 
 /** 已 retire 的旧只读来源说明：本模块断言它**绝迹**（old→new 的反面锚点，不是放宽）。 */
@@ -61,7 +61,7 @@ describe('mod-cloud-chat-no-config-note：零设置面（说明绝迹）+ 空态
     assert.equal(/CHAT_GIT_EXPLANATION/.test(CHATS), false, '说明常量必须删除，不是改名复活');
     assert.equal(/从同步仓库读取/.test(CHATS), false, '副标题不再解释存储机制');
     assert.equal(/TextInput\(\{ text: this\.chat/.test(CHATS), false, '云端列表页不该有配置输入框');
-    assert.match(CHATS, /const EMPTY_CLOUD_TITLE: string = '还没有云端对话';/, '空态标题仍在');
+    assert.match(CHATS, /const EMPTY_CLOUD_TITLE: string = '还没有官方对话';/, '空态标题仍在');
     assert.match(CHATS, /const EMPTY_CLOUD_DETAIL: string =[\s\S]{0,120}先在设置里配置仓库/,
       '空态说明以配置仓库为短下一步');
     const body = CHATS.slice(CHATS.indexOf('Body() {'), CHATS.indexOf('build() {'));
@@ -76,28 +76,31 @@ describe('mod-cloud-chat-no-config-note：零设置面（说明绝迹）+ 空态
     assert.equal(/this\.pullAndReload\(\)/.test(empty), false, '空态不再触发刷新');
   });
 
-  test('外壳云端面板没有配置/说明段落；保留禁用原因与短下一步（不造假行）', () => {
-    assert.equal(PANE.includes(RETIRED_EXPLANATION), false, 'CloudChatPane 必须删掉同一条只读说明');
+  test('外壳本地 DSH 面板没有配置/说明段落；保留只读授权行与空态事实句（不造假行）', () => {
+    assert.equal(PANE.includes(RETIRED_EXPLANATION), false, 'LocalDshPane 必须保持没有旧只读来源说明');
     assert.equal(/CHAT_GIT_EXPLANATION/.test(PANE), false, '面板里的说明常量必须删除');
-    assert.equal(/TextInput\(/.test(PANE), false, '云端面板不该有输入框');
-    // old→new：旧锚点钉「CLOUD_REPO_SETUP + Text(CLOUD_REPO_SETUP) 真刷新按钮」；
-    // 空态改走 EmptyState + 显式 showAction:false 后，新断言逐条钉 import / 新常量 / 调用块 / 零按钮。
+    assert.equal(/TextInput\(/.test(PANE), false, '面板新建输入框只住在 ChatCreateSheet，面板自身不得有输入框');
+    // old→new：旧锚点钉「CLOUD_REPO_SETUP + 刷新按钮」；合并面板改用同款 EmptyState + showAction:false 与合并空态常量。
     assert.ok(PANE.includes("import { EmptyState } from '../../components/state/EmptyState';"),
-      '云端面板必须 import EmptyState，不得自己拼空态渲染树');
-    assert.match(PANE, /const EMPTY_CLOUD_TITLE: string = '还没有云端对话';/,
-      '面板空态标题是与 Chats.ets 同源的新常量');
-    assert.match(PANE, /const EMPTY_CLOUD_DETAIL: string =/, '面板空态事实句走新常量');
-    const empty = PANE.slice(PANE.indexOf('EmptyChats() {'), PANE.indexOf('LoadingHint() {'));
+      '面板必须 import EmptyState，不得自己拼空态渲染树');
+    assert.match(PANE, /const EMPTY_LOCAL_DSH_TITLE: string = '还没有同步会话';/,
+      '面板空态标题是合并后的只读同步会话标题');
+    assert.match(PANE, /const EMPTY_LOCAL_DSH_DETAIL: string =/, '面板空态事实句走新常量');
+    const empty = PANE.slice(PANE.indexOf('\n  EmptyChats() {'), PANE.indexOf('\n  LoadingHint() {'));
     assert.match(empty, /EmptyState\(\{/, '空态必须调用 EmptyState({…})');
     assert.match(empty, /showAction: false/, '空态显式不渲染按钮');
-    assert.match(empty, /title: EMPTY_CLOUD_TITLE/, '空态标题走新常量');
-    assert.match(empty, /detail: EMPTY_CLOUD_DETAIL/, '空态事实句走新常量');
+    assert.match(empty, /title: EMPTY_LOCAL_DSH_TITLE/, '空态标题走新常量');
+    assert.match(empty, /detail: EMPTY_LOCAL_DSH_DETAIL/, '空态事实句走新常量');
     for (const token of ['ActionButton(', 'Button(', 'actionLabel:', 'onAction:', "'刷新'"]) {
       assert.equal(empty.includes(token), false, `空态块不得残留按钮 token「${token}」`);
     }
     assert.equal(PANE.includes('CLOUD_REPO_SETUP'), false, '旧常量 CLOUD_REPO_SETUP 必须彻底绝迹');
-    assert.match(PANE, /REASON_CLOUD/, '禁用主操作的逐字原因仍在（无假入口）');
-    assert.match(PANE, /会话列表与只读详情即将迁入/, 'truthful 空态说明仍在');
+    // 合并面板的旧锚点（REASON_CLOUD /「即将迁入」历史注释）不再存在于新文件；正向钉住三件新事实。
+    assert.equal(/REASON_CLOUD|会话列表与只读详情即将迁入|即将迁入/.test(PANE), false,
+      '旧云端占位 / 历史锚点不得在合并后的本地 DSH 面板复活');
+    assert.match(PANE, /Text\('本地 DSH'\)/, '合并面板标题是「本地 DSH」');
+    assert.match(PANE, /Text\('同步会话（只读）'\)/, '合并列表标题是「同步会话（只读）」');
+    assert.match(PANE, /label: '新建电脑端会话'/, '新建入口是「新建电脑端会话」');
   });
 
   test('列表 / 会话导航 / 同步路径都在：删的是说明，不是功能', () => {

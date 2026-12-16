@@ -4,7 +4,7 @@
  * 数据源：同步仓库工作副本里的 `chats/index.jsonl` + `chat-declarations/<tab-id>.json`（见
  * `services/chatStore.ets` 与 `docs/CHAT-SYNC.md` §2.4）。页面做六件事：按投影 preset 分段
  * （`filterBySegment`，不读 index 的 `kind`）、搜索（`filterChats`）、按更新时间排序（`sortChats`）、
- * 点行跳只读详情、**逐行**「删除」打开确认 sheet（mod-app-chat-hide）、「新建云端对话」打开输入 sheet（b35 / b40）。
+ * 点行跳只读详情、**逐行**「删除」打开确认 sheet（mod-app-chat-hide）、「新建电脑端会话」打开输入 sheet（b35 / b40）。
  *
  * 新建走的是**声明**（b40，`docs/CHAT-DECLARATION.md` §3）：`submitCreate()` 只调
  * `services/chatDeclarationStore.declare(title, kind)` 写一个 `chat-declarations/<tab-id>.json`；
@@ -14,7 +14,7 @@
  * 声明行由 `chatStore.listChats()` 的合并直接出现在本页列表里，因此弹层里**没有**第二份
  * 「待建会话」列表，也没有逐行撤回（一条声明是写者自己的追加，界面不给撤回的错觉）。
  *
- * 种类在弹层里显式选择（`纯云端对话` / `dots 对话`，词与顶部分段逐字相同）：b35 的创建路径固定写
+ * 种类在弹层里显式选择（`官方对话` / `Dots 模式`，复用共享的预设显示名常量）：b35 的创建路径固定写
  * `chat` 预设，那时在 dots 段给同一个按钮就是骗人；b40 起 `kind` 随声明写进仓库、电脑端按 `kind`
  * 映射预设，两段都成立，所以新建按钮两段都渲染（**恰好一个**入口），默认种类 = 当前分段。
  *
@@ -24,7 +24,7 @@
  * `confirmHide()` 无条件重读索引，不保留本地乐观隐藏（索引是唯一真相）。两个 sheet（删除确认 / 新建）
  * 共用**一个** `bindSheet`，由 `ActiveSheet()` 按当前开关二选一，不会叠出两层弹层。
  *
- * 顶部「纯云端对话 | dots 对话」两段共用同一份列表、搜索、三态与下拉刷新：切换只重算
+ * 顶部「官方对话 | Dots 模式」两段共用同一份列表、搜索、三态与下拉刷新：切换只重算
  * `visibleChats`，不重读磁盘也不丢数据（`docs/CLOUD-CHAT-AND-DOTS.md` §2）。首页两个入口
  * 经 `kind` 路由参数预选分段；两段都已有空态与列表，dots 行与云端行一样进只读详情 `pages/ChatDetail.ets`。
  *
@@ -37,7 +37,7 @@
  *
  * 三种非常规状态（`docs/CHAT-APP.md` 逐字记录，`docs/STATE-UI.md` §4 组件化）：
  * - **加载中**：`LoadingState`（行内紧凑档），3 秒后可取消——取消只停止「等待」，后台读文件可能仍会完成；
- * - **空态**（`chats/index.jsonl` 与 `chat-declarations/` 都没有可读行，`ok:true`）：只讲事实——先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果；dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令（云端句与 `pages/panes/CloudChatPane.ets` 逐字相同）。按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
+ * - **空态**（`chats/index.jsonl` 与 `chat-declarations/` 都没有可读行，`ok:true`）：只讲事实——先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果；Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
  * - **错误态**（读文件失败，`ok:false`）：`ErrorState` 三段式 + 诊断行 + 「重试」/「去设置」；
  * - **无匹配**（有会话但搜索词没命中）：提示清空搜索词，与「空态」区分开。
  *
@@ -53,6 +53,7 @@ import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
 import { chatSummaryLine, filterBySegment, filterChats, groupChatsByTime, sortChats } from '../model/chatList';
 import type { ChatIndexEntry, ChatKind, ChatTimeGroup } from '../model/chatList';
+import { KIND_LABEL_CLOUD, KIND_LABEL_DOTS } from '../model/chatConversation';
 import { chatHidePlanOf, hideReasonOf } from '../model/chatHide';
 import type { ChatHidePlan } from '../model/chatHide';
 import { formatDiagnostics } from '../model/stateView';
@@ -84,23 +85,23 @@ const CONTENT_MAX_WIDTH: number = 720;
 const CHAT_LIST_ERROR_CODE: string = 'CHAT_LIST';
 
 /**
- * 云端段空态：只讲事实——配置仓库 + 本页可新建（写声明文件，内容随后台同步到达）+ 电脑上以 Chat 模式新建也会同步过来 + 本页显示上次读取到的同步结果；没有同步 / 导出按钮。
+ * 官方对话段空态：只讲事实——配置仓库 + 本页可新建（写声明文件，内容随后台同步到达）+ 电脑上以「官方对话」新建也会同步过来 + 本页显示上次读取到的同步结果；没有同步 / 导出按钮。
  *
  * b46 措辞：句子不能说成电脑在替用户创建——那样本页看起来是在等 PC 同意；现在说的是本页先建好、
  * 内容随后台同步到达，电脑只是**额外的来源**（下一句保留），不是前置条件。
  */
-const EMPTY_CLOUD_TITLE: string = '还没有云端对话';
+const EMPTY_CLOUD_TITLE: string = '还没有官方对话';
 const EMPTY_CLOUD_DETAIL: string =
-  '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 /**
- * dots 段空态：两条创建路径（本页新建弹层选「dots 对话」/ 电脑上以 Dots 模式新建）+ 只读现状（没有假的输入框、没有按钮，也不承诺发指令）。
+ * Dots 模式段空态：两条创建路径（本页新建弹层选「Dots 模式」/ 电脑上以 Dots 模式新建）+ 只读现状（没有假的输入框、没有按钮，也不承诺发指令）。
  *
  * b46 措辞：「声明」是仓库里的实现词，不该出现在给用户看的句子里；现在直说两处都能新建，
  * 且内容随后台同步到达，电脑仍是额外来源，不是门槛。
  */
-const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';
+const EMPTY_DOTS_TITLE: string = '还没有 Dots 模式';
 const EMPTY_DOTS_DETAIL: string =
-  'dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
+  'Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
 
 /** 错误态文案：为什么失败由 `errorText` 运行时给。 */
 const ERROR_WHAT: string = '读取会话列表失败';
@@ -112,7 +113,7 @@ const WRITE_FAILED: string = '声明没有写成功，没有创建任何东西';
 @Entry
 @Component
 struct Chats {
-  /** 顶部分段：cloud = 纯云端对话（默认左），dots = 与 dots 对话。 */
+  /** 顶部分段：cloud = 官方对话（默认左），dots = Dots 模式。 */
   @State kind: ChatKind = 'cloud';
   /** 全部会话（已按更新时间倒序，含两段；分段只在渲染前过滤）。 */
   @State chats: ChatIndexEntry[] = [];
@@ -404,7 +405,7 @@ struct Chats {
   // ------------------------------------------------------------------ UI
 
   /**
-   * 顶部分段：默认左侧「纯云端对话」，右侧「dots 对话」。
+   * 顶部分段：默认左侧「官方对话」，右侧「Dots 模式」。
    * 选中段用 `secondary` 控件灰底、未选中用 `ghost`；切换只重算 `visibleChats`，
    * 搜索词 / 三态 / 下拉刷新全部复用（不重读磁盘，不丢数据）。
    */
@@ -413,7 +414,7 @@ struct Chats {
     Row({ space: SPACING.sm }) {
       Column() {
         ActionButton({
-          label: '纯云端对话',
+          label: KIND_LABEL_CLOUD,
           actionEnabled: true,
           disabledReason: '',
           busy: false,
@@ -430,7 +431,7 @@ struct Chats {
 
       Column() {
         ActionButton({
-          label: 'dots 对话',
+          label: KIND_LABEL_DOTS,
           actionEnabled: true,
           disabledReason: '',
           busy: false,
@@ -644,7 +645,7 @@ struct Chats {
   /**
    * 空态：**只讲事实，不给按钮**（产品规则：不要有同步 / 导出按钮）。
    *
-   * 两段各自的空文案不同：云端说清配置仓库 + 电脑上以 Chat 模式新建 + 显示上次读取到的同步结果，
+   * 两段各自的空文案不同：官方对话说清配置仓库 + 电脑上以「官方对话」新建 + 显示上次读取到的同步结果，
    * dots 说清电脑上以 Dots 模式新建 + 本页只读查看、暂不能发指令。两态都显式 `showAction: false`，出路由 `detail` 的
    * 事实句承担，不渲染假行、不写「暂无数据」。
    */
@@ -818,7 +819,7 @@ struct Chats {
   }
 
   /**
-   * 新建云端对话 sheet 的正文（b35 / b40）：标题输入 + 种类选择 + 失败原因 + 「取消 / 创建」全在
+   * 新建电脑端会话 sheet 的正文（b35 / b40）：标题输入 + 种类选择 + 失败原因 + 「取消 / 创建」全在
    * `components/ChatCreateSheet` 里；候选文案一句都不在这里重写，提交仍走 `submitCreate()`。
    * 默认种类 = 当前分段（`initialSegment: this.kind`），用户仍可在弹层里改选另一段。
    */
@@ -861,7 +862,7 @@ struct Chats {
       // b40：**一个**新建入口，两段都渲染——种类在弹层里选（默认 = 当前分段），
       // 所以不再需要「云端段才有按钮」这条 b35 的分支，也没有第二份「待建会话」列表。
       ActionButton({
-        label: '新建云端对话',
+        label: '新建电脑端会话',
         actionEnabled: true,
         disabledReason: '',
         busy: this.creating,

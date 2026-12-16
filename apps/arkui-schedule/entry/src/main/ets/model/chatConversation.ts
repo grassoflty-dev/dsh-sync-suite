@@ -25,11 +25,11 @@
  */
 import type { ChatKind } from './chatList';
 
-/** 云端会话的种类标签（与列表页顶部分段的词逐字相同）。 */
-export const KIND_LABEL_CLOUD: string = '云端对话';
+/** 官方对话（`chat` 预设）的显示名（b69：与宿主预设名 / 新建弹层选项 / 合并列表徽章同名）。 */
+export const KIND_LABEL_CLOUD: string = '官方对话';
 
-/** dots 会话的种类标签（与列表页顶部分段的词逐字相同）。 */
-export const KIND_LABEL_DOTS: string = 'dots 对话';
+/** Dots 模式（`dots` 预设）的显示名（b69：Dots 不再独占一节，而是内嵌宿主里的会话模式）。 */
+export const KIND_LABEL_DOTS: string = 'Dots 模式';
 
 /** 只读这件事在页头只写一次，不随种类变化。 */
 export const READ_ONLY_TAG: string = '只读';
@@ -89,7 +89,7 @@ export const EMPTY_DETAIL_SENDABLE: string =
 export const READ_ONLY_SLOT_NOTE: string =
   '本页只读：这条会话的消息由电脑上的 DSH 写入；这里显示已经同步过来的记录。';
 
-/** 种类 → 标签；未知值（运行期不该出现）也归到云端，绝不升级成 dots。 */
+/** 种类 → 标签；未知值（运行期不该出现）也归到官方对话，绝不升级成 Dots 模式。 */
 export function kindLabelOf(kind: ChatKind): string {
   return kind === 'dots' ? KIND_LABEL_DOTS : KIND_LABEL_CLOUD;
 }

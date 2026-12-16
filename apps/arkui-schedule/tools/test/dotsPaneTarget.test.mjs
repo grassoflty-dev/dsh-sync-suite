@@ -43,8 +43,10 @@ const { redactGrant, VIEW_TOOLS } = await import('../.build/model/instanceGrant.
 const { placeholderRefusalReason } = await import('../.build/model/remoteCommandDraft.js');
 const gate = await import('../.build/model/remoteCommandGate.js');
 
+// b69 mod-app-entry-merge：原先的 `pages/panes/DotsPane.ets` 与 `CloudChatPane.ets` 合并为
+// `pages/panes/LocalDshPane.ets`；纯模型与只读目标事实的源码守卫原样跟到新面板（不改判据）。
 const DOTS_PANE = readFileSync(
-  new URL('../../entry/src/main/ets/pages/panes/DotsPane.ets', import.meta.url),
+  new URL('../../entry/src/main/ets/pages/panes/LocalDshPane.ets', import.meta.url),
   'utf8'
 );
 const DOTS_CODE = stripComments(DOTS_PANE);
@@ -298,9 +300,9 @@ describe('DPT. dots 目标 / 命令事实 model/dotsTargetFacts', () => {
     assert.equal(docRow.includes(OLD_TARGET_SENTENCE), false, '文档不得再留旧指令句');
   });
 
-  // b60 retarget（DPT-11，old→new，收紧）：旧钉「零新增 @State」恰好五态；dots 面板新增与云端面板
-  // 同款的新建弹层三态（creating / createReason / showCreateSheet）后改为恰好八态，其余形状约束不变。
-  test('DPT-11 面板源码：一个 factsOf() 喂两条事实，无跨实例聚合，@State 恰好八个（b60 新建弹层三态）', () => {
+  // b69 retarget（DPT-11，old→new，等价）：旧锚点 DotsPane 合并进 LocalDshPane，只读授权行与
+  // 新建弹层三态都在新面板；八个 @State 与 factsOf 形状约束逐条不变（合并后仍恰好八个）。
+  test('DPT-11 面板源码（LocalDshPane）：一个 factsOf() 喂两条事实，无跨实例聚合，@State 恰好八个（b60 新建弹层三态）', () => {
     assert.deepEqual(paneViolations(DOTS_CODE), [], '面板源码必须满足 b53 的五条形状约束');
     assert.deepEqual(paneViolations(DOTS_PANE), [], '注释剥离前后同一份真值（守卫看代码不看注释）');
   });

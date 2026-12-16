@@ -559,7 +559,9 @@ describe('静态断言：页面、入口与存储接线', () => {
 
   test('U-17 单一 prop 两种调用点：默认 false 的 Home 分段 + 显式 true 的设置路由', () => {
     assert.match(PAGE, /@Prop configurable: boolean = false;/, 'prop 必须存在且默认 false');
-    const homeCall = HOME.slice(HOME.indexOf('InstancesPane({'), HOME.indexOf('CloudChatPane({'));
+    // b69：旧 CloudChatPane 标记已删除；InstancesPane 是内容 Stack 最后一个装配点，
+    // 用其完整调用块作切片边界（不依赖已删除的文件 / 组件名）。
+    const homeCall = (/\bInstancesPane\(\{[\s\S]*?\}\)/.exec(HOME) ?? [''])[0];
     assert.ok(homeCall.length > 0, 'Home 装配点必须存在');
     assert.equal(/configurable/.test(homeCall), false, 'Home 分段不得打开配置模式（默认只读）');
     assert.match(ROUTE, /configurable: true/, '设置路由必须显式打开配置模式');

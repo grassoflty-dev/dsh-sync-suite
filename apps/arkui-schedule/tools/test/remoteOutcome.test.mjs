@@ -186,7 +186,9 @@ describe('D. InstancesPane：保活安全的消费者（不是 onPageShow）', (
       'markReachable', 'REMOTE_OUTCOME_KEY']) {
       assert.equal(showTick.includes(needle), false, `showTick 不得消费结果标记：${needle}`);
     }
-    const homeCall = HOME.slice(HOME.indexOf('InstancesPane({'), HOME.indexOf('CloudChatPane({'));
+    // b69：旧 CloudChatPane 标记已删除；InstancesPane 是内容 Stack 最后一个装配点，
+    // 用其完整调用块作切片边界（不依赖已删除的文件 / 组件名）。
+    const homeCall = (/\bInstancesPane\(\{[\s\S]*?\}\)/.exec(HOME) ?? [''])[0];
     assert.ok(homeCall.length > 0, 'Home 的分段装配点必须存在');
     assert.match(homeCall, /InstancesPane\(\{[\s\S]*active: this\.section === SHELL_SECTION_INSTANCES/);
     assert.match(homeCall, /showTick: this\.instancesShowTick/,

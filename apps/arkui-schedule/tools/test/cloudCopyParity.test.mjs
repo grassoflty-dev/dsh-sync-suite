@@ -14,8 +14,7 @@ import { describe, test } from 'node:test';
 import { ETS_ROOT, listFiles, relToEts } from './helpers/etsSource.mjs';
 
 const PAGES_ROOT = join(ETS_ROOT, 'main', 'ets', 'pages');
-const CLOUD_PANE = readFileSync(join(PAGES_ROOT, 'panes', 'CloudChatPane.ets'), 'utf8');
-const DOTS_PANE = readFileSync(join(PAGES_ROOT, 'panes', 'DotsPane.ets'), 'utf8');
+const LOCAL_DSH_PANE = readFileSync(join(PAGES_ROOT, 'panes', 'LocalDshPane.ets'), 'utf8');
 const CHATS = readFileSync(join(PAGES_ROOT, 'Chats.ets'), 'utf8');
 const DETAIL = readFileSync(join(PAGES_ROOT, 'ChatDetail.ets'), 'utf8');
 
@@ -31,15 +30,16 @@ function stringConst(source, name) {
 // 本页新建并把声明写进仓库，电脑端消费声明（按 kind 选预设），它不是放行闸门。新句因此改成「内容会随后台
 // 同步到达」，并保留「电脑上以 Chat 模式新建的会话也会同步过来」——电脑是**额外来源**，不参与本页这次创建。
 // 这里也刻意不写「声明」：那是内部实现词（chat-declarations/<tab-id>.json），用户动作只有「新建」。
-const CLOUD_DETAIL = '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；电脑上以 Chat 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
-// b46（DotsPane，retarget）：上一版把内部词「声明」当成用户动作（「选「dots 对话」声明」），又暗示要等电脑执行。
-// 新句只说用户看得到的动作「在新建弹层里选「dots 对话」创建」，内容随后台同步到达；电脑端 Dots 预设的会话
-// 同样会同步过来（额外来源，不是前置同意）。本面板**没有**新建按钮，所以不写「本页新建」。
-const DOTS_PANE_DETAIL = '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+const CLOUD_DETAIL = '先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+// b69（LocalDshPane，retarget）：DotsPane 与 CloudChatPane 合并为一张同步会话列表（chat + dots 两种预设），
+// 新建入口统一为「新建电脑端会话」（模式在弹层里选：官方对话 / Dots 模式）。空态只讲事实：配置仓库 +
+// 本页新建电脑端会话（选择模式）+ 内容随后台同步到达 + 电脑是额外来源；同样保留「不把电脑写成执行创建者 /
+// 内部词不进文案」的纪律。
+const LOCAL_DSH_DETAIL = '先在设置里配置仓库；电脑端会话可以在本页新建（选择「官方对话」或「Dots 模式」），内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 // b46（Chats 页 dots 空态，retarget）：与 DotsPane 同一条理由（内容随后台同步到达、电脑只是额外来源）。
 // 差别在本页有新建入口，所以保留「在本页新建（在新建弹层里选「dots 对话」）」；尾巴按本页真实能力写
 // 「本页只读查看，暂不能发指令。」，不套用面板那句「上次读取到的同步结果」。
-const DOTS_CHATS_DETAIL = 'dots 会话也可以在本页新建（在新建弹层里选「dots 对话」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
+const DOTS_CHATS_DETAIL = 'Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
 const DETAIL_SENTENCE = '在电脑上继续：打开远程控制页，用你自己的 DSH 继续这条会话；本页只读，写入仍是电脑端的事。';
 
 const OLD_PROMISES = [
@@ -53,12 +53,15 @@ const OLD_PROMISES = [
 ];
 
 describe('跨页云端 / dots 文案 parity（b24 cloud-copy）', () => {
-  test('PC-01 云端空态两页逐字节相同且等于批准句', () => {
-    const pane = stringConst(CLOUD_PANE, 'EMPTY_CLOUD_DETAIL');
+  test('PC-01 Chats 云端空态保持批准句；合并面板空态逐字钉住新批准句', () => {
+    const pane = stringConst(LOCAL_DSH_PANE, 'EMPTY_LOCAL_DSH_DETAIL');
     const chats = stringConst(CHATS, 'EMPTY_CLOUD_DETAIL');
-    assert.equal(pane, CLOUD_DETAIL, 'CloudChatPane 的云端空态事实句必须逐字等于批准句');
+    assert.equal(pane, LOCAL_DSH_DETAIL, 'LocalDshPane 的合并空态事实句必须逐字等于批准句');
     assert.equal(chats, CLOUD_DETAIL, 'Chats.ets 的云端空态事实句必须逐字等于批准句');
-    assert.equal(pane, chats, '两处云端空态事实句必须逐字节相同（中国大陆标点 / 空格 / 句号都不许漂移）');
+    // 合并面板覆盖两种预设：文案必须点名两个模式，且不把电脑写成审批 / 执行创建者。
+    assert.ok(pane.includes('「官方对话」') && pane.includes('「Dots 模式」'),
+      '合并空态必须同时点名「官方对话」与「Dots 模式」两种预设显示名');
+    assert.equal(/切换|改为/.test(pane), false, '合并空态不得出现创建后切换 / 改动模式的说法');
   });
 
   test('PC-02 pages/** 全树不含旧时效承诺与旧发指令能力承诺', () => {
@@ -77,14 +80,13 @@ describe('跨页云端 / dots 文案 parity（b24 cloud-copy）', () => {
     assert.deepEqual(violations, [], `pages/** 不得残留旧承诺（含注释）：\n${violations.join('\n')}`);
   });
 
-  test('PC-03 四句空态均含电脑端创建路径并以诚实的现状句结尾', () => {
+  test('PC-03 三句空态均含电脑端创建路径并以诚实的现状句结尾', () => {
     const cases = [
-      ['CloudChatPane.EMPTY_CLOUD_DETAIL', stringConst(CLOUD_PANE, 'EMPTY_CLOUD_DETAIL'), '以 Chat 模式新建', '本页显示上次读取到的同步结果。'],
-      ['Chats.EMPTY_CLOUD_DETAIL', stringConst(CHATS, 'EMPTY_CLOUD_DETAIL'), '以 Chat 模式新建', '本页显示上次读取到的同步结果。'],
-      ['DotsPane.EMPTY_DOTS_DETAIL', stringConst(DOTS_PANE, 'EMPTY_DOTS_DETAIL'), '以 Dots 模式新建', '本页显示上次读取到的同步结果。'],
+      ['LocalDshPane.EMPTY_LOCAL_DSH_DETAIL', stringConst(LOCAL_DSH_PANE, 'EMPTY_LOCAL_DSH_DETAIL'), '以「官方对话」或「Dots 模式」新建', '本页显示上次读取到的同步结果。'],
+      ['Chats.EMPTY_CLOUD_DETAIL', stringConst(CHATS, 'EMPTY_CLOUD_DETAIL'), '以「官方对话」新建', '本页显示上次读取到的同步结果。'],
       ['Chats.EMPTY_DOTS_DETAIL', stringConst(CHATS, 'EMPTY_DOTS_DETAIL'), '以 Dots 模式新建', '本页只读查看，暂不能发指令。']
     ];
-    const expected = [CLOUD_DETAIL, CLOUD_DETAIL, DOTS_PANE_DETAIL, DOTS_CHATS_DETAIL];
+    const expected = [LOCAL_DSH_DETAIL, CLOUD_DETAIL, DOTS_CHATS_DETAIL];
     for (let i = 0; i < cases.length; i += 1) {
       const [label, detail, creation, tail] = cases[i];
       assert.equal(detail, expected[i], `${label} 必须逐字等于批准句`);
@@ -106,20 +108,20 @@ describe('跨页云端 / dots 文案 parity（b24 cloud-copy）', () => {
       '路由不得改动：只 push 远程页并带归一后的 url');
   });
 
-  test('PC-05 dots 只读副标题与禁用发指令控件未被本批顺手改掉', () => {
-    assert.equal(stringConst(DOTS_PANE, 'DOTS_SUBTITLE'), 'dots 只读查看会话，暂不能发指令。',
-      'DotsPane 的副标题必须保持只读口径');
-    assert.match(DOTS_PANE, /Text\(`发指令（\$\{this\.refusalReason\}）`\)[\s\S]{0,400}\.enabled\(false\)/,
+  test('PC-05 合并面板只读副标题与禁用发指令控件保留（未被本批顺手改掉）', () => {
+    assert.equal(stringConst(LOCAL_DSH_PANE, 'PANE_SUBTITLE'), '同步会话只读查看，暂不能发指令。',
+      'LocalDshPane 的副标题必须保持只读口径');
+    assert.match(LOCAL_DSH_PANE, /Text\(`发指令（\$\{this\.refusalReason\}）`\)[\s\S]{0,400}\.enabled\(false\)/,
       '发指令必须保持禁用并把 typed 原因渲染在 Text 上（今天不能发指令）');
   });
 
   // b46 加强项（纯新增）：逐字钉住还不够——只要有一句把电脑写成「等你同意 / 排队 / 待处理」的闸门，
-  // parity 依旧会绿。这里把四句批准句一起过一遍审批 / 排队词汇，并把 b40 的两个旧形状（「由电脑在同步后
+  // parity 依旧会绿。这里把批准句一起过一遍审批 / 排队词汇，并把 b40 的旧形状（「由电脑在同步后
   // 执行创建」、内部词「声明」）也列进同一张违规表，避免它们从别的措辞绕回来。
-  test('PC-06 四句批准句不含审批 / 排队词汇，也不含「等电脑执行」与内部词「声明」', () => {
+  test('PC-06 批准句不含审批 / 排队词汇，也不含「等电脑执行」与内部词「声明」', () => {
     const sentences = [
-      ['CloudChatPane/Chats.EMPTY_CLOUD_DETAIL', CLOUD_DETAIL],
-      ['DotsPane.EMPTY_DOTS_DETAIL', DOTS_PANE_DETAIL],
+      ['LocalDshPane.EMPTY_LOCAL_DSH_DETAIL', LOCAL_DSH_DETAIL],
+      ['Chats.EMPTY_CLOUD_DETAIL', CLOUD_DETAIL],
       ['Chats.EMPTY_DOTS_DETAIL', DOTS_CHATS_DETAIL],
       ['ChatDetail.DETAIL_SENTENCE', DETAIL_SENTENCE]
     ];

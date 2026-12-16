@@ -14,7 +14,7 @@
 // 与无法解析的变量也都必须红；真实出路文案（添加实例 / 去设置 / 生成汇总 / 全选 / 返回）保持绿。
 // 这条规则在真实树上没有 red-before 历史（修复前两个面板没有 EmptyState），证据是 fixture 探针 + ED-08 的逐点枚举。
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -78,12 +78,17 @@ function assertEmptyStateContract(source, kind) {
 }
 
 describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收紧不放宽）', () => {
-  test('ED-01 扫描集合非空且覆盖两个面板与 Chats.ets', () => {
+  test('ED-01 扫描集合非空且覆盖合并后的本地 DSH 面板与 Chats.ets', () => {
     const files = listFiles(join(ETS_ROOT, 'main', 'ets', 'pages'), ['.ets']);
     assert.ok(files.length > 10, `pages 递归扫描必须 > 10 个 .ets，实测 ${files.length}`);
-    for (const name of ['DotsPane.ets', 'CloudChatPane.ets', 'Chats.ets']) {
+    for (const name of ['LocalDshPane.ets', 'Chats.ets']) {
       assert.ok(files.some((file) => file.replace(/\\/g, '/').endsWith(`/${name}`)),
         `扫描集合必须包含 ${name}`);
+    }
+    // b69 两个旧面板已合并删除，扫描集合不得再出现它们。
+    for (const gone of ['DotsPane.ets', 'CloudChatPane.ets']) {
+      assert.equal(files.some((file) => file.replace(/\\/g, '/').endsWith(`/${gone}`)), false,
+        `${gone} 已合并进 LocalDshPane，不得残留在 pages/**`);
     }
     assert.ok(EMPTY_TITLE_MARKERS.length >= 3, '空态 marker 表不能退化为空白名单');
   });
@@ -103,25 +108,36 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       `空态标题 + 按钮的同文件旁路必须为零；修复前此处应同时点名 DotsPane.ets 与 CloudChatPane.ets，实测：\n${violations.join('\n')}`);
   });
 
-  test('ED-03 DotsPane 正向契约：EmptyState + showAction:false，旧短下一步绝迹', () => {
-    const raw = readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'DotsPane.ets'), 'utf8');
+  test('ED-03 LocalDshPane 正向契约（原 DotsPane 合并而来）：EmptyState + showAction:false，旧短下一步绝迹', () => {
+    const raw = readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'LocalDshPane.ets'), 'utf8');
     const source = stripComments(raw);
-    assertEmptyStateContract(source, 'dots');
-    assert.match(source, /const EMPTY_DOTS_TITLE: string = '还没有 dots 对话';/, '新标题常量逐字保留');
-    assert.match(source, /const EMPTY_DOTS_DETAIL: string =/, '新事实句常量逐字保留');
+    assertEmptyStateContract(source, 'local_dsh');
+    assert.match(source, /const EMPTY_LOCAL_DSH_TITLE: string = '还没有同步会话';/, '合并空态标题常量逐字保留');
+    assert.match(source, /const EMPTY_LOCAL_DSH_DETAIL: string =/, '合并空态事实句常量逐字保留');
     assert.equal(source.includes('先在设置里同步一次仓库'), false, '旧的「同步一次仓库」短下一步必须绝迹');
     assert.equal(source.includes('DOTS_NEXT_STEP'), false, '旧常量 DOTS_NEXT_STEP 必须彻底删除');
+    assert.equal(source.includes('DOTS_NEXT_STEP') || source.includes('CLOUD_REPO_SETUP'), false,
+      '旧 dots / 云端占位常量都不得在合并面板复活');
   });
 
-  test('ED-04 CloudChatPane 正向契约：EmptyState + showAction:false，历史锚点保留', () => {
-    const raw = readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'CloudChatPane.ets'), 'utf8');
+  test('ED-04 LocalDshPane 合并契约（原 CloudChatPane 合并而来）：旧云端锚点绝迹，合并三要素齐全', () => {
+    const raw = readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'LocalDshPane.ets'), 'utf8');
     const source = stripComments(raw);
-    assertEmptyStateContract(source, 'cloud');
-    assert.match(source, /const EMPTY_CLOUD_TITLE: string = '还没有云端对话';/, '新标题常量逐字保留');
-    assert.match(source, /const EMPTY_CLOUD_DETAIL: string =/, '新事实句常量逐字保留');
+    assertEmptyStateContract(source, 'local_dsh');
     assert.equal(source.includes('CLOUD_REPO_SETUP'), false, '旧常量 CLOUD_REPO_SETUP 必须彻底删除');
-    // 历史锚点注释里 REASON_CLOUD 是迁移记录，旧守卫钉着它——删注释会让那条守卫红。
-    assert.ok(raw.includes('REASON_CLOUD'), '历史锚点注释必须保留 REASON_CLOUD（迁移记录，勿当作现行语义）');
+    // 旧 CloudChatPane 的历史锚点（REASON_CLOUD /「即将迁入」）随文件删除；合并面板不得带回这些占位痕迹。
+    assert.equal(/REASON_CLOUD|会话列表与只读详情即将迁入|即将迁入/.test(raw), false,
+      '旧云端历史锚点 / 占位说明不得在合并面板复活');
+    // 合并后的三要素逐字钉住（标题 / 宿主入口 / 合并列表 / 新建电脑端会话）。
+    assert.match(source, /Text\('本地 DSH'\)/, '合并面板标题必须是「本地 DSH」');
+    assert.match(source, /label: '打开本地 DSH'/, '合并面板必须有「打开本地 DSH」入口');
+    assert.match(source, /Text\('同步会话（只读）'\)/, '合并面板必须有「同步会话（只读）」列表标题');
+    assert.match(source, /label: '新建电脑端会话'/, '合并面板必须有「新建电脑端会话」入口');
+    // 旧的两个面板文件必须真的删除，不能留成第二份实现。
+    for (const gone of ['DotsPane.ets', 'CloudChatPane.ets']) {
+      assert.equal(existsSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', gone)), false,
+        `${gone} 必须已合并删除`);
+    }
   });
 
   // ED-05 old→new：旧守卫只钉「面板 cloud 句 === Chats.ets cloud 句」这一条字节等号，
@@ -141,18 +157,15 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
   // 新守卫换成更紧的钉子：(a) 云端跨页逐字节相同且以批准创建路径前缀开头；(a2) dots 专属创建路径前缀存在，
   // 让 (c) 的名词 / 预设归一不空转；(b) 面板第三句必须是诚实句且不含假承诺形状；
   // (c) 两个面板除名词与预设名外逐字相同；(d) Chats 两段的旧时效 / 发指令能力承诺一律绝迹。
-  test('ED-05 事实句诚实：emptyStateIssue 通过、占位符被拒、无命令词、创建路径前缀 / 诚实第三句 / 两面板只差名词与预设 / 云端跨页逐字节相同且旧承诺绝迹', () => {
-    const dots = stripComments(readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'DotsPane.ets'), 'utf8'));
-    const cloud = stripComments(readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'CloudChatPane.ets'), 'utf8'));
+  test('ED-05 事实句诚实：emptyStateIssue 通过、占位符被拒、无命令词、合并面板 / Chats 批准句与旧承诺绝迹', () => {
+    const localDsh = stripComments(readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'panes', 'LocalDshPane.ets'), 'utf8'));
     const chats = stripComments(readFileSync(join(ETS_ROOT, 'main', 'ets', 'pages', 'Chats.ets'), 'utf8'));
-    const dotsTitle = stringConst(dots, 'EMPTY_DOTS_TITLE');
-    const dotsDetail = stringConst(dots, 'EMPTY_DOTS_DETAIL');
-    const cloudTitle = stringConst(cloud, 'EMPTY_CLOUD_TITLE');
-    const cloudDetail = stringConst(cloud, 'EMPTY_CLOUD_DETAIL');
-    const chatsDetail = stringConst(chats, 'EMPTY_CLOUD_DETAIL');
+    const localTitle = stringConst(localDsh, 'EMPTY_LOCAL_DSH_TITLE');
+    const localDetail = stringConst(localDsh, 'EMPTY_LOCAL_DSH_DETAIL');
+    const chatsCloudDetail = stringConst(chats, 'EMPTY_CLOUD_DETAIL');
     const chatsDotsDetail = stringConst(chats, 'EMPTY_DOTS_DETAIL');
 
-    for (const [title, detail] of [[dotsTitle, dotsDetail], [cloudTitle, cloudDetail]]) {
+    for (const [title, detail] of [[localTitle, localDetail]]) {
       assert.equal(emptyStateIssue(title, '', false, detail), '',
         `「${title}」的 detail 必须是事实句，emptyStateIssue 不得报问题：「${detail}」`);
       assert.notEqual(emptyStateIssue(title, '', false, '暂无数据'), '',
@@ -163,73 +176,52 @@ describe('空态 doctrine：面板不再旁路 EmptyState（old→new，只收�
       }
     }
 
-    // (a) 已批准的前缀：页面与面板逐字相同，锁住 clause 1（配置仓库）与云端专属 clause 2。
-    // b46：clause 2 只写两件事——用户在本页做了什么（新建云端会话）+ 内容怎么到达（随后台同步到达）；
-    // 不得把电脑写成执行创建的一方（旧句「由电脑在同步后执行创建」让 PC 变成 builder）。
-    const approvedPrefix = '先在设置里配置仓库；云端会话可以在本页新建，内容会随后台同步到达；';
-    for (const [label, detail] of [['CloudChatPane', cloudDetail], ['Chats.ets', chatsDetail]]) {
-      assert.ok(detail.startsWith(approvedPrefix),
-        `${label} 的 EMPTY_CLOUD_DETAIL 必须以批准前缀逐字开头「${approvedPrefix}」，实测「${detail}」`);
-    }
+    // (a) Chats 官方对话句以同一批准前缀逐字开头；合并面板句以新的批准前缀逐字开头。
+    const approvedCloudPrefix = '先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；';
+    assert.ok(chatsCloudDetail.startsWith(approvedCloudPrefix),
+      `Chats.ets 的 EMPTY_CLOUD_DETAIL 必须以批准前缀逐字开头「${approvedCloudPrefix}」，实测「${chatsCloudDetail}」`);
+    const approvedLocalPrefix = '先在设置里配置仓库；电脑端会话可以在本页新建（选择「官方对话」或「Dots 模式」），内容会随后台同步到达；';
+    assert.ok(localDetail.startsWith(approvedLocalPrefix),
+      `LocalDshPane 的 EMPTY_LOCAL_DSH_DETAIL 必须以合并批准前缀逐字开头「${approvedLocalPrefix}」，实测「${localDetail}」`);
 
-    // (a2) R2-02 存在性钉（b46 old→new）：dots 句必须以 dots 专属的批准前缀逐字开头——两条来源
-    // 都点名（本机在新建弹层里选「dots 对话」创建 / 电脑端 Dots 预设的会话也会同步过来）。旧前缀
-    // 「dots 会话要在电脑上以 Dots 模式新建，之后随同步出现在这里」把一条已存在的路径说成不存在。
-    // 「声明」是内部实现词（写声明文件 → 电脑采纳），用户动作一律说「创建」，且创建后的内容
-    // 随后台同步到达，电脑不是执行创建的前置条件。
-    const approvedDotsPrefix = '先在设置里配置仓库；dots 会话可以在新建弹层里选「dots 对话」创建，内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；';
-    assert.ok(dotsDetail.startsWith(approvedDotsPrefix),
-      `DotsPane 的 EMPTY_DOTS_DETAIL 必须以 dots 专属批准前缀逐字开头「${approvedDotsPrefix}」，实测「${dotsDetail}」`);
-    // b40/b46（old→new，收紧，不是放宽）：平板的创建走声明文件（内部机制），`kind` 随之写进共享仓库、
-    // 电脑端按 `kind` 选预设，所以 dots 也能在本页新建——旧句「dots 会话要在电脑上以 Dots 模式新建」不再成立。
-    // 新钉子双向且更强：必须逐字点名弹层里的「dots 对话」选项（本页创建路径，用户动作说「创建」），
-    // 必须仍保留电脑端 Dots 预设这条来源（额外来源，不是闸门），且旧「只能在电脑建」的说法必须绝迹。
-    assert.ok(chatsDotsDetail.includes('dots 会话也可以在本页新建（在新建弹层里选「dots 对话」）'),
-      `Chats.ets 的 dots 空态必须说出本页创建 dots 的路径，实测「${chatsDotsDetail}」`);
+    // (a2) Chats Dots 模式句保留本页声明路径并点名弹层里的「Dots 模式」选项。
+    assert.ok(chatsDotsDetail.includes('Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」）'),
+      `Chats.ets 的 Dots 模式空态必须说出本页创建 Dots 模式的路径，实测「${chatsDotsDetail}」`);
     assert.ok(chatsDotsDetail.includes('电脑上以 Dots 模式新建的会话也会同步过来'),
       `Chats.ets 的 dots 空态必须仍说明电脑端 Dots 预设的会话会同步过来，实测「${chatsDotsDetail}」`);
     assert.equal(chatsDotsDetail.includes('dots 会话要在电脑上以 Dots 模式新建'), false,
       `Chats.ets 的 dots 空态不得再声称 dots 只能在电脑上新建，实测「${chatsDotsDetail}」`);
 
-    // (b) 第三句诚实：两个面板都只陈述「显示上次读取到的同步结果」，不得残留做不到的承诺形状（含「最近一次」）。
+    // (b) 合并面板与 Chats 云端第三句诚实：只陈述「显示上次读取到的同步结果」，不得残留做不到的承诺形状。
     const honestTail = '本页显示上次读取到的同步结果。';
     const falsePromises = ['回到本页', '即可看到', '立即', '马上', '自动刷新', '最近一次'];
-    for (const [label, detail] of [['DotsPane', dotsDetail], ['CloudChatPane', cloudDetail]]) {
+    for (const [label, detail] of [['LocalDshPane', localDetail], ['Chats.ets 云端', chatsCloudDetail]]) {
       assert.ok(detail.endsWith(honestTail),
-        `${label} 的 detail 必须以诚实句结尾「${honestTail}」（回到首页现在会通过推进的 tick 触发本地重读，但 Chats 页发起的 pull 若仍在飞行，读取可能早于其落地，故仍不能声称「最近一次」），实测「${detail}」`);
+        `${label} 的 detail 必须以诚实句结尾「${honestTail}」，实测「${detail}」`);
       for (const shape of falsePromises) {
         assert.equal(detail.includes(shape), false,
           `${label} 的 detail 不得含做不到的承诺形状「${shape}」，实测「${detail}」`);
       }
     }
 
-    // (c) b46 重写（旧注释已不成立，逐条说清）：两个面板共享同一副骨架，创建路径仍然**不对称**——
-    // 云端面板有「新建云端对话」按钮（本机新建，内容随后台同步到达）；dots 面板**没有**新建按钮，
-    // 它的 dots 会话靠新建弹层（云端分段 / `pages/Chats.ets`）里选「dots 对话」创建，或电脑端 Dots 预设
-    // 建好后同步过来。电脑只是**额外的来源**，不是创建的前置条件；「声明」是内部实现词，不进用户文案。
-    // 旧断言「只差名词与预设名」是假的；b35 的「dots 只能电脑建」在 b40/b46 也不成立，所以这里钉的是：
-    // 首句与末句逐字共享、云端必须说本页新建、dots 必须说两条来源且**不得**声称本页新建。
-    const cloudClauses = cloudDetail.split('；');
-    const dotsClauses = dotsDetail.split('；');
-    assert.ok(cloudClauses.length >= 4 && dotsClauses.length >= 3,
-      `云端句必须至少四句（配置仓库 / 本页新建 / 电脑端同步来源 / 诚实现状），dots 至少三句（配置仓库 / 两条创建来源 / 诚实现状），实测 Cloud=${cloudClauses.length} Dots=${dotsClauses.length}`);
-    assert.equal(cloudClauses[0], dotsClauses[0], '首句必须逐字相同（配置仓库是共同前提）');
-    assert.equal(cloudClauses[cloudClauses.length - 1], dotsClauses[dotsClauses.length - 1],
-      '末句必须逐字相同（两页的时效性口径一致）');
-    assert.ok(cloudDetail.includes('可以在本页新建'), `云端句必须说出 b35 真实存在的本页新建路径，实测「${cloudDetail}」`);
-    assert.equal(dotsDetail.includes('本页新建'), false,
-      `dots 面板没有新建按钮，所以 dots 句不得声称本页新建，实测「${dotsDetail}」`);
-    // b40/b46（old→new，同强度）：电脑端 Dots 预设这条路必须保留（它是额外来源，不是创建闸门），
-    // 同时必须说出本机在弹层里创建这条路（逐字点名弹层选项；用户动作是「创建」，不是内部词「声明」）。
-    assert.ok(dotsDetail.includes('电脑上以 Dots 模式新建'), 'dots 句必须保留电脑端 Dots 预设创建路径');
-    assert.ok(dotsDetail.includes('dots 会话可以在新建弹层里选「dots 对话」创建'),
-      `dots 句必须说出 b46 真实存在的本机创建路径，实测「${dotsDetail}」`);
-    assert.equal(dotsDetail.includes('dots 会话要在电脑上以 Dots 模式新建'), false,
-      `dots 句不得再声称 dots 只能电脑建（b40 起平板可以创建），实测「${dotsDetail}」`);
-    // (d) b24：云端跨页逐字节相同；页面那句时效性承诺作废，旧能力 / 免责承诺在两段都绝迹。
-    assert.equal(chatsDetail, cloudDetail,
-      `pages/Chats.ets 与 CloudChatPane 的云端空态事实句必须逐字节相同：\nChats =「${chatsDetail}」\nPane =「${cloudDetail}」`);
-    for (const [label, detail] of [['Chats 云端', chatsDetail], ['Chats dots', chatsDotsDetail]]) {
+    // (c) b69 合并面板的新真值：两种模式都在句子里、模式只在创建时选择、电脑只是额外来源；
+    //     不得出现创建后切换 / 本机（本地）创建会话的说法。
+    assert.ok(localDetail.includes('「官方对话」') && localDetail.includes('「Dots 模式」'),
+      `合并面板空态必须同时点名「官方对话」与「Dots 模式」，实测「${localDetail}」`);
+    assert.ok(localDetail.includes('电脑上以「官方对话」或「Dots 模式」新建'),
+      `合并面板空态必须保留电脑端创建路径作为额外来源，实测「${localDetail}」`);
+    assert.equal(localDetail.includes('切换'), false,
+      `合并面板空态不得暗示创建后切换模式，实测「${localDetail}」`);
+    assert.equal(/本机创建|本地创建|在本地 DSH 创建/.test(localDetail), false,
+      `合并面板空态不得暗示本地创建会话，实测「${localDetail}」`);
+    assert.equal(localDetail.includes('本页新建'), true,
+      `合并面板必须说出本页新建电脑端会话的路径，实测「${localDetail}」`);
+
+    // (d) Chats 官方对话空态与批准句逐字相同；旧能力 / 免责承诺在两段都绝迹。
+    assert.equal(chatsCloudDetail, approvedCloudPrefix +
+      '电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。',
+      `pages/Chats.ets 的官方对话空态事实句必须逐字保持批准句：实测「${chatsCloudDetail}」`);
+    for (const [label, detail] of [['Chats 云端', chatsCloudDetail], ['Chats dots', chatsDotsDetail]]) {
       for (const shape of ['回到本页即可看到', '可查看实例并对会话发指令', '所有操作需你确认', '当前为只读预览',
         '之后云端会话会在后台自动同步过来', '之后 dots 会话会在后台自动同步过来']) {
         assert.equal(detail.includes(shape), false,

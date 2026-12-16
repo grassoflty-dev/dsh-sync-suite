@@ -371,7 +371,8 @@ test('SRC-03 showToast 里出现原始异常 .message / String(error) = 红（�
 const USER_TEXT_PRODUCERS = {
   'main/ets/components/settings/SettingsHost.ets': 'describeError',
   'main/ets/components/RecordEditorView.ets': 'describeError',
-  'main/ets/pages/panes/DotsPane.ets': 'describeError',
+  // b69：dots 与云端对话两面板合并为 LocalDshPane；它同样只在 reload 的 catch 里接触原始异常并委派 describeError。
+  'main/ets/pages/panes/LocalDshPane.ets': 'describeError',
   'main/ets/pages/panes/InstancesPane.ets': 'describeError',
   'main/ets/pages/panes/SchedulePane.ets': 'redactSecrets',
   'main/ets/pages/Index.ets': 'redactSecrets',
@@ -383,7 +384,6 @@ const USER_TEXT_PRODUCERS = {
   // b35（mod-app-chat-create）：两个云端视图新增了 `createReason`（新建请求的 typed 拒绝原因）
   // 与既有的 `errorText` / `hideHint`。三者都只装纯模型 / 写者的冻结中文句，**不装**原始异常；
   // 唯一可能接触原始异常的是 reload 的 catch，它本来就委派 describeError（本行即登记这件事）。
-  'main/ets/pages/panes/CloudChatPane.ets': 'describeError',
   'main/ets/pages/Chats.ets': 'describeError',
   // b64 P1c 收口（fix-i）：鸿蒙覆盖层的内嵌宿主页。失败面板的 typed `reason` 与诊断 `detail`
   // 都先过 redactSecrets 再进 Text —— 宿主 URL 的一次性 token、ready.json / getErrorInfo()
@@ -453,7 +453,7 @@ test('SRC-06 状态行构造器自身也不回显原文（describeSyncStatus 的
  * 任何一处改成 `describeError(error)` 之外的原文（`.message` / `String(error)`）都会让这条红。
  */
 test('SRC-07 新建请求的失败原因只取冻结句：createReason 的三个来源之外没有第四个', () => {
-  for (const rel of ['pages/panes/CloudChatPane.ets', 'pages/Chats.ets']) {
+  for (const rel of ['pages/panes/LocalDshPane.ets', 'pages/Chats.ets']) {
     const source = readMain(rel);
     const assignments = source.match(/this\.createReason\s*=\s*[^;]+;/g) ?? [];
     assert.ok(assignments.length >= 3, `${rel} 必须至少有清空 / 失败 / 兜底三处赋值，实测 ${assignments.length}`);

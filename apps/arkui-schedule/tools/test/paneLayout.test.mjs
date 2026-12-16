@@ -25,7 +25,8 @@ const HARMONY_PAGES = JSON.parse(
   readFileSync(new URL('../../entry/src/harmony/resources/base/profile/main_pages.json', import.meta.url), 'utf8'));
 // mod-app-instance-delete-in-row：删除入口已回到面板每一行（bindSheet 两步确认）。
 // `pages/SettingsInstances.ets` 已随设置子页删除，本文件不再读它；删除真值全部改钉面板源码。
-const PANE_NAMES = ['DotsPane', 'SchedulePane', 'InstancesPane', 'CloudChatPane'];
+// b69 mod-app-entry-merge：DotsPane / CloudChatPane 合并为 LocalDshPane（唯一同步会话面板）。
+const PANE_NAMES = ['LocalDshPane', 'SchedulePane', 'InstancesPane'];
 /** 原始源码：模式分叉守卫用；`stripComments()` 会把 URL 字面量 `http://` 后面的 `}` 截掉。 */
 const PANE_RAW = new Map(
   PANE_NAMES.map((name) => [name, readFileSync(new URL(`${name}.ets`, PANE_DIR), 'utf8')])
@@ -35,15 +36,16 @@ const PANE_RAW = new Map(
  * 「禁用主操作 + typed 原因」与「空态标题」。日程 / 远程 / 云端早已是真 body，
  * dots 的正文也由 mod-shell-dots-pane 换成 chatStore+chatList 真列表；本数组不再表示占位正文。
  */
-// mod-dots-readonly：动作槽从「新建对话」改成禁用的「发指令」，原因改为今天成立的 grant 口径。
+// b69 retarget：SCAFFOLDS 现在只含合并后的本地 DSH 面板（原 DotsPane 的只读禁用动作 / 授权行 / 标题契约
+// 随面板合并保留）；日程 / 远程早已是真 body，合并面板也复用 chatStore+chatList 真列表。
 const SCAFFOLDS = [
   {
-    name: 'DotsPane', action: '发指令', reason: 'this.refusalReason',
-    empty: '还没有 dots 对话', emptyTitleConst: 'EMPTY_DOTS_TITLE'
+    name: 'LocalDshPane', action: '发指令', reason: 'this.refusalReason',
+    empty: '还没有同步会话', emptyTitleConst: 'EMPTY_LOCAL_DSH_TITLE'
   }
 ];
-/** mod-dots-readonly：只读授权行 / 新副标题的逐字真值；禁用原因已改为 COMMAND_WORDING 派生。 */
-const DOTS_SUBTITLE = 'dots 只读查看会话，暂不能发指令。';
+/** mod-dots-readonly：只读授权行 / 合并面板副标题的逐字真值；禁用原因已改为 COMMAND_WORDING 派生。 */
+const DOTS_SUBTITLE = '同步会话只读查看，暂不能发指令。';
 const OLD_DOTS_SUBTITLE = 'dots 可查看实例并对会话发指令，所有操作需你确认。';
 const GRANT_READ_APIS = ['instanceGrantStore.lastProblem()', 'instanceGrantStore.redacted(', 'problemText(',
   "const GRANT_LINE_PREFIX: string = 'dots 权限（只读）：'", '未授权 / 未知', 'GRANT_LINE_NO_COMMAND'];
@@ -51,15 +53,14 @@ const GRANT_READ_APIS = ['instanceGrantStore.lastProblem()', 'instanceGrantStore
 const GRANT_MUTATION_APIS = ['instanceGrantStore.upsert(', 'instanceGrantStore.revoke(', 'upsertGrant(',
   'revokeGrant(', 'session.prompt(', 'sessionPrompt(', 'AppStorage.setOrCreate', 'persistProp('];
 /**
- * mod-shell-cloud-chat-pane：云端对话 scaffold 已换成真实只读会话列表。
- * old→new：`nextStep: '先在设置里配置仓库'` 退成两个新常量名——空态不再有「下一步按钮」，
- * 只有交给 `EmptyState` 的标题 / 事实句，下面 P-15 / P-23 逐条钉住调用形状。
+ * b69：云端面板的 preset 过滤 / 旧占位说明随合并面板退役；这里保留合并面板的空态常量契约
+ * （与旧 CLOUD_CHAT 对象同形，供 P-15 / P-23 等旧用例按名 retarget）。
  */
 const CLOUD_CHAT = {
-  name: 'CloudChatPane',
-  title: '云端对话',
-  emptyTitleConst: 'EMPTY_CLOUD_TITLE',
-  emptyDetailConst: 'EMPTY_CLOUD_DETAIL'
+  name: 'LocalDshPane',
+  title: '本地 DSH',
+  emptyTitleConst: 'EMPTY_LOCAL_DSH_TITLE',
+  emptyDetailConst: 'EMPTY_LOCAL_DSH_DETAIL'
 };
 
 /** 取 marker 之后那对花括号的内部文本。 */
@@ -205,14 +206,18 @@ function contentStackBody() {
 }
 
 describe('面板布局：单 flex 层 + 列表高度纪律 + 保活', () => {
-  test('P-01 四个面板 body 恰好一处拥有（内联 @Builder XOR pages/panes/*.ets）', () => {
+  test('P-01 三个面板 body 恰好一处拥有（内联 @Builder XOR pages/panes/*.ets）', () => {
     for (const name of PANE_NAMES) {
       const p = pane(name);
       assert.ok(p.body.length > 0, `${name} 的 body 不得为空（${p.where}）`);
       assert.ok(p.source.length > 0, `${name} 的源文件不得为空`);
     }
-    // 四个名字互不重复，且装配点都在 Home 的 build() 里（下面 P-07 再验顺序/无 if）。
-    assert.equal(new Set(PANE_NAMES).size, 4);
+    // 三个名字互不重复，且装配点都在 Home 的 build() 里（下面 P-07 再验顺序/无 if）。
+    assert.equal(new Set(PANE_NAMES).size, 3);
+    // b69：旧两个 chat 面板文件必须已合并删除。
+    for (const gone of ['DotsPane', 'CloudChatPane']) {
+      assert.equal(existsSync(new URL(`${gone}.ets`, PANE_DIR)), false, `旧面板 ${gone}.ets 必须已合并删除`);
+    }
   });
 
   test('P-02 唯一 flex 层：build() 仅一处 layoutWeight(1)，挂在内容 Stack 上', () => {
@@ -288,9 +293,9 @@ describe('面板布局：单 flex 层 + 列表高度纪律 + 保活', () => {
     }
   });
 
-  test('P-07 四面板在同一个 Stack 里无条件实例化，顺序固定、无 if/else 切换', () => {
+  test('P-07 三面板在同一个 Stack 里无条件实例化，顺序固定、无 if/else 切换', () => {
     const content = contentStackBody();
-    assert.equal((content.match(/Stack\(\{ alignContent/g) ?? []).length, 0, '四面板之间不得再嵌套 Stack');
+    assert.equal((content.match(/Stack\(\{ alignContent/g) ?? []).length, 0, '三面板之间不得再嵌套 Stack');
     let previous = -1;
     for (const name of PANE_NAMES) {
       const at = content.search(new RegExp(`\\b(?:this\\.)?${name}\\(`));
@@ -298,11 +303,11 @@ describe('面板布局：单 flex 层 + 列表高度纪律 + 保活', () => {
       assert.ok(at > previous, `${name} 的顺序错乱`);
       previous = at;
     }
-    const calls = content.match(/(?:this\.)?(?:Dots|Schedule|Instances|CloudChat)Pane\(/g) ?? [];
-    assert.equal(calls.length, 4, '必须恰好四个面板装配');
+    const calls = content.match(/(?:this\.)?(?:LocalDsh|Schedule|Instances)Pane\(/g) ?? [];
+    assert.equal(calls.length, 3, '必须恰好三个面板装配');
     assert.equal(/\bif\s*\(/.test(content), false, '面板不得用 if/else 条件渲染（会卸载、丢 @State）');
     // active 判定必须在装配调用内（外部组件用 active: 命名 prop，可能跨行；旧内联形态用位置参数）。
-    const nextPane = /\b(?:this\.)?(?:Dots|Schedule|Instances|CloudChat)Pane\(/g;
+    const nextPane = /\b(?:this\.)?(?:LocalDsh|Schedule|Instances)Pane\(/g;
     for (const name of PANE_NAMES) {
       const at = content.search(new RegExp(`\\b(?:this\\.)?${name}\\(`));
       nextPane.lastIndex = at + 1;
@@ -312,7 +317,7 @@ describe('面板布局：单 flex 层 + 列表高度纪律 + 保活', () => {
     }
   });
 
-  test('P-08 保活：四面板都用 Visible/Hidden（非 None），抽屉轨才允许 None', () => {
+  test('P-08 保活：三面板都用 Visible/Hidden（非 None），抽屉轨才允许 None', () => {
     for (const name of PANE_NAMES) {
       const p = pane(name);
       assert.match(p.body, /\.visibility\(this\.active \? Visibility\.Visible : Visibility\.Hidden\)/,
@@ -338,20 +343,23 @@ describe('面板布局：单 flex 层 + 列表高度纪律 + 保活', () => {
 });
 
 describe('外壳行为：默认 / 返回 / 入口 / fallback 路由', () => {
-  test('P-10 默认分段是 dots，且 id 常量取自 ShellRail', () => {
-    assert.match(HOME, /@State section: ShellSection = SHELL_SECTION_DOTS;/, '默认 section 必须是 dots');
-    assert.match(RAIL, /export const SHELL_SECTION_DOTS: ShellSection = 'dots';/);
-    assert.match(HOME, /import \{[\s\S]*?SHELL_SECTION_DOTS[\s\S]*?\} from '\.\.\/components\/shell\/ShellRail';/);
+  test('P-10 默认分段是 localDsh，且 id 常量取自 ShellRail', () => {
+    assert.match(HOME, /@State section: ShellSection = SHELL_SECTION_LOCAL_DSH;/, '默认 section 必须是 localDsh');
+    assert.match(RAIL, /export const SHELL_SECTION_LOCAL_DSH: ShellSection = 'localDsh';/);
+    assert.match(HOME, /import \{[\s\S]*?SHELL_SECTION_LOCAL_DSH[\s\S]*?\} from '\.\.\/components\/shell\/ShellRail';/);
+    // 旧两节 id 不得残留在 rail 类型 / 常量里。
+    assert.equal(/SHELL_SECTION_DOTS|SHELL_SECTION_CLOUD_CHAT|'dots' \| 'schedule'/.test(HOME + RAIL), false,
+      '旧 dots / cloudChat section id 必须绝迹');
   });
 
-  test('P-11 onBackPress：抽屉开→true、非 dots→回 dots 且 true、dots→false', () => {
+  test('P-11 onBackPress：抽屉开→true、非 localDsh→回 localDsh 且 true、localDsh→false', () => {
     const body = blockAfter(HOME, '\n  onBackPress(');
     assert.match(body, /if \(this\.drawerOpen\) \{[\s\S]*?this\.drawerOpen = false;[\s\S]*?return true;[\s\S]*?\}/,
       '抽屉开着先收抽屉并吃掉返回');
-    assert.match(body, /if \(this\.section !== SHELL_SECTION_DOTS\) \{[\s\S]*?this\.section = SHELL_SECTION_DOTS;[\s\S]*?return true;[\s\S]*?\}/,
-      '非 dots 先回 dots 并吃掉返回');
+    assert.match(body, /if \(this\.section !== SHELL_SECTION_LOCAL_DSH\) \{[\s\S]*?this\.section = SHELL_SECTION_LOCAL_DSH;[\s\S]*?return true;[\s\S]*?\}/,
+      '非 localDsh 先回 localDsh 并吃掉返回');
     const tail = body.slice(body.lastIndexOf('return true;') + 'return true;'.length);
-    assert.match(tail, /\}\s*return false;\s*$/, '已在 dots 且无抽屉时放行（返回 false）');
+    assert.match(tail, /\}\s*return false;\s*$/, '已在 localDsh 且无抽屉时放行（返回 false）');
     assert.equal((body.match(/return false;/g) ?? []).length, 1, '只有一条放行分支');
   });
 
@@ -378,26 +386,25 @@ describe('外壳行为：默认 / 返回 / 入口 / fallback 路由', () => {
     assert.equal(MAIN_PAGES.src.includes('pages/Handwriting'), false, '手写页不得登记进 main 清单');
   });
 
-  test('P-14 四个分段平级：SHELL_SECTION_ORDER 表驱动，齿轮是出口不是第五个 section', () => {
+  test('P-14 三节平级：SHELL_SECTION_ORDER 表驱动，齿轮是出口不是第四个 section', () => {
     const order = /SHELL_SECTION_ORDER: ShellSectionInfo\[\] = \[([\s\S]*?)\];/.exec(RAIL);
     assert.ok(order, '必须存在 SHELL_SECTION_ORDER 顺序表');
     const ids = [...order[1].matchAll(/SHELL_INFO_([A-Z_]+)/g)].map((match) => match[1]);
-    assert.deepEqual(ids, ['DOTS', 'SCHEDULE', 'INSTANCES', 'CLOUD_CHAT']);
-    assert.match(RAIL, /export type ShellSection = 'dots' \| 'schedule' \| 'instances' \| 'cloudChat';/);
+    assert.deepEqual(ids, ['LOCAL_DSH', 'SCHEDULE', 'INSTANCES'],
+      'b69 合并后顺序固定为本地 DSH / 日程 / 远程 DSH');
+    assert.match(RAIL, /export type ShellSection = 'localDsh' \| 'schedule' \| 'instances';/);
     const build = blockAfter(RAIL, '\n  build() ');
-    assert.match(build, /ForEach\(SHELL_SECTION_ORDER,[\s\S]{0,140}this\.SectionRow\(info\)/, '四节走同一份顺序表');
-    assert.equal((build.match(/this\.SectionRow\(/g) ?? []).length, 1, '节行只经 ForEach，不手写第五行');
+    assert.match(build, /ForEach\(SHELL_SECTION_ORDER,[\s\S]{0,140}this\.SectionRow\(info\)/, '三节走同一份顺序表');
+    assert.equal((build.match(/this\.SectionRow\(/g) ?? []).length, 1, '节行只经 ForEach，不手写第四个节行');
     assert.ok(build.indexOf('Divider()') > build.indexOf('ForEach(SHELL_SECTION_ORDER'), '齿轮行前必须有分隔线');
     assert.match(build, /this\.SettingsRow\(\)/, '页脚齿轮行必须渲染');
   });
 });
 
 describe('面板诚实性：占位无假行 + 无全局导航', () => {
-  // mod-shell-cloud-chat-pane / mod-shell-dots-pane（old→new，收紧）：旧断言要求占位都无假行；
-  // 现在 dots 与云端都是真列表——必须 ForEach 真实会话数组，旧占位说明在源码里绝迹。
-  // old→new：旧把 `ForEach(` 当假行标记一刀切禁掉，新真值要求 dots 有 ForEach(this.chats)，
-  // 所以改为「禁掉所有假行构造器 + 正向钉真实数据源」，强度只增不减。
-  test('P-15 两个真列表面板无假记录行；dots 与云端都渲染真实会话行', () => {
+  // mod-shell-cloud-chat-pane / mod-shell-dots-pane（b69 retarget，old→new，收紧）：旧 dots / 云端两面板
+  // 合并为 LocalDshPane 真合并列表——必须 ForEach 真实会话数组，旧占位说明在源码里绝迹。
+  test('P-15 合并面板无假记录行；LocalDshPane 渲染真实合并会话行', () => {
     for (const scaffold of SCAFFOLDS) {
       const p = pane(scaffold.name);
       for (const fake of ['RecordRow(', 'Checkbox(', '示例', 'Lorem', '假数据', 'ForEach([', 'ForEach({']) {
@@ -410,27 +417,28 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
       // old→new：旧断言只查字符串出现；标题仍是同一句，但现在以 EMPTY_*_TITLE 常量定义存在，逐字钉常量更强。
       assert.ok(p.source.includes(`const ${scaffold.emptyTitleConst}: string = '${scaffold.empty}';`),
         `${scaffold.name} 必须有空态标题常量「${scaffold.empty}」`);
-      // 旧「本页暂不展示任何记录。」由占位持有，现在落真 → 四面板中都绝迹。
+      // 旧「本页暂不展示任何记录。」由占位持有，现在落真 → 面板中绝迹。
       assert.equal(/本页暂不展示任何记录。/.test(p.source), false,
         `${scaffold.name} 不得残留被真列表取代的占位说明`);
     }
     const cloud = pane(CLOUD_CHAT.name);
     const list = blockAfter(cloud.source, '\n  ChatList() ');
-    assert.match(list, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '云端面板必须渲染真实会话行');
-    assert.match(list, /ForEach\(\s*group\.chats,/, '云端面板行必须经内层 ForEach(group.chats) 渲染');
-    assert.equal(/ForEach\(\s*this\.chats/.test(list), false, '云端面板不得再平铺 ForEach(this.chats)');
+    assert.match(list, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '合并面板必须渲染真实会话行');
+    assert.match(list, /ForEach\(\s*group\.chats,/, '合并面板行必须经内层 ForEach(group.chats) 渲染');
+    assert.equal(/ForEach\(\s*this\.chats/.test(list), false, '合并面板不得再平铺 ForEach(this.chats)');
     assert.match(cloud.source, /chatSummaryLine\(item\)/, '每行摘要走纯模型，不是手写假文案');
-    assert.ok(cloud.source.includes(`const ${CLOUD_CHAT.emptyTitleConst}: string = '还没有云端对话';`),
-      '云端空态标题必须是与 Chats.ets 同源的新常量');
+    assert.ok(cloud.source.includes(`const ${CLOUD_CHAT.emptyTitleConst}: string = '还没有同步会话';`),
+      '合并面板空态标题常量逐字钉住');
     assert.ok(cloud.source.includes(`const ${CLOUD_CHAT.emptyDetailConst}: string =`),
-      '云端空态事实句必须走新常量，不得是旧短下一步');
-    assert.equal(/本页暂不展示任何记录。|即将迁入/.test(cloud.source), false, '云端占位说明必须绝迹');
+      '合并面板空态事实句必须走新常量，不得是旧短下一步');
+    assert.equal(/本页暂不展示任何记录。|即将迁入/.test(cloud.source), false, '旧占位说明必须绝迹');
     assert.equal(/ForEach\(/.test(HOME), false, '外壳页本体不渲染任何列表行');
   });
 
-  // mod-shell-cloud-chat-pane / mod-shell-dots-pane（old→new，收紧）：禁用假入口只剩 dots 一个动作槽；
-  // D2 后原因不再手写，改由 placeholderRefusalReason 从 COMMAND_WORDING 派生；禁用输入框仍禁复活。
-  test('P-16 dots 面板保留禁用主操作 + 逐字 typed 原因；云端面板无禁用假入口', () => {
+  // mod-shell-cloud-chat-pane / mod-shell-dots-pane（b69 retarget，old→new，等价）：合并后只剩
+  // LocalDshPane 一个同步会话面板，旧云端「无禁用假入口」的独立面板已不存在；保留原 dots 的
+  // 禁用「发指令」一处，并正向钉住合并三要素（标题 / 列表标题 / 两个唯一入口）。
+  test('P-16 合并面板保留禁用主操作 + 逐字 typed 原因；旧云端占位无禁用假入口已随文件合并', () => {
     for (const scaffold of SCAFFOLDS) {
       const p = pane(scaffold.name);
       assert.match(p.source, /@State refusalReason: string = '';/,
@@ -445,16 +453,21 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
       assert.equal(/TextInput\(|输入给 dots 的指令…/.test(p.source), false,
         `${scaffold.name} 不得保留禁用输入框 / 假发送入口`);
     }
-    const cloud = pane(CLOUD_CHAT.name);
-    assert.match(cloud.body, /Text\('云端对话'\)/, '云端面板页头保留分段标题');
-    assert.equal(/新建对话|REASON_CLOUD|\.enabled\(false\)|TextInput\(/.test(cloud.source), false,
-      '云端面板已落真列表，不得有禁用主操作 / 输入框 / 占位原因');
+    const merged = pane(CLOUD_CHAT.name);
+    assert.match(merged.body, /Text\('本地 DSH'\)/, '合并面板标题保留分段标题「本地 DSH」');
+    assert.match(merged.body, /Text\('同步会话（只读）'\)/, '合并面板有「同步会话（只读）」列表标题');
+    assert.match(merged.source, /label: '打开本地 DSH'/, '合并面板有唯一「打开本地 DSH」入口');
+    assert.match(merged.source, /label: '新建电脑端会话'/, '合并面板有唯一「新建电脑端会话」入口');
+    assert.equal(/新建对话|REASON_CLOUD|REASON_DOTS|即将迁入/.test(merged.source), false,
+      '合并面板不得残留旧占位原因 / 旧入口标签');
+    assert.equal((merged.source.match(/\.enabled\(false\)/g) ?? []).length, 1,
+      '合并面板只有「发指令」一处禁用（无第二处假入口）');
   });
 
-  // mod-shell-dots-pane（old→new，收紧，id P-17 不变）：旧断言钉「禁用输入框 + 旧字面原因」，
-  // 两者都已随真列表移除。新真值 = 真列表数据源 + 闸门派生的禁用原因 + 短下一步 + 无假发送入口。
-  test('P-17 dots 面板是真列表 + typed 禁用原因 + 无禁用输入框', () => {
-    const dots = pane('DotsPane');
+  // mod-shell-dots-pane（b69 retarget，old→new）：原 DotsPane 的契约随面板合并到 LocalDshPane；
+  // 真列表数据源改为合并列表（不再按分段过滤，排序仍按 updated）；其余断言逐字保留。
+  test('P-17 合并面板是真列表 + typed 禁用原因 + 无禁用输入框', () => {
+    const dots = pane('LocalDshPane');
     // 旧原因「dots 尚未接线」与旧输入框文案在代码视图里彻底绝迹（注释里的迁移记录已剥离）。
     assert.equal(/dots 尚未接线|输入给 dots 的指令…/.test(dots.source), false,
       '旧 scaffold 原因与输入框文案必须绝迹');
@@ -469,15 +482,17 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.match(dots.source, /ForEach\(\s*groupChatsByTime\(this\.chats\)/, '真实会话列表必须通过 ForEach 渲染');
     assert.match(dots.source, /ForEach\(\s*group\.chats,/, '行必须经内层 ForEach(group.chats) 渲染');
     assert.equal(/ForEach\(\s*this\.chats/.test(dots.source), false, '不得再平铺 ForEach(this.chats)');
+    assert.equal(/filterBySegment\(/.test(dots.source), false, '合并列表不按分段过滤（chat + dots 一次展示）');
+    assert.match(dots.source, /sortChats\(result\.entries, 'updated'\)/, '合并列表按更新时间倒序排序全部准入会话');
     // old→new：旧三连钉「DOTS_NEXT_STEP 字面量 + Text(DOTS_NEXT_STEP) + Text('还没有 dots 对话')」，
     // 那正是设备验证抓到的「刷新」按钮旁路。改成 EmptyState 正向契约 + 旧形状绝迹，覆盖面只增不减。
-    assertPaneEmptyStateContract(dots, 'DOTS');
+    assertPaneEmptyStateContract(dots, 'LOCAL_DSH');
     assert.equal(dots.source.includes('DOTS_NEXT_STEP'), false, '旧短下一步常量必须彻底绝迹');
     assert.equal(dots.source.includes('先在设置里同步一次仓库'), false, '旧的「同步一次仓库」文案必须绝迹');
     // mod-dots-readonly（old→new，收紧）：旧过度承诺副标题绝迹，新只读副标题必须渲染在 Text 上且无点击动作。
     assert.equal(dots.source.includes(OLD_DOTS_SUBTITLE), false, '过度承诺的旧副标题必须绝迹');
-    assert.ok(dots.source.includes(`const DOTS_SUBTITLE: string = '${DOTS_SUBTITLE}';`), '新副标题逐字保留');
-    const subtitle = /Text\(DOTS_SUBTITLE\)/.exec(dots.body);
+    assert.ok(dots.source.includes(`const PANE_SUBTITLE: string = '${DOTS_SUBTITLE}';`), '新副标题逐字保留');
+    const subtitle = /Text\(PANE_SUBTITLE\)/.exec(dots.body);
     assert.ok(subtitle !== null, '新只读副标题必须渲染为非动作字幕');
     assert.equal(/onClick\(/.test(dots.body.slice(subtitle.index, subtitle.index + 320)), false,
       '字幕不得带点击动作');
@@ -609,10 +624,10 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.equal(/Text\('云端对话'\)|openChats|pages\/Chats/.test(instancesRaw), false,
       '实例面板不得有跨节导航到云端对话');
     assert.match(configRegions(instancesRaw).join('\n'), /Text\('添加实例'\)/, '远程 DSH（设置）：添加实例');
-    assert.match(pane('DotsPane').source, /发指令/, 'dots：发指令（禁用并携带 typed 原因）');
-    // mod-shell-cloud-chat-pane（old→new，收紧）：云端面板已落真列表，禁用「新建对话」假入口绝迹。
+    assert.match(pane('LocalDshPane').source, /发指令/, '本地 DSH：发指令（禁用并携带 typed 原因）');
+    // mod-shell-cloud-chat-pane（old→new，收紧）：合并面板已落真合并列表，禁用「新建对话」假入口绝迹。
     assert.equal(/新建对话/.test(pane(CLOUD_CHAT.name).source), false,
-      '云端对话：列表已落真，禁用主操作绝迹');
+      '本地 DSH：旧「新建对话」假入口绝迹');
   });
 
   // mod-pane-header-nav-dedupe（新增正向守卫）：面板页头只放 pane 专属动作，跨节导航一律不在页头。
@@ -637,17 +652,21 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.match(RAIL, /onSelect: \(section: ShellSection\) => void/, 'rail 只发 onSelect，不自己切页');
   });
 
-  // mod-shell-cloud-chat-pane（新增正向守卫）：真列表必须复用既有只读数据链，不自建第二条路径。
-  test('P-23 云端对话是真只读列表：chatStore + model/chatList，零 ad-hoc JSON / RPC / 配置面', () => {
+  // mod-shell-cloud-chat-pane（b69 retarget）：合并面板是真只读列表，复用 chatStore + model/chatList，
+  // 零 ad-hoc JSON / RPC / 配置面；一次展示 chat + dots 两种准入会话，按 updated 排序。
+  test('P-23 本地 DSH 合并面板是真只读列表：chatStore + model/chatList，零 ad-hoc JSON / RPC / 配置面', () => {
     const p = pane(CLOUD_CHAT.name);
     const raw = PANE_RAW.get(CLOUD_CHAT.name);
     for (const token of [
       'chatStore.prepare(', 'chatStore.listChats()', 'ChatListResult',
-      'filterBySegment(', "PANE_KIND: ChatKind = 'cloud'", 'sortChats(', "'updated'",
-      'chatSummaryLine(item)', 'ForEach(\n        groupChatsByTime(this.chats)'
+      'sortChats(', "'updated'", 'chatSummaryLine(item)',
+      'ForEach(\n        groupChatsByTime(this.chats)'
     ]) {
-      assert.ok(raw.includes(token), `云端面板必须复用 ${token}`);
+      assert.ok(raw.includes(token), `合并面板必须复用 ${token}`);
     }
+    assert.match(raw, /sortChats\(result\.entries, 'updated'\)/, '合并列表排序按 updated 倒序（无分段过滤）');
+    assert.equal(/filterBySegment\(|filterByKind\(/.test(p.source), false,
+      '合并列表不再按分段过滤（chat + dots 一次展示）');
     assert.equal(/JSON\.parse|readTextSync|fileIo|git-repo/.test(p.source), false,
       '面板不得自行解析 JSON / 读文件（数据源唯一在 chatStore）');
     assert.equal(/syncController|pullNow|TextInput\(|pages\/Settings|机制/.test(p.source), false,
@@ -660,7 +679,7 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.equal(/onPageShow\(/.test(p.source), false, '不得每次显示都重读（无 onPageShow）');
     // old→new：旧锚点钉「CLOUD_REPO_SETUP 字面量 + Text(CLOUD_REPO_SETUP) 真刷新按钮」；
     // 产品规则禁止同步 / 导出按钮后，改成 EmptyState + showAction:false + 新常量 + 零按钮 token。
-    assertPaneEmptyStateContract(p, 'CLOUD');
+    assertPaneEmptyStateContract(p, 'LOCAL_DSH');
     assert.equal(p.source.includes('CLOUD_REPO_SETUP'), false, '旧常量 CLOUD_REPO_SETUP 必须彻底绝迹');
     // 四态：加载 / 空 / 错误 / 列表；无搜索框，故无 no-match 态。
     for (const token of ['this.LoadingHint()', 'this.EmptyChats()', 'this.ErrorBlock()', 'this.ChatList()']) {
@@ -669,7 +688,7 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.equal(/NoMatch|搜索/.test(p.source), false, '紧凑面板不加搜索框 / 无匹配态');
   });
 
-  test('P-24 云端对话点行进只读详情：路由 / 参数与 pages/Chats 一致，无跨节导航', () => {
+  test('P-24 合并面板点行进只读详情：路由 / 参数与 pages/Chats 一致，无跨节导航', () => {
     const p = pane(CLOUD_CHAT.name);
     const raw = PANE_RAW.get(CLOUD_CHAT.name);
     assert.match(p.source, /private openDetail\(id: string\): void/, '统一出口只收 id');
@@ -678,26 +697,26 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.equal(/pushUrl\(\{\s*url:\s*'pages\/(Chats|Home|Settings)'/.test(raw), false,
       '不得 push 跨节页 / 设置根页');
     assert.match(raw, /this\.openDetail\(id\)/, '行点击走统一出口');
-    assert.equal(/发送|新建对话/.test(p.source), false, '只读面板无发送 / 新建');
+    assert.equal(/发送|新建对话/.test(p.source), false, '只读面板无发送 / 旧「新建对话」入口');
     assert.equal(/pushUrl/.test(p.body), false, '渲染树内不得直接 push');
   });
 
-  // mod-shell-dots-pane（新增正向守卫）：dots 面板与云端同款数据链 / 四态 / 保活 / 只读路由。
-  test('P-25 dots 面板落真：chatStore+chatList、四态、只读详情、单 aboutToAppear、零 RPC / 零配置', () => {
-    const dots = pane('DotsPane');
-    const raw = PANE_RAW.get('DotsPane');
+  // mod-shell-dots-pane（b69 retarget）：原 dots 面板的数据链 / 四态 / 保活 / 授权行守卫随合并保留。
+  test('P-25 本地 DSH 合并面板落真：chatStore+chatList、四态、只读详情、单 aboutToAppear、零 RPC / 零配置', () => {
+    const dots = pane('LocalDshPane');
+    const raw = PANE_RAW.get('LocalDshPane');
     for (const token of [
-      'chatStore.prepare(', 'chatStore.listChats()', 'ChatListResult', 'filterBySegment(',
-      "PANE_KIND: ChatKind = 'dots'", 'sortChats(', "'updated'", 'chatSummaryLine(item)',
+      'chatStore.prepare(', 'chatStore.listChats()', 'ChatListResult', 'sortChats(',
+      "'updated'", 'chatSummaryLine(item)',
       'ForEach(\n        groupChatsByTime(this.chats)', 'LoadingState(', 'ErrorState(',
-      'EmptyState(', 'showAction: false', 'const EMPTY_DOTS_TITLE', 'const EMPTY_DOTS_DETAIL'
+      'EmptyState(', 'showAction: false', 'const EMPTY_LOCAL_DSH_TITLE', 'const EMPTY_LOCAL_DSH_DETAIL'
     ]) {
-      assert.ok(raw.includes(token), `dots 面板必须复用 ${token}`);
+      assert.ok(raw.includes(token), `合并面板必须复用 ${token}`);
     }
     assert.equal(/JSON\.parse\(|readTextSync\(|fileIo|git-repo|syncController|pullNow/.test(dots.source), false,
       '面板不得自建解析 / 读文件 / RPC');
-    // mod-dots-readonly（old→new，收紧）：旧 blanket 禁「grant」改为「只读 grant API 必须出现 +
-    // 任何变更 / 命令 API 绝迹」；输入框 / 第二处设置出口 / 机制说明的禁令原样保留。
+    // mod-dots-readonly（old→new，收紧）：只读 grant API 必须出现 + 任何变更 / 命令 API 绝迹；
+    // 输入框 / 第二处设置出口 / 机制说明 / 发指令入口的禁令原样保留。
     assert.equal(/TextInput\(|pages\/Settings|机制|sendCommand/.test(dots.source), false,
       '面板不得有输入框 / 第二处设置出口 / 机制说明 / 发指令入口');
     for (const api of GRANT_READ_APIS) {
@@ -710,7 +729,7 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.equal((dots.source.match(/aboutToAppear\(/g) ?? []).length, 1, '只读一次：只有一个 aboutToAppear');
     assert.equal(/onPageShow\(|setInterval\(/.test(dots.source), false, '不得每次显示都重读 / 定时器');
     for (const token of ['this.LoadingHint()', 'this.EmptyChats()', 'this.ErrorBlock()', 'this.ChatList()']) {
-      assert.ok(dots.body.includes(token), `dots 面板必须渲染 ${token}`);
+      assert.ok(dots.body.includes(token), `合并面板必须渲染 ${token}`);
     }
     assert.match(dots.source, /private openDetail\(id: string\): void/, '统一出口只收 id');
     assert.match(raw, /const params: Record<string, string> = \{ 'id': id \};/, '参数只传 id');
@@ -723,9 +742,9 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
   // 不再由「至少有一条活跃授权行」反推，授权行也不再是跨实例并集——两者都改成
   // 「设置缓存里的地址 → 实例表解析出的**唯一目标实例** → 那个实例的 view 工具 + 派生的命令工具事实」，
   // 判据收进纯模型 `model/dotsTargetFacts.dotsTargetFacts()`（旧注释：「当前有效实例的 view 工具并集」）。
-  test('P-26 dots 只读授权行来自实例表目标 + 授权表；禁用原因是渲染文案；旧副标题绝迹；无 grant/revoke/prompt', () => {
-    const dots = pane('DotsPane');
-    const raw = PANE_RAW.get('DotsPane');
+  test('P-26 合并面板只读授权行来自实例表目标 + 授权表；禁用原因是渲染文案；旧副标题绝迹；无 grant/revoke/prompt', () => {
+    const dots = pane('LocalDshPane');
+    const raw = PANE_RAW.get('LocalDshPane');
     const body = dots.body;
     // 1. 授权行：从 store 的两个 read API 派生，且真的渲染在 Text 上（不是注释 / 日志）。
     assert.match(raw, /import \{ instanceGrantStore \} from '\.\.\/\.\.\/services\/instanceGrantStore';/,
@@ -762,7 +781,7 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
     assert.equal(/console\.|consoleInfo/.test(dots.source), false, '原因绝不能只写进日志');
     // 4. 新副标题替换旧过度承诺（旧串全文绝迹）。
     assert.equal(raw.includes(OLD_DOTS_SUBTITLE), false, '旧过度承诺副标题绝迹（含注释）');
-    assert.ok(body.includes('Text(DOTS_SUBTITLE)'), '新副标题必须渲染');
+    assert.ok(body.includes('Text(PANE_SUBTITLE)'), '新副标题必须渲染');
     // 5. 零 mutation / 零 RPC / 零配置面。
     for (const api of GRANT_MUTATION_APIS) {
       assert.equal(dots.source.includes(api), false, `只读面板不得调用 ${api}`);
@@ -792,8 +811,8 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
 
   // mod-home-global-refresh（新增正向守卫，旧 P-01..P-27 一条未删）：
   // 三个 git 依赖面板必须暴露 tick 读回钩子（保持原 props / Hidden 保活契约），只读盘不重跑周期。
-  test('P-28 日程 / dots / 云端三面板暴露全局读回 tick；读回只重读 store，保活契约不变', () => {
-    for (const name of ['SchedulePane', 'DotsPane', 'CloudChatPane']) {
+  test('P-28 日程 / 合并本地 DSH 两面板暴露全局读回 tick；读回只重读 store，保活契约不变', () => {
+    for (const name of ['SchedulePane', 'LocalDshPane']) {
       const p = pane(name);
       assert.match(p.source, /@Prop @Watch\('onGlobalRefreshTick'\) globalRefreshTick: number = 0;/,
         `${name} 必须暴露 @Watch 读回 tick`);
