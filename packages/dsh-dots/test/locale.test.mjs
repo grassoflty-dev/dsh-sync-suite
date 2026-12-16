@@ -144,9 +144,11 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
     // 改名会当场失败，等于钉住客户端 peer.* 引用与 locale 的对应。
     'peer.title', 'peer.loading', 'peer.empty', 'peer.emptyHint', 'peer.unavailable',
     'peer.localCopy', 'peer.refresh', 'peer.back', 'peer.retry', 'peer.continueOnOwner',
-    'peer.missing', 'peer.noMessages', 'peer.owner.pc', 'peer.preset.chat', 'peer.preset.dots',
+    'peer.missing', 'peer.noMessages', 'peer.owner.pc', 'peer.owner.tablet', 'peer.preset.chat', 'peer.preset.dots',
     'peer.messages', 'peer.updated', 'peer.workspace', 'peer.role.user', 'peer.role.assistant',
-    'peer.error', 'peer.integrity', 'peer.tooLarge'
+    'peer.error', 'peer.integrity', 'peer.tooLarge',
+    // b68 Stage-2：双来源对端页 —— 平板 owner 标签、同名冲突徽标、平板端继续说明。
+    'peer.collision', 'peer.continueOnTablet'
   ]
   for (const [lang, dict] of [['en', en], ['zh', zh]]) {
     for (const key of shippedKeys) {
@@ -178,8 +180,10 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   // （与 §5 的七个冻结码一一对应）→ **114**。
   // b50 修复 P2-2：新增第八条 `lean.chatPrompt.queueUnreadable`（`E_PROMPT_QUEUE_UNREADABLE`）→ **115**。
   // b66 Stage-1：新增 `peer.*` 23 个只读对端会话页 key（无工具行，故不含 `peer.tool.*`）→ **138**。
+  // b68 Stage-2：双来源对端页新增 `peer.owner.tablet`（平板端 owner 标签）、
+  // `peer.collision`（同名冲突徽标）、`peer.continueOnTablet`（平板端继续说明）→ **141**。
   // 精确计数同时阻止整批复活与误删；新 key 还必须在上面逐条点名，改名会当场失败。
-  assert.equal(Object.keys(en).length, 138, `locale 应恰好 138 个 shipped key，实际 ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 141, `locale 应恰好 141 个 shipped key，实际 ${Object.keys(en).length}`)
   // b66 Stage-1：对端页占位符 key 必须带占位符并中英各自翻译。
   for (const [key, placeholder] of [
     ['peer.messages', '{n}'], ['peer.updated', '{stamp}'], ['peer.workspace', '{name}'],
@@ -192,14 +196,22 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   }
   // 对端页散句必须中英各自翻译；不可用态必须明确说「不可用 / unavailable」（绝不伪造列表）。
   for (const key of ['peer.title', 'peer.empty', 'peer.emptyHint', 'peer.unavailable', 'peer.localCopy',
-    'peer.refresh', 'peer.back', 'peer.retry', 'peer.continueOnOwner', 'peer.missing', 'peer.noMessages',
-    'peer.owner.pc', 'peer.role.user', 'peer.role.assistant', 'peer.integrity', 'peer.tooLarge']) {
+    'peer.refresh', 'peer.back', 'peer.retry', 'peer.continueOnOwner', 'peer.continueOnTablet', 'peer.missing',
+    'peer.noMessages', 'peer.owner.pc', 'peer.owner.tablet', 'peer.collision',
+    'peer.role.user', 'peer.role.assistant', 'peer.integrity', 'peer.tooLarge']) {
     assert.notEqual(en[key], zh[key], `${key} 中英文案必须各自翻译，不许照抄`)
   }
   assert.match(zh['peer.unavailable'], /不可用/, '不可用态必须明说「不可用」')
   assert.match(en['peer.unavailable'], /[Uu]navailable/, 'en 不可用态必须明说 unavailable')
   assert.equal(zh['peer.title'], '电脑端会话')
   assert.equal(en['peer.title'], 'PC sessions')
+  // b68 Stage-2：owner 标签必须是「电脑端 / 平板端」（en PC / Tablet）。
+  assert.equal(zh['peer.owner.pc'], '电脑端')
+  assert.equal(en['peer.owner.pc'], 'PC')
+  assert.equal(zh['peer.owner.tablet'], '平板端')
+  assert.equal(en['peer.owner.tablet'], 'Tablet')
+  assert.match(zh['peer.collision'], /同名/)
+  assert.match(en['peer.collision'], /Same id/i)
   // preset 是产品标识（Chat / Dots），两种语言都保留原文。
   assert.equal(zh['peer.preset.chat'], 'Chat')
   assert.equal(en['peer.preset.chat'], 'Chat')

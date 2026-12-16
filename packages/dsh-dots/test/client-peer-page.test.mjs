@@ -514,6 +514,127 @@ test('读错误：E_NOT_FOUND → 缺失；E_PEER_BAD_RECORD → 完整性；too
 })
 
 /* ------------------------------------------------------------------ */
+/* 3b) 双来源（PC + 平板）：owner 标签 / collision / 按来源读                     */
+/* ------------------------------------------------------------------ */
+
+const TABLET_READ = {
+  ok: true,
+  data: {
+    session: {
+      id: 'dup',
+      title: 'Tablet copy',
+      preset: 'chat',
+      owner: 'tablet',
+      ownerDeviceId: 'tab-1',
+      messageCount: 3,
+      updatedAt: '2020-01-03T04:05:06',
+      messages: [
+        { role: 'user', text: 'tablet hello' },
+        { role: 'assistant', text: 'tablet ack' }
+      ]
+    }
+  }
+}
+
+test('双来源：owner 标签与 collision 徽标同时显示；行 key 按来源区分；平板行读取带 ownerDeviceId，PC 行不带', async () => {
+  const rows = [
+    { id: 'dup', title: 'PC copy', preset: 'chat', owner: 'pc', messageCount: 2, updatedAt: '2020-01-02T03:04:05', collision: true },
+    { id: 'pc-only', title: 'PC only', preset: 'dots', owner: 'pc', messageCount: 1, updatedAt: '2020-01-02T03:04:05' },
+    { id: 'dup', title: 'Tablet copy', preset: 'chat', owner: 'tablet', ownerDeviceId: 'tab-1', messageCount: 3, updatedAt: '2020-01-03T04:05:06', collision: true }
+  ]
+  const { mounted, calls } = await renderPage({
+    peerList: listOf(rows),
+    peerRead: (body) => (body.ownerDeviceId === 'tab-1' ? TABLET_READ : READ_OK)
+  })
+  const tree = mounted.tree
+  const text = textOf(tree)
+  assert.ok(text.includes(zh['peer.owner.pc']), '必须显示电脑端 owner 标签')
+  assert.ok(text.includes(zh['peer.owner.tablet']), '必须显示平板端 owner 标签')
+  assert.ok(text.includes(zh['peer.collision']), '同名冲突必须显示 collision 徽标')
+  assert.equal(
+    nodesOf(tree).filter((node) => node.props && node.props['data-peer-badge'] === 'collision').length,
+    2,
+    '两行同名冲突都必须带徽标（绝不合并成一行）'
+  )
+  const rowNodes = nodesOf(tree).filter((node) => node.type === 'button' && node.props['data-peer'] === 'row')
+  assert.equal(rowNodes.length, 3, '同名两行 + 独立一行都保留')
+  assert.deepEqual(
+    rowNodes.map((node) => node.props.key),
+    ['row-dup', 'row-pc-only', 'row-tab-1/dup'],
+    '行 key 必须按来源区分：PC=id，tablet=ownerDeviceId/id'
+  )
+
+  // 打开平板行：peerRead 必须带 ownerDeviceId。
+  await rowNodes[2].props.onClick()
+  await settle()
+  assert.equal(mounted.tree.props['data-peer'], 'read')
+  const firstRead = calls.find((call) => call.action === 'peerRead')
+  assert.deepEqual(firstRead, { action: 'peerRead', id: 'dup', ownerDeviceId: 'tab-1' }, '平板行读取必须带 ownerDeviceId')
+  assert.ok(textOf(mounted.tree).includes(zh['peer.owner.tablet']), '平板会话详情必须显示平板端 owner 标签')
+  assert.ok(textOf(mounted.tree).includes(zh['peer.continueOnTablet']), '平板会话必须显示回平板端继续的只读说明')
+
+  // 返回后打开同名的 PC 行：peerRead 只带 id（不得携带 ownerDeviceId）。
+  await buttonOf(mounted.tree, 'back').props.onClick()
+  await settle()
+  const rowNodes2 = nodesOf(mounted.tree).filter((node) => node.type === 'button' && node.props['data-peer'] === 'row')
+  await rowNodes2[0].props.onClick()
+  await settle()
+  const readCalls = calls.filter((call) => call.action === 'peerRead')
+  assert.equal(readCalls.length, 2)
+  assert.deepEqual(readCalls[1], { action: 'peerRead', id: 'dup' }, 'PC 行读取只发 {id}')
+  assert.ok(textOf(mounted.tree).includes(zh['peer.owner.pc']), 'PC 会话详情必须显示电脑端 owner 标签')
+  assert.ok(textOf(mounted.tree).includes(zh['peer.continueOnOwner']), 'PC 会话必须显示回电脑端继续的只读说明')
+  assertReadOnlyTree(mounted.tree)
+  assertOnlyPeerActions(calls)
+  mounted.unmount()
+})
+
+test('平板行读失败后重试仍带 ownerDeviceId；成功后显示平板 owner 标签', async () => {
+  const tabletRow = {
+    id: 't1', title: 'Tablet', preset: 'chat', owner: 'tablet',
+    ownerDeviceId: 'tab-9', messageCount: 2, updatedAt: '2020-01-02T03:04:05'
+  }
+  const failure = { ok: false, error: { code: 'E_PEER_BAD_RECORD', message: 'x' } }
+  const okRead = {
+    ok: true,
+    data: {
+      session: {
+        id: 't1', title: 'Tablet', preset: 'chat', owner: 'tablet', ownerDeviceId: 'tab-9',
+        messageCount: 2, updatedAt: '2020-01-02T03:04:05', messages: [{ role: 'user', text: 'hi' }]
+      }
+    }
+  }
+  const { mounted, calls } = await renderPage({
+    peerList: listOf([tabletRow]),
+    peerRead: [failure, okRead]
+  })
+  await buttonOf(mounted.tree, 'row').props.onClick()
+  await settle()
+  assert.equal(mounted.tree.props['data-peer'], 'error')
+  await buttonOf(mounted.tree, 'retry').props.onClick()
+  await settle()
+  const readCalls = calls.filter((call) => call.action === 'peerRead')
+  assert.equal(readCalls.length, 2)
+  assert.deepEqual(readCalls[0], { action: 'peerRead', id: 't1', ownerDeviceId: 'tab-9' })
+  assert.deepEqual(readCalls[1], { action: 'peerRead', id: 't1', ownerDeviceId: 'tab-9' }, '重试必须保留 ownerDeviceId')
+  assert.equal(mounted.tree.props['data-peer'], 'read')
+  assert.ok(textOf(mounted.tree).includes(zh['peer.owner.tablet']))
+  assertOnlyPeerActions(calls)
+  mounted.unmount()
+})
+
+test('静态：双来源 owner/collision/continue 文案 key 与按来源行身份都在对端页区段内', () => {
+  const src = readFileSync(srcPath, 'utf8')
+  const start = src.indexOf('// b66 Stage-1：对端（电脑端 chats/ 投影）只读会话页\n')
+  const end = src.indexOf('// Plugin body')
+  assert.ok(start >= 0 && end > start, '必须能定位对端页源码区段')
+  const slice = src.slice(start, end)
+  for (const key of ['peer.owner.pc', 'peer.owner.tablet', 'peer.collision', 'peer.continueOnTablet', 'ownerDeviceId']) {
+    assert.ok(slice.includes(key), `对端页区段必须包含 ${key}`)
+  }
+})
+
+/* ------------------------------------------------------------------ */
 /* 4) 源码 / 计时器                                                      */
 /* ------------------------------------------------------------------ */
 

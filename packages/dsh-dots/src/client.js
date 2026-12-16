@@ -194,7 +194,7 @@ window.__ModuleLoader__.load({
       "lean.remote.stopped": "未启动",
       "lean.remote.start.failed": "监听启动失败",
       "lean.remote.listener-failed": "监听已失效（{code}）：{message}。面板不再显示「正在接受连接」。请点「停止接受连接」再点「开始接受连接」；若反复失败，请检查端口是否已被别的程序占用、网卡是否还连着。",
-      // b66 Stage-1：对端（电脑端 chats/ 投影）只读会话页；无工具行，故不含 peer.tool.*。
+      // b66 Stage-1 / b68 Stage-2：对端（电脑端 chats/ 投影 + 平板端信封）只读会话页；无工具行，故不含 peer.tool.*。
       "peer.title": "电脑端会话",
       "peer.loading": "加载中…",
       "peer.empty": "还没有电脑端会话",
@@ -205,9 +205,12 @@ window.__ModuleLoader__.load({
       "peer.back": "返回",
       "peer.retry": "重试",
       "peer.continueOnOwner": "只读视图；继续对话请回到电脑端的 DSH。",
+      "peer.continueOnTablet": "只读视图；继续对话请回到平板端的 DSH。",
       "peer.missing": "找不到这个电脑端会话（可能已删除、被隐藏，或尚未同步到本机）。",
       "peer.noMessages": "这个会话没有可显示的对话内容。",
       "peer.owner.pc": "电脑端",
+      "peer.owner.tablet": "平板端",
+      "peer.collision": "同名会话（来源不同）",
       "peer.preset.chat": "Chat",
       "peer.preset.dots": "Dots",
       "peer.messages": "共 {n} 条消息",
@@ -368,7 +371,7 @@ window.__ModuleLoader__.load({
       "lean.remote.stopped": "Not started",
       "lean.remote.start.failed": "Listener failed to start",
       "lean.remote.listener-failed": "Listener failed ({code}): {message}. The panel no longer claims it is accepting. Click “Stop accepting connections”, then “Start accepting connections”; if it keeps failing, check whether another program took the port or the network adapter is still connected.",
-      // b66 Stage-1: read-only peer (PC chats/ projection) page; no tool rows, so no peer.tool.*.
+      // b66 Stage-1 / b68 Stage-2: read-only peer (PC chats/ + tablet envelopes) page; no tool rows, so no peer.tool.*.
       "peer.title": "PC sessions",
       "peer.loading": "Loading…",
       "peer.empty": "No PC sessions yet",
@@ -379,9 +382,12 @@ window.__ModuleLoader__.load({
       "peer.back": "Back",
       "peer.retry": "Retry",
       "peer.continueOnOwner": "Read-only view; continue this conversation in DSH on the PC.",
+      "peer.continueOnTablet": "Read-only view; continue this conversation in DSH on the tablet.",
       "peer.missing": "This PC session could not be found (it may have been deleted, hidden, or not synced to this device yet).",
       "peer.noMessages": "This session has no displayable messages.",
       "peer.owner.pc": "PC",
+      "peer.owner.tablet": "Tablet",
+      "peer.collision": "Same id from different sources",
       "peer.preset.chat": "Chat",
       "peer.preset.dots": "Dots",
       "peer.messages": "{n} messages",
@@ -1989,12 +1995,15 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------------
     // b66 Stage-1：对端（电脑端 chats/ 投影）只读会话页
+    // b68 Stage-2：同一页增加平板端信封来源（双来源、owner 标签、冲突徽标）。
     //
     // 硬纪律（与 peer 页测试一一对应）：
     //  - 严格只读：只调用 peerList / peerRead；没有输入框 / 发送 / 继续对话控件，
     //    没有路由 / iframe，没有直接注入 HTML 的 API；消息只以文本节点渲染。
     //  - 不轮询（Stage 1 决策）：mount + 显式刷新 + 返回时重列，页面不注册任何计时器。
     //  - 不绑定会话控制器：main 的 key 用 dots-peer，绝不用保留的 conversation。
+    //  - 双来源按 (owner, ownerDeviceId, id) 区分：同名两行都显示并带冲突徽标，绝不合并；
+    //    平板行读取时把 ownerDeviceId 一并交给 peerRead。
     // ------------------------------------------------------------------
     const PEER_PANEL_ID = 'dots-peer'
 
@@ -2004,6 +2013,10 @@ window.__ModuleLoader__.load({
       title: { fontSize: 16, fontWeight: 600, margin: 0, color: C.labelPrimary },
       note: { fontSize: 11.5, margin: 0, color: C.labelTertiary, lineHeight: 1.5 },
       meta: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: C.labelTertiary },
+      badge: {
+        alignSelf: 'flex-start', fontSize: 11, padding: '2px 6px', borderRadius: 999,
+        border: '1px solid ' + C.borderL2, color: C.labelTertiary, background: C.bgFloat
+      },
       actions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
       row: {
         display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'stretch', textAlign: 'left',
@@ -2046,6 +2059,20 @@ window.__ModuleLoader__.load({
 
     function peerPresetKey(preset) {
       return preset === 'dots' ? 'peer.preset.dots' : 'peer.preset.chat'
+    }
+
+    /** owner 标签 / 继续说明的 locale key：只认 'tablet'，其余（含缺省）按电脑端处理。 */
+    function peerOwnerKey(owner) {
+      return owner === 'tablet' ? 'peer.owner.tablet' : 'peer.owner.pc'
+    }
+
+    function peerContinueKey(owner) {
+      return owner === 'tablet' ? 'peer.continueOnTablet' : 'peer.continueOnOwner'
+    }
+
+    /** 行身份 key：PC 行用 id；平板行用 ownerDeviceId + '/' + id（同名不同源不冲突）。 */
+    function peerRowIdentity(owner, ownerDeviceId, id) {
+      return owner === 'tablet' ? ownerDeviceId + '/' + id : id
     }
 
     /** 侧边栏图标：纯内联 SVG，装饰性（aria-hidden），可访问标签由 sidebar 条目的 label 提供。 */
@@ -2110,12 +2137,15 @@ window.__ModuleLoader__.load({
         setView('error')
       }
 
-      async function openSession(id) {
+      async function openSession(id, ownerDeviceId) {
         if (!alive.current) return
         setError(null)
         setSession(null)
         setView('reading')
-        const result = await rpcCall('peerRead', { id: id })
+        // PC 行只发 {id}；平板行必须带 ownerDeviceId 才能读对端信封。
+        const request = { id: id }
+        if (ownerDeviceId !== undefined) request.ownerDeviceId = ownerDeviceId
+        const result = await rpcCall('peerRead', request)
         if (!alive.current) return
         if (result && result.ok === true && result.data && result.data.session && typeof result.data.session === 'object') {
           setSession(result.data.session)
@@ -2123,7 +2153,7 @@ window.__ModuleLoader__.load({
           return
         }
         if (result && result.ok === true) {
-          setError({ key: 'peer.error', code: 'E_BAD_RESPONSE', from: 'read', id: id })
+          setError({ key: 'peer.error', code: 'E_BAD_RESPONSE', from: 'read', id: id, ownerDeviceId: ownerDeviceId })
           setView('error')
           return
         }
@@ -2133,13 +2163,13 @@ window.__ModuleLoader__.load({
           setView('unavailable')
           return
         }
-        setError({ key: mapped.key, code: mapped.code, from: 'read', id: id })
+        setError({ key: mapped.key, code: mapped.code, from: 'read', id: id, ownerDeviceId: ownerDeviceId })
         setView('error')
       }
 
       function retry() {
         if (error && error.from === 'read' && typeof error.id === 'string' && error.id !== '') {
-          openSession(error.id)
+          openSession(error.id, error.ownerDeviceId)
           return
         }
         loadList()
@@ -2190,8 +2220,9 @@ window.__ModuleLoader__.load({
       if (view === 'read') {
         const s = session && typeof session === 'object' ? session : {}
         const messages = Array.isArray(s.messages) ? s.messages : []
+        const sessionOwner = asText(s.owner) === 'tablet' ? 'tablet' : 'pc'
         const metaParts = [
-          tr('peer.owner.pc'),
+          tr(peerOwnerKey(sessionOwner)),
           tr(peerPresetKey(s.preset)),
           tr('peer.messages', { n: peerCount(s.messageCount) })
         ]
@@ -2203,7 +2234,7 @@ window.__ModuleLoader__.load({
           backBtn,
           h('h3', { style: PEER_STYLES.title }, asText(s.title) || asText(s.id)),
           h('div', { style: PEER_STYLES.meta }, metaParts.join(' · ')),
-          h('p', { style: PEER_STYLES.note }, tr('peer.continueOnOwner')),
+          h('p', { style: PEER_STYLES.note }, tr(peerContinueKey(sessionOwner))),
           h('p', { style: PEER_STYLES.note }, tr('peer.localCopy')),
           messages.length === 0
             ? h('p', { style: PEER_STYLES.note, 'data-peer': 'no-messages' }, tr('peer.noMessages'))
@@ -2263,24 +2294,34 @@ window.__ModuleLoader__.load({
           sessions.map(function (raw, index) {
             const r = raw && typeof raw === 'object' ? raw : {}
             const id = asText(r.id)
+            const rowOwner = asText(r.owner) === 'tablet' ? 'tablet' : 'pc'
+            // 只有平板行才传 ownerDeviceId；PC 行即使带了该字段也忽略（不会误读对端信封）。
+            const rowDeviceId = rowOwner === 'tablet' ? asText(r.ownerDeviceId) : undefined
+            const identity = peerRowIdentity(rowOwner, rowDeviceId || '', id)
             const stamp = fmtStamp(asText(r.updatedAt), Date.now())
             const metaParts = [
-              tr('peer.owner.pc'),
+              tr(peerOwnerKey(rowOwner)),
               tr(peerPresetKey(r.preset)),
               tr('peer.messages', { n: peerCount(r.messageCount) })
             ]
             if (stamp) metaParts.push(tr('peer.updated', { stamp: stamp }))
+            const collisionBadge = r.collision === true
+              ? h('span', { style: PEER_STYLES.badge, 'data-peer-badge': 'collision' }, tr('peer.collision'))
+              : null
             return h(
               'button',
               {
-                key: 'row-' + (id || String(index)),
+                key: 'row-' + (identity || String(index)),
                 type: 'button',
                 'data-peer': 'row',
                 'data-peer-id': id,
+                'data-peer-owner': rowOwner,
+                'data-peer-owner-device': rowDeviceId === undefined ? '' : rowDeviceId,
                 style: PEER_STYLES.row,
-                onClick: function () { openSession(id) }
+                onClick: function () { openSession(id, rowDeviceId) }
               },
               h('span', { style: PEER_STYLES.rowTitle }, asText(r.title) || id),
+              collisionBadge,
               h('span', { style: PEER_STYLES.meta }, metaParts.join(' · '))
             )
           }),
