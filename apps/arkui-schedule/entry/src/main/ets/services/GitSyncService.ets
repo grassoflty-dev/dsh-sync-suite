@@ -76,7 +76,8 @@ import {
   normalizeDeviceId
 } from '../model/syncScope';
 // mod-app-pending-upload-diagnosis：脏路径分区口径与同步周期的提交集合共用同一份纯逻辑。
-import { partitionDirtyPaths } from '../model/syncUploadScope';
+// b68：对端会话发布命名空间（chat-sessions/<本机 deviceId>/…）同样只在本机上传范围内。
+import { configurePeerUploadDeviceId, partitionDirtyPaths } from '../model/syncUploadScope';
 import {
   checkDeviceIdentity,
   describeAttachmentPushBlock,
@@ -862,6 +863,8 @@ export class GitSyncService {
 
   configure(config: GitSyncConfig): void {
     this.config = config;
+    // b68：上传范围只认本机 deviceId 的对端会话命名空间；配置变更即刷新（未配置/非法时 fail-closed）。
+    configurePeerUploadDeviceId(config.deviceId);
   }
 
   getConfig(): GitSyncConfig {
@@ -1688,6 +1691,8 @@ export class GitSyncService {
    * `model/syncUploadScope.ts` 的可上传口径求交，才能把用户自己的改动真正推上去。
    */
   async v2DirtyPaths(): Promise<string[]> {
+    // b68：每轮取脏路径前同步本机 deviceId（周期内 steps 用同一口径判定 chat-sessions 上传范围）。
+    configurePeerUploadDeviceId(this.config.deviceId);
     const args: Record<string, string> = this.configArgs();
     args['fetchRemote'] = 'false';
     // b39 修复轮（P2）：这里要的是**完整**脏路径集合（周期用它算 protect），
@@ -1745,7 +1750,31 @@ export class GitSyncService {
       throw new Error(`v2Git(${op}) 失败`);
     }
     const result: V2GitResult = { ok: ok, value: value, oid: oid };
+    // b68 Stage-2（平板 → PC 对端会话发布，最小接线；构建/真机验证留给 Rule-9）：
+    // - alignWorktree 成功后（本轮 fetch/ff 已结束、union/脏路径/提交之前）排水暂存到本机
+    //   chat-sessions/<own>/<sid>/；随后同一周期的脏路径/提交/推送会带上这些文件；
+    // - push 成功后清理暂存：只有已提交且推送成功的记录才会被删，失败则暂存保留等下一周期。
+    // 两处都尽力而为：失败不改变本轮同步结果（暂存保留、下次重试），绝不伪造成功。
+    if (op === 'alignWorktree') {
+      await this.runPeerBridgeOp('peerPublish');
+    } else if (op === 'push') {
+      await this.runPeerBridgeOp('peerPublishCleanup');
+    }
     return result;
+  }
+
+  /**
+   * b68：对端会话发布/清理的薄桥调用（v2Git 内部 op）。
+   * 失败只吞掉（暂存保留、下一周期重试）；桥侧有边界校验，绝不写别的命名空间。
+   */
+  private async runPeerBridgeOp(op: string): Promise<void> {
+    try {
+      const payload: Record<string, string> = this.configArgs();
+      payload['op'] = op;
+      await this.callBridge('v2Git', payload);
+    } catch (error) {
+      // 尽力而为：不因对端发布/清理失败而把已成功的同步周期说成失败，也不假装成功
+    }
   }
 
   /**

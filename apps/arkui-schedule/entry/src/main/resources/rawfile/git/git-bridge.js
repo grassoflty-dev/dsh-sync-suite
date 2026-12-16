@@ -781,7 +781,667 @@
    * 解析口径与 `pathsFromJson` 相同，之后再挡越界：含 `..`、反斜杠、以 `/` 开头、盘符开头的
    * 一律丢弃（这类字符串绝不交给 checkout）。
    */
-  function protectPathsFromJson(raw) {
+  // ---------------------------------------------------------------- b68 对端会话发布（chat-sessions/<own>/<sid>）
+  //
+  // 平板内嵌宿主把投影暂存到 `<filesDir>/dsh-home/peer-export/<sid>/{session.jsonl,staged.json}`；
+  // 本桥所属 App 的同步周期通过 v2Git op `peerPublish` 把它排水到共享仓库的**本机命名空间**：
+  //   `<repo>/chat-sessions/<config.deviceId>/<sessionId>/{meta.json,session.jsonl}`
+  // 并只在这条记录已进 HEAD（调用点=本轮 push 成功之后）时，由 `peerPublishCleanup` 删除暂存文件。
+  //
+  // 与 ArkTS `model/peerPublish.ts` 同口径（两处谓词/规范 meta/原因码由 `peerPublish.test.mjs` 对拍）：
+  //  - `config.deviceId` 必须合法（^[a-z0-9][a-z0-9-]{0,31}$），否则零写入；
+  //  - `sessionId` 必须匹配导出器安全 id（^[A-Za-z0-9._-]{1,200}$，非 `.`/`..`）且不含 `.tmp-`/`.bak-`；
+  //  - 只接受 `meta.json` / `session.jsonl` 两个文件名；绝不写别的命名空间、`chats/**`、时间线等；
+  //  - `staged.json` 精确键集合（无 ownerDeviceId/ownerHost/deviceId/lease），`agentPreset` 只认 chat/dots；
+  //  - 同一 sessionId 已在 `chats/<id>` 或别的设备命名空间存在 → 冲突、不写、暂存保留；
+  //  - 目标字节相同 → 幂等不重写；目标缺 meta / 内容更新 → 先写 session 再写 meta（tmp+rename）。
+
+  var PEER_SESSIONS_DIR = 'chat-sessions';
+  var PEER_OWNER_HOST = 'tablet-embedded';
+  var PEER_STAGED_FILE = 'staged.json';
+  var PEER_META_FILE = 'meta.json';
+  var PEER_SESSION_FILE = 'session.jsonl';
+  var PEER_EXPORT_DIR = 'peer-export';
+  var PEER_MAX_SESSION_BYTES = 4 * 1024 * 1024;
+  var PEER_SESSION_FILE_RE = /^(meta\.json|session\.jsonl)$/;
+  var PEER_STAGED_REQUIRED_KEYS = [
+    'schemaVersion', 'sessionId', 'agentPreset', 'title', 'createdAt',
+    'updatedAt', 'messageCount', 'sha256', 'workspaceName', 'redactions'
+  ];
+  var PEER_TMP_SEQ = 0;
+
+  /** 设备标识白名单（与 ArkTS `isSafePeerDeviceId` 同口径）。 */
+  function isSafePeerDeviceId(value) {
+    return typeof value === 'string' && DEVICE_ID_RE.test(value);
+  }
+
+  /** 会话 id（与插件 `isSafePeerSessionId` / ArkTS 同口径）：安全 id 且不是 `.`/`..`。 */
+  function isSafePeerSessionId(value) {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 200) {
+      return false;
+    }
+    if (value === '.' || value === '..') {
+      return false;
+    }
+    return /^[A-Za-z0-9._-]+$/.test(value);
+  }
+
+  /** 临时/备份残留标记（`.tmp-` / `.bak-` 或 `.tmp` / `.bak` 结尾）。 */
+  function hasPeerTempMarker(value) {
+    if (typeof value !== 'string') {
+      return false;
+    }
+    return value.indexOf('.tmp-') >= 0 || value.indexOf('.bak-') >= 0 ||
+      value.slice(-4) === '.tmp' || value.slice(-4) === '.bak';
+  }
+
+  /** 可发布会话 id：安全 id 且不含残留标记。 */
+  function isPublishablePeerSessionId(value) {
+    return isSafePeerSessionId(value) && !hasPeerTempMarker(value);
+  }
+
+  /**
+   * 是否为本机可上传/提交/保护的对端会话文件路径（原始字面量，与 ArkTS `isOwnPeerSessionPath` 同口径）：
+   * 恰好 `chat-sessions/<ownerDeviceId>/<sessionId>/(meta.json|session.jsonl)`。
+   */
+  function isOwnPeerSessionPath(path, ownerDeviceId) {
+    if (!isSafePeerDeviceId(ownerDeviceId)) {
+      return false;
+    }
+    if (typeof path !== 'string' || path.length === 0) {
+      return false;
+    }
+    if (path.indexOf('..') >= 0 || path.indexOf('\\') >= 0 || path.charAt(0) === '/' ||
+      /^[A-Za-z]:/.test(path)) {
+      return false;
+    }
+    var parts = path.split('/');
+    if (parts.length !== 4 || parts[0] !== PEER_SESSIONS_DIR) {
+      return false;
+    }
+    if (parts[1] !== ownerDeviceId) {
+      return false;
+    }
+    if (!isPublishablePeerSessionId(parts[2])) {
+      return false;
+    }
+    if (!PEER_SESSION_FILE_RE.test(parts[3]) || hasPeerTempMarker(parts[3])) {
+      return false;
+    }
+    return true;
+  }
+
+  // SHA-256（与 model/sha256.ts 同一算法；桥里没有 node:crypto）——只用于校验暂存投影的
+  // `sha256` 与清理时的字节一致性。纯函数，单测与 Node crypto 对拍。
+  var PEER_SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  var PEER_SHA256_INIT = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+  ];
+
+  function peerRotr(value, bits) {
+    return (value >>> bits) | (value << (32 - bits));
+  }
+
+  /** 字节流 SHA-256 → 64 位小写十六进制。 */
+  function peerSha256Hex(bytes) {
+    var length = bytes.length;
+    var padded = (((length + 9 + 63) >> 6) << 6) >>> 0;
+    var buffer = new Uint8Array(padded);
+    buffer.set(bytes, 0);
+    buffer[length] = 0x80;
+    var bitLength = length * 8;
+    var hi = Math.floor(bitLength / 0x100000000) >>> 0;
+    var lo = bitLength >>> 0;
+    buffer[padded - 8] = (hi >>> 24) & 0xff;
+    buffer[padded - 7] = (hi >>> 16) & 0xff;
+    buffer[padded - 6] = (hi >>> 8) & 0xff;
+    buffer[padded - 5] = hi & 0xff;
+    buffer[padded - 4] = (lo >>> 24) & 0xff;
+    buffer[padded - 3] = (lo >>> 16) & 0xff;
+    buffer[padded - 2] = (lo >>> 8) & 0xff;
+    buffer[padded - 1] = lo & 0xff;
+    var h = PEER_SHA256_INIT.slice();
+    var w = new Uint32Array(64);
+    var i;
+    for (var offset = 0; offset < padded; offset += 64) {
+      for (i = 0; i < 16; i++) {
+        var p = offset + i * 4;
+        w[i] = ((buffer[p] << 24) | (buffer[p + 1] << 16) | (buffer[p + 2] << 8) | buffer[p + 3]) >>> 0;
+      }
+      for (i = 16; i < 64; i++) {
+        var w15 = w[i - 15];
+        var w2 = w[i - 2];
+        var s0 = (peerRotr(w15, 7) ^ peerRotr(w15, 18) ^ (w15 >>> 3)) >>> 0;
+        var s1 = (peerRotr(w2, 17) ^ peerRotr(w2, 19) ^ (w2 >>> 10)) >>> 0;
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      var a = h[0];
+      var b = h[1];
+      var c = h[2];
+      var d = h[3];
+      var e = h[4];
+      var f = h[5];
+      var g = h[6];
+      var hh = h[7];
+      for (i = 0; i < 64; i++) {
+        var t1 = (hh + ((peerRotr(e, 6) ^ peerRotr(e, 11) ^ peerRotr(e, 25)) >>> 0) +
+          (((e & f) ^ (~e & g)) >>> 0) + PEER_SHA256_K[i] + w[i]) >>> 0;
+        var t2 = (((peerRotr(a, 2) ^ peerRotr(a, 13) ^ peerRotr(a, 22)) >>> 0) +
+          (((a & b) ^ (a & c) ^ (b & c)) >>> 0)) >>> 0;
+        hh = g;
+        g = f;
+        f = e;
+        e = (d + t1) >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (t1 + t2) >>> 0;
+      }
+      h[0] = (h[0] + a) >>> 0;
+      h[1] = (h[1] + b) >>> 0;
+      h[2] = (h[2] + c) >>> 0;
+      h[3] = (h[3] + d) >>> 0;
+      h[4] = (h[4] + e) >>> 0;
+      h[5] = (h[5] + f) >>> 0;
+      h[6] = (h[6] + g) >>> 0;
+      h[7] = (h[7] + hh) >>> 0;
+    }
+    var hex = '0123456789abcdef';
+    var out = '';
+    for (i = 0; i < 8; i++) {
+      for (var shift = 28; shift >= 0; shift -= 4) {
+        out += hex.charAt((h[i] >>> shift) & 0x0f);
+      }
+    }
+    return out;
+  }
+
+  function peerIsNonNegativeInteger(value) {
+    return typeof value === 'number' && Math.floor(value) === value && value >= 0;
+  }
+
+  /**
+   * 严格解析暂存 `staged.json` 文本（与 ArkTS `parsePeerStagedText` 同口径同原因码）。
+   * 返回 `{ ok:true, staged }` 或 `{ ok:false, reason }`（静态码，绝不带出内容/路径）。
+   */
+  function parsePeerStagedForBridge(text, expectedSessionId) {
+    if (!isSafePeerSessionId(expectedSessionId)) {
+      return { ok: false, reason: 'bad-session-id' };
+    }
+    if (typeof text !== 'string') {
+      return { ok: false, reason: 'bad-json' };
+    }
+    var record;
+    try {
+      record = JSON.parse(text);
+    } catch (error) {
+      return { ok: false, reason: 'bad-json' };
+    }
+    if (record === null || typeof record !== 'object' || Array.isArray(record)) {
+      return { ok: false, reason: 'not-object' };
+    }
+    var keys = Object.keys(record);
+    var i;
+    for (i = 0; i < keys.length; i++) {
+      if (PEER_STAGED_REQUIRED_KEYS.indexOf(keys[i]) < 0 && keys[i] !== 'model') {
+        return { ok: false, reason: 'extra-key' };
+      }
+    }
+    for (i = 0; i < PEER_STAGED_REQUIRED_KEYS.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(record, PEER_STAGED_REQUIRED_KEYS[i])) {
+        return { ok: false, reason: 'missing-key' };
+      }
+    }
+    if (record.schemaVersion !== 1) {
+      return { ok: false, reason: 'bad-schema-version' };
+    }
+    if (typeof record.sessionId !== 'string' || !isSafePeerSessionId(record.sessionId)) {
+      return { ok: false, reason: 'bad-session-id' };
+    }
+    if (record.sessionId !== expectedSessionId) {
+      return { ok: false, reason: 'bad-session-id-mismatch' };
+    }
+    if (record.agentPreset !== 'chat' && record.agentPreset !== 'dots') {
+      return { ok: false, reason: 'bad-preset' };
+    }
+    if (typeof record.title !== 'string') {
+      return { ok: false, reason: 'bad-title' };
+    }
+    if (typeof record.createdAt !== 'string') {
+      return { ok: false, reason: 'bad-created-at' };
+    }
+    if (typeof record.updatedAt !== 'string') {
+      return { ok: false, reason: 'bad-updated-at' };
+    }
+    if (!peerIsNonNegativeInteger(record.messageCount)) {
+      return { ok: false, reason: 'bad-message-count' };
+    }
+    if (typeof record.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(record.sha256)) {
+      return { ok: false, reason: 'bad-sha256' };
+    }
+    if (typeof record.workspaceName !== 'string') {
+      return { ok: false, reason: 'bad-workspace-name' };
+    }
+    if (!peerIsNonNegativeInteger(record.redactions)) {
+      return { ok: false, reason: 'bad-redactions' };
+    }
+    if (Object.prototype.hasOwnProperty.call(record, 'model') && typeof record.model !== 'string') {
+      return { ok: false, reason: 'bad-model' };
+    }
+    var staged = {
+      schemaVersion: 1,
+      sessionId: record.sessionId,
+      agentPreset: record.agentPreset,
+      title: record.title,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      messageCount: record.messageCount,
+      sha256: record.sha256,
+      workspaceName: record.workspaceName,
+      redactions: record.redactions
+    };
+    if (typeof record.model === 'string') {
+      staged.model = record.model;
+    }
+    return { ok: true, staged: staged };
+  }
+
+  /** 规范最终 `meta.json` 文本：键序固定、紧凑 JSON + 单 LF、owner 由 App 盖章。 */
+  function peerMetaTextOf(staged, ownerDeviceId) {
+    var meta = {
+      schemaVersion: 1,
+      sessionId: staged.sessionId,
+      ownerDeviceId: ownerDeviceId,
+      ownerHost: PEER_OWNER_HOST,
+      agentPreset: staged.agentPreset,
+      title: staged.title,
+      createdAt: staged.createdAt,
+      updatedAt: staged.updatedAt,
+      messageCount: staged.messageCount,
+      sha256: staged.sha256,
+      workspaceName: staged.workspaceName,
+      redactions: staged.redactions
+    };
+    if (typeof staged.model === 'string') {
+      meta.model = staged.model;
+    }
+    return JSON.stringify(meta) + '\n';
+  }
+
+  /** 校验暂存 `session.jsonl` 原始字节：非空、LF 结尾、sha256、首行 header id。返回静态原因或 ''。 */
+  function peerSessionFailureOf(bytes, staged) {
+    if (bytes.length === 0) {
+      return 'empty-transcript';
+    }
+    if (bytes[bytes.length - 1] !== 0x0a) {
+      return 'missing-final-lf';
+    }
+    if (peerSha256Hex(bytes) !== staged.sha256) {
+      return 'hash-mismatch';
+    }
+    var text = '';
+    try {
+      text = utf8Decode(bytes);
+    } catch (error) {
+      return 'bad-header';
+    }
+    var newline = text.indexOf('\n');
+    var firstLine = newline >= 0 ? text.slice(0, newline) : text;
+    var header;
+    try {
+      header = JSON.parse(firstLine);
+    } catch (error) {
+      return 'bad-header';
+    }
+    if (header === null || typeof header !== 'object' || Array.isArray(header) ||
+      header.type !== 'session' || header.id !== staged.sessionId) {
+      return 'bad-header';
+    }
+    return '';
+  }
+
+  function peerHostExists(path) {
+    try {
+      return hostCall('fileExists', [path]) === true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /** 读宿主文件为 base64 文本；不存在/读失败返回 null（空文件返回 ''）。 */
+  function peerHostReadBase64(path) {
+    if (!peerHostExists(path)) {
+      return null;
+    }
+    try {
+      var raw = hostCall('readFileBase64', [path]);
+      return typeof raw === 'string' ? raw : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function peerHostListNames(dir) {
+    try {
+      return parseNames(hostCall('readdir', [dir]));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function peerHostStat(path) {
+    if (!peerHostExists(path)) {
+      return null;
+    }
+    try {
+      return parseHostFsPayload(hostCall('stat', [path]));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /** 暂存根：`<filesDir>/dsh-home/peer-export`（工作副本恒为 `<filesDir>/git-repo`）。 */
+  function peerStagingRootOf(repoRoot) {
+    return pathJoin(pathJoin(pathDirname(repoRoot), 'dsh-home'), PEER_EXPORT_DIR);
+  }
+
+  function peerEmptySummary() {
+    return { published: [], unchanged: [], conflicts: [], invalid: [], incomplete: [] };
+  }
+
+  /** 同 id 冲突：`chats/<id>` 或 `chat-sessions/<其它设备>/<id>` 已存在（目录）→ 静态原因。 */
+  function peerConflictFor(root, sessionId, ownerDeviceId) {
+    var chatStat = peerHostStat(pathJoin(pathJoin(root, 'chats'), sessionId));
+    if (chatStat !== null && chatStat.type === 'dir') {
+      return 'chats-session-exists';
+    }
+    var sessionsRoot = pathJoin(root, PEER_SESSIONS_DIR);
+    var names = peerHostListNames(sessionsRoot);
+    if (names === null) {
+      return null;
+    }
+    for (var i = 0; i < names.length; i++) {
+      if (names[i] === ownerDeviceId) {
+        continue;
+      }
+      var other = peerHostStat(pathJoin(pathJoin(sessionsRoot, names[i]), sessionId));
+      if (other !== null && other.type === 'dir') {
+        return 'other-device-session-exists';
+      }
+    }
+    return null;
+  }
+
+  /** 原子写一个目标文件（同目录 tmp + rename；失败清 tmp，绝不留临时文件在目标目录）。 */
+  function peerWriteAtomic(targetPath, encodedBase64) {
+    var parent = pathDirname(targetPath);
+    hostCall('mkdirp', [parent]);
+    var tmp = targetPath + '.tmp-peer-' + Date.now().toString(36) + '-' + (++PEER_TMP_SEQ);
+    try {
+      var written = hostCall('writeFileBase64', [tmp, encodedBase64]);
+      if (written !== true) {
+        throw bridgeError('E_FS', '对端会话写盘失败');
+      }
+      if (hostCall('rename', [tmp, targetPath]) !== true) {
+        throw bridgeError('E_FS', '对端会话重命名失败');
+      }
+    } catch (error) {
+      try {
+        if (peerHostExists(tmp)) {
+          hostCall('unlink', [tmp]);
+        }
+      } catch (ignored) {
+        // 清理 tmp 失败不掩盖原始失败
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * 排水一轮暂存：只写 `<repo>/chat-sessions/<deviceId>/<sessionId>/{session.jsonl,meta.json}`。
+   * 逐记录失败只进 summary（静态原因），本函数不抛；绝不删除暂存（清理由 peerPublishCleanup 做）。
+   */
+  function peerPublishOf(root, deviceId) {
+    var summary = peerEmptySummary();
+    var stagingRoot = peerStagingRootOf(root);
+    var names = peerHostListNames(stagingRoot);
+    if (names === null) {
+      return summary;
+    }
+    names.sort();
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      var entry = pathJoin(stagingRoot, name);
+      var entryStat = peerHostStat(entry);
+      if (entryStat === null || entryStat.type !== 'dir') {
+        continue;
+      }
+      // 目录名会进路径：先过安全 id（且拒绝临时残留标记），不安全的一律不碰、不回报名字。
+      if (!isPublishablePeerSessionId(name)) {
+        summary.invalid.push({
+          sessionId: isSafePeerSessionId(name) ? name : '',
+          reason: 'unsafe-session-id'
+        });
+        continue;
+      }
+      var stagedPath = pathJoin(entry, PEER_STAGED_FILE);
+      var sessionPath = pathJoin(entry, PEER_SESSION_FILE);
+      var stagedEncoded = peerHostReadBase64(stagedPath);
+      var sessionEncoded = peerHostReadBase64(sessionPath);
+      if (stagedEncoded === null || sessionEncoded === null) {
+        summary.incomplete.push(name);
+        continue;
+      }
+      var stagedText = '';
+      var sessionBytes;
+      try {
+        stagedText = utf8Decode(base64ToBytes(stagedEncoded));
+        sessionBytes = base64ToBytes(sessionEncoded);
+      } catch (error) {
+        summary.invalid.push({ sessionId: name, reason: 'bad-staged-json' });
+        continue;
+      }
+      var parsed = parsePeerStagedForBridge(stagedText, name);
+      if (!parsed.ok) {
+        summary.invalid.push({ sessionId: name, reason: parsed.reason });
+        continue;
+      }
+      var staged = parsed.staged;
+      if (sessionBytes.length > PEER_MAX_SESSION_BYTES) {
+        summary.invalid.push({ sessionId: name, reason: 'session-too-large' });
+        continue;
+      }
+      var sessionFailure = peerSessionFailureOf(sessionBytes, staged);
+      if (sessionFailure !== '') {
+        summary.invalid.push({ sessionId: name, reason: sessionFailure });
+        continue;
+      }
+      // 冲突检查先于任何写入：绝不写同 id 已在 PC chats/ 或别的设备命名空间里的会话。
+      var conflict = peerConflictFor(root, name, deviceId);
+      if (conflict !== null) {
+        summary.conflicts.push({ sessionId: name, reason: conflict });
+        continue;
+      }
+      var targetDir = pathJoin(pathJoin(pathJoin(root, PEER_SESSIONS_DIR), deviceId), name);
+      var targetStat = peerHostStat(targetDir);
+      if (targetStat !== null && targetStat.type !== 'dir') {
+        summary.invalid.push({ sessionId: name, reason: 'target-not-directory' });
+        continue;
+      }
+      var targetMetaPath = pathJoin(targetDir, PEER_META_FILE);
+      var targetSessionPath = pathJoin(targetDir, PEER_SESSION_FILE);
+      var existingSession = peerHostReadBase64(targetSessionPath);
+      var existingMeta = peerHostReadBase64(targetMetaPath);
+      var metaText = peerMetaTextOf(staged, deviceId);
+      var metaEncoded = bytesToBase64(utf8Encode(metaText));
+      var needsSession = existingSession !== sessionEncoded;
+      var needsMeta = existingMeta !== metaEncoded;
+      if (!needsSession && !needsMeta) {
+        summary.unchanged.push(name);
+        continue;
+      }
+      try {
+        // 先写 session，再写 meta：崩溃在两者之间只会留下「无 meta 的残缺目标」，
+        // 下一轮（或下次发布）按需要补齐/重写，不会把半份记录当成已发布（meta 是提交/读取锚点）。
+        if (needsSession) {
+          peerWriteAtomic(targetSessionPath, sessionEncoded);
+        }
+        if (needsMeta) {
+          peerWriteAtomic(targetMetaPath, metaEncoded);
+        }
+      } catch (error) {
+        summary.invalid.push({ sessionId: name, reason: 'write-failed' });
+        continue;
+      }
+      summary.published.push(name);
+    }
+    return summary;
+  }
+
+  /** 读 HEAD 中某路径的 blob 字节（base64）；缺文件/读失败返回 null。 */
+  async function peerHeadBlobBase64(git, root, headOid, filepath) {
+    try {
+      var blob = await git.readBlob({
+        fs: session.fs, dir: root, oid: headOid, filepath: filepath
+      });
+      return bytesToBase64(blob.blob);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * 清理暂存（只在调用点=本轮 push 成功之后由 `.ets` 调用）：
+   * 仅当目标两文件在工作树的字节与暂存推出的规范字节完全一致、且都已进当前 HEAD 提交树时，
+   * 才删除该暂存目录的两个文件（宿主无 rmdir，空目录保留无害，缺文件目录按不完整忽略）。
+   * 其余（未发布 / 字节不一致 / 未提交 / 非法 / 已推送失败）一律保留，等下一周期重试。
+   */
+  async function peerPublishCleanupOf(git, root, deviceId) {
+    var summary = { removed: [], kept: [] };
+    var stagingRoot = peerStagingRootOf(root);
+    var names = peerHostListNames(stagingRoot);
+    if (names === null) {
+      return summary;
+    }
+    names.sort();
+    var headOid = '';
+    try {
+      headOid = await v2OidOf(git, 'HEAD');
+    } catch (error) {
+      headOid = '';
+    }
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      if (!isPublishablePeerSessionId(name)) {
+        continue;
+      }
+      var entry = pathJoin(stagingRoot, name);
+      var entryStat = peerHostStat(entry);
+      if (entryStat === null || entryStat.type !== 'dir') {
+        continue;
+      }
+      var stagedPath = pathJoin(entry, PEER_STAGED_FILE);
+      var sessionPath = pathJoin(entry, PEER_SESSION_FILE);
+      var stagedEncoded = peerHostReadBase64(stagedPath);
+      var sessionEncoded = peerHostReadBase64(sessionPath);
+      if (stagedEncoded === null || sessionEncoded === null) {
+        continue; // 不完整暂存：由下一次发布/清理按不完整处理
+      }
+      var staged = null;
+      var sessionBytes = null;
+      try {
+        var parsed = parsePeerStagedForBridge(utf8Decode(base64ToBytes(stagedEncoded)), name);
+        if (!parsed.ok) {
+          summary.kept.push({ sessionId: name, reason: 'invalid' });
+          continue;
+        }
+        staged = parsed.staged;
+        sessionBytes = base64ToBytes(sessionEncoded);
+      } catch (error) {
+        summary.kept.push({ sessionId: name, reason: 'invalid' });
+        continue;
+      }
+      if (sessionBytes.length > PEER_MAX_SESSION_BYTES || peerSessionFailureOf(sessionBytes, staged) !== '') {
+        summary.kept.push({ sessionId: name, reason: 'invalid' });
+        continue;
+      }
+      var targetDir = pathJoin(pathJoin(pathJoin(root, PEER_SESSIONS_DIR), deviceId), name);
+      var targetMetaPath = pathJoin(targetDir, PEER_META_FILE);
+      var targetSessionPath = pathJoin(targetDir, PEER_SESSION_FILE);
+      var targetSession = peerHostReadBase64(targetSessionPath);
+      var targetMeta = peerHostReadBase64(targetMetaPath);
+      if (targetSession === null || targetMeta === null) {
+        summary.kept.push({ sessionId: name, reason: 'not-published' });
+        continue;
+      }
+      var metaEncoded = bytesToBase64(utf8Encode(peerMetaTextOf(staged, deviceId)));
+      if (targetSession !== sessionEncoded || targetMeta !== metaEncoded) {
+        summary.kept.push({ sessionId: name, reason: 'bytes-differ' });
+        continue;
+      }
+      if (headOid.length === 0) {
+        summary.kept.push({ sessionId: name, reason: 'not-committed' });
+        continue;
+      }
+      var sessionRel = PEER_SESSIONS_DIR + '/' + deviceId + '/' + name + '/' + PEER_SESSION_FILE;
+      var metaRel = PEER_SESSIONS_DIR + '/' + deviceId + '/' + name + '/' + PEER_META_FILE;
+      var headSession = await peerHeadBlobBase64(git, root, headOid, sessionRel);
+      var headMeta = await peerHeadBlobBase64(git, root, headOid, metaRel);
+      if (headSession !== sessionEncoded || headMeta !== metaEncoded) {
+        summary.kept.push({ sessionId: name, reason: 'not-committed' });
+        continue;
+      }
+      try {
+        // 删除暂存两文件（先 session 再 staged）；任一失败都保留报告并等下一轮重试。
+        var removedSession = hostCall('unlink', [sessionPath]);
+        var removedStaged = hostCall('unlink', [stagedPath]);
+        if (removedSession === false || removedStaged === false) {
+          summary.kept.push({ sessionId: name, reason: 'cleanup-failed' });
+          continue;
+        }
+      } catch (error) {
+        summary.kept.push({ sessionId: name, reason: 'cleanup-failed' });
+        continue;
+      }
+      summary.removed.push(name);
+    }
+    return summary;
+  }
+
+  /**
+   * args.protect（JSON 字符串）→ 受保护路径数组（b39 / D-1，P2-1 收紧）。
+   *
+   * 语义：调用方声明「这些路径本机有未提交改动（脏 / 待上传），快进后的工作副本同步**不得**
+   * 覆盖它们」——它们的归属是这一轮的 union / 提交，不是远端那份。
+   *
+   * 只认本轮真的**重新推导或提交**的路径，这是白名单而不是「所有脏路径」（评审 P2-1）：
+   * - `timeline/**`：union 会重算这些字节，提交集合也来自它们；
+   * - `chat-declarations/tab-<16 位小写十六进制>.json`：平板自己的声明文件
+   *   （mod-chat-declaration），本层唯一另一个写口，提交集合也总是带上它；
+   * - `chat-prompts/tab-<16 位小写十六进制>/tp-<16 位小写十六进制>.json`：平板自己写的
+   *   「一条待投递消息」（mod-app-chat-prompt-model），同一个理由 —— 这个文件由**本机**写入、
+   *   而且是**同一轮**提交集合里的路径，所以快进后的工作副本对齐不得用远端那份（远端还没有它）
+   *   覆盖它，否则用户刚打的那句话会被静默删掉。
+   * - b68：`chat-sessions/<本机 deviceId>/<sessionId>/{meta.json,session.jsonl}`：本机从内嵌宿主
+   *   暂存排水出来的对端会话投影，同样由本机写入、同一轮提交集合带上它；快进/对齐不得用远端
+   *   旧版（或缺失）覆盖它。**只认 config.deviceId 对应命名空间的这两个文件**，别的设备命名空间
+   *   一律不保护（旧命名空间只读）。
+   * 其余（`chats/index.jsonl`、`devices/**`、仓库根文件……）**不保护**：它们没有 union，
+   * 「保护」等于让下一轮提交把电脑导出的旧字节再推上去。`chats/index.jsonl` 尤其如此。
+   *
+   * 解析口径与 `pathsFromJson` 相同，之后再挡越界：含 `..`、反斜杠、以 `/` 开头、盘符开头的
+   * 一律丢弃（这类字符串绝不交给 checkout）。
+   */
+  function protectPathsFromJson(raw, deviceId) {
     var list = pathsFromJson(raw);
     var out = [];
     for (var i = 0; i < list.length; i++) {
@@ -795,7 +1455,8 @@
       var isTimeline = p.indexOf('timeline/') === 0;
       var isChatDeclaration = /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(p);
       var isChatPrompt = /^chat-prompts\/tab-[0-9a-f]{16}\/tp-[0-9a-f]{16}\.json$/.test(p);
-      if (!isTimeline && !isChatDeclaration && !isChatPrompt) {
+      var isPeerSession = isOwnPeerSessionPath(p, deviceId);
+      if (!isTimeline && !isChatDeclaration && !isChatPrompt && !isPeerSession) {
         continue;
       }
       out.push(p);
@@ -2558,10 +3219,13 @@
   // 硬约束（与契约 §9 一致）：分支恒为 main；force 恒为 false；只有一个 resetHard，
   // 且它只把本地分支指回 origin/main（远端文件一个都不删、历史不改写）。
   // args.op ∈ fetch | resolveRef | currentBranch | readBlob | mergeBase |
-  //           fastForward | alignWorktree | addCommit | push | resetHard |
-  //           listDays | remoteLayout | listLocalTimeline | readLocalTimelineSchema
+  //           fastForward | alignWorktree | peerPublish | peerPublishCleanup | addCommit |
+  //           push | resetHard | listDays | remoteLayout | listLocalTimeline |
+  //           readLocalTimelineSchema
   //           （首跑引导：远端引用探测 / 本地初始树枚举 / §11 schema 标记读取）
   //           （b39：alignWorktree = 只补「index 落后于 HEAD」的路径，不动 ref、不 merge）
+  //           （b68：peerPublish = 排水平板暂存到本机 chat-sessions 命名空间；
+  //            peerPublishCleanup = 已提交（push 成功后）才删暂存文件）
 
   /** 把一个 oid/ref 解析成 sha；已经是 40 位十六进制时直接返回。 */
   async function v2OidOf(git, ref) {
@@ -2799,7 +3463,7 @@
       try {
         var changed = await changedPathsBetween(git, root, before, target);
         var stale = await staleIndexPaths(git, root);
-        var protect = protectPathsFromJson(args.protect);
+        var protect = protectPathsFromJson(args.protect, config.deviceId);
         var wanted = changed.concat(stale);
         var paths = [];
         for (var idx = 0; idx < wanted.length; idx++) {
@@ -2837,7 +3501,7 @@
         out.value = JSON.stringify({ skipped: 'protect-may-be-truncated' });
         return out;
       }
-      var protectList = protectPathsFromJson(args.protect);
+      var protectList = protectPathsFromJson(args.protect, config.deviceId);
       var backlog = await staleIndexPaths(git, root);
       var repair = [];
       for (var r = 0; r < backlog.length; r++) {
@@ -2854,6 +3518,24 @@
         }
       }
       out.value = JSON.stringify(repair);
+      return out;
+    }
+    if (op === 'peerPublish') {
+      // b68 Stage-2：把 `<filesDir>/dsh-home/peer-export/<sid>/` 的暂存投影排水到
+      // `<repo>/chat-sessions/<config.deviceId>/<sid>/{session.jsonl,meta.json}`。
+      // 设备标识非法 → typed 拒绝且零写入（暂存、仓库都不动）。
+      if (!isSafePeerDeviceId(config.deviceId)) {
+        throw bridgeError('E_GIT', '对端会话发布被拒：设备标识不合法（需匹配 ^[a-z0-9][a-z0-9-]{0,31}$）');
+      }
+      out.value = JSON.stringify(peerPublishOf(root, config.deviceId));
+      return out;
+    }
+    if (op === 'peerPublishCleanup') {
+      // 只在调用点=本轮 push 成功之后调用；内部仍要求目标字节一致且进入当前 HEAD 才删暂存。
+      if (!isSafePeerDeviceId(config.deviceId)) {
+        throw bridgeError('E_GIT', '对端会话清理被拒：设备标识不合法（需匹配 ^[a-z0-9][a-z0-9-]{0,31}$）');
+      }
+      out.value = JSON.stringify(await peerPublishCleanupOf(git, root, config.deviceId));
       return out;
     }
     if (op === 'addCommit') {
@@ -2878,7 +3560,11 @@
           /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(paths[i]);
         var isChatPrompt = typeof paths[i] === 'string' &&
           /^chat-prompts\/tab-[0-9a-f]{16}\/tp-[0-9a-f]{16}\.json$/.test(paths[i]);
-        if (!isHideIndex && !isTimeline && !isChatDeclaration && !isChatPrompt) {
+        // b68：恰好本机 deviceId 命名空间下的 chat-sessions/<own>/<sid>/(meta.json|session.jsonl)
+        // （原始字面量谓词：跨设备、额外文件、tmp/bak、..、反斜杠、绝对路径与其它命名空间一律拒绝）。
+        var isPeerSession = typeof paths[i] === 'string' &&
+          isOwnPeerSessionPath(paths[i], config.deviceId);
+        if (!isHideIndex && !isTimeline && !isChatDeclaration && !isChatPrompt && !isPeerSession) {
           throw bridgeError('E_GIT', 'v2 提交路径越界：' + String(paths[i]));
         }
       }
@@ -3394,6 +4080,16 @@
     daysFromListFiles: daysFromListFiles,
     pathsFromJson: pathsFromJson,
     protectPathsFromJson: protectPathsFromJson,
+    // b68：对端会话发布契约纯函数（与 ArkTS model/peerPublish.ts 对拍）
+    isSafePeerDeviceId: isSafePeerDeviceId,
+    isSafePeerSessionId: isSafePeerSessionId,
+    isPublishablePeerSessionId: isPublishablePeerSessionId,
+    isOwnPeerSessionPath: isOwnPeerSessionPath,
+    hasPeerTempMarker: hasPeerTempMarker,
+    peerSha256Hex: peerSha256Hex,
+    parsePeerStagedForBridge: parsePeerStagedForBridge,
+    peerMetaTextOf: peerMetaTextOf,
+    peerSessionFailureOf: peerSessionFailureOf,
     commitsToReports: commitsToReports,
     sanitizeStack: sanitizeStack,
     toBridgeFailure: toBridgeFailure,

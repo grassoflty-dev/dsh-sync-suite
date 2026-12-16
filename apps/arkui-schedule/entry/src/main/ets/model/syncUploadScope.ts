@@ -25,6 +25,13 @@
  *   3. mod-app-chat-prompt-model：恰好 `chat-prompts/<tab-16 位小写十六进制>/<tp-16 位小写十六进制>.json`
  *      （平板写下的「一条待投递消息」，一条消息 = 一个文件 = 一个写者），与
  *      `docs/CHAT-SEND-PATH.md` §2 及桥侧 `addCommit` / `protect` 白名单同口径；
+ *   4. mod-app-peer-publish（b68 Stage-2）：恰好
+ *      `chat-sessions/<本机 deviceId>/<sessionId>/{meta.json,session.jsonl}`（平板内嵌宿主的
+ *      对端会话投影，App 只写自己的设备命名空间；`sessionId` 为安全 id 且不含临时残留标记），
+ *      与 `model/peerPublish.ts` 的 `isOwnPeerSessionPath` 及桥侧 `protect` / `addCommit`
+ *      白名单同口径。本机 deviceId 由 `configurePeerUploadDeviceId()`（`GitSyncService.configure`
+ *      注入）确定；未配置/非法时一律不可上传（fail-closed）。**只认本机命名空间**，别的设备、
+ *      额外文件、`.tmp-`/`.bak-` 残留、`..`/别名一律不可上传；
  * - 不可上传：`chats/<id>/meta.json`、`chats/<id>/session.jsonl`、裸 `chats/`、裸 `chat-declarations/`、
  *   裸 `chat-prompts/`、`chat-declarations/` 与 `chat-prompts/` 下的残留（`.tmp-` / `.bak-` 中间件）、
  *   `chat-requests/**`（请求/回执协议已删除）、
@@ -37,7 +44,30 @@
 
 import { isChatDeclarationUploadPath } from './chatDeclaration';
 import { isChatPromptUploadPath } from './chatPrompt';
+import { isOwnPeerSessionPath } from './peerPublish';
 import { normalizeRepoPath } from './syncScope';
+
+/** 本机对端会话发布命名空间所属的 deviceId（`configurePeerUploadDeviceId` 注入；空串 = fail-closed）。 */
+let ownPeerDeviceId: string = '';
+
+/**
+ * 配置本机 deviceId（供上传范围判定 `chat-sessions/<本机>/…` 用）。
+ * 由 `GitSyncService.configure()` / `v2DirtyPaths()` 注入；空串或非法值让所有 chat-sessions
+ * 路径不可上传（绝不猜测设备身份）。
+ */
+export function configurePeerUploadDeviceId(deviceId: string): void {
+  ownPeerDeviceId = typeof deviceId === 'string' ? deviceId : '';
+}
+
+/** 本次判定使用的 deviceId：显式参数优先（测试/调用方），否则模块级配置值。 */
+function resolvePeerDeviceId(explicit?: string): string {
+  return explicit !== undefined ? explicit : ownPeerDeviceId;
+}
+
+/** 可上传的**窄例外**的第四类：本机 `chat-sessions/<own>/<sid>/{meta.json,session.jsonl}`。 */
+function isOwnPeerUploadPath(path: string, deviceId: string): boolean {
+  return isOwnPeerSessionPath(path, deviceId);
+}
 
 /** 仓库内时间线根目录名（与 timelineWriteStore / 桥侧白名单同一个字面量）。 */
 export const TIMELINE_DIR_NAME: string = 'timeline';
@@ -153,7 +183,11 @@ function timelineParts(path: string): string[] | null {
  * `chat-prompts/<tab>/<tp>.json.bak`、裸 `chat-prompts/`、`chats/<id>/**` 全走下面的时间线判定
  * 并失败（时间线分支只认 `timeline/` 根）。
  */
-export function isUploadableTimelinePath(path: string): boolean {
+export function isUploadableTimelinePath(path: string, ownDeviceId?: string): boolean {
+  // b68：本机 deviceId 的 chat-sessions/<own>/<sid>/{meta.json,session.jsonl}（原始字面量）。
+  if (isOwnPeerUploadPath(path, resolvePeerDeviceId(ownDeviceId))) {
+    return true;
+  }
   if (isUploadExceptionPath(path)) {
     return true;
   }
@@ -180,13 +214,14 @@ export function timelineDayOfPath(path: string): string | null {
 }
 
 /** 脏路径 → {uploadable, notUploadable}：保持输入顺序、逐项规范化；同一路径只出现一次。 */
-export function partitionDirtyPaths(paths: string[]): DirtyPartition {
+export function partitionDirtyPaths(paths: string[], ownDeviceId?: string): DirtyPartition {
   const uploadable: string[] = [];
   const notUploadable: string[] = [];
   const seen: Record<string, boolean> = {};
   if (!Array.isArray(paths)) {
     return { uploadable: uploadable, notUploadable: notUploadable };
   }
+  const peerDevice: string = resolvePeerDeviceId(ownDeviceId);
   // 三个窄例外都只认原始字面量：归一化同形路径（如 chats//index.jsonl、
   // chat-declarations//tab-….json、chat-prompts//tab-…/tp-….json）与精确字面量同键，
   // 不能让先到的别名占住去重键、压制后到的合法路径。先确认全量里是否真有字面量：
@@ -197,6 +232,15 @@ export function partitionDirtyPaths(paths: string[]): DirtyPartition {
     const candidate: string = typeof paths[index] === 'string' ? paths[index] : '';
     if (isUploadExceptionPath(candidate)) {
       literalExceptions[candidate] = true;
+    }
+  }
+  // b68：本机 chat-sessions 路径同样只认原始字面量（`chat-sessions/<own>//<sid>/meta.json`、
+  // 带反斜杠/首尾空白等归一化同形写法不是合法上传路径）；先登记全量里的字面量，别名不得压制它。
+  const literalPeerPaths: Record<string, boolean> = {};
+  for (let index = 0; index < paths.length; index++) {
+    const candidate: string = typeof paths[index] === 'string' ? paths[index] : '';
+    if (isOwnPeerUploadPath(candidate, peerDevice)) {
+      literalPeerPaths[candidate] = true;
     }
   }
   for (let index = 0; index < paths.length; index++) {
@@ -212,11 +256,19 @@ export function partitionDirtyPaths(paths: string[]): DirtyPartition {
       }
       continue;
     }
+    if (normalized !== null && raw !== normalized && isOwnPeerUploadPath(normalized, peerDevice)) {
+      // 归一化同形的 chat-sessions 别名：不算可上传；若全量里有合法字面量则不占去重键。
+      if (literalPeerPaths[normalized] !== true && seen[key] !== true) {
+        seen[key] = true;
+        notUploadable.push(raw);
+      }
+      continue;
+    }
     if (seen[key] === true) {
       continue;
     }
     seen[key] = true;
-    if (normalized !== null && isUploadableTimelinePath(normalized)) {
+    if (normalized !== null && isUploadableTimelinePath(normalized, peerDevice)) {
       uploadable.push(normalized);
     } else {
       notUploadable.push(normalized === null ? raw : normalized);
@@ -231,8 +283,8 @@ export function partitionDirtyPaths(paths: string[]): DirtyPartition {
  * 只数不推测：传进来的必须是 `status` 实测的脏路径全量；调用方拿不到全量时不要调用本函数，
  * 让视图字段保持 `undefined`（措辞退回单一「本机未上传」，不编造分区）。
  */
-export function notUploadableCount(paths: string[]): number {
-  return partitionDirtyPaths(paths).notUploadable.length;
+export function notUploadableCount(paths: string[], ownDeviceId?: string): number {
+  return partitionDirtyPaths(paths, ownDeviceId).notUploadable.length;
 }
 
 /**
@@ -250,10 +302,12 @@ export function notUploadableCount(paths: string[]): number {
 export function stagePathsForCycle(
   changedPaths: string[],
   dirtyPaths: string[] | undefined,
-  days: string[]
+  days: string[],
+  ownDeviceId?: string
 ): string[] {
   const ordered: string[] = [];
   const seen: Record<string, boolean> = {};
+  const peerDevice: string = resolvePeerDeviceId(ownDeviceId);
   const changed: string[] = Array.isArray(changedPaths) ? changedPaths : [];
   for (let index = 0; index < changed.length; index++) {
     const rawChanged: string = typeof changed[index] === 'string' ? changed[index] : '';
@@ -263,11 +317,15 @@ export function stagePathsForCycle(
     }
     // 与下面脏路径循环同一口径：先挡归一化同形路径，再过上传范围谓词。
     // 本函数对任意调用方都要自身满足「只有 chats/index.jsonl、
-    // chat-declarations/<tab-id>.json 与 chat-prompts/<tab-id>/<tp-id>.json 三个窄例外」。
+    // chat-declarations/<tab-id>.json、chat-prompts/<tab-id>/<tp-id>.json 与本机
+    // chat-sessions/<own>/<sid>/{meta.json,session.jsonl} 四个窄例外」。
     if (isUploadExceptionAlias(rawChanged, normalized)) {
       continue;
     }
-    if (!isUploadableTimelinePath(normalized)) {
+    if (rawChanged !== normalized && isOwnPeerUploadPath(normalized, peerDevice)) {
+      continue; // chat-sessions 别名同样只认原始字面量
+    }
+    if (!isUploadableTimelinePath(normalized, peerDevice)) {
       continue;
     }
     seen[normalized] = true;
@@ -292,13 +350,17 @@ export function stagePathsForCycle(
     if (isUploadExceptionAlias(rawDirty, normalized)) {
       continue; // 只认原始字面量，不把归一化同形路径当隐藏行 / 声明文件 / 消息文件
     }
-    if (!isUploadableTimelinePath(normalized)) {
+    if (rawDirty !== normalized && isOwnPeerUploadPath(normalized, peerDevice)) {
+      continue; // chat-sessions 别名同样只认原始字面量
+    }
+    if (!isUploadableTimelinePath(normalized, peerDevice)) {
       continue;
     }
-    // mod-app-chat-hide / mod-chat-declaration / mod-app-chat-prompt-model：这三个窄例外都不属于
-    // 任何日，与 schema.json 同口径「总是随周期走」；这样工作副本里已落盘的墓碑 / 声明文件 /
-    // 待投递消息不会因为 days 范围之外而被长期遗漏（否则本机永远推不上去、电脑永远看不到它们）。
-    if (isUploadExceptionPath(normalized)) {
+    // mod-app-chat-hide / mod-chat-declaration / mod-app-chat-prompt-model / mod-app-peer-publish：
+    // 这四个窄例外都不属于任何日，与 schema.json 同口径「总是随周期走」；这样工作副本里已落盘的
+    // 墓碑 / 声明文件 / 待投递消息 / 本机对端会话投影不会因为 days 范围之外而被长期遗漏
+    // （否则本机永远推不上去、电脑永远看不到它们）。
+    if (isUploadExceptionPath(normalized) || isOwnPeerUploadPath(normalized, peerDevice)) {
       seen[normalized] = true;
       ordered.push(normalized);
       continue;

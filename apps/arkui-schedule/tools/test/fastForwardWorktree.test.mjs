@@ -564,7 +564,7 @@ describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 /
     assert.match(block, /fastForwardOnly:\s*true/);
     assert.match(block, /await git\.merge\(\{/);
     assert.match(block, /changedPathsBetween\(git, root, before, target\)/);
-    assert.match(block, /protectPathsFromJson\(args\.protect\)/);
+    assert.match(block, /protectPathsFromJson\(args\.protect, config\.deviceId\)/);
     assert.match(block, /ref: 'main', force: true, filepaths: paths/);
     assert.match(block, /ref: 'refs\/heads\/main', value: before, force: true/);
     assert.equal(block.indexOf('git.merge(') < block.indexOf('git.checkout('), true, '先 merge 后 checkout');
@@ -641,9 +641,15 @@ describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 /
     // ③ 旧请求路径必须真的消失（不是留着但没人调）。
     assert.equal(body.includes('chat-requests'), false,
       'protect 不得再接受 chat-requests/**：旧请求/回执协议已随模块删除');
-    // ④ 恰好三个槽位：timeline/**、声明文件、消息文件；条件里不允许出现第四槽或「不是 other」式放宽。
-    assert.match(body, /if \(!isTimeline && !isChatDeclaration && !isChatPrompt\)/,
-      '白名单必须恰好是三个槽位（timeline + 声明 + 消息），第四槽一律拒绝');
+    // ④ 恰好四个槽位：timeline/**、声明文件、消息文件、b68 本机 chat-sessions 两个文件
+    //    （后者复用与 ArkTS model/peerPublish 同口径的 isOwnPeerSessionPath(p, deviceId)）；
+    //    条件里不允许出现第五槽或「不是 other」式放宽。
+    assert.match(body, /if \(!isTimeline && !isChatDeclaration && !isChatPrompt && !isPeerSession\)/,
+      '白名单必须恰好是四个槽位（timeline + 声明 + 消息 + 本机 chat-sessions），第五槽一律拒绝');
+    assert.match(body, /var isPeerSession = isOwnPeerSessionPath\(p, deviceId\);/,
+      'chat-sessions 槽位必须走共享谓词并带 config.deviceId（只认本机命名空间）');
+    assert.equal(body.includes("indexOf('chat-sessions/')"), false,
+      'protect 不得用 chat-sessions/ 前缀兜底（那会跨设备/放进临时残留）');
     assert.equal(/isChatRequest/.test(body), false, '旧命名不得残留（改名必须是真的改名）');
   });
 
@@ -660,6 +666,6 @@ describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 /
     assert.match(bridge, /staleIndexPaths\(git, root\)/);
     assert.match(BRIDGE_SOURCE, /async function staleIndexPaths[\s\S]{0,400}git\.statusMatrix\(/);
     assert.match(bridge, /ref: 'main', force: true, filepaths: repair/);
-    assert.match(bridge, /protectPathsFromJson\(args\.protect\)/);
+    assert.match(bridge, /protectPathsFromJson\(args\.protect, config\.deviceId\)/);
   });
 });
