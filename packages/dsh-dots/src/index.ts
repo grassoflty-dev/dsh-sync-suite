@@ -157,6 +157,9 @@ function sessionControllerOf(ctx: HostContext): SessionControllerLike | null {
 }
 
 export function apply(ctx: HostContext, config: PluginConfig = {}): void {
+  // b73 / mod-plugin-embedded-readonly：内嵌宿主（平板本机 DSH）不启动插件自己的
+  // 同步、远程监听与日程工具；这些配置由平板应用管理。PC 上没有该 env，行为不变。
+  const embedded = isEmbeddedHost(process.env)
   // 配对服务先建：远程监听的入站连接要记进它的脱敏审计环；
   // provisioning 新生成的令牌经 onTokenChanged 同步给远程门（全程进程内，token 不进 RPC / DOM / 日志）。
   let remote: RemoteModule | null = null
@@ -192,7 +195,8 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
     },
   })
   // 远程访问域：**独立的失败面**——装配失败只是没有远程访问，配置同步/日程工具照常。
-  if (config.remoteAccess !== false) {
+  // 内嵌宿主不创建远程模块：无监听、无 token 文件、无 remote dispose / autostart effect。
+  if (config.remoteAccess !== false && !embedded) {
     try {
       remote = createRemoteModule({
         homeDir: config.homeDir,
@@ -217,6 +221,7 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
     dshVersion: config.dshVersion,
     allowLocalRepo: config.allowLocalRepo === true,
     pairing,
+    embeddedHost: embedded,
     ...(remote === null ? {} : { remote: remote.service }),
     // 每次调用都经 `sessionControllerOf(ctx)` 免 inject 现取（`ctx.get`）：服务晚到 / 未挂载
     // 都不影响插件启动，缺席 ⇒ E_SESSION_UNAVAILABLE。
@@ -303,7 +308,8 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
     )
   }
 
-  if (config.scheduleTools !== false) {
+  // 内嵌宿主不挂日程工具：日程归平板应用自有（ruling B：也没有只读 visibility）。
+  if (config.scheduleTools !== false && !embedded) {
     mountScheduleTools(ctx, {
       paths: service.paths,
       allowLocalRepo: config.allowLocalRepo === true,
@@ -313,18 +319,22 @@ export function apply(ctx: HostContext, config: PluginConfig = {}): void {
   // v2 写半侧：迁移门禁与同步周期只在这里挂一次；装配/启动失败不冒泡，v1 面不受影响。
   // 运行时**持有**一个可卸载句柄（后台拉取定时器），它由上面既有的 dispose effect 释放，
   // 因此这里仍然不新增 ctx.effect（保持既有 effect 数量契约）。
-  v2Runtime = mountV2Sync(ctx, {
-    homeDir: config.homeDir,
-    allowLocalRepo: config.allowLocalRepo === true,
-    // 会话声明的宿主端口（mod-chat-declaration）：闭包每次调用时才经 `ctx.get` 免 inject
-    // 取 `sessionController`，服务比插件晚挂载也能用上；没有服务 ⇒ 整轮短路成 E_HOST_UNAVAILABLE（不崩、不假装成功）。
-    // `hasLocalSession` 不注入：运行时用导出相位同一套 `listLocalSessions()` 现扫（不另造一种找法）。
-    sessionAdopter: hostSessionAdopterOf(() => sessionControllerOf(ctx)),
-    // 待发消息的宿主投递端口（mod-plugin-chat-prompt-delivery）：同一条 `ctx.get`免 inject 接缝，
-    // 每次 prompt 调用时现取；服务晚挂载也能用上，缺席 ⇒ 每条尝试收敛成 E_PROMPT_DELIVERY_FAILED
-    // （绝不假装送进去了）。**不新增** inject 项、不新增 ctx.effect。
-    promptHost: hostPromptControllerOf(() => sessionControllerOf(ctx)),
-  }, false)
+  // 内嵌宿主不挂 v2 同步运行时：无 5 分钟定时器、无 outbox/clone/native-git 同步、
+  // 无会话导出运行时；v2Runtime 保持 null，既有 dispose effect 对 null 仍是 no-op。
+  if (!embedded) {
+    v2Runtime = mountV2Sync(ctx, {
+      homeDir: config.homeDir,
+      allowLocalRepo: config.allowLocalRepo === true,
+      // 会话声明的宿主端口（mod-chat-declaration）：闭包每次调用时才经 `ctx.get` 免 inject
+      // 取 `sessionController`，服务比插件晚挂载也能用上；没有服务 ⇒ 整轮短路成 E_HOST_UNAVAILABLE（不崩、不假装成功）。
+      // `hasLocalSession` 不注入：运行时用导出相位同一套 `listLocalSessions()` 现扫（不另造一种找法）。
+      sessionAdopter: hostSessionAdopterOf(() => sessionControllerOf(ctx)),
+      // 待发消息的宿主投递端口（mod-plugin-chat-prompt-delivery）：同一条 `ctx.get`免 inject 接缝，
+      // 每次 prompt 调用时现取；服务晚挂载也能用上，缺席 ⇒ 每条尝试收敛成 E_PROMPT_DELIVERY_FAILED
+      // （绝不假装送进去了）。**不新增** inject 项、不新增 ctx.effect。
+      promptHost: hostPromptControllerOf(() => sessionControllerOf(ctx)),
+    }, false)
+  }
 
   // b68 Stage-2（mod-plugin-peer-export）：仅平板内嵌宿主（有 DSH_OHOS_APP_REPO_DIR 指针）启动时
   // 触发一次导出/暂存；PC 上完全没有这个环境变量 ⇒ 不触发、不建暂存目录。fire-and-forget + 吞错：

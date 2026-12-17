@@ -260,6 +260,8 @@ const settle = async () => { for (let i = 0; i < 12; i += 1) await new Promise((
 /** 面板挂载只调那四个只读入口；这里只桩它们，并把监听失败放进 status（引擎的真实位置）。 */
 function stubFetch(settings, listenerFailure) {
   const routes = {
+    // b73 P2-1 retarget：DotsPanel 先探测 getState 才挂 PC 分支。
+    getState: () => ({ ok: true, data: {} }),
     pairingProvision: () => ({ ok: true, data: { view: { v: 1, transport: 'lan', host: LAN, port: 44996, token: 'present' }, changed: {}, republish: null } }),
     pairingTransports: () => ({ ok: true, data: { selected: 'lan', selectedHost: LAN, overrideUnavailable: false, candidates: {}, reasonLines: [] } }),
     pairingConnections: () => ({ ok: true, data: [] }),

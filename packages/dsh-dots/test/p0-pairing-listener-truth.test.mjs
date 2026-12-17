@@ -181,6 +181,8 @@ const settle = async () => { for (let i = 0; i < 12; i += 1) await new Promise((
 async function renderStopped(routes = {}) {
   const calls = []
   const base = {
+    // b73 P2-1 retarget：DotsPanel 先探测 getState 才挂 PC 分支。
+    getState: () => ({ ok: true, data: {} }),
     pairingProvision: () => ({ ok: true, data: { view: { transport: 'lan', port: 44996 }, changed: {}, republish: null } }),
     pairingTransports: () => ({ ok: true, data: { selected: 'lan', selectedHost: '192.168.1.5', overrideUnavailable: false, candidates: {}, reasonLines: [], tls: true } }),
     pairingConnections: () => ({ ok: true, data: [] }),

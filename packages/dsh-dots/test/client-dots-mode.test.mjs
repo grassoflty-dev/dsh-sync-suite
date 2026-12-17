@@ -240,7 +240,7 @@ test('对端页：标题/侧栏文案为同步会话，行与只读区段使用�
 /* 4) locale                                                            */
 /* ------------------------------------------------------------------ */
 
-test('locale：新增键、精确标签、zh/en 一致且共 143 个 key', () => {
+test('locale：新增键、精确标签、zh/en 一致且共 148 个 key', () => {
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort(), 'en/zh key 集合必须一致')
   assert.equal(zh['peer.title'], '同步会话')
   assert.equal(en['peer.title'], 'Sync sessions')
@@ -258,8 +258,8 @@ test('locale：新增键、精确标签、zh/en 一致且共 143 个 key', () =>
   assert.equal(en['peer.preset.chat'], en['peer.mode.official'])
   assert.equal(zh['peer.preset.dots'], zh['peer.mode.dots'])
   assert.equal(en['peer.preset.dots'], en['peer.mode.dots'])
-  assert.equal(Object.keys(en).length, 143, 'locale 应恰好 143 个 shipped key')
-  assert.equal(Object.keys(zh).length, 143)
+  assert.equal(Object.keys(en).length, 148, 'locale 应恰好 148 个 shipped key（b73 新增内嵌只读面板 5 条）')
+  assert.equal(Object.keys(zh).length, 148)
 })
 
 test('cordis.patch.yml：preset 显示名改为 官方对话 / Dots 模式，id 不变', () => {

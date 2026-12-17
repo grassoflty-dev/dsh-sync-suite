@@ -52,6 +52,12 @@ window.__ModuleLoader__.load({
       "panel.title": "DSH-dots",
       "group.sync": "配置同步",
       "group.remote": "远程控制",
+      // b73 mod-plugin-embedded-readonly：内嵌宿主设置页只读面板（配置由平板应用管理）。
+      "embedded.title": "配置由平板应用管理",
+      "embedded.models": "模型与 API Key：由平板应用管理（应用内 设置 → 模型 → 本机 DSH 模型）",
+      "embedded.repo": "同步仓库与令牌：由平板应用管理（应用内 设置 → 同步仓库）",
+      "embedded.remote": "远程控制与配对：由平板应用管理（应用内 设置 → 远程实例）",
+      "embedded.note": "本机 DSH 内嵌宿主不会启动插件自身的同步、远程监听或日程工具；电脑端行为不变。",
 
 
 
@@ -235,6 +241,12 @@ window.__ModuleLoader__.load({
       "panel.title": "DSH-dots",
       "group.sync": "Config sync",
       "group.remote": "Remote control",
+      // b73 mod-plugin-embedded-readonly: embedded-host settings read-only panel (managed by tablet app).
+      "embedded.title": "Configuration is managed by the tablet app",
+      "embedded.models": "Models and API key: managed by the tablet app (in the app: Settings → Models → Local DSH models)",
+      "embedded.repo": "Sync repository and token: managed by the tablet app (in the app: Settings → Sync repository)",
+      "embedded.remote": "Remote control and pairing: managed by the tablet app (in the app: Settings → Remote instances)",
+      "embedded.note": "The embedded Local DSH host on this device does not start the plugin's own sync, remote listener, or schedule tools; desktop behavior is unchanged.",
 
 
 
@@ -1956,12 +1968,84 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------------------------
+    // b73 / mod-plugin-embedded-readonly：内嵌宿主（平板本机 DSH）设置页只读分支。
+    // 配置归平板应用所有；这里只显示归属说明与三行指针，不渲染任何可编辑控件
+    // （无 input / select / button / 二维码 / 折叠分组）。
+    // ------------------------------------------------------------------
+    function EmbeddedReadOnlyPanel(props) {
+      const tr = makeT(props)
+      return h(
+        'div',
+        { style: S.root, 'data-embedded': 'readonly' },
+        h(
+          'div',
+          { style: S.group },
+          h('div', { style: S.groupSummary, role: 'heading', 'aria-level': 3 }, tr('embedded.title')),
+          h('p', { style: S.desc }, tr('embedded.models')),
+          h('p', { style: S.desc }, tr('embedded.repo')),
+          h('p', { style: S.desc }, tr('embedded.remote')),
+          h('p', { style: S.desc }, tr('embedded.note'))
+        )
+      )
+    }
+
+    // ------------------------------------------------------------------
     // 单一条目 DSH-dots：两组能力在同一页内纵向堆叠（不是 tab，不是第二个视图）。
     // 折叠只是页内的空间管理：默认都展开，控件始终属于同一个 settings.section。
     // `dots-remote` 只保留为远程分组的内部 id，不再注册 settings.section。
+    //
+    // b73：挂载时读一次 getState；只有响应严格 `embeddedHost === true` 才切到只读面板。
+    // 字段缺失 / false 仍走 PC 可编辑面板（PC 行为不变）。
+    // b73 P2-1：判定完成前是中性加载态——绝不先挂 PC 编辑器（那会在内嵌宿主里闪可编辑
+    // 控件并自动触发 pairingProvision / pairingTransports / remoteGetState）。
+    // getState 失败/拒绝时 fail-closed，保持中性不可编辑，绝不回落到 PC 分支。
     // ------------------------------------------------------------------
+    function DotsPanelNeutral(props, failed) {
+      const tr = makeT(props)
+      return h(
+        'div',
+        { style: S.root, 'data-dots-mode': failed ? 'failed' : 'loading' },
+        h(
+          'div',
+          { style: S.group },
+          h('div', { style: S.hint, role: 'status' }, tr(failed ? 'error.unknown' : 'peer.loading'))
+        )
+      )
+    }
     function DotsPanel(props) {
       const tr = makeT(props)
+      // phase: pending（中性加载）→ ready（PC 编辑器 / 内嵌只读）| failed（fail-closed 中性）
+      const [phase, setPhase] = React.useState('pending')
+      const [embedded, setEmbedded] = React.useState(false)
+      // P3 清理：判定用的 getState 结果直接作为 LeanSyncGroup 的种子，省掉一次重复 getState。
+      const [seedState, setSeedState] = React.useState(null)
+      React.useEffect(function () {
+        let stopped = false
+        Promise.resolve(rpcCall('getState', {})).then(function (result) {
+          if (stopped) return
+          if (!result || result.ok !== true) {
+            setPhase('failed')
+            return
+          }
+          const data = result.data && typeof result.data === 'object' ? result.data : {}
+          if (data.embeddedHost === true) {
+            // 先记 embedded 再置 ready：同步渲染桩里也不会出现一帧 PC 分支。
+            setEmbedded(true)
+            setPhase('ready')
+            return
+          }
+          setSeedState(data)
+          setPhase('ready')
+        }, function () {
+          if (!stopped) setPhase('failed')
+        })
+        return function () { stopped = true }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+      if (phase === 'pending') return DotsPanelNeutral(props, false)
+      if (phase === 'failed') return DotsPanelNeutral(props, true)
+      if (embedded) return h(EmbeddedReadOnlyPanel, props)
+      const pcProps = Object.assign({}, props, { seedState: seedState })
       return h(
         'div',
         { style: S.root },
@@ -1969,13 +2053,13 @@ window.__ModuleLoader__.load({
           'details',
           { id: 'dots', open: true, style: S.group },
           h('summary', { style: S.groupSummary }, tr('group.sync')),
-          h(LeanSyncGroup, props)
+          h(LeanSyncGroup, pcProps)
         ),
         h(
           'details',
           { id: 'dots-remote', open: true, style: S.group },
           h('summary', { style: S.groupSummary }, tr('group.remote')),
-          h(LeanRemoteGroup, props)
+          h(LeanRemoteGroup, pcProps)
         )
       )
     }

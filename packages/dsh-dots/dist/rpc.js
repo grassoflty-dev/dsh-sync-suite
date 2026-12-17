@@ -128,7 +128,17 @@ export function isNetworkFailure(error) {
     }
     return false;
 }
+/** b73：内嵌宿主仍可用的最小只读 action 集（其余 fail-closed，含未知 action）。 */
+const EMBEDDED_READONLY_ALLOWED = new Set([
+    'getState',
+    'chatPresetInfo',
+    'peerList',
+    'peerRead',
+]);
+/** b73：静态冻结文案 —— 不含路径、正文、token 或任何可编辑配置。 */
+const EMBEDDED_READONLY_MESSAGE = '本机 DSH 内嵌宿主中不可用：同步仓库、远程控制与实例配置由平板应用管理';
 export function createRpcService(options = {}) {
+    const embeddedHost = options.embeddedHost === true;
     const now = options.now ?? (() => new Date());
     const dshVersion = options.dshVersion ?? detectDshVersion(options.homeDir);
     const paths = statePaths(options.homeDir);
@@ -250,6 +260,28 @@ export function createRpcService(options = {}) {
      * - `v2Failure`：最新 v2 运行结论的失败投影（typed 原因 + 下一步，无路径 / 无凭据）；
      *   非空时面板优先于陈旧的 `lastSyncAt` 显示它。无注入端口 / 最新成功 ⇒ 空串，行为不变。
      */
+    /**
+     * b73：内嵌宿主的 getState 只回一个最小只读态 —— 不读 settings/token/state/snapshots，
+     * 不跑本地 git，也不写任何文件；只告诉客户端"这是内嵌宿主"（用于设置页只读分支）。
+     */
+    async function embeddedGetState() {
+        return {
+            embeddedHost: true,
+            status: {
+                reachable: null,
+                branch: '',
+                headSha: '',
+                headMessage: '',
+                headTime: '',
+                localPending: null,
+                remotePending: null,
+                conflict: false,
+                lastSyncAt: null,
+                repoBlockCode: null,
+            },
+            hints: ['本机 DSH 内嵌宿主：同步仓库、远程控制与实例配置由平板应用管理。'],
+        };
+    }
     async function getState() {
         const settings = store.readSettings();
         // 端口是外部注入的惰性 getter：它的异常也必须降级成「没有结论」，绝不让 getState 变红。
@@ -1130,9 +1162,14 @@ export function createRpcService(options = {}) {
             const action = asString(payload.action);
             if (action === '')
                 throw new SyncError('E_VALIDATION', '缺少 action');
+            // b73：内嵌宿主只放行显式白名单；所有写/网络/远程/配对/会话/导出 action 与未知
+            // action 一律 fail-closed，且在任何 store/queue/端口被触碰之前就拒绝。
+            if (embeddedHost && !EMBEDDED_READONLY_ALLOWED.has(action)) {
+                throw new SyncError('E_EMBEDDED_READONLY', EMBEDDED_READONLY_MESSAGE);
+            }
             switch (action) {
                 case 'getState':
-                    return ok(await enqueue(getState));
+                    return ok(await enqueue(embeddedHost ? embeddedGetState : getState));
                 case 'saveSettings':
                     return ok(await enqueue(() => saveSettings(payload)));
                 case 'testConnection':

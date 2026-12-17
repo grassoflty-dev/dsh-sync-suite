@@ -633,8 +633,9 @@ test('G9: single registered view; dormant SettingsPanel/RemotePanel deleted (nev
     src.indexOf('// 内部测试接缝')
   )
   assert.ok(dotsBody.length > 100, '找不到 DotsPanel 实现')
-  assert.match(dotsBody, /h\(LeanSyncGroup, props\)/)
-  assert.match(dotsBody, /h\(LeanRemoteGroup, props\)/)
+  // b73 P2-1：PC 分支把判定用的 getState 结果作为 seedState 传给两组（局部变量 pcProps）。
+  assert.match(dotsBody, /h\(LeanSyncGroup, (?:props|pcProps)\)/)
+  assert.match(dotsBody, /h\(LeanRemoteGroup, (?:props|pcProps)\)/)
   assert.equal(/\bSettingsPanel\b/.test(dotsBody), false, 'dormant SettingsPanel 不得挂进当前视图')
   assert.equal(/\bRemotePanel\b/.test(dotsBody), false, 'dormant RemotePanel 不得挂进当前视图')
   const { nodes } = await renderReal()

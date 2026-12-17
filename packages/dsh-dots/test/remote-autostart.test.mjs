@@ -445,6 +445,8 @@ const settle = async () => { for (let i = 0; i < 12; i += 1) await new Promise((
 /** 只桩住远程组挂载时会调的那四个只读入口；`startedBy` 由用例给。 */
 function stubFetch(startedBy) {
   const routes = {
+    // b73 P2-1 retarget：DotsPanel 先探测 getState 才挂 PC 分支。
+    getState: () => ({ ok: true, data: {} }),
     pairingProvision: () => ({ ok: true, data: { view: { v: 1, transport: 'lan', host: LAN, port: 44996, token: 'present' }, changed: {}, republish: null } }),
     pairingTransports: () => ({ ok: true, data: { selected: 'lan', selectedHost: LAN, overrideUnavailable: false, candidates: {}, reasonLines: [] } }),
     pairingConnections: () => ({ ok: true, data: [] }),

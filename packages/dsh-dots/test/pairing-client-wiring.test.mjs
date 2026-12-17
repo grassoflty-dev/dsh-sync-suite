@@ -184,6 +184,8 @@ function makeFetch(overrides = {}) {
   let stopCount = 0
   let qrRound = 0
   const routes = Object.assign({
+    // b73 P2-1 retarget：DotsPanel 先探测 getState 才挂 PC 分支（此前该桩无此路由）。
+    getState: () => ({ ok: true, data: {} }),
     pairingProvision: () => ({
       ok: true,
       data: {

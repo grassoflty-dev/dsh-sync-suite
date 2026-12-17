@@ -122,6 +122,7 @@ function flatten(list, out) {
   return out
 }
 
+let activeMount = null
 function makeFakeReact() {
   const Fragment = Symbol('Fragment')
   return {
@@ -131,15 +132,68 @@ function makeFakeReact() {
       const kids = flatten(children, [])
       if (kids.length === 1) next.children = kids[0]
       else if (kids.length > 1) next.children = kids
+      // b73 P2-1：组件函数立即展开，hooks 才落在 activeMount 上并可被异步 setState 重渲染。
+      if (typeof type === 'function') return type(next)
       return { type, props: next }
     },
-    useState(init) { return [typeof init === 'function' ? init() : init, function () {}] },
-    useRef(value) { return { current: value } },
-    useEffect() {},
+    useState(init) { return activeMount.useState(init) },
+    useRef(value) { return activeMount.useRef(value) },
+    useEffect(fn) { activeMount.useEffect(fn) },
     useMemo(fn) { return fn() },
     useCallback(fn) { return fn },
     Children: { toArray(value) { return flatten(Array.isArray(value) ? value : [value], []) } }
   }
+}
+
+/** 迷你有状态渲染器：setState 同步重渲染，effect 仅在首次渲染后登记一次。 */
+function mountPanel(Panel, props) {
+  const hooks = []
+  let cursor = 0
+  let pendingEffects = []
+  let rendering = false
+  let tree = null
+  function render() {
+    cursor = 0
+    pendingEffects = []
+    rendering = true
+    tree = Panel(props)
+    rendering = false
+    const effects = pendingEffects
+    pendingEffects = []
+    for (const effect of effects) effect()
+    return tree
+  }
+  return {
+    useState(init) {
+      const index = cursor++
+      if (hooks[index] === undefined) hooks[index] = { value: typeof init === 'function' ? init() : init }
+      const hook = hooks[index]
+      return [hook.value, function (next) {
+        const value = typeof next === 'function' ? next(hook.value) : next
+        if (value === hook.value) return
+        hook.value = value
+        if (!rendering) render()
+      }]
+    },
+    useRef(value) {
+      const index = cursor++
+      if (hooks[index] === undefined) hooks[index] = { current: value }
+      return hooks[index]
+    },
+    useEffect(fn) {
+      const index = cursor++
+      if (hooks[index] === undefined) {
+        hooks[index] = { ran: true }
+        pendingEffects.push(fn)
+      }
+    },
+    render,
+    get tree() { return tree }
+  }
+}
+
+const settle = async () => {
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 5))
 }
 
 let loadedPromise = null
@@ -234,7 +288,18 @@ test('运行时：五个显式注册，settings.section 仍恰好一个，label 
 test('运行时：单页里两组都在，dots-remote 只是页内分组 id', async () => {
   const mod = await loadClient()
   const { sections: [section] } = applyAndCapture(mod)
-  const tree = section.component({ t: (key) => zh[key] || key, close() {} })
+  // b73 P2-1 retarget：DotsPanel 先异步探测 getState 才挂 PC 编辑器；这里等解析后再断言。
+  globalThis.fetch = async function (_url, options) {
+    const body = JSON.parse(options.body)
+    const payload = body.action === 'getState'
+      ? { ok: true, data: {} }
+      : { ok: false, error: { code: 'E_STUB', message: 'no stub' } }
+    return { status: 200, async text() { return JSON.stringify(payload) } }
+  }
+  activeMount = mountPanel(section.component, { t: (key) => zh[key] || key, close() {} })
+  activeMount.render()
+  await settle()
+  const tree = activeMount.tree
 
   const groups = []
   const summaries = []

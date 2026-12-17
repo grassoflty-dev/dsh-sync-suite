@@ -150,7 +150,9 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
     // b68 Stage-2：双来源对端页 —— 平板 owner 标签、同名冲突徽标、平板端继续说明。
     'peer.collision', 'peer.continueOnTablet',
     // b69 mod-plugin-dots-mode：会话模式徽标（官方对话 / Dots 模式）与 Dots 会话标记文案。
-    'peer.mode.official', 'peer.mode.dots'
+    'peer.mode.official', 'peer.mode.dots',
+    // b73 mod-plugin-embedded-readonly：内嵌宿主设置页只读面板（标题 + 三行归属说明 + note）。
+    'embedded.title', 'embedded.models', 'embedded.repo', 'embedded.remote', 'embedded.note'
   ]
   for (const [lang, dict] of [['en', en], ['zh', zh]]) {
     for (const key of shippedKeys) {
@@ -185,8 +187,10 @@ test('shipped 面板的文案 key 双份都在；dormant 旧面板文案已删�
   // b68 Stage-2：双来源对端页新增 `peer.owner.tablet`（平板端 owner 标签）、
   // `peer.collision`（同名冲突徽标）、`peer.continueOnTablet`（平板端继续说明）→ **141**。
   // b69 mod-plugin-dots-mode：新增会话模式徽标 `peer.mode.official` / `peer.mode.dots` → **143**。
+  // b73 mod-plugin-embedded-readonly：新增内嵌只读面板 5 条（`embedded.title` / `.models` /
+  // `.repo` / `.remote` / `.note`）→ **148**。
   // 精确计数同时阻止整批复活与误删；新 key 还必须在上面逐条点名，改名会当场失败。
-  assert.equal(Object.keys(en).length, 143, `locale 应恰好 143 个 shipped key，实际 ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 148, `locale 应恰好 148 个 shipped key，实际 ${Object.keys(en).length}`)
   // b66 Stage-1：对端页占位符 key 必须带占位符并中英各自翻译。
   for (const [key, placeholder] of [
     ['peer.messages', '{n}'], ['peer.updated', '{stamp}'], ['peer.workspace', '{name}'],
