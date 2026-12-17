@@ -2,7 +2,7 @@
  * b65 本机 DSH 模型配置（provider + API Key）的守卫。
  *
  * 设计原文：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`。这里钉住六件事：
- *   P-1 纯模型 `model/embeddedProvider.ts`：两行覆盖配置、无密钥参数、URL/模型校验、状态文案、所有权判定；
+ *   P-1 纯模型 `model/embeddedProvider.ts`：三行覆盖配置（含第三行停用上游 Models 设置 UI）、无密钥参数、URL/模型校验、状态文案、所有权判定；
  *   P-2 `services/embeddedProvider.ets`：独立偏好存储、原子写应用覆盖文件 + 应用自有标记、密钥只进 env、
  *       外来应用覆盖文件 `ohos-app-provider.patch.yml` 绝不覆盖、未配置只清应用自有的文件、无日志；
  *   P-3 `embeddedHost.ets`：provider 准备在 `ensureDirs` 之后、`runtime.start` 之前，env 合并、不打印；
@@ -58,6 +58,7 @@ const {
   EMBEDDED_APP_PROVIDER_ROUTE,
   EMBEDDED_PROVIDER_KEY_ENV,
   EMBEDDED_PROVIDER_SESSION_HEADER,
+  EMBEDDED_MODELS_UI_ROW_ID,
   OPENCODE_GO_PROVIDER_ID,
   PROVIDER_SESSION_INVALID_MESSAGE,
   EMBEDDED_OVERLAY_DIR,
@@ -144,13 +145,16 @@ test('P-1 纯模型零 SDK / 零日志 / 零凭据文件字面量', () => {
   assert.equal(MODEL_SRC.includes('.credentials.yaml'), false, '模型不得出现凭据文件字面量');
 });
 
-test('P-1 覆盖文件恰好两行：llm-pi-ai 的 ohos-app 路由 + agent-default-model', () => {
+test('P-1 覆盖文件恰好三行：llm-pi-ai 的 ohos-app 路由 + agent-default-model + ui-settings-models 停用行', () => {
   const text = buildProviderOverlay(PROJECTION);
   const rows = JSON.parse(text);
   assert.ok(Array.isArray(rows), '覆盖文件必须是一个 JSON 数组');
-  assert.equal(rows.length, 2, '覆盖文件只允许两行');
+  assert.equal(rows.length, 3, '覆盖文件只允许三行');
   assert.equal(rows[0].id, 'llm-pi-ai');
   assert.equal(rows[1].id, 'agent-default-model');
+  assert.deepEqual(rows[2], { id: 'ui-settings-models', disabled: true },
+    '第三行只按 id 停用上游 Models 设置 UI');
+  assert.equal(EMBEDDED_MODELS_UI_ROW_ID, 'ui-settings-models', '停用行 id 必须逐字固定');
 
   const providers = rows[0].config.providers;
   assert.deepEqual(Object.keys(providers), [EMBEDDED_APP_PROVIDER_ROUTE], 'providers 只能有 ohos-app 一个路由');
@@ -192,7 +196,7 @@ const OPENCODE_PROJECTION = {
   label: OPENCODE_GO.label
 };
 
-test('P-1b OpenCode Go 覆盖文件携带 x-opencode-session（仅该源），仍是两行且无密钥', () => {
+test('P-1b OpenCode Go 覆盖文件携带 x-opencode-session（仅该源），仍是三行且无密钥', () => {
   assert.equal(OPENCODE_GO.id, 'opencode-go', 'AI_PROVIDERS 的 id 必须逐字是 opencode-go');
   assert.equal(OPENCODE_GO_PROVIDER_ID, 'opencode-go');
   assert.equal(OPENCODE_GO_PROVIDER_ID, OPENCODE_GO.id);
@@ -203,9 +207,10 @@ test('P-1b OpenCode Go 覆盖文件携带 x-opencode-session（仅该源），�
 
   const text = buildProviderOverlayWithSession(OPENCODE_PROJECTION, sessionId);
   const rows = JSON.parse(text);
-  assert.equal(rows.length, 2, '覆盖文件仍恰好两行');
+  assert.equal(rows.length, 3, '覆盖文件仍恰好三行');
   assert.equal(rows[0].id, 'llm-pi-ai');
   assert.equal(rows[1].id, 'agent-default-model');
+  assert.deepEqual(rows[2], { id: 'ui-settings-models', disabled: true }, '第三行仍是 Models UI 停用行');
   const route = rows[0].config.providers[EMBEDDED_APP_PROVIDER_ROUTE];
   assert.deepEqual(route.headers, { [AI_SESSION_HEADER]: sessionId }, 'OpenCode Go 路由必须带会话头');
   assert.equal(route.headers[EMBEDDED_PROVIDER_SESSION_HEADER], sessionId);
@@ -236,7 +241,9 @@ test('P-1b 非 OpenCode Go 源不写 headers：会话 id 即使传入也不进�
       buildProviderOverlayWithSession(projection, '')
     ]) {
       const rows = JSON.parse(text);
-      assert.equal(rows.length, 2);
+      assert.equal(rows.length, 3);
+      assert.deepEqual(rows[2], { id: 'ui-settings-models', disabled: true },
+        `${preset.id} 的覆盖文件第三行仍是 Models UI 停用行`);
       const route = rows[0].config.providers[EMBEDDED_APP_PROVIDER_ROUTE];
       assert.equal('headers' in route, false, `${preset.id} 不得带 headers`);
       assert.equal(text.includes('x-opencode-session'), false, `${preset.id} 覆盖文件不得出现会话头`);
@@ -279,6 +286,34 @@ test('P-1c prepareForHost 仅在 OpenCode Go 时用进程内会话 id 构建覆�
   assert.equal(/sessionId[^\n]*apiKey|apiKey[^\n]*sessionId/i.test(SERVICE_CODE), false, '会话 id 与密钥不得混用');
   assert.equal(/put\([^)]*session/i.test(SERVICE_CODE), false, '会话 id 不得写入偏好（不是凭据，只活在本进程）');
   assert.equal(/log\([^)]*session/i.test(SERVICE_CODE), false, '会话 id 不得进日志');
+});
+
+test('P-1d 第三行只按 id 停用上游 Models 设置 UI；无密钥字段，来源与未验证事实写进注释', () => {
+  // 第三行是静态开关：没有 config（因此没有密钥/请求头字段），只是 disabled。
+  for (const projection of [PROJECTION, {
+    providerId: CUSTOM_PROVIDER_ID,
+    model: 'my-model',
+    baseURL: 'https://my.example.com/v1',
+    label: '自定义（OpenAI 兼容）'
+  }]) {
+    const text = buildProviderOverlay(projection);
+    const rows = JSON.parse(text);
+    assert.equal(rows.length, 3, '任意源的覆盖文件都是三行');
+    assert.deepEqual(rows[2], { id: EMBEDDED_MODELS_UI_ROW_ID, disabled: true });
+    assert.deepEqual(Object.keys(rows[2]).sort(), ['disabled', 'id'], '第三行只有 id / disabled 两个键');
+    assert.equal(rows[2].disabled, true, '第三行必须真的是 disabled: true');
+    assert.equal(Object.prototype.hasOwnProperty.call(rows[2], 'config'), false, '第三行不得带 config');
+    for (const secret of [SENTINEL, '"apiKey":', 'x-opencode-session']) {
+      assert.equal(text.includes(secret), false, `覆盖文件不得含密钥 / 会话头字段「${secret}」`);
+    }
+  }
+  // 注释里写明上游行存在（rc.3 payload 的 dsh-web-app/cordis.patch.yml 335–336 行）与设备渲染未验证，
+  // 并且明确作用域只在被内嵌 host.js 加载的应用覆盖层。
+  assert.ok(MODEL_SRC.includes('@deepseek-ai/dsh-client-ui-settings-models'),
+    '注释必须写明上游插件包名（行存在性来源）');
+  assert.ok(MODEL_SRC.includes('dsh-web-app/cordis.patch.yml'), '注释必须指向随包 payload 的 cordis.patch.yml');
+  assert.ok(MODEL_SRC.includes('host.js'), '注释必须说明覆盖层只由内嵌 host.js 加载');
+  assert.ok(/unverified/i.test(MODEL_SRC), '注释必须标明设备渲染尚未验证（unverified）');
 });
 
 test('P-1 五个预设都映射到各自预设 baseURL；模型可编辑（不要求在白名单内）', () => {
@@ -673,7 +708,7 @@ test('P-5 覆盖层生成物登记：GENERATED_PATHS 与 .gitignore 都含两个
 });
 
 test('P-5 SettingsApi 加受控的「本机 DSH 模型」行；Settings 根页仍恰好四行（无第五行）', () => {
-  assert.ok(SETTINGS_API.includes("本机 DSH 模型"), 'API 配置页必须有本机 DSH 模型行');
+  assert.ok(SETTINGS_API.includes("本机 DSH 模型"), '模型页必须有本机 DSH 模型行');
   assert.ok(SETTINGS_API.includes('embeddedProviderPageRoute()'), '行门控/跳转必须走平台钩子');
   assert.ok(SETTINGS_API.includes('embeddedProviderRowSummary('), '状态刷新必须走平台钩子');
   assert.match(SETTINGS_API, /@State providerSummary: string = '';/, '摘要初始为空（加载中）');

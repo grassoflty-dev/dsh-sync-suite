@@ -2,7 +2,7 @@
  * 本机 DSH 模型配置（provider + API Key）的纯模型（零 SDK import，Node 可直接跑）。
  *
  * 设计原文：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`。职责边界：
- * - **只做纯决策**：预设定源 → baseURL/model 校验、应用覆盖文件两行 JSON 的构建、应用覆盖文件所有权/动作判定、
+ * - **只做纯决策**：预设定源 → baseURL/model 校验、应用覆盖文件三行 JSON 的构建、应用覆盖文件所有权/动作判定、
  *   状态文案、密钥归一化。不读盘、不读偏好、不碰 env、不引 SDK。
  * - **构建器只收投影** `{providerId, model, baseURL, label}`：密钥**不是**参数，也永远不会被序列化。
  *   覆盖文件可以携带**非密钥**请求头：OpenCode Go 路由额外写
@@ -53,6 +53,16 @@ export const EMBEDDED_OVERLAY_MARKER_TEXT: string = 'dsh-ohos-app-provider-overl
 export const EMBEDDED_PROVIDER_PREFS_NAME: string = 'ohos_app_provider';
 /** `llm-pi-ai` 的协议（预设源全部是 OpenAI 兼容 API Key 模式）。 */
 export const EMBEDDED_PROVIDER_PROTOCOL: string = 'openai-completions';
+/**
+ * 内嵌宿主里上游「模型设置」页/区域的 cordis 插件行 id（应用覆盖文件第三行把它禁用）。
+ *
+ * 行名来自随包 rc.3 payload 的 `dsh/node_modules/@deepseek-ai/dsh-web-app/cordis.patch.yml`
+ * 第 335–336 行：`ui-settings-models` = `@deepseek-ai/dsh-client-ui-settings-models`。
+ * 应用覆盖文件只由内嵌 `host.js` 以 `--patch` 加载，PC 上直接运行的 DSH 不读它，因此只影响
+ * 内嵌宿主：上游 Models 设置页（含其引导对话框）不再出现，`本机 DSH 模型` 仍是平板唯一的模型编辑入口。
+ * 设备上是否真的隐藏干净（页面与引导对话框均不出现）尚无真机观察（unverified until smoke）。
+ */
+export const EMBEDDED_MODELS_UI_ROW_ID: string = 'ui-settings-models';
 
 /** 设置行摘要（只允许这两句）。 */
 export const PROVIDER_STATUS_CONFIGURED: string = '已配置';
@@ -137,6 +147,12 @@ interface OverlayDefaultConfig {
 interface OverlayDefaultRow {
   id: string;
   config: OverlayDefaultConfig;
+}
+
+/** 仅按 id 停用一行（第三行：隐藏上游 Models 设置 UI）。 */
+interface OverlayDisabledRow {
+  id: string;
+  disabled: boolean;
 }
 
 function emptyProjection(): EmbeddedProviderProjection {
@@ -285,9 +301,13 @@ function sessionIdProblem(raw: string): string {
 
 /**
  * 构建 `$DSH_HOME/ohos-app-provider.patch.yml` 的内容（合法 JSON，对 YAML 加载器 valid）。
- * `host.js` 把它排在用户 `$DSH_HOME/user-patch.yml` 之后加载，应用路由/默认模型覆盖用户层。
+ * `host.js` 把它排在用户 `$DSH_HOME/user-patch.yml` 之后加载，应用路由/默认模型覆盖用户层；
+ * 该文件只由内嵌宿主加载，PC 上的 DSH 不读它。
  *
- * 恰好两行：`llm-pi-ai`（唯一路由 `ohos-app` + 一个模型）与 `agent-default-model` 指向同一路由/模型。
+ * 恰好三行：`llm-pi-ai`（唯一路由 `ohos-app` + 一个模型）、`agent-default-model` 指向同一路由/模型，
+ * 以及 `{ id: 'ui-settings-models', disabled: true }` —— 停用上游 web-app 的 Models 设置页/区域
+ * （含其引导对话框）；该行 id 存在于随包 rc.3 payload 的 `dsh-web-app/cordis.patch.yml`（第 335–336 行），
+ * 让 `本机 DSH 模型` 成为内嵌宿主里唯一的模型编辑入口。设备渲染效果尚待真机 smoke（unverified）。
  * 参数只有四字段投影；**没有密钥参数**，输出里也不会有密钥字段。校验失败抛 static 中文错误。
  *
  * OpenCode Go 路由需要会话标识，请用 `buildProviderOverlayWithSession`；本函数不带会话标识，
@@ -303,7 +323,8 @@ export function buildProviderOverlay(projection: EmbeddedProviderProjection): st
  * - 只有 `providerId === 'opencode-go'` 才写 `headers: { 'x-opencode-session': sessionId }`；
  *   其它源的覆盖文件形状与旧版逐字节一致（没有 `headers` 字段）。
  * - 会话标识必须是可打印 ASCII（不含空白）；为空/非法一律抛 static 错误（fail-closed）。
- * - 仍然恰好两行，仍然没有密钥参数/密钥字段（密钥只走 `apiKeyEnv` 引用名）。
+ * - 仍然恰好三行，第三行只按 id 停用上游 `ui-settings-models`；仍然没有密钥参数/密钥字段
+ *   （密钥只走 `apiKeyEnv` 引用名）。
  */
 export function buildProviderOverlayWithSession(
   projection: EmbeddedProviderProjection,
@@ -343,8 +364,13 @@ export function buildProviderOverlayWithSession(
     id: 'agent-default-model',
     config: { provider: EMBEDDED_APP_PROVIDER_ROUTE, model: model }
   };
+  const modelsUiRow: OverlayDisabledRow = {
+    id: EMBEDDED_MODELS_UI_ROW_ID,
+    disabled: true
+  };
   return `[\n${indentJson(JSON.stringify(llmRow, null, 2))},\n` +
-    `${indentJson(JSON.stringify(defaultRow, null, 2))}\n]\n`;
+    `${indentJson(JSON.stringify(defaultRow, null, 2))},\n` +
+    `${indentJson(JSON.stringify(modelsUiRow, null, 2))}\n]\n`;
 }
 
 /**

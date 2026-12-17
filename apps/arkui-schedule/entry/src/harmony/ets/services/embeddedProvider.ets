@@ -8,8 +8,8 @@
  *    与共享 `settingsStore` 的偏好文件、`ScheduleSettings` 信封完全分开；应用自己的 AI 服务不读它。
  *    对外只暴露 `keyPresent` 布尔，**密钥值只在这里内部读取**（`readKey`），绝不进页面状态。
  * 2. **应用覆盖文件**：`$DSH_HOME/ohos-app-provider.patch.yml` = `embeddedOverlayPath(filesDir)`，只由纯模型的
- *    `buildProviderOverlayWithSession(projection, sessionId)` 生成（两行、无密钥；OpenCode Go 路由额外带
- *    非密钥会话头 `x-opencode-session`）；写入走同目录临时文件 + `rename`，
+ *    `buildProviderOverlayWithSession(projection, sessionId)` 生成（三行、无密钥；第三行按 id 停用上游
+ *    Models 设置 UI；OpenCode Go 路由额外带非密钥会话头 `x-opencode-session`）；写入走同目录临时文件 + `rename`，
  *    目标已存在时先备份再顶替（与 `attachmentStore` 的既有口径一致）。旁边有本应用自有的
  *    标记文件 `EMBEDDED_OVERLAY_MARKER_FILE`；**只有标记逐字匹配时才算应用自己的文件**。
  *    外来应用覆盖文件一律不覆盖、不删除，返回 typed hint，宿主照常启动。
