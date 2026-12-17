@@ -503,7 +503,7 @@ test('W-09 Settings.ets：四行是 4 次 MenuSummaryRow（真组件绑定），
     ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
     ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
     ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
-    ['API 配置', 'apiSummary', 'ROUTE_API']
+    ['模型', 'apiSummary', 'ROUTE_API']
   ]) {
     assert.match(page, rowBindingRe(title, summary, route));
   }

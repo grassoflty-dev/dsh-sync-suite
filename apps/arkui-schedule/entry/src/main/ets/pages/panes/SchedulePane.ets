@@ -4,8 +4,8 @@
  * 真值来源：pages/Index.ets（保留为 fallback 路由，故意不删）。这里除以下五处外逐字复制：
  *   ① struct Index → export struct SchedulePane，并新增 id / active 两个 @Prop；
  *   ② 相对 import 从 ../ 改为 ../../（文件下沉到 pages/panes/）；
- *   ③ 删掉首页「纯云端对话 / 与 dots 对话」双格条（ChatEntries / openChats / ChatKind import）——
- *      外壳左侧导航轨已经提供 dots 与云端对话两个分段，页内双格条属于重复入口；
+ *   ③ 删掉首页双 chat 格条（ChatEntries / openChats / ChatKind import）——
+ *      外壳左侧导航轨已经提供本机 DSH 分段，页内双格条属于重复入口；
  *   ④ 根 Stack 增加 active → Visibility.Hidden 的保活接线（原 Home @Builder 的同一条契约）；
  *   ⑤ 删掉页头「⚙ 设置」动作与 openSettings()（mod-settings-entry-dedupe）：设置出口唯一 =
  *      导航轨页脚齿轮（ShellRail.SettingsRow → Home.openSettings()），错误态的「去设置」也一并移除。

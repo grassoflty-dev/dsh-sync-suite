@@ -269,7 +269,7 @@ struct LocalHost {
         .width(SPINNER_SIZE)
         .height(SPINNER_SIZE)
         .color($r('app.color.brand'))
-      Text('本地 DSH')
+      Text('本机 DSH')
         .fontSize(FONT.title)
         .lineHeight(LINE_HEIGHT.title)
         .fontWeight(FontWeight.Medium)
@@ -315,7 +315,7 @@ struct LocalHost {
   @Builder
   FailurePane() {
     Column({ space: SPACING.md }) {
-      Text('本地 DSH')
+      Text('本机 DSH')
         .fontSize(FONT.title)
         .lineHeight(LINE_HEIGHT.title)
         .fontWeight(FontWeight.Medium)

@@ -1,5 +1,5 @@
 /**
- * 「新建云端会话」弹层正文（b35 引入，b40 改成声明机制）：标题输入 + **种类选择**。
+ * 「在电脑上新建会话」弹层正文（b35 引入，b40 改成声明机制）：标题输入 + **种类选择**。
  *
  * 为什么输入框只住在这里：`pages/panes/LocalDshPane.ets` 被源码守卫禁止出现 `TextInput(`（面板不得
  * 自建输入 / 假发送入口）。所以标题输入收进本组件的 `@State`，面板只装配组件并把回调交进来。
@@ -34,7 +34,7 @@ import type { DeclarationKind } from '../model/chatDeclaration';
 import { ActionButton } from './ActionButton';
 
 /** 弹层标题（CONTRACT §3：逐字固定，页面与组件都不得改写）。 */
-const SHEET_TITLE: string = '新建电脑端会话';
+const SHEET_TITLE: string = '在电脑上新建会话';
 
 /** 输入框占位符（CONTRACT §3 的说明句；长度上限由模型 `titleProblem` 判定，不在这里再加一条规则）。 */
 const TITLE_PLACEHOLDER: string = '会话标题，最多 80 个字';

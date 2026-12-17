@@ -1,5 +1,5 @@
 /**
- * 设置子页：API 配置（mod-settings-api-page）。
+ * 设置子页：模型（mod-settings-api-page）。
  *
  * 本页是**真页面**，不再是复用到实现宿主的薄壳：自带 `PageLayout`、一层 flex、
  * 自己的 `Scroller` 与唯一主操作「保存」；AI 正文由 `components/settings/AiSection.ets`
@@ -802,7 +802,7 @@ struct SettingsApi {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       PageLayout({
-        title: 'API 配置',
+        title: '模型',
         subtitle: this.saveHint.length > 0 ? this.saveHint : '',
         onBack: () => {
           router.back();

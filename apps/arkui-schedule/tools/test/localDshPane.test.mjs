@@ -41,8 +41,9 @@ describe('b69 外壳合并：rail 三节 + 默认 localDsh + 旧 id 回落', () 
     assert.match(RAIL, /export type ShellSection = 'localDsh' \| 'schedule' \| 'instances';/,
       'ShellSection 仅三个合法 id');
     assert.match(RAIL, /export const SHELL_SECTION_LOCAL_DSH: ShellSection = 'localDsh';/);
-    assert.match(RAIL, /export const SHELL_INFO_LOCAL_DSH: ShellSectionInfo = \{[\s\S]*?id: SHELL_SECTION_LOCAL_DSH,[\s\S]*?label: '本地 DSH',[\s\S]*?glyph: '✦'/,
-      '本地 DSH 节：id localDsh、标签 本地 DSH、图标 ✦');
+    assert.match(RAIL, /export const SHELL_INFO_LOCAL_DSH: ShellSectionInfo = \{[\s\S]*?id: SHELL_SECTION_LOCAL_DSH,[\s\S]*?label: '本机 DSH',[\s\S]*?glyph: '✦'/,
+      '本机 DSH 节：id localDsh、标签 本机 DSH、图标 ✦');
+    assert.equal(RAIL.includes("label: '本地 DSH'"), false, 'rail 不得残留旧标签「本地 DSH」');
     assert.match(RAIL, /@Prop section: ShellSection = SHELL_SECTION_LOCAL_DSH;/, 'rail 默认节必须是 localDsh');
     assert.match(RAIL, /return SHELL_INFO_LOCAL_DSH;/, '未知 / 旧 id fail-closed 回落默认节');
     assert.equal(/SHELL_INFO_DOTS|SHELL_INFO_CLOUD_CHAT|SHELL_SECTION_DOTS|SHELL_SECTION_CLOUD_CHAT|'dots'|'cloudChat'/.test(RAIL), false,
@@ -91,11 +92,14 @@ describe('b69 外壳合并：rail 三节 + 默认 localDsh + 旧 id 回落', () 
 });
 
 describe('b69 合并面板：一入口 / 一列表 / 一新建', () => {
-  test('B69-P1 标题与三要素各恰好一处：本地 DSH / 打开本地 DSH / 同步会话（只读） / 新建电脑端会话', () => {
-    assert.equal(countOf(PANE, "Text('本地 DSH')"), 1, '标题「本地 DSH」恰好一处');
-    assert.equal(countOf(PANE, "label: '打开本地 DSH'"), 1, '恰好一个「打开本地 DSH」按钮');
+  test('B69-P1 标题与三要素各恰好一处：本机 DSH / 打开本机 DSH / 同步会话（只读） / 在电脑上新建会话', () => {
+    assert.equal(countOf(PANE, "Text('本机 DSH')"), 1, '标题「本机 DSH」恰好一处');
+    assert.equal(countOf(PANE, "label: '打开本机 DSH'"), 1, '恰好一个「打开本机 DSH」按钮');
     assert.equal(countOf(PANE, "Text('同步会话（只读）')"), 1, '恰好一个「同步会话（只读）」列表标题');
-    assert.equal(countOf(PANE, "label: '新建电脑端会话'"), 1, '恰好一个「新建电脑端会话」按钮');
+    assert.equal(countOf(PANE, "label: '在电脑上新建会话'"), 1, '恰好一个「在电脑上新建会话」按钮');
+    for (const old of ["Text('本地 DSH')", "label: '打开本地 DSH'", "label: '新建电脑端会话'"]) {
+      assert.equal(PANE.includes(old), false, `合并面板不得残留旧文案「${old}」`);
+    }
     assert.equal(countOf(PANE, 'ChatCreateSheet({'), 1, '新建弹层只装配一次既有 ChatCreateSheet');
     assert.equal(/DotsPane|CloudChatPane|Text\('dots'\)|Text\('云端对话'\)/.test(PANE), false,
       '合并面板不得再出现旧分段标题 / 旧面板名');

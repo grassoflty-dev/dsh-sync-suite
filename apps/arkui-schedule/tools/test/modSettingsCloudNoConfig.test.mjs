@@ -98,9 +98,9 @@ describe('mod-cloud-chat-no-config-note：零设置面（说明绝迹）+ 空态
     // 合并面板的旧锚点（REASON_CLOUD /「即将迁入」历史注释）不再存在于新文件；正向钉住三件新事实。
     assert.equal(/REASON_CLOUD|会话列表与只读详情即将迁入|即将迁入/.test(PANE), false,
       '旧云端占位 / 历史锚点不得在合并后的本地 DSH 面板复活');
-    assert.match(PANE, /Text\('本地 DSH'\)/, '合并面板标题是「本地 DSH」');
+    assert.match(PANE, /Text\('本机 DSH'\)/, '合并面板标题是「本机 DSH」');
     assert.match(PANE, /Text\('同步会话（只读）'\)/, '合并列表标题是「同步会话（只读）」');
-    assert.match(PANE, /label: '新建电脑端会话'/, '新建入口是「新建电脑端会话」');
+    assert.match(PANE, /label: '在电脑上新建会话'/, '新建入口是「在电脑上新建会话」');
   });
 
   test('列表 / 会话导航 / 同步路径都在：删的是说明，不是功能', () => {

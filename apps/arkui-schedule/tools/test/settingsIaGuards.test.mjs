@@ -60,7 +60,7 @@ const DESTINATIONS = [
     struct: 'struct Instances'
   },
   { label: '数据导入导出', route: 'pages/SettingsExportImport', read: readExportPage, struct: 'struct SettingsExportImport' },
-  { label: 'API 配置', route: 'pages/SettingsApi', read: readApiPage, struct: 'struct SettingsApi' }
+  { label: '模型', route: 'pages/SettingsApi', read: readApiPage, struct: 'struct SettingsApi' }
 ];
 const ROUTE_LITERALS = DESTINATIONS.map(({ route }) => `'${route}'`);
 
@@ -127,7 +127,7 @@ describe('mod-settings-ia-guards：设置信息架构整体契约', () => {
       assert.equal(root.includes(control), false, `根页只做导航，不得出现配置控件 ${control}`);
     }
     // 正证据：根页不是被删空，而是仍有导航骨架（四行的细节由 B2-19/B2-20、C5 钉住）。
-    assert.equal(countRows(root), 4, '根页仍是四行导航菜单（同步仓库 / 远程实例 / 数据导入导出 / API 配置）');
+    assert.equal(countRows(root), 4, '根页仍是四行导航菜单（同步仓库 / 远程实例 / 数据导入导出 / 模型）');
     // mod-app-instance-delete-in-row：删除入口搬到「远程实例」列表每一行后，根页**不得**再留
     // 第五行或它的路由常量——只改计数而不查残留，会让「行删了但路由/常量还在」静默过关。
     assert.equal(root.includes("title: '删除实例'"), false, '根页不得残留「删除实例」行');
@@ -179,11 +179,11 @@ describe('mod-settings-ia-guards：设置信息架构整体契约', () => {
   test('IA-06 四目的地之间无横跳：没有 pushUrl 到另一设置页，真页面只 router.back()', () => {
     for (const { label, read } of DESTINATIONS) {
       const code = stripComments(read());
-      if (label === 'API 配置') {
-        // b65：API 配置页新增「本机 DSH 模型」行，唯一允许的 pushUrl 必须经平台钩子取路由
+      if (label === '模型') {
+        // b65：模型页新增「本机 DSH 模型」行，唯一允许的 pushUrl 必须经平台钩子取路由
         // （共享层返回空串，Android 不可达）；仍然禁止任何设置目的地路由字面量 / 横向跳转。
         const pushes = [...code.matchAll(/router\.pushUrl\(([\s\S]*?)\)/g)].map((match) => match[1]);
-        assert.equal(pushes.length, 1, 'API 配置页只允许一处 pushUrl（本机 DSH 模型行）');
+        assert.equal(pushes.length, 1, '模型页只允许一处 pushUrl（本机 DSH 模型行）');
         assert.ok(code.includes('const route: string = embeddedProviderPageRoute();'),
           'pushUrl 的目标必须先经平台钩子 embeddedProviderPageRoute() 取得');
         assert.ok(pushes[0].includes('{ url: route }'),
@@ -196,7 +196,7 @@ describe('mod-settings-ia-guards：设置信息架构整体契约', () => {
       }
     }
     // 三个真页面自带 PageLayout.onBack → router.back()；U-S5 已钉「不得再 push pages/Settings」。
-    for (const label of ['同步仓库', '数据导入导出', 'API 配置']) {
+    for (const label of ['同步仓库', '数据导入导出', '模型']) {
       const code = stripComments(DESTINATIONS.find((d) => d.label === label).read());
       assert.match(code, /router\.back\(\)/, `${label} 页返回必须走 router.back()`);
     }

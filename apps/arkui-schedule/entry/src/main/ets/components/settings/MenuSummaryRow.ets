@@ -25,7 +25,7 @@ import { rowHintOf } from '../../model/summaryResolve';
 
 @Component
 export struct MenuSummaryRow {
-  /** 行标题（静态文案：同步仓库 / 远程实例 / 数据导入导出 / API 配置）。 */
+  /** 行标题（静态文案：同步仓库 / 远程实例 / 数据导入导出 / 模型）。 */
   @Prop title: string = '';
   /** 行摘要（`@State`，三态模型的唯一出口文案；成功、失败、附注都在这一行里）。 */
   @Prop summary: string = '';

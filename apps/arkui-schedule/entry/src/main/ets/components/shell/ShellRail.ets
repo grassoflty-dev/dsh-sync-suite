@@ -2,11 +2,11 @@
  * 左侧导航轨（mod-shell-rail / S1；b69 mod-app-entry-merge 合并为三节）——只做「三个平级 section 的选择 + 设置出口」。
  *
  * 契约：
- * - 三节是**平级**的：本地 DSH / 日程 / 远程 DSH，顺序固定，视觉权重完全相同；
+ * - 三节是**平级**的：本机 DSH / 日程 / 远程 DSH，顺序固定，视觉权重完全相同；
  *   选中态只改底色与字色（外加一条 2vp 品牌竖条，沿用 UI-DESIGN §4 的既有选中语义），
  *   不加图标、角标或主按钮，因此不存在「哪个更重要」的暗示。
  * - 旧的 `dots` / `cloudChat` 不再是合法 section id：父页面 `parseSection` 把未知 / 旧值
- *   fail-closed 回落默认节（本地 DSH）；section 只活在内存里，不落盘、不做迁移。
+ *   fail-closed 回落默认节（本机 DSH）；section 只活在内存里，不落盘、不做迁移。
  * - 本组件**不导航、不碰 store、不调 router**：当前节与三个回调全部由父页面传入
  *   （S2 的 shell 页面持有 `@State section` 并决定换哪个子页 / 何时 push 设置页）。
  * - 两种形态共用同一份列表：常驻轨 240vp（横屏 / 宽屏），紧凑抽屉 72vp（icon-only，
@@ -59,10 +59,10 @@ export interface ShellSectionInfo {
   glyph: string;
 }
 
-/** 本地 DSH：打开内嵌本机宿主 + 只读同步会话列表 + 新建电脑端会话。 */
+/** 本机 DSH：打开内嵌本机宿主 + 只读同步会话列表 + 在电脑上新建会话。 */
 export const SHELL_INFO_LOCAL_DSH: ShellSectionInfo = {
   id: SHELL_SECTION_LOCAL_DSH,
-  label: '本地 DSH',
+  label: '本机 DSH',
   glyph: '✦'
 };
 
@@ -88,7 +88,7 @@ export const SHELL_SECTION_ORDER: ShellSectionInfo[] = [
 ];
 
 /**
- * id → 展示信息；未知值 fail-closed 回落到默认节本地 DSH（不渲染空白行）。
+ * id → 展示信息；未知值 fail-closed 回落到默认节本机 DSH（不渲染空白行）。
  *
  * 父页面若从字符串/持久化值转过来，仍走这个查表，不必自己判空。
  */

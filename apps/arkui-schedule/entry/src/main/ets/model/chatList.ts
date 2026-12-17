@@ -1,5 +1,5 @@
 /**
- * 「云端对话」列表 / 详情的**纯逻辑层**（零 SDK import）。
+ * 「同步会话」列表 / 详情的**纯逻辑层**（零 SDK import）。
  *
  * 数据形态见 `docs/CHAT-SYNC.md` §2：
  * - `chats/index.jsonl`：**只追加**的列表投影，一行
@@ -42,8 +42,8 @@ import type { DeclarationKind } from './chatDeclaration';
 
 /**
  * 会话种类（`docs/CLOUD-CHAT-AND-DOTS.md` §2/§3）：
- * - `cloud` = 纯云端对话（存储侧写 `kind:"chat"` 或缺 `kind` 的历史行都归到这里）；
- * - `dots` = 与 dots 对话。
+ * - `cloud` = 官方对话会话（存储侧写 `kind:"chat"` 或缺 `kind` 的历史行都归到这里）；
+ * - `dots` = Dots 模式。
  *
  * 页面顶部分段按此字段过滤；旧行不写盘、只在读侧补默认值。
  */
@@ -52,7 +52,7 @@ export type ChatKind = 'cloud' | 'dots';
 /**
  * 会话 preset（**不是**上面的 `ChatKind` 分段）：事实来自 workspace 根
  * `docs/RESEARCH-chat-preset.md` §5.1 的 `agentPreset` 投影。
- * - `chat` = 云端对话模式，允许进平板列表 / 被隐藏；
+ * - `chat` = 官方对话模式，允许进平板列表 / 被隐藏；
  * - `dots` = dots 对话模式，同为云端种类，允许进平板列表（落到 dots 段）；
  * - `other` = standard（工作会话）/ 缺字段 / 未知 id / 读不到 —— 一律不可见、不可隐藏（fail-closed）。
  *
@@ -319,7 +319,7 @@ function normalizeTitle(value: string | undefined): string {
  * - `dots`（忽略大小写与首尾空白）→ `'dots'`；
  * - 缺字段 / 空串 / `chat` / 任何未知值 → `'cloud'`。
  *
- * 历史索引行没有 `kind`，设计稿存储侧用 `chat` 表示纯云端对话；两种都归到 `'cloud'`，
+ * 历史索引行没有 `kind`，设计稿存储侧用 `chat` 表示官方对话；两种都归到 `'cloud'`，
  * 这样分段切换不会因为一条脏数据把会话藏起来（fail-open 到默认段，而不是丢行）。
  */
 function normalizeChatKind(value: string | undefined): ChatKind {
@@ -951,7 +951,7 @@ export function groupChatsByTime(
   return groups;
 }
 
-// ---------------------------------------------------------------- 会话 preset（云端对话准入）
+// ---------------------------------------------------------------- 会话 preset（会话准入）
 
 /** session.jsonl 里只声明 preset 投影要用的键；其它行内容一概不读。 */
 interface SessionPresetLine {

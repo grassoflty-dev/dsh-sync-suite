@@ -522,7 +522,7 @@ describe('D-06..D-10 源码守卫：删除入口住在远程实例列表的每�
       ["title: '同步仓库'", 'ROUTE_SYNC', "'pages/SettingsSync'"],
       ["title: '远程实例'", 'ROUTE_INSTANCES', "'pages/Instances'"],
       ["title: '数据导入导出'", 'ROUTE_DATA', "'pages/SettingsExportImport'"],
-      ["title: 'API 配置'", 'ROUTE_API', "'pages/SettingsApi'"]
+      ["title: '模型'", 'ROUTE_API', "'pages/SettingsApi'"]
     ];
     for (const [title, route, target] of rows) {
       assert.ok(root.includes(title), `设置根页缺少行：${title}`);

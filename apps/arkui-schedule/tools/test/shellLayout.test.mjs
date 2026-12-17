@@ -84,7 +84,7 @@ const PANES = [
  * 「禁用主操作 + typed 原因」与「空态标题」（原 dots 面板的只读授权行与禁用动作随合并保留）。
  */
 const SCAFFOLDS = [
-  { name: 'LocalDshPane', file: 'LocalDshPane.ets', label: '本地 DSH', action: '发指令', reason: 'this.refusalReason', empty: '还没有同步会话' }
+  { name: 'LocalDshPane', file: 'LocalDshPane.ets', label: '本机 DSH', action: '发指令', reason: 'this.refusalReason', empty: '还没有同步会话' }
 ];
 const DOTS_SUBTITLE = '同步会话只读查看，暂不能发指令。';
 const OLD_DOTS_SUBTITLE = 'dots 可查看实例并对会话发指令，所有操作需你确认。';
@@ -330,16 +330,19 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
         `${name} 不得保留禁用输入框 / 假发送入口`);
     }
     // b69 合并（old→new，收紧）：原 dots / 云端对话两面板合并为 LocalDshPane；旧云端占位 / 历史锚点
-    // 必须绝迹，合并面板必须带「本地 DSH」标题与三件新事实（宿主入口 / 合并列表 / 新建电脑端会话）。
+    // 必须绝迹，合并面板必须带「本机 DSH」标题与三件新事实（宿主入口 / 合并列表 / 在电脑上新建会话）。
     const merged = PANE_SOURCE.get('LocalDshPane');
     const mergedBody = paneBody('LocalDshPane');
-    assert.match(mergedBody, /Text\('本地 DSH'\)/, '合并面板页头保留「本地 DSH」标题');
+    assert.match(mergedBody, /Text\('本机 DSH'\)/, '合并面板页头保留「本机 DSH」标题');
+    assert.equal(mergedBody.includes("Text('本地 DSH')"), false, '合并面板不得残留旧标题「本地 DSH」');
     assert.equal(/REASON_CLOUD|REASON_DOTS|新建对话|即将迁入|\.enabled\(false\)/.test(
       merged.replace(/\.enabled\(false\)/, '')), false,
       '合并面板不得残留旧云端 / 旧 dots 占位说明或第二处禁用入口');
-    assert.match(merged, /label: '打开本地 DSH'/, '合并面板必须有唯一宿主入口「打开本地 DSH」');
+    assert.match(merged, /label: '打开本机 DSH'/, '合并面板必须有唯一宿主入口「打开本机 DSH」');
+    assert.equal(merged.includes("label: '打开本地 DSH'"), false, '合并面板不得残留旧「打开本地 DSH」');
     assert.match(merged, /Text\('同步会话（只读）'\)/, '合并面板必须有「同步会话（只读）」列表标题');
-    assert.match(merged, /label: '新建电脑端会话'/, '合并面板必须有唯一「新建电脑端会话」入口');
+    assert.match(merged, /label: '在电脑上新建会话'/, '合并面板必须有唯一「在电脑上新建会话」入口');
+    assert.equal(merged.includes("label: '新建电脑端会话'"), false, '合并面板不得残留旧「新建电脑端会话」');
     for (const gone of ['DotsPane.ets', 'CloudChatPane.ets']) {
       assert.equal(existsSync(new URL(gone, PANE_DIR)), false, `旧面板 ${gone} 必须已合并删除`);
     }
@@ -571,11 +574,13 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
       '远程 DSH（设置模式）：添加实例');
     assert.match(PANE_SOURCE.get('LocalDshPane'), /发指令/, '本地 DSH：发指令（禁用并携带 typed 原因）');
     // mod-shell-cloud-chat-pane（b69 retarget，old→new，收紧）：合并面板已落真合并列表，
-    // 旧「新建对话」假入口绝迹；新的唯一入口是「新建电脑端会话」。
+    // 旧「新建对话」假入口绝迹；新的唯一入口是「在电脑上新建会话」（b73 新标签）。
     assert.equal(/新建对话/.test(PANE_SOURCE.get('LocalDshPane')), false,
       '本地 DSH：旧「新建对话」禁用主操作绝迹');
-    assert.match(PANE_SOURCE.get('LocalDshPane'), /label: '新建电脑端会话'/,
-      '本地 DSH：唯一新建入口是「新建电脑端会话」');
+    assert.match(PANE_SOURCE.get('LocalDshPane'), /label: '在电脑上新建会话'/,
+      '本地 DSH：唯一新建入口是「在电脑上新建会话」');
+    assert.equal(PANE_SOURCE.get('LocalDshPane').includes("label: '新建电脑端会话'"), false,
+      '本地 DSH：不得残留旧「新建电脑端会话」标签');
   });
 
   // mod-pane-header-nav-dedupe（新增正向守卫）：跨节导航只在 rail；面板页头只放 pane 专属动作。
@@ -634,8 +639,8 @@ describe('外壳布局：单 flex 层 + 四面板保活 + 抽屉', () => {
       'chatStore.prepare(', 'chatStore.listChats()', 'ChatListResult', 'sortChats(',
       'chatSummaryLine(item)', 'ForEach(', 'LoadingState(', 'ErrorState(',
       'EmptyState(', 'showAction: false', 'const EMPTY_LOCAL_DSH_TITLE', 'const EMPTY_LOCAL_DSH_DETAIL',
-      "label: '打开本地 DSH'", "label: '新建电脑端会话'", "Text('同步会话（只读）')",
-      "Text('本地 DSH')", "@StorageLink('embeddedHost.statusLine')"
+      "label: '打开本机 DSH'", "label: '在电脑上新建会话'", "Text('同步会话（只读）')",
+      "Text('本机 DSH')", "@StorageLink('embeddedHost.statusLine')"
     ]) {
       assert.ok(raw.includes(token), `合并面板必须拥有 ${token}`);
     }

@@ -41,8 +41,10 @@ test('P1a: 应用启动路径不启动内嵌宿主（EntryAbility 只经平台�
 
 test('P1a: 懒启动入口只在合并后的本地 DSH 面板（恰好一处），且走平台钩子（共享层零字面量）', () => {
   const src = LOCAL_DSH;
-  assert.equal((src.match(/label: '打开本地 DSH'/g) ?? []).length, 1,
-    '合并后的本地 DSH 面板必须恰好一处「打开本地 DSH」入口按钮');
+  assert.equal((src.match(/label: '打开本机 DSH'/g) ?? []).length, 1,
+    '合并后的本机 DSH 面板必须恰好一处「打开本机 DSH」入口按钮');
+  assert.equal((src.match(/label: '打开本地 DSH'/g) ?? []).length, 0,
+    '不得残留旧「打开本地 DSH」按钮');
   assert.equal((src.match(/embeddedHostPageRoute\(\)/g) ?? []).length >= 1, true,
     '路由须经平台钩子');
   assert.equal(/embeddedHostPageRoute\(\)\.length > 0/.test(src), true,

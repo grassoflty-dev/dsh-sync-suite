@@ -1,7 +1,7 @@
 /**
  * 本机 DSH 模型设置页（b65，HarmonyOS 覆盖层专用）。
  *
- * 设计原文：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`。入口在 设置 → API 配置 → 「本机 DSH 模型」行
+ * 设计原文：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`。入口在 设置 → 模型 → 「本机 DSH 模型」行
  * （Settings 根页仍恰好四行）。本页只配置**本应用嵌入的本机 DSH** 的 provider + 模型 + API Key：
  * - AI 源复用 `model/aiProvider.ts` 的 `AI_PROVIDERS` 预设；模型 id 可编辑，切换预设时从该源默认模型回填；
  * - 接口地址只在「自定义（OpenAI 兼容）」源显示，校验与归一仍走纯模型；

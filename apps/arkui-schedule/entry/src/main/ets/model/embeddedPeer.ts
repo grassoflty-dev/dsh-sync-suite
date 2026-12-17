@@ -1,7 +1,7 @@
 /**
  * 内嵌 dsh-dots 插件的仓库只读指针（b66 阶段一，纯模型：零 SDK import、零 IO）。
  *
- * 背景：内嵌本地 DSH 宿主里的 dsh-dots 插件要读应用已同步下来的仓库工作副本，
+ * 背景：内嵌本机 DSH 宿主里的 dsh-dots 插件要读应用已同步下来的仓库工作副本，
  * 但插件进程拿不到 ArkTS 侧的 `filesDir`。因此由宿主在启动 Node 前把
  * `<filesDir>/git-repo` 作为 env 值传入；插件只读，不写仓库，也不调用 git。
  *

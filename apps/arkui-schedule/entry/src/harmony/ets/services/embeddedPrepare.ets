@@ -1,5 +1,5 @@
 /**
- * 内嵌本地 DSH「准备」服务（b64 P1c，HarmonyOS 覆盖层专用）。
+ * 内嵌本机 DSH「准备」服务（b64 P1c，HarmonyOS 覆盖层专用）。
  *
  * ## 它解决什么
  * 真机实测（`<filesDir>/payload/app.log`，2026-12-14 19:30 +08）：
@@ -31,7 +31,7 @@
  * 才允许在页内重试（`PrepareRetry.REPREPARE`），页面首帧超时则允许重新 loadUrl（`RELOAD_WEB`）。
  *
  * ## 与面板的关系（b64 P1c 要求 C）
- * 云端 / dots 面板的「本地 DSH」入口用 `@StorageLink('embeddedHost.statusLine')` 读**同一个**状态行
+ * 应用面板的「本机 DSH」入口用 `@StorageLink('embeddedHost.statusLine')` 读**同一个**状态行
  * （`statusLine()`）；共享层（Android）永远读到空串，入口文案不受影响。面板不新增 @State，
  * 因此现有「dots 面板恰好八个 @State」的结构守卫一字不动。
  */

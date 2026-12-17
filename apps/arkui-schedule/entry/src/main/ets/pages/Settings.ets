@@ -1,7 +1,7 @@
 /**
  * 设置根页（mod-settings-root）：**恰好四行菜单**，每行 push 一个真实路由子页。
  *
- * 四行（顺序固定）：同步仓库 / 远程实例 / 数据导入导出 / API 配置。
+ * 四行（顺序固定）：同步仓库 / 远程实例 / 数据导入导出 / 模型。
  * 本页**没有**删除实例的入口：删除挪到「远程实例」列表的每一行上（`pages/panes/InstancesPane.ets`，
  * 首页「远程 DSH」分段装配的也是同一个面板）；原先那个独立的删除子页 `pages/SettingsInstances` 已不存在。
  * 本页**不渲染任何 section body**：原长滚动的实现搬到
@@ -11,7 +11,7 @@
  * - 同步仓库 = 仓库主机 + `已同步·HH:MM` / `失败：原因`（settingsStore 的 lastSyncAt / lastSyncError）；
  * - 远程实例 = `N 个实例`（instanceStore.list()）；
  * - 数据导入导出 = 上次导出 / 导入时刻或 `未导出`（AppStorage 中落盘成功后写入的时刻）；
- * - API 配置 = `服务 · 模型`（settingsStore 的 aiProviderId / aiModel，走预设表取展示名）。
+ * - 模型 = `服务 · 模型`（settingsStore 的 aiProviderId / aiModel，走预设表取展示名）。
  *
  * 「关于」原本在长滚动里是一整节（版本 / 平台 / 深色模式 / 隐私弹层）。本模块按设计
  * 只在页脚保留版本号一行；其余内容随实现宿主留存、暂不挂在任何路由上，待后续模块
@@ -292,7 +292,7 @@ struct Settings {
     return instancesRow(unread, note);
   }
 
-  /** 「API 配置」行：源 / 模型展示名；算不出来就保留上一次的值（不把这两行拖回占位）。 */
+  /** 「模型」行：源 / 模型展示名；算不出来就保留上一次的值（不把这两行拖回占位）。 */
   private apiSummaryOf(settings: ScheduleSettings): string {
     try {
       return apiRowSummary(
@@ -469,7 +469,7 @@ struct Settings {
               .strokeWidth(DIVIDER)
               .color($r('app.color.divider'))
             MenuSummaryRow({
-              title: 'API 配置',
+              title: '模型',
               summary: this.apiSummary,
               retryable: false,
               onTap: () => {

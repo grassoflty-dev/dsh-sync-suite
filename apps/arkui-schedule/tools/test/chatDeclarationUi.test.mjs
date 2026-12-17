@@ -244,23 +244,25 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
 
   test('CDU-04 每个面恰好一个新建入口，两段都渲染（不再有「只在云端段」的分支）', () => {
     for (const [label, code] of [['pages/Chats.ets', CHATS]]) {
-      assert.equal((code.match(/label: '新建电脑端会话'/g) ?? []).length, 1,
-        `${label} 必须恰好一个「新建电脑端会话」入口（kind 在弹层里选，不是每段一个按钮）`);
+      assert.equal((code.match(/label: '在电脑上新建会话'/g) ?? []).length, 1,
+        `${label} 必须恰好一个「在电脑上新建会话」入口（kind 在弹层里选，不是每段一个按钮）`);
       assert.equal((code.match(/label: '新建云端对话'/g) ?? []).length, 0,
         `${label} 不得残留旧「新建云端对话」标签`);
+      assert.equal((code.match(/label: '新建电脑端会话'/g) ?? []).length, 0,
+        `${label} 不得残留旧「新建电脑端会话」标签`);
       assert.equal(/ChatPendingList/.test(code), false, `${label} 不得再装配 ChatPendingList`);
     }
     // b35 的「只有云端段才有新建按钮」随 kind 选择一起作废：那段条件不在渲染树里了。
     assert.equal(/if \(this\.kind === 'cloud'\) \{/.test(CHATS), false,
       'Chats.ets 不得再用「只在云端段」的 if 包住新建入口');
     // b69 retarget（CDU-04 后半，old→new，范围跟随合并）：旧 dots / 云端两个面板合并为 LocalDshPane，
-    // 合并面板恰好一个「新建电脑端会话」入口（种类在弹层里选：官方对话 / Dots 模式），
+    // 合并面板恰好一个「在电脑上新建会话」入口（种类在弹层里选：官方对话 / Dots 模式），
     // 且不得再使用旧的两个标签（那会让默认种类与标签不一致）。
     assert.equal(/新建 dots|新建dots/.test(CHATS), false, 'Chats 页不得新造 dots 专用新建按钮');
-    assert.equal((LOCAL_DSH.match(/label: '新建电脑端会话'/g) ?? []).length, 1,
-      'LocalDshPane 必须恰好一个新建入口（标签逐字为「新建电脑端会话」）');
-    assert.equal((LOCAL_DSH.match(/label: '新建云端对话'/g) ?? []).length, 0,
-      'LocalDshPane 不得用旧「新建云端对话」标签');
+    assert.equal((LOCAL_DSH.match(/label: '在电脑上新建会话'/g) ?? []).length, 1,
+      'LocalDshPane 必须恰好一个新建入口（标签逐字为「在电脑上新建会话」）');
+    assert.equal((LOCAL_DSH.match(/label: '新建电脑端会话'/g) ?? []).length, 0,
+      'LocalDshPane 不得残留旧「新建电脑端会话」标签');
     assert.equal((LOCAL_DSH.match(/label: '新建 dots 对话'/g) ?? []).length, 0,
       'LocalDshPane 不得用旧「新建 dots 对话」标签');
     assert.equal(/ChatPendingList/.test(LOCAL_DSH), false, 'LocalDshPane 不得再装配 ChatPendingList');
@@ -447,14 +449,14 @@ describe('b40 平板 UI：声明的落点（弹层 / 列表 / 详情）', () => 
     assert.match(sheetRegion, /busy: this\.creating,/, '弹层 busy 必须接本面板 creating（三态之一）');
     assert.match(sheetRegion, /reason: this\.createReason,/, '弹层 reason 必须接本面板 createReason（三态之一）');
     const buildRegion = builderRegion(LOCAL_DSH, 'build');
-    assert.equal((buildRegion.match(/label: '新建电脑端会话'/g) ?? []).length, 1,
-      'build() 里必须恰好一个「新建电脑端会话」入口（渲染树内，不是注释 / 死代码）');
+    assert.equal((buildRegion.match(/label: '在电脑上新建会话'/g) ?? []).length, 1,
+      'build() 里必须恰好一个「在电脑上新建会话」入口（渲染树内，不是注释 / 死代码）');
     assert.match(buildRegion, /variant: 'primary',/, '入口必须是主操作档');
     assert.match(buildRegion, /block: true,/, '入口必须全宽');
     assert.match(buildRegion, /this\.createReason = '';/, '打开入口必须先清上次失败原因');
     assert.match(buildRegion, /this\.showCreateSheet = true;/, '入口点击必须置位 showCreateSheet 打开弹层');
-    assert.ok(buildRegion.indexOf("label: '新建电脑端会话'") > 0 &&
-      buildRegion.indexOf("label: '新建电脑端会话'") < buildRegion.indexOf('if (this.errorText.length > 0)'),
+    assert.ok(buildRegion.indexOf("label: '在电脑上新建会话'") > 0 &&
+      buildRegion.indexOf("label: '在电脑上新建会话'") < buildRegion.indexOf('if (this.errorText.length > 0)'),
       '入口必须在四态条件之前无条件渲染（空态 / 加载 / 错误时同样可达）');
     assert.match(buildRegion, /\.bindSheet\(this\.showCreateSheet, this\.CreateSheet\(\),/,
       '弹层必须经 bindSheet 绑在根 Scroll 上（保活面板 Hidden 不卸载，切回仍可达）');

@@ -250,7 +250,8 @@ test('M-11 API 子页渲染真实正文：服务 / 模型 + 保存，无高级 /
   const page = readApiPage();
   const section = readSettingsFile('components/settings/AiSection.ets');
 
-  assert.match(page, /title: 'API 配置'/, '页头标题');
+  assert.match(page, /title: '模型'/, '页头标题');
+  assert.equal(page.includes("title: 'API 配置'"), false, '页头不得残留旧标题「API 配置」');
   assert.match(page, /Button\('保存'\)/, '唯一主操作「保存」');
   assert.match(page, /Scroll\(this\.pageScroller\)/, '自带唯一 Scroll');
   assert.match(page, /PageLayout\(\{/, '自带 PageLayout，不是薄壳');

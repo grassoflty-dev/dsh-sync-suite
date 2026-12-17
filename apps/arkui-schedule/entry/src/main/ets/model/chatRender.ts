@@ -1,5 +1,5 @@
 /**
- * 「云端对话」助手正文的 **Markdown 纯解析器**（Phase-1 子集 + Phase-2a 原生 GFM 管道表；
+ * 「同步会话」助手正文的 **Markdown 纯解析器**（Phase-1 子集 + Phase-2a 原生 GFM 管道表；
  * 零 SDK import、无 IO、绝不抛）。
  *
  * 在流水线里的位置（b59/b60 契约，本文件一律不碰）：

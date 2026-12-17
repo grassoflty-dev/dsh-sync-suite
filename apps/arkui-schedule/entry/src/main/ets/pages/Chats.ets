@@ -1,10 +1,10 @@
 /**
- * 云端对话 · 会话列表（内容只读；每条会话可单条删除；两段都能新建）。
+ * 同步会话 · 会话列表（内容只读；每条会话可单条删除；两段都能新建）。
  *
  * 数据源：同步仓库工作副本里的 `chats/index.jsonl` + `chat-declarations/<tab-id>.json`（见
  * `services/chatStore.ets` 与 `docs/CHAT-SYNC.md` §2.4）。页面做六件事：按投影 preset 分段
  * （`filterBySegment`，不读 index 的 `kind`）、搜索（`filterChats`）、按更新时间排序（`sortChats`）、
- * 点行跳只读详情、**逐行**「删除」打开确认 sheet（mod-app-chat-hide）、「新建电脑端会话」打开输入 sheet（b35 / b40）。
+ * 点行跳只读详情、**逐行**「删除」打开确认 sheet（mod-app-chat-hide）、「在电脑上新建会话」打开输入 sheet（b35 / b40）。
  *
  * 新建走的是**声明**（b40，`docs/CHAT-DECLARATION.md` §3）：`submitCreate()` 只调
  * `services/chatDeclarationStore.declare(title, kind)` 写一个 `chat-declarations/<tab-id>.json`；
@@ -26,18 +26,18 @@
  *
  * 顶部「官方对话 | Dots 模式」两段共用同一份列表、搜索、三态与下拉刷新：切换只重算
  * `visibleChats`，不重读磁盘也不丢数据（`docs/CLOUD-CHAT-AND-DOTS.md` §2）。首页两个入口
- * 经 `kind` 路由参数预选分段；两段都已有空态与列表，dots 行与云端行一样进只读详情 `pages/ChatDetail.ets`。
+ * 经 `kind` 路由参数预选分段；两段都已有空态与列表，两段的会话行一样进只读详情 `pages/ChatDetail.ets`。
  *
  * 页面骨架走 `PageLayout`（`docs/UI-DESIGN.md` §4）：标题栏返回按钮、白底无卡片、
  * 颜色只用 `$r('app.color.*')`、字号只用 `FONT`、触控目标 ≥ `TOUCH_MIN`。
- * **首页页头不动**（仍只有「今天 / ⚙ 设置」）：本页入口在「设置 → 云端对话」。
+ * **首页页头不动**（仍只有「今天 / ⚙ 设置」）。
  *
- * **no config surface**（mod-cloud-chat-no-config-note）：云端会话直接复用「设置 → 同步仓库」的 Git
+ * **no config surface**（mod-cloud-chat-no-config-note）：会话直接复用「设置 → 同步仓库」的 Git
  * 配置；本页没有独立设置面，不渲染配置行或机制说明段落；空态只陈述事实，配置仓库仍是前提但不是下一步按钮。
  *
  * 三种非常规状态（`docs/CHAT-APP.md` 逐字记录，`docs/STATE-UI.md` §4 组件化）：
  * - **加载中**：`LoadingState`（行内紧凑档），3 秒后可取消——取消只停止「等待」，后台读文件可能仍会完成；
- * - **空态**（`chats/index.jsonl` 与 `chat-declarations/` 都没有可读行，`ok:true`）：只讲事实——先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果；Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
+ * - **空态**（`chats/index.jsonl` 与 `chat-declarations/` 都没有可读行，`ok:true`）：只讲事实——先在设置里配置仓库；本页「在电脑上新建会话」可选「官方对话」或「Dots 模式」，内容会随后台同步到达；电脑上新建的会话也会同步过来；本页只读查看，暂不能发指令（逐字见 `EMPTY_CLOUD_DETAIL` / `EMPTY_DOTS_DETAIL`）；按产品规则不渲染同步 / 导出按钮，也不是一句「暂无数据」；
  * - **错误态**（读文件失败，`ok:false`）：`ErrorState` 三段式 + 诊断行 + 「重试」/「去设置」；
  * - **无匹配**（有会话但搜索词没命中）：提示清空搜索词，与「空态」区分开。
  *
@@ -92,7 +92,7 @@ const CHAT_LIST_ERROR_CODE: string = 'CHAT_LIST';
  */
 const EMPTY_CLOUD_TITLE: string = '还没有官方对话';
 const EMPTY_CLOUD_DETAIL: string =
-  '先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；本页「在电脑上新建会话」可选「官方对话」，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 /**
  * Dots 模式段空态：两条创建路径（本页新建弹层选「Dots 模式」/ 电脑上以 Dots 模式新建）+ 只读现状（没有假的输入框、没有按钮，也不承诺发指令）。
  *
@@ -101,7 +101,7 @@ const EMPTY_CLOUD_DETAIL: string =
  */
 const EMPTY_DOTS_TITLE: string = '还没有 Dots 模式';
 const EMPTY_DOTS_DETAIL: string =
-  'Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
+  'Dots 模式会话也可以在本页「在电脑上新建会话」（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
 
 /** 错误态文案：为什么失败由 `errorText` 运行时给。 */
 const ERROR_WHAT: string = '读取会话列表失败';
@@ -819,7 +819,7 @@ struct Chats {
   }
 
   /**
-   * 新建电脑端会话 sheet 的正文（b35 / b40）：标题输入 + 种类选择 + 失败原因 + 「取消 / 创建」全在
+   * 在电脑上新建会话 sheet 的正文（b35 / b40）：标题输入 + 种类选择 + 失败原因 + 「取消 / 创建」全在
    * `components/ChatCreateSheet` 里；候选文案一句都不在这里重写，提交仍走 `submitCreate()`。
    * 默认种类 = 当前分段（`initialSegment: this.kind`），用户仍可在弹层里改选另一段。
    */
@@ -862,7 +862,7 @@ struct Chats {
       // b40：**一个**新建入口，两段都渲染——种类在弹层里选（默认 = 当前分段），
       // 所以不再需要「云端段才有按钮」这条 b35 的分支，也没有第二份「待建会话」列表。
       ActionButton({
-        label: '新建电脑端会话',
+        label: '在电脑上新建会话',
         actionEnabled: true,
         disabledReason: '',
         busy: this.creating,
@@ -929,7 +929,7 @@ struct Chats {
     // 与 Detail/Edit/Index/Settings 保持同一形态：Stack 兜底，PageLayout 作为其唯一子节点。
     Stack({ alignContent: Alignment.TopStart }) {
       PageLayout({
-        title: '云端对话',
+        title: '同步会话',
         subtitle: this.subtitleText(),
         onBack: () => {
           router.back();

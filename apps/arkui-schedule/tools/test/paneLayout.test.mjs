@@ -58,7 +58,7 @@ const GRANT_MUTATION_APIS = ['instanceGrantStore.upsert(', 'instanceGrantStore.r
  */
 const CLOUD_CHAT = {
   name: 'LocalDshPane',
-  title: '本地 DSH',
+  title: '本机 DSH',
   emptyTitleConst: 'EMPTY_LOCAL_DSH_TITLE',
   emptyDetailConst: 'EMPTY_LOCAL_DSH_DETAIL'
 };
@@ -454,10 +454,13 @@ describe('面板诚实性：占位无假行 + 无全局导航', () => {
         `${scaffold.name} 不得保留禁用输入框 / 假发送入口`);
     }
     const merged = pane(CLOUD_CHAT.name);
-    assert.match(merged.body, /Text\('本地 DSH'\)/, '合并面板标题保留分段标题「本地 DSH」');
+    assert.match(merged.body, /Text\('本机 DSH'\)/, '合并面板标题保留分段标题「本机 DSH」');
     assert.match(merged.body, /Text\('同步会话（只读）'\)/, '合并面板有「同步会话（只读）」列表标题');
-    assert.match(merged.source, /label: '打开本地 DSH'/, '合并面板有唯一「打开本地 DSH」入口');
-    assert.match(merged.source, /label: '新建电脑端会话'/, '合并面板有唯一「新建电脑端会话」入口');
+    assert.match(merged.source, /label: '打开本机 DSH'/, '合并面板有唯一「打开本机 DSH」入口');
+    assert.match(merged.source, /label: '在电脑上新建会话'/, '合并面板有唯一「在电脑上新建会话」入口');
+    for (const old of ["Text('本地 DSH')", "label: '打开本地 DSH'", "label: '新建电脑端会话'"]) {
+      assert.equal(merged.source.includes(old), false, `合并面板不得残留旧文案「${old}」`);
+    }
     assert.equal(/新建对话|REASON_CLOUD|REASON_DOTS|即将迁入/.test(merged.source), false,
       '合并面板不得残留旧占位原因 / 旧入口标签');
     assert.equal((merged.source.match(/\.enabled\(false\)/g) ?? []).length, 1,

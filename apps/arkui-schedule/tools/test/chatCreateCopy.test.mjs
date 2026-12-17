@@ -51,17 +51,17 @@ import { ETS_ROOT, readEts, stripComments } from './helpers/etsSource.mjs';
 /** 何时何地都只有这一句现状句：本机已经创建，内容随后台同步到达。 */
 const NEW_DECLARED_DETAIL = '已在本机创建；内容会随后台同步到达';
 
-/** 官方对话空态（Chats.ets，b69 文案改用「官方对话」/「Dots 模式」后保持同一事实句）。 */
+/** 官方对话空态（Chats.ets，b69 文案改用「官方对话」/「Dots 模式」后保持同一事实句；b73 新建入口改为「在电脑上新建会话」）。 */
 const NEW_CLOUD_EMPTY =
-  '先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；本页「在电脑上新建会话」可选「官方对话」，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
-/** b69 合并面板空态（LocalDshPane：一张同步会话列表 + 新建电脑端会话；模式只在创建时选）。 */
+/** b69 合并面板空态（LocalDshPane：一张同步会话列表 + 在电脑上新建会话；模式只在创建时选；b73 新措辞）。 */
 const NEW_LOCAL_DSH_EMPTY =
-  '先在设置里配置仓库；电脑端会话可以在本页新建（选择「官方对话」或「Dots 模式」），内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；本页「在电脑上新建会话」可选「官方对话」或「Dots 模式」，内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
-/** Chats 页 Dots 模式段空态（本页能新建，所以逐字点名弹层里的选项）。 */
+/** Chats 页 Dots 模式段空态（本页能新建，所以逐字点名弹层里的选项；b73 新措辞）。 */
 const NEW_CHATS_DOTS_EMPTY =
-  'Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
+  'Dots 模式会话也可以在本页「在电脑上新建会话」（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。';
 
 /** b40 的诚实句：内容**还没到本机**。它说的是事实，不是审批，b46 必须原样留着。 */
 const KEPT_DECLARED_TITLE = '这个会话的内容还没同步过来';
@@ -257,6 +257,7 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
   });
 
   test('CCP-05 面板与 Chats 空态文案逐字钉住批准句，电脑只是额外来源', () => {
+    // b73 retarget：新版空态句引用按钮名「在电脑上新建会话」（不再写「本页新建」/「电脑端会话」）。
     const chats = sourceOf(PAGE_CHATS);
     const localDsh = sourceOf(PANE_LOCAL_DSH);
 
@@ -344,15 +345,18 @@ describe('新建会话文案（已在本机创建；内容会随后台同步到�
       'Chats.ets 必须从 chatConversation 引入共享预设显示名常量');
     assert.equal(countOf(chats, 'label: KIND_LABEL_CLOUD'), 1, '顶部分段左侧必须用 KIND_LABEL_CLOUD（官方对话）');
     assert.equal(countOf(chats, 'label: KIND_LABEL_DOTS'), 1, '顶部分段右侧必须用 KIND_LABEL_DOTS（Dots 模式）');
-    assert.equal(countOf(chats, "label: '新建电脑端会话'"), 1, '新建入口必须恰好一处「新建电脑端会话」');
+    assert.equal(countOf(chats, "label: '在电脑上新建会话'"), 1, '新建入口必须恰好一处「在电脑上新建会话」');
+    assert.equal(chats.includes("label: '新建电脑端会话'"), false, 'Chats.ets 不得残留旧「新建电脑端会话」标签');
     assert.ok(chats.includes('官方对话') && chats.includes('Dots 模式'), 'Chats.ets 空态文案必须点名官方对话 / Dots 模式');
 
     // 弹层标题与合并面板入口同名。
-    assert.equal(countOf(sheet, "const SHEET_TITLE: string = '新建电脑端会话';"), 1,
-      'ChatCreateSheet 标题必须是「新建电脑端会话」');
+    assert.equal(countOf(sheet, "const SHEET_TITLE: string = '在电脑上新建会话';"), 1,
+      'ChatCreateSheet 标题必须是「在电脑上新建会话」');
+    assert.equal(sheet.includes("const SHEET_TITLE: string = '新建电脑端会话';"), false,
+      'ChatCreateSheet 不得残留旧标题「新建电脑端会话」');
 
     // 旧文案（含注释）在两份文件里绝迹。
-    for (const old of ['纯云端对话', 'dots 对话', 'Dots 对话', '新建云端对话']) {
+    for (const old of ['纯云端对话', 'dots 对话', 'Dots 对话', '新建云端对话', '新建电脑端会话', '本地 DSH', 'API 配置']) {
       assert.equal(chatsRaw.includes(old), false, `pages/Chats.ets 不得残留旧文案「${old}」（含注释）`);
       assert.equal(sheetRaw.includes(old), false, `ChatCreateSheet.ets 不得残留旧文案「${old}」（含注释）`);
     }

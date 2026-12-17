@@ -506,7 +506,8 @@ test('U-S2 外壳页头标题是分段标签；合并面板保留 typed 禁用�
   // b69 合并：原 dots / 云端对话面板变为 LocalDshPane，标题改为「本地 DSH」，只读原因与禁用动作保留，
   // 旧过度承诺 / 占位文案与旧两节标签绝迹。
   const merged = PANE_CODES[0]
-  assert.match(merged, /Text\('本地 DSH'\)/, '缺少分段标签「本地 DSH」')
+  assert.match(merged, /Text\('本机 DSH'\)/, '缺少分段标签「本机 DSH」')
+  assert.equal(merged.includes("Text('本地 DSH')"), false, '合并面板不得残留旧标签「本地 DSH」')
   assert.equal(merged.includes('指令确认闸尚未接线'), false,
     '合并面板不得再手写「指令确认闸尚未接线」')
   assert.match(merged, /placeholderRefusalReason\(\{/,
@@ -514,14 +515,17 @@ test('U-S2 外壳页头标题是分段标签；合并面板保留 typed 禁用�
   assert.match(merged, /发指令（\$\{this\.refusalReason\}）/, '合并面板禁用动作必须把原因渲染在 Text 上')
   assert.equal(/REASON_[A-Z]+|新建对话|即将迁入/.test(merged), false,
     '合并面板不得残留旧占位 / 旧云端禁用原因')
-  assert.match(merged, /label: '打开本地 DSH'/, '合并面板必须有唯一宿主入口「打开本地 DSH」')
+  assert.match(merged, /label: '打开本机 DSH'/, '合并面板必须有唯一宿主入口「打开本机 DSH」')
+  assert.equal(merged.includes("label: '打开本地 DSH'"), false, '合并面板不得残留旧「打开本地 DSH」')
   assert.match(merged, /Text\('同步会话（只读）'\)/, '合并面板必须有「同步会话（只读）」列表标题')
-  assert.match(merged, /label: '新建电脑端会话'/, '合并面板必须有「新建电脑端会话」入口')
+  assert.match(merged, /label: '在电脑上新建会话'/, '合并面板必须有「在电脑上新建会话」入口')
+  assert.equal(merged.includes("label: '新建电脑端会话'"), false, '合并面板不得残留旧「新建电脑端会话」')
   assert.match(INSTANCES_CODE, /Text\('远程 DSH'\)/, '远程 DSH 仍带分段标签')
   assert.match(INSTANCES_CODE, /Text\('添加实例'\)/, '远程 DSH 主操作可点，不是禁用占位')
   assert.equal(/REASON_REMOTE|远程面板即将迁入/.test(INSTANCES_CODE), false, '远程占位原因绝迹')
   assert.match(INDEX, /title: this\.pageTitle\(\)/, '日程面板标题仍走相对日期语义')
-  assert.match(SHELL_RAIL, /label: '本地 DSH'/)
+  assert.match(SHELL_RAIL, /label: '本机 DSH'/)
+  assert.equal(SHELL_RAIL.includes("label: '本地 DSH'"), false, 'ShellRail 不得残留旧标签「本地 DSH」')
   assert.match(SHELL_RAIL, /label: '日程'/)
   assert.match(SHELL_RAIL, /label: '远程 DSH'/)
   assert.equal(/label: 'dots'|label: '云端对话'|cloudChat|SHELL_SECTION_DOTS|SHELL_SECTION_CLOUD_CHAT/.test(stripComments(SHELL_RAIL)), false,
@@ -605,7 +609,8 @@ test('U-S5 设置四行根页与四个子页都不新增设置入口（U-S4 仍�
   // 同一组真页面结构（标题 / 正文装配 / 自带 Scroll / 唯一「保存」/ 只 back 不 push）。
   const api = roots.find(([file]) => file === 'SettingsApi.ets')[1]
   assert.equal(/SettingsHost\(\{/.test(api), false, 'SettingsApi 不得再复用实现宿主的薄壳')
-  assert.match(api, /PageLayout\(\{[\s\S]{0,80}title: 'API 配置'/, 'API 子页页头标题必须是「API 配置」')
+  assert.match(api, /PageLayout\(\{[\s\S]{0,80}title: '模型'/, '模型子页页头标题必须是「模型」')
+  assert.equal(api.includes("title: 'API 配置'"), false, '模型子页不得残留旧标题「API 配置」')
   assert.match(api, /AiSection\(\{/, 'API 子页必须装配 AI 正文')
   assert.match(api, /Scroll\(this\.pageScroller\)/, 'API 子页自带唯一 Scroll')
   assert.match(api, /Button\('保存'\)/, 'API 子页的唯一主操作是「保存」')

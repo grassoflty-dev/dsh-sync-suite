@@ -243,7 +243,7 @@ describe('B2 设置根页 Settings.ets（四行菜单）：行级路由跳转的
     assert.equal(PAGE.includes('ROUTE_INSTANCE_DELETE'), false, '契约丢了：ROUTE_INSTANCE_DELETE 必须不存在');
   });
 
-  test('B2-19 四行按 同步仓库 / 远程实例 / 数据导入导出 / API 配置 顺序，且恰好 4 次 MenuSummaryRow', () => {
+  test('B2-19 四行按 同步仓库 / 远程实例 / 数据导入导出 / 模型 顺序，且恰好 4 次 MenuSummaryRow', () => {
     // mod-app-settings-summary-resolve（old→new，收紧）：行的形状从按值 @Builder `this.MenuRow('标题', …)`
     // 换成真组件 `MenuSummaryRow({ title: '标题', … })`（@Builder 按值参数不随 @State 重建，
     // 那正是真机「永远停在读取中…」的根因）。顺序断言本身不删：四行的相对顺序仍逐字钉住。
@@ -251,7 +251,7 @@ describe('B2 设置根页 Settings.ets（四行菜单）：行级路由跳转的
       "title: '同步仓库'",
       "title: '远程实例'",
       "title: '数据导入导出'",
-      "title: 'API 配置'"
+      "title: '模型'"
     ], 'Settings.build()');
     // 第五行「删除实例」已删：它不得作为第 5 个 title 出现在 build() 里。
     assert.equal(ROOT_BUILD.includes("title: '删除实例'"), false, '契约丢了：删除实例行必须绝迹');
@@ -264,7 +264,7 @@ describe('B2 设置根页 Settings.ets（四行菜单）：行级路由跳转的
       ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
       ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
       ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
-      ['API 配置', 'apiSummary', 'ROUTE_API']
+      ['模型', 'apiSummary', 'ROUTE_API']
     ]) {
       assert.match(PAGE, rowBindingRe(title, summary, route),
         `契约丢了：「${title}」行没有接摘要 / 路由`);

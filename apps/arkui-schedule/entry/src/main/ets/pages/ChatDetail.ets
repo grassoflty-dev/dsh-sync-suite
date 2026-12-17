@@ -1,5 +1,5 @@
 /**
- * 云端对话 · 会话详情。
+ * 同步会话 · 会话详情。
  *
  * 数据源：`chats/<id>/meta.json` + `chats/<id>/session.jsonl`（见 `services/chatStore.ets`）。
  * b52 起底部按**会话 id 的命名空间**分两种口径（`isChatSessionId` 是唯一判据）：
@@ -25,8 +25,8 @@
  * - 种类来源只有两处 store 公开事实：**载荷已发布**时是 `chatStore.loadChat()` 顺带返回的 `preset`
  *   （它刚读过同一份 `session.jsonl`），**声明行**时是 `chatStore.declarationPresetOf(id)`（只读声明目录）；
  *   两者都拿不到就是云端（fail-closed：不把 dots 的能力给出去）。
- *   页头副标题因此是 `云端对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`（可发消息的会话换中间
- *   那个标签：`云端对话 · 可发消息 · <时间>`，句子只在 `model/chatConversation.subtitleOf` 里）。
+ *   页头副标题因此是 `官方对话 · 只读 · <时间>` / `dots 对话 · 只读 · <时间>`（可发消息的会话换中间
+ *   那个标签：`官方对话 · 可发消息 · <时间>`，句子只在 `model/chatConversation.subtitleOf` 里）。
  * - 工具调用只显示一行灰字等宽摘要（`🔧 <name>`），不渲染参数/结果（参数含绝对路径与命令输出）。
  *
  * 排版（b47 起对齐 `deepseek-ai/chat-demo` 的消息形状，理由见 `docs/CHAT-DEMO-INTEGRATION.md` §9）：
@@ -346,7 +346,7 @@ struct ChatDetail {
     this.sessionKind = 'cloud';
     this.refreshSubtitle();
     if (this.chatId.length === 0) {
-      this.errorText = '会话 ID 缺失：请从云端对话列表重新进入';
+      this.errorText = '会话 ID 缺失：请从同步会话列表重新进入';
       this.loading = false;
       return;
     }

@@ -1,5 +1,5 @@
 /**
- * 内嵌本地 DSH 宿主生命周期（b64 P1a，HarmonyOS 覆盖层专用）。
+ * 内嵌本机 DSH 宿主生命周期（b64 P1a，HarmonyOS 覆盖层专用）。
  *
  * 自探针工程 `dsh-desktop-ark` 的 `app/DshRuntime.ets` + `app/Probe.ets` 移植并整合为单文件，
  * 编排口径与探针逐字同构：准备目录 → 起宿主桥信箱 → 注册宿主能力 → 投递 Node → 等线程 →

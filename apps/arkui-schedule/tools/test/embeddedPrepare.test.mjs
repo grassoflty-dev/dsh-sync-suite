@@ -269,7 +269,7 @@ test('P1c-12 面板读同一个状态行：@StorageLink 键逐字一致，且不
       false,
       `${name} 不得把状态行做成 @State（面板的 @State 数量是既有结构契约）`
     );
-    assert.match(code, /label: '打开本地 DSH'/, `${name} 的入口按钮逐字为「打开本地 DSH」`);
+    assert.match(code, /label: '打开本机 DSH'/, `${name} 的入口按钮逐字为「打开本机 DSH」`);
   }
   assert.match(PREPARE_CODE, /AppStorage\.setOrCreate<string>\(PREPARE_STATUS_KEY, this\.statusLine\(\)\);$/m,
     '准备服务必须把状态行写进 AppStorage');

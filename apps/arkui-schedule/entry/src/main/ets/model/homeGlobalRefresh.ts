@@ -7,7 +7,7 @@
  *   ① **单飞 + 共享 Promise**：两个手势（首页外壳的下拉 / 日程面板自己的下拉）同时到达时，
  *      第二个直接 `await` 第一个的在飞 Promise——周期只跑一次、四个读回只跑一次，
  *      但第二个调用方**不会**被静默跳过，它拿到同一份已完成结果；
- *   ② **固定顺序**：周期 settle 之后依次 日程 → dots → 云端对话 → 状态存储（最后），
+ *   ② **固定顺序**：周期 settle 之后依次 日程 → dots → 同步会话 → 状态存储（最后），
  *      且这份读回清单住在 `execute()` 的 `finally` 里——抛错也照样按序读回四个面，
  *      因此状态行与三个列表看到的是同一次周期的结果（即使周期只写了一半）。
  *
@@ -77,7 +77,7 @@ export interface GlobalRefreshHooks {
   reloadSchedule?: () => void;
   /** ② dots 面板重读 chatStore（kind=dots）。 */
   reloadDots?: () => void;
-  /** ③ 云端对话面板重读 chatStore（kind=cloud）。 */
+  /** ③ 同步会话面板重读 chatStore（kind=cloud）。 */
   reloadCloudChat?: () => void;
   /** ④ 状态存储最后写（ETS 注入 `syncStatusStore.fromCycle` + 状态行重读 tick）。 */
   commitStatus?: (result: RefreshCycleResult | null) => void;

@@ -14,7 +14,7 @@
  * `.visibility(active ? Visibility.Visible : Visibility.Hidden)` 隐藏
  * （Hidden 仍留在组件树上，不卸载）。因此每个面板自己的 @State、滚动位置、选中态
  * 在切换分段后仍然存在。b69 起 `DotsPane` 与 `CloudChatPane` 合并为 `LocalDshPane`
- * （本地 DSH：宿主入口 + 只读同步会话列表 + 新建电脑端会话），分段 4 → 3。
+ * （本机 DSH：宿主入口 + 只读同步会话列表 + 在电脑上新建会话），分段 4 → 3。
  *
  * ## 断点 / 抽屉
  * 与 `Index.ets` / `PageLayout.ets` 同一套机制：根容器 `onAreaChange` 拿宽高，
@@ -144,7 +144,7 @@ struct Home {
   @State globalRefreshing: boolean = false;
   @State scheduleRefreshTick: number = 0;
   /**
-   * b69：`dots` 与 `云端对话` 合并为一张同步会话列表（`LocalDshPane`），两个旧读回 tick
+   * b69：`dots` 与同步会话合并为一张同步会话列表（`LocalDshPane`），两个旧读回 tick
    * 合并为一个 `localDshRefreshTick`；周期的两个既有钩子（reloadDots / reloadCloudChat）
    * 都推进这同一个 tick，列表一次重读即覆盖两类会话。
    */
@@ -168,7 +168,7 @@ struct Home {
       console.info(line);
     });
 
-    // 只登记一次完整的四读回钩子：日程 / dots / 云端 / 状态存储（最后写）。
+    // 只登记一次完整的四读回钩子：日程 / dots / 同步会话 / 状态存储（最后写）。
     // 日程面板自己的下拉只传覆盖项（它自己的 reload + 状态 @State），dots / cloud 读回继承这里。
     globalRefreshCoordinator.configure({
       runCycle: async (): Promise<RefreshCycleResult | null> => {
@@ -182,7 +182,7 @@ struct Home {
         this.scheduleRefreshTick = this.scheduleRefreshTick + 1;
       },
       reloadDots: (): void => {
-        // b69：dots + 云端对话已合并为一张同步会话列表，两个既有读回钩子都推进同一个 tick。
+        // b69：dots + 同步会话已合并为一张同步会话列表，两个既有读回钩子都推进同一个 tick。
         this.localDshRefreshTick = this.localDshRefreshTick + 1;
       },
       reloadCloudChat: (): void => {

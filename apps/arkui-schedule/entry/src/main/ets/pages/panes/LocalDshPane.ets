@@ -1,9 +1,9 @@
 /**
- * 本地 DSH 分段（b69 mod-app-entry-merge）：一个入口、一张只读同步会话列表、一个新建电脑端会话入口。
+ * 本机 DSH 分段（b69 mod-app-entry-merge）：一个入口、一张只读同步会话列表、一个在电脑上新建会话入口。
  *
- * 由来：b69 把原来的 `dots` 与 `云端对话` 两节合并为一节 `本地 DSH`，两个旧面板
+ * 由来：b69 把原来的两节合并为一节 `本机 DSH`，两个旧面板
  * （`DotsPane` / `CloudChatPane`）合并为本组件。Dots 不再是 app 级入口，而是内嵌本机宿主里的
- * 一个会话模式（`dots` 预设，显示名 `Dots 模式`）；云端类会话的预设 `chat` 显示名 `官方对话`。
+ * 一个会话模式（`dots` 预设，显示名 `Dots 模式`）；官方对话的预设 `chat` 显示名 `官方对话`。
  *
  * 对外契约（Home 装配）：
  *   - `@Prop deepLinkId`：深链携带的会话 id，预留「按 id 打开指定会话」，当前不消费；
@@ -13,7 +13,7 @@
  *   - `@Prop @Watch('onGlobalRefreshTick') globalRefreshTick`：外壳传入的唯一读回信号。
  *
  * 三件事（外加从旧 dots 面板原样保留的只读目标权限事实行）：
- * 1. **打开本地 DSH**：`getFeatures().embeddedHost && embeddedHostPageRoute().length > 0`
+ * 1. **打开本机 DSH**：`getFeatures().embeddedHost && embeddedHostPageRoute().length > 0`
  *    双条件门控（Android 构建不渲染；共享层零宿主页字面量），路由只经平台钩子取；不传 preset
  *    参数——宿主没有 preset 路由，模式在宿主内新建会话时选。入口下方显示后台准备的同一个状态行
  *    （`@StorageLink('embeddedHost.statusLine')`，只读）。
@@ -23,10 +23,10 @@
  *    `官方对话`（中性令牌）/ `Dots 模式`（品牌蓝 token，浅色 / 深色可读）；点行进既有
  *    `pages/ChatDetail`（只传 `id`，与 `pages/Chats.ets` 一致）。列表徽章只认投影派生的
  *    `preset`，绝不读 `chats/index.jsonl` 的 `kind`。
- * 3. **新建电脑端会话**：打开既有 `ChatCreateSheet`（机制、校验、typed 失败文案都在组件 / 纯模型里），
+ * 3. **在电脑上新建会话**：打开既有 `ChatCreateSheet`（机制、校验、typed 失败文案都在组件 / 纯模型里），
  *    声明种类选 `官方对话`（`chat` 预设）/ `Dots 模式`（`dots` 预设）。本页只经
- *    `services/chatDeclarationStore.declare(title, kind)` 写声明文件；一条声明创建一个电脑端
- *    会话（电脑端随后台同步按 kind 选预设采纳），本页不写 `chats/**`、不等回执、不创建本地宿主会话。
+ *    `services/chatDeclarationStore.declare(title, kind)` 写声明文件；一条声明让电脑随后台同步
+ *    按 kind 选预设创建会话，本页不写 `chats/**`、不等回执、不创建本地宿主会话。
  *    模式在创建时选定，本页不提供任何「创建后切换模式」的入口或话术（宿主同样只在空白会话时可改）。
  *
  * 只读目标事实（b53 / 原 DotsPane 契约原样保留）：`services/instanceGrantStore` 仅 lastProblem /
@@ -92,7 +92,7 @@ const GRANT_LINE_NO_VIEWS: string = '该目标实例未授权查看';
  */
 const EMPTY_LOCAL_DSH_TITLE: string = '还没有同步会话';
 const EMPTY_LOCAL_DSH_DETAIL: string =
-  '先在设置里配置仓库；电脑端会话可以在本页新建（选择「官方对话」或「Dots 模式」），内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
+  '先在设置里配置仓库；本页「在电脑上新建会话」可选「官方对话」或「Dots 模式」，内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。';
 
 /** 兜底失败句（与 store 的 typed 写失败文案同一句；store 对页面永不抛，这里只是 belt）。 */
 const WRITE_FAILED: string = '声明没有写成功，没有创建任何东西';
@@ -312,7 +312,7 @@ export struct LocalDshPane {
       return;
     }
     router.pushUrl({ url: route }).catch((error: Error) => {
-      promptAction.showToast({ message: `打开本地 DSH 失败：${describeError(error)}` });
+      promptAction.showToast({ message: `打开本机 DSH 失败：${describeError(error)}` });
     });
   }
 
@@ -513,7 +513,7 @@ export struct LocalDshPane {
     Scroll() {
       Column({ space: SPACING.md }) {
         Row() {
-          Text('本地 DSH')
+          Text('本机 DSH')
             .fontSize(FONT.title)
             .lineHeight(LINE_HEIGHT.title)
             .fontWeight(FontWeight.Medium)
@@ -550,7 +550,7 @@ export struct LocalDshPane {
         // b64 P1a / b69：唯一宿主入口（双条件门控；Android 不渲染）。点击才懒启动宿主。
         if (getFeatures().embeddedHost && embeddedHostPageRoute().length > 0) {
           ActionButton({
-            label: '打开本地 DSH',
+            label: '打开本机 DSH',
             actionEnabled: true,
             disabledReason: '',
             busy: false,
@@ -571,9 +571,9 @@ export struct LocalDshPane {
           }
         }
 
-        // b69：唯一新建入口——声明创建电脑端会话（种类在弹层里选：官方对话 / Dots 模式）。
+        // b69：唯一新建入口——声明在电脑上新建会话（种类在弹层里选：官方对话 / Dots 模式）。
         ActionButton({
-          label: '新建电脑端会话',
+          label: '在电脑上新建会话',
           actionEnabled: true,
           disabledReason: '',
           busy: this.creating,

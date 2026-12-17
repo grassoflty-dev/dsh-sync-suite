@@ -75,7 +75,7 @@ export function dataRowSummary(lastExportAt: string, lastImportAt: string): stri
   return exported >= imported ? `上次导出 ${exported}` : `上次导入 ${imported}`;
 }
 
-/** API 配置行摘要：`服务 · 模型`；任一段缺失都用「未配置」占位，不拼接出半截文案。 */
+/** 模型行摘要：`服务 · 模型`；任一段缺失都用「未配置」占位，不拼接出半截文案。 */
 export function apiRowSummary(providerLabel: string, modelLabel: string): string {
   const provider: string = typeof providerLabel === 'string' ? providerLabel.trim() : '';
   const model: string = typeof modelLabel === 'string' ? modelLabel.trim() : '';

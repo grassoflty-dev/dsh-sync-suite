@@ -175,22 +175,25 @@ describe('日程面板契约（S3 已迁入 SchedulePane.ets）：AI 汇总图�
 //   · 「✨ AI 汇总 / headerActionOne / onHeaderSummaryAction 绝迹」→ H-3：同样这些标识在外壳里绝迹；
 //   · 「首页无 tab / 汇总 / 列表重逻辑」→ H-4：Home 不复制 今日/未完成、summaryStore、RecordList —— 它们留在日程面板契约里。
 describe('外壳页头（Home + ShellRail）：唯一设置出口 + 无假动作', () => {
-  test('H-1 外壳页头标题 = 分段标签；合并后的本地 DSH 面板带标题 + typed 禁用原因，另两面用真页头', () => {
-    // b69 合并：原 dots / 云端对话两面板变为 LocalDshPane；标题改成「本地 DSH」，只读原因与禁用动作保留。
+  test('H-1 外壳页头标题 = 分段标签；合并后的本机 DSH 面板带标题 + typed 禁用原因，另两面用真页头', () => {
+    // b69 合并：原 dots / 云端对话两面板变为 LocalDshPane；b73 标题改成「本机 DSH」，只读原因与禁用动作保留。
     const merged = PANE_CODES[0];
-    assert.match(merged, /Text\('本地 DSH'\)/, '合并面板缺少「本地 DSH」分段标题');
+    assert.match(merged, /Text\('本机 DSH'\)/, '合并面板缺少「本机 DSH」分段标题');
+    assert.equal(merged.includes("Text('本地 DSH')"), false, '合并面板不得残留旧标题「本地 DSH」');
     assert.equal(merged.includes('指令确认闸尚未接线'), false,
       '合并面板不得再手写「指令确认闸尚未接线」（闸门已接线，文案必须是假的）');
     assert.match(merged, /placeholderRefusalReason\(\{/,
       '合并面板禁用原因必须由纯函数从 COMMAND_WORDING 派生');
     assert.match(merged, /发指令（\$\{this\.refusalReason\}）/,
       '合并面板禁用动作必须显示「发指令（原因）」');
-    // 旧云端占位 / 历史文案绝迹；合并面板必须保留三件新事实（宿主入口 / 合并列表 / 新建电脑端会话）。
+    // 旧云端占位 / 历史文案绝迹；合并面板必须保留三件新事实（宿主入口 / 合并列表 / 在电脑上新建会话）。
     assert.equal(/REASON_[A-Z]+|新建对话|即将迁入/.test(merged), false,
       '合并面板不得残留旧占位 / 旧云端禁用原因');
-    assert.match(merged, /label: '打开本地 DSH'/, '合并面板必须有唯一宿主入口「打开本地 DSH」');
+    assert.match(merged, /label: '打开本机 DSH'/, '合并面板必须有唯一宿主入口「打开本机 DSH」');
+    assert.equal(merged.includes("label: '打开本地 DSH'"), false, '合并面板不得残留旧「打开本地 DSH」');
     assert.match(merged, /Text\('同步会话（只读）'\)/, '合并面板必须有「同步会话（只读）」列表标题');
-    assert.match(merged, /label: '新建电脑端会话'/, '合并面板必须有「新建电脑端会话」入口');
+    assert.match(merged, /label: '在电脑上新建会话'/, '合并面板必须有「在电脑上新建会话」入口');
+    assert.equal(merged.includes("label: '新建电脑端会话'"), false, '合并面板不得残留旧「新建电脑端会话」');
     assert.match(INSTANCES_CODE, /Text\('远程 DSH'\)/, '远程 DSH 仍有分段标题');
     assert.match(INSTANCES_CODE, /Text\('添加实例'\)/, '远程 DSH 主操作是真动作，不是禁用占位');
     assert.equal(/REASON_REMOTE|远程面板即将迁入/.test(INSTANCES_SOURCE), false, '远程占位原因绝迹');
@@ -199,7 +202,8 @@ describe('外壳页头（Home + ShellRail）：唯一设置出口 + 无假动作
     assert.equal(/headerActionTwo|onHeaderActionTwo|⚙ 设置|openSettings/.test(code), false,
       '日程面板页头无设置动作（唯一出口在 rail 齿轮）');
     assert.match(code, /Button\('新建'\)/, '日程面板主操作必须是「新建」');
-    assert.match(RAIL, /label: '本地 DSH'/);
+    assert.match(RAIL, /label: '本机 DSH'/);
+    assert.equal(RAIL.includes("label: '本地 DSH'"), false, 'ShellRail 不得残留旧标签「本地 DSH」');
     assert.match(RAIL, /label: '日程'/);
     assert.match(RAIL, /label: '远程 DSH'/);
     // 旧两节已删除：rail 只有三节，旧标签 / 旧 id 不得残留。

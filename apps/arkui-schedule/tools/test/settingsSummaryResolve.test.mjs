@@ -39,7 +39,7 @@ const ROWS = [
   ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
   ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
   ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
-  ['API 配置', 'apiSummary', 'ROUTE_API']
+  ['模型', 'apiSummary', 'ROUTE_API']
 ];
 
 // ---------------------------------------------------------------------------

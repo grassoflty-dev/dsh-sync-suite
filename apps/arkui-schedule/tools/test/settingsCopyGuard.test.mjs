@@ -220,7 +220,8 @@ test('C4 AI 配置无「高级」按钮与手输模型名文案，预设服务/�
   // mod-settings-api-page（old→new，不替代上面的 AiSection 断言）：用户可见文案的根锚点
   // 从薄壳 SettingsApi 换到真页面，逐字复用的正文断言仍指向 AiSection。
   const api = readApiPage();
-  assert.match(api, /title: 'API 配置'/, 'API 真页面页头标题');
+  assert.match(api, /title: '模型'/, '模型真页面页头标题');
+  assert.equal(api.includes("title: 'API 配置'"), false, '模型真页面不得残留旧标题「API 配置」');
   assert.match(api, /AiSection\(\{/, 'API 真页面装配 AI 正文');
   assert.match(api, /Button\('保存'\)/, '唯一主操作「保存」');
   assert.equal(/SettingsHost\(\{/.test(api), false, 'API 子页不得再是复用宿主的薄壳');
@@ -249,7 +250,7 @@ test('C5 根页恰好四行菜单：标题 / 摘要来源 / 页脚版本号，�
     ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
     ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
     ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
-    ['API 配置', 'apiSummary', 'ROUTE_API']
+    ['模型', 'apiSummary', 'ROUTE_API']
   ]) {
     assert.match(root, rowBindingRe(title, summary, route),
       `缺少「${title}」行或其摘要接线`);
