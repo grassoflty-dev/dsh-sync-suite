@@ -4663,3 +4663,97 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - **状态**：落盘时 HEAD `3246fa8`；b70 **15 条代码 / 测试路径**在 worktree 未提交（11 modified + 4 untracked），`git diff --cached` 为空；`mod-app-ai-provider-seed` / `mod-app-version-1000029` / `mod-b70-docs` 均待 Lead 提交（hash TBD）；本批文档未 stage / commit / tag / push；未改 `项目理解.md`（Designer 维护）与任何 `.tmp`。
 - **回滚**：提交前 = 按 `docs/MODULES.md` §1 对应行删除 / 还原（`.ets` 回滚后须重新编译；`host.js` 属外部生成物 / 外部 clone，回滚须同步恢复两者并重新 embed-payload；载荷归档不变）；提交后 `git revert <hash>`（代码 / 文档分别回滚，建议逆序：`mod-b70-docs` → `mod-app-version-1000029` → `mod-app-ai-provider-seed`，回滚后重出 HAP 才与已装机 vc1000029 区分）。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b70/{impl,fix-overlay,host-sync,review,payload-src,build,build2,device,device2}/`（含 `review/{REVIEW,DELTA-REVIEW}.md`、`device/REPORT.md`、`device2/REPORT.md`）；设计 `.tmp/b70/{MEMO.md,PART1-AI-CONFIG-SEED.md}`、`.tmp/b71/INTEGRATION-MODEL.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261217-192022.log`（被取代的 vc1000028 为 `build-20261217-182736.log`）。`项目理解.md` 由 Designer 维护，本批未改。
+
+### 15.53 b73 批次：b71 Phase A 落地（内嵌宿主只读/冻结重复配置与工具）+ 应用文案/模型页调整；日程裁定 B（2026-12-17；append-only）
+
+> 编号说明：§15.52 已是本文件最后一个小节，本节取下一个空号 **§15.53**，不重编、不改写 §15.1–§15.52。落盘时 HEAD `06c5434`（== `origin/main`）；b73 的 **68 条代码 / 测试路径**在 worktree 未提交（64 modified + 4 untracked），`git diff --cached` 为空；五个模块 `mod-plugin-embedded-readonly` / `mod-app-copy-b73` / `mod-app-overlay-models-hide` / `mod-app-version-1000030` / `mod-b73-docs` **均待 Lead 提交（hash TBD）**；本批文档只改授权文档，未 stage / commit / tag / push，未改代码 / 测试 / AppScope / `项目理解.md` / `.tmp`；文档车道未运行设备 / 网络 / 构建。
+>
+> **裁定与取代（先读）**：b71 的 **8 条建议全部获批准**。用户对日程的最终裁定为 **B「独立入口，暂不加只读」**：日程保持应用原生独立左轨入口，**不**做 DSH 插件日程 UI、**不**加只读日程可见性、**不**让 DSH 写日程；此裁定取代 `.tmp/b71/INTEGRATION-MODEL.md` 中可选的 **B1**（只读日程可见性）。b71 **Phase A** 已在本批落地；**Phase B 未实现**（`chat.intent`、按电脑授权 UI、Dots 控制电脑、只读日程 B1 均未开始，仅留下批计划）。无上游补丁（只改插件 / 应用 profile 与 app overlay）。
+
+**A. 范围与 Phase A / Phase B 边界**
+
+1. **Phase A（本批已落地）**：平板内嵌宿主重复配置只读（`由平板应用管理`）、宿主 Models 页只读 / 停用（宿主设置中隐藏，`本机 DSH 模型` 为平板唯一模型编辑处）、冻结平板插件 registry / grants / remote RPC、禁用平板插件日程工具、文案改名（`本机 DSH`、`模型`、`同步会话`、`在电脑上新建会话`）、宿主模型页隐藏；无上游补丁。
+2. **Phase B（未实现）**：应用桥 `chat.intent`、按电脑授权 UI、dots 控制电脑、只读日程可见性（B1）——均未落地；日程按裁定 B 保持不加只读。
+3. **本批范围**：`packages/dsh-dots/**` 内嵌门控 / RPC 冻结 / 设置页只读 + `apps/arkui-schedule/**` 文案 / overlay 第三行 / 版本号 + 载荷刷新 / Rule-9 构建 / 签名 / vc1000030 真机只读冒烟。
+
+**B. 插件（`packages/dsh-dots/**`；`mod-plugin-embedded-readonly`）**
+
+- **内嵌判定**：`src/index.ts:162` `embedded = isEmbeddedHost(process.env)`（`DSH_OHOS_APP_REPO_DIR` 去空白后非空；PC 无该 env = 非内嵌）。
+- **门控（内嵌 vs PC）**：内嵌不创建远程模块（`:199`；无监听 / 配对 / autostart / dispose 副作用，`autoStart` 不调用）；不挂日程工具（`:312`；`timeline_list` / `timeline_add` / `timeline_summary` / `dsh_dots` 均缺席，不注入工具）；不挂 v2 同步运行时（`:324`；无 5 分钟定时器 / outbox / clone / native-git / 会话导出）；peer export 暂存（`:342-344`）与 `inject` 声明不变。PC（env 不存在）保持原行为：5 个基础 effect + 4 个工具；内嵌 3 个 effect、无工具（`B73-G1/G2`）。
+- **RPC 冻结**：`src/rpc.ts:243` 的 `embeddedHost` 选项；内嵌 allowlist 恰好 `getState`、`chatPresetInfo`、`peerList`、`peerRead`（`:336-346`）；其余 action（含 `saveSettings` / `testConnection` / `push` / `preview` / `apply` / `listSnapshots` / `rollback` / `previewDiff` / `rollbackPreview` / `remote*` / `pairing*` / `instanceList` / `session*` / `sessionPrompt` / `chatExport*` 与未知 action）在任何 store / queue / 端口被触碰前返回 typed **`E_EMBEDDED_READONLY`**，message 逐字 `本机 DSH 内嵌宿主中不可用：同步仓库、远程控制与实例配置由平板应用管理`，沿用既有信封，无 `details` / 路径 / token（`:1443-1448`）。内嵌 `getState` 是最小只读态 `{embeddedHost:true,status,hints}`（`:486-502`），无 token / settings / snapshots / 可编辑字段；PC `getState` 形状、未知 action 的 `E_UNKNOWN_ACTION` 等不变。
+- **错误码登记**：`E_EMBEDDED_READONLY` 已在 `docs/CONTRACT.md` §2.3 的 RPC 错误码段登记；**仅 RPC 信封，不是模型可见工具错误**。
+- **客户端只读面板**：inline zh/en 键（`:55-60`、`:244-248`）、`EmbeddedReadOnlyPanel`（`:1975-1990`）、`DotsPanelNeutral`（`:2003-2014`）、`DotsPanel` 三态（`:2015-2064`）：`getState` 未决前只渲染中性加载态（无 PC 编辑器）；失败 / 拒绝 fail-closed 保持中性（不回落 PC 编辑器）；仅严格 `embeddedHost === true` 渲染只读面板 —— 标题 `配置由平板应用管理` + 3 行归属指针（`模型与 API Key：由平板应用管理（应用内 设置 → 模型 → 本机 DSH 模型）`、`同步仓库与令牌：由平板应用管理（应用内 设置 → 同步仓库）`、`远程控制与配对：由平板应用管理（应用内 设置 → 远程实例）`）+ 说明 `本机 DSH 内嵌宿主不会启动插件自身的同步、远程监听或日程工具；电脑端行为不变。`；无输入框 / 按钮 / 详情 / 二维码；PC 就绪后仍走既有编辑器，PC 仅发起一次 `getState`（seed 修复）。5 个槽位注册不变；对端页不变；locale zh/en **143→148** 键且数量 / key 集合一致。
+- **修复证据**：修复前探针 PC 编辑器分支会在首帧挂载并自动触发 `pairingProvision` / `pairingTransports` / `remoteGetState`（`pairing` 动作列表 `["getState","getState","pairingProvision","pairingTransports","remoteGetState"]`）；修复后内嵌（含 in-flight）actions 恰好 `["getState"]`、可编辑控件全部 0；PC resolved actions `["getState","pairingProvision","pairingTransports","remoteGetState"]`（2 input / 1 select / 4 button / 2 details）；`getState` 拒绝 path 也仅 `["getState"]` 且 0 可编辑。
+- **测试**：新增 `test/embedded-host-gating.test.mjs`、`test/embedded-rpc-freeze.test.mjs`、`test/client-embedded-readonly.test.mjs`；retarget `test/locale.test.mjs`（148）、`client-dots-mode.test.mjs`（148）、`client-render.test.mjs`、`client-single-section.test.mjs`、`lean-panel-guard.test.mjs`（G9 `props|pcProps`）、`pairing-client-wiring.test.mjs`（getState route）、`listener-failure-channel.test.mjs`（LF-3）、`p0-pairing-listener-truth.test.mjs`（P0-1b/1c）、`remote-accepting.test.mjs`（ACC-3）、`remote-autostart.test.mjs`（A7）。`dist/{index,rpc,client}.js` 已重建；`dist/client.js` 与 `src/client.js` sha256 一致（`FA52C2B0…`）。
+
+**C. 应用文案（`apps/arkui-schedule/**`；`mod-app-copy-b73`）**
+
+| 现行位置 | 新文案 | 代码 |
+| --- | --- | --- |
+| 左轨节标签 | `本机 DSH` | `components/shell/ShellRail.ets:65` |
+| 面板标题 | `本机 DSH` | `pages/panes/LocalDshPane.ets:516` |
+| 打开宿主按钮 / 失败 toast | `打开本机 DSH` / `打开本机 DSH 失败：…` | `LocalDshPane.ets:553` / `:315` |
+| 宿主加载 / 失败标题 | `本机 DSH` | `entry/src/harmony/ets/pages/LocalHost.ets:272,318` |
+| 新建入口 / 弹层标题 / `Chats` 按钮 | `在电脑上新建会话` | `LocalDshPane.ets:576`；`components/ChatCreateSheet.ets:37`；`pages/Chats.ets:865` |
+| `Chats` 页面标题 | `同步会话` | `pages/Chats.ets:932` |
+| 缺 id 提示 | `会话 ID 缺失：请从同步会话列表重新进入` | `pages/ChatDetail.ets:349` |
+| 设置根页第四行 / 子页标题 | `模型` | `pages/Settings.ets:472` / `pages/SettingsApi.ets:805` |
+
+- 空态同步改为 `本页「在电脑上新建会话」` 措辞（`Chats.ets:94-95,103-104`、`LocalDshPane.ets:94-95`）；内层 `AI 汇总` / `本机 DSH 模型`、`同步仓库` / `远程实例` / `数据导入导出` 不变；注释同步更新。
+- **保留 / 例外**：legacy fallback `pages/Index.ets:1272,1279,1295` 仍含 `纯云端对话` / `与 dots 对话`，但 `EntryAbility` 加载 `pages/Home`，活跃（剥注释后的）代码无引用（`CP-03`）；范围外残余 `云端会话`（`Chats.ets:723` / `ChatDetail.ets:127`）与 `DECLARED_DETAIL` 未改。
+- **测试**：新 `tools/test/copyLabelsB73.test.mjs`（CP-01/02/03）；大量既有 app 测试 retarget（`embeddedProvider`、`chatCreateCopy`、`chatDeclarationUi`、`cloudCopyParity`、`emptyStateDoctrine`、`embeddedHost`、`embeddedPrepare`、`homeEntries`、`indexHeader`、`localDshPane`、`modSettingsCloudNoConfig`、`paneLayout`、`shellLayout`、`uiTokens`、`b2Batch`、`bridgeReadiness`、`instanceDelete`、`settingsCopyGuard`、`settingsIaGuards`、`settingsMenu`、`settingsSummaryResolve` 等）。
+
+**D. 应用 overlay：宿主模型页隐藏（`mod-app-overlay-models-hide`）**
+
+- `entry/src/main/ets/model/embeddedProvider.ts`：`EMBEDDED_MODELS_UI_ROW_ID = 'ui-settings-models'`，第三行 `{id:'ui-settings-models',disabled:true}`（`:367-373`）；两个 builder（`buildProviderOverlay` / `buildProviderOverlayWithSession`）均恰好 3 行；无 key 字段；所有权 / marker / 提示 / 清除 / 校验与 OpenCode Go 头行为不变。载荷 `dsh-web-app/cordis.patch.yml:335-336` 确认存在该行；该 overlay 只由内嵌 `host.js` 加载，PC DSH 不受影响。`embeddedProvider.ets` 仅注释同步；`embeddedProvider.test.mjs` P-1 / P-1b / P-1d 等 retarget / 加强。设备隐藏效果仅静态证据（`unverified`）。
+
+**E. 独立只读评审**
+
+- `review-b73`（`.tmp/b73/review/REVIEW.md`）：**PASS-WITH-NOTES**；7 项需求检查全部通过。P2-1：内嵌宿主首帧短暂挂载 PC 编辑器并自动触发 `pairingProvision` / `pairingTransports` / `remoteGetState`（已修复；服务端冻结保证无写入 / token 泄露）；P3-1：PC 额外一次 `getState`（已随 seed 修复）；P3-2：`E_EMBEDDED_READONLY` 无中央文档登记（本批 `mod-b73-docs` 登记）；P3-3：Models 隐藏仅静态证据 / 设备未验。
+- `review-b73-fix`（`.tmp/b73/review/DELTA-REVIEW.md`）：**P2-1 CLOSED**；新 P3 `src/client.js:1280` 的 `loginName` 在 PC 鉴权失败后未从 `seedState.settings.username` 回填（仅该登录字段，非安全 / 功能阻断；已接受、不修）；PC `getState` 失败现改中性态直到重开设置（预期 fail-closed）；retarget 为 additive（未删 / 未放宽断言；G9 regex 等价放宽为 `props|pcProps`）。评审自跑插件定向 27/27、app 定向 87/87（4 文件）。
+
+**F. 门禁 / 测试（最终树）**
+
+| 门 | 结果 | 证据 |
+| --- | --- | --- |
+| 插件 RED → GREEN | RED `27 tests / 19 pass / 8 fail`（实现前）→ 定向 **27/27**；修复后 7 文件 **60/60**（`B73-C0..C5` 7/7） | `.tmp/b73/plugin/{red-targeted,green-targeted}.out`、`.tmp/b73/fix-p2/{probe-green,test-green,targeted-retarget}.txt`、`.tmp/b73/review/{plugin-targeted,app-targeted}.out` |
+| 插件全量（修复后） | **1460 tests / 1455 pass / 0 fail / 5 skipped / 0 todo**；`TGR-04` 通过 | `.tmp/b73/fix-p2/suite-run2.txt`；修复前 `suite-run1.txt` 为 1460 / 1428 / 27 fail（retarget 未完成） |
+| 插件 build | `node scripts/build.mjs` exit 0；`dist` 已重建、`dist/client.js` sha = `src/client.js` | `.tmp/b73/plugin/build.out`、`.tmp/b73/review/DELTA-REVIEW.md` |
+| app `tsc` | exit 0 | `.tmp/b73/app/tsc.log` |
+| app 全量 | **4202 tests / 585 suites / 4202 pass / 0 fail / 0 skipped / 0 todo**；`OH3` + `OH3b` 通过 | `.tmp/b73/app/full-suite.log` |
+| app 定向 | **364/364**（25 suites，触及的测试文件 + `overlayLayerOrder.test.mjs`） | `.tmp/b73/app/targeted-tests.log` |
+| `validate-app` | **8/8**（JSON5/JSON 72、相对 import 765、main 静态 import 1020、页面 12、rawfile/git 2） | `.tmp/b73/app/validate-app.log` |
+| overlay 状态 | `applied=false` / `orphans=0` | `.tmp/b73/app/overlay-status.log` |
+
+**G. 载荷 / Rule-9 构建 / 签名（vc1000030）**
+
+- **载荷 refresh**（dist 变更触发）：before `dsh.tar.gz` **99,796,120 B / 19,987 成员 / sha256 `9f51132cd84021405b6344df091cae0e2fc9482a0523e0c335b2f503c3c075af`**；after **99,799,300 B / 19,987 成员 / sha256 `8903679cc65334c79c70a220277d958a0d3efb1416b8528cd6659e9b4899aa6c`**；`dsh.version` 行 `8903679cc65334c79c70a220277d958a0d3efb1416b8528cd6659e9b4899aa6c 19987 353674012 2026-12-17T13:26:08.607Z`。tar 差异恰好 5 个成员：`dsh/node_modules/dsh-dots/dist/{client,index,rpc}.js` 与 `dsh/node_modules/dsh-dots/locale/{en,zh}.json`；added / removed 为 0；已复制子树 diff 0；stage-only `cordis.patch.yml` sha `d31f17f9e0a4837444ebba4440ed4b586ae48d2897b37fbd4d9ee0be65d46236` 保留（`allowLocalRepo: true` 仅 stage delta；repo cordis sha `c11311795bb01e4fe42c11ebdd1eaa610d7f1d0809d4067cce04b2f8317bb5b3`）；`verify-embedded-payload` ok（`dots.compared=92`，`expectedLocalDelta` = cordis）；`host.js` 保留 `0161eef0ac1d4ee137f64f988dc46e2261a4587aabf033f102667d1a94c8b55a` / 9167 B。
+- **版本**：`AppScope/app.json5:5` `versionCode` 1000029→**1000030**（`mod-app-version-1000030`）。
+- **Rule-9 构建**：日志 `apps/arkui-schedule/.build-logs/build-20261217-214313.log` **110,541 B**；`Finished :entry:default@CompileArkTS... after 33 s 930 ms`（`UP-TO-DATE` 计数 0 = EXECUTED；10 个 up-to-date 为其它任务）；`BUILD SUCCESSFUL in 1 min 225 ms`；42 tasks（32 executed / 10 up-to-date）；`ERROR` 计数 0；载荷 sha256 对账通过、overlay 4/13 应用与还原、产物验收通过、包装器 exit 0。
+- **未签名 HAP**：**152,459,145 B / 47 条目 / sha256 `7f60ff4c3c2d3c66125bbc19da383bbc6cfb6f68b96ee793365304d2d2f03daa`** / mtime 2026-12-17 21:44:08.990 / `versionCode=1000030` / 内嵌 `host.js` `0161eef0…` / 载荷 `8903679c…`。
+- **签名（v1 legacy，仅复现）**：attempt 1 如文档记录因 `signing/pass.txt` 口令失败（未打印口令）；attempt 2 exit 0（`Sign Hap success!` / `verify permission sign success.` / `verify-app success`）；`-AllowLegacyV1Key` 的泄露 v1 key 警告逐字保留（PowerShell 换行包裹）；只读泄露扫描 `.tmp/b73/{payload,build}` **63 文件 / 0 命中**。
+- **已签名 HAP**：**152,537,514 B / 48 条目 / sha256 `db6e1bcb9014524d91b8e2b42911de31a95d3c30867b344950fb5759c6c83ffd`** / mtime 2026-12-17 21:46:07.861 / `versionCode=1000030` / 内嵌 `host.js` `0161eef0…` / 载荷 `8903679c…`；**未复制到 `dist-harmony`**；未 stage 任何产物。
+
+**H. 真机只读冒烟 / 安装（vc1000030；`.tmp/b73/device/REPORT.md`）**
+
+- **Preflight / 安装**：平板 `192.168.1.6:33023` 可达、亮屏解锁、电量 **76%**（`chargingStatus: 0`，未充电）；安装前屏幕是用户实时会话的 App `RemoteControl` 页；HAP sha 与待装签名 HAP 匹配；唯一一次 `hdc -t 192.168.1.6:33023 install -r <signed>` exit 0（约 21:54）；`versionCode` **1000029→1000030**、`updateTime` **1797507100967→1797515670304**、`installTime` / `firstInstallTime` 不变。
+- **数据保全**：timeline **21 文件** manifest sha `bac8c575c64d28338ebd17a8b31a9667fbe2f510fc5c1669e072c86983607b67` 安装前后相同；探针 `bm dump` sha `b8b54c91562cd3e4aa69248a29a71684b2cf4b5089a00c96630f10392a639959` 相同；`chats` / `chat-prompts` / `chat-acks` = **7 / 10 / 10** 不变。
+- **步骤 a — PASS**：`aa start` 后 Home；左轨 `本机 DSH` / `日程` / `远程 DSH` / 设置；面板标题 `本机 DSH`、状态 `本机 DSH 已就绪`、按钮 `打开本机 DSH`、`在电脑上新建会话`、标题 `同步会话（只读）`；3 行列表未变（`b59复测` / `测试` / `测试`，Dots 模式 ×2 + 官方对话 ×1）；无旧 `本地 DSH` / `云端对话` 文案。
+- **步骤 b–e — NOT RUN（被外部事件阻断）**：约 21:56 设备被外部接管（用户 RemoteControl 页 → 系统通知栏 → 再次 RemoteControl），随后显示 **SLEEP Reason LID**（皮套模式提示 `检测到设备处于皮套模式…`）；被动 `PowerManagerService` dump 确认 `SLEEP Reason 16` / `INACTIVE Reason: LID`；车道未唤醒 / 解锁，冒烟在步骤 b 前停止。**未在 vc1000030 上验证**：新建弹层标题 `在电脑上新建会话` + `官方对话` / `Dots 模式` / `取消`；设置根页 `模型` / `同步仓库` / `远程实例` / `数据导入导出` 与 `模型` 子页（`AI 汇总` / `本机 DSH 模型` / `已配置`）；宿主首帧、宿主只读面板（`配置由平板应用管理` + 3 行 + 说明 + 无可编辑控件）、宿主 `模型` 节隐藏与其它设置存在、预设名单（`官方对话` / `Dots 模式`）。
+- **最终不变式**：timeline 21 文件 sha、探针 sha、7/10/10 计数、`chat-sessions/` 缺失、平板 refs `main = origin/main = 06c124f…` 均与安装前一致；`dsh-home` 中 `user-patch.yml` 84 B（12-14 19:30）未改，`ohos-app-provider.patch.yml` **762 B**（21:55；基线 700 B，+62 B 与第三行 overlay 一致；**内容未读取**），`.ohos-app-provider-overlay.marker` 32 B；PC DSH 主进程仍为 PID **18092**（启动 2026-12-16 18:21:12），PC worktree `06c124f` 干净、`chat-sessions/` 缺失；PC overlay `applied=false` / `orphans=0`。文档 / 证据扫描未读密钥或偏好内容（仅目录清单、UI dump、截图、包信息）。
+
+**I. `unverified` / 待办 / 下一步**
+
+1. **真机只读冒烟步骤 b–e**：需用户解锁平板并保持亮屏（当前为皮套 / LID 休眠；代理不主动唤醒）；恢复后只读复测新建弹层、设置 / 模型页、宿主只读面板、宿主模型页隐藏、预设名单。
+2. **provider 配额**：b70 本地回答 e2e 仍被 OpenCode Go 账户配额（`当前请求的额度已用尽`）阻断；seed 为一次性（手动保存 / 清除后置 `settled`），需用户充值或更换 provider / key 后重跑，验证本地回答 / 表格 / 发布 / PC 显示。
+3. **PC DSH 重启**：PC 侧对端显示仍 `unverified-awaiting-user-restart`（运行中主进程 PID 18092 早于新 dist）；需用户自行重启 PC DSH。
+4. **R-1 外部 ark clone**：`payload/host.js` 修复（sha `0161eef0…`）在该外部 clone 中仍未提交；owner 必须提交，否则干净重克隆 / 重置后再 `sync-payload` 会回退并重现 vc1000028 故障。
+5. **b71 Phase B 未开始**：`chat.intent` / 按电脑授权 UI / dots 控制电脑 / 只读日程 B1 仅留下批计划；日程按用户裁定 B 保持不加只读。
+6. **已接受 P3**：PC 鉴权失败后 `loginName` 未从 `seedState.settings.username` 回填（`client.js:1280`），仅该字段，不修；PC `getState` 失败改中性态直到重开设置（预期）。
+7. **静态证据**：宿主上游 `模型` 页隐藏仅静态 / 测试证据；真机渲染 `unverified`（见 H）。`E_EMBEDDED_READONLY` 仅 RPC 错误，不进入模型可见工具错误面。
+
+**J. 回滚 / 提交状态 / 证据指针**
+
+- **状态**：落盘时 HEAD `06c5434`；b73 **68 条代码 / 测试路径**未提交（64 modified + 4 untracked；`git diff --cached` 为空）；模块 `mod-plugin-embedded-readonly` / `mod-app-copy-b73` / `mod-app-overlay-models-hide` / `mod-app-version-1000030` / `mod-b73-docs` 均待 Lead 提交（hash TBD）；本批文档（`VERIFICATION.md` §15.53、`MODULES.md` §1 五行 + §7.57、`CHAT-APP.md` §12 与现行标签、`UI-DESIGN.md` §12 追加、`CONTRACT.md` §2.3 登记）未 stage / commit / tag / push；未改代码 / 测试 / AppScope / `项目理解.md` / `.tmp`。
+- **回滚**：按 `docs/MODULES.md` §7.57 的模块清单删除 / 还原（`dist` 必须随 `src` 同回滚并重新生成载荷；`.ets` 回滚后重新编译并重出 HAP；`app.json5` 改回 1000029 才能与已装机 vc1000030 区分）；文档提交前删除 §15.53、§7.57 与 §1 五行，回退 `CHAT-APP` / `UI-DESIGN` / `CONTRACT` 的 b73 增量；提交后按逆序 `git revert`（先文档，再版本 / overlay / copy / plugin）。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b73/{plugin,app,review,fix-p2,payload,build,device}/`（含 `review/{REVIEW,DELTA-REVIEW}.md`、`device/REPORT.md`、`app/EVIDENCE.md`）；设计 `.tmp/b71/INTEGRATION-MODEL.md`、日程裁定 `.tmp/b72/SCHEDULE-MODEL.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261217-214313.log`；日志 / 事实摘录 `.tmp/b73/build/{build-facts,unsigned-hap,signed-hap,sign-summary,leak-scan,git-status-after}.txt`。`项目理解.md` 由 Designer 维护，本批未改。

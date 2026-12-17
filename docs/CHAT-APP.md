@@ -7,22 +7,24 @@
 > 电脑上人建的会话仍然只读；通道设计与边界见 `docs/CHAT-SEND-PATH.md`，登记见 `docs/MODULES.md` §7.37，
 > 评审见 `docs/REVIEW-b52.md`（r1 **`freeze-with-fixes — P0 0 / P1 0 / P2 1 / P3 5`**，六项已在修复轮关闭；**r2 由第二名独立评审追加在文末**）。
 
-> **b69 起（2026-12-16）**：首页左轨合并为三节（`本地 DSH` 默认 / `日程` / `远程 DSH`），`DotsPane` / `CloudChatPane` 合并为单一 `LocalDshPane`；Dots 不再是 app 级入口，而是内嵌宿主里创建时选定的 `Dots 模式` 预设（`dots`），`chat` 预设显示名为 `官方对话`。本文 §1 / §2 / §3.1 / §4 / §5 / §9.2 / §9.3 的现行描述已按此更新，旧批次记录保留原样；宿主对端页改名 `同步会话` 与上游边界见 §10。
+> **b69 起（2026-12-16）**：首页左轨合并为三节（`本地 DSH` 默认 / `日程` / `远程 DSH`），`DotsPane` / `CloudChatPane` 合并为单一 `LocalDshPane`；Dots 不再是 app 级入口，而是内嵌宿主里创建时选定的 `Dots 模式` 预设（`dots`），`chat` 预设显示名为 `官方对话`。本文 §1 / §2 / §3.1 / §4 / §5 / §9.2 / §9.3 的当时描述已按此更新，旧批次记录保留原样；宿主对端页改名 `同步会话` 与上游边界见 §10。（b73 起现行文案见下方 b73 注与 §12。）
 
 > **b70 起（2026-12-17）**：`AI 汇总` 配置在 `本机 DSH 模型` 未配置且无 key 时**一次性**复制过去（marker `aiSeed`；清除后不再自动复制）；OpenCode Go route 由 overlay 加 `x-opencode-session` 请求头；app 自有 overlay 改为 `$DSH_HOME/ohos-app-provider.patch.yml`（app 不读写 `user-patch.yml`，宿主先加载用户层再加载 app 层）；真机 vc1000029 seed + overlay PASS，chat 因 OpenCode Go 账户配额 `QUOTA` 未取得回答。见 §11。
+
+> **b73 起（2026-12-17）**：首页左轨 / 面板 / 宿主页现行文案为 `本机 DSH`（按钮 `打开本机 DSH`）、`同步会话`、`在电脑上新建会话`；设置根页第四行与子页标题为 `模型`（内层 `本机 DSH 模型` / `AI 汇总` 不变）。内嵌宿主设置页 `DSH-dots` 只读（`配置由平板应用管理`），宿主上游 `模型` 页由 app overlay 停用，平板唯一模型编辑处是应用内 `模型 → 本机 DSH 模型`；PC DSH 行为不变。日程按用户裁定 B 保持原生独立入口，不新增 DSH 插件日程 UI / 只读日程可见性 / 日程写入；b71 Phase B 未实现。见 §12。
 
 ## 1. 入口与路由
 
 | 位置 | 行为 |
 | --- | --- |
-| 首页左轨「本地 DSH」（默认） | 合并面板 `pages/panes/LocalDshPane.ets`：`打开本地 DSH`（内嵌宿主入口）+ `同步会话（只读）` 合并列表（两种预设，行带模式徽章）+ `新建电脑端会话`；点行 → `pages/ChatDetail`（只传 `{id}`）。旧 `dots` / `云端对话` 两节已不存在 |
+| 首页左轨「本机 DSH」（默认） | 合并面板 `pages/panes/LocalDshPane.ets`：`打开本机 DSH`（内嵌宿主入口）+ `同步会话（只读）` 合并列表（两种预设，行带模式徽章）+ `在电脑上新建会话`；点行 → `pages/ChatDetail`（只传 `{id}`）。旧 `dots` / `云端对话` 两节已不存在 |
 | 设置页（P1 时期入口；历史记录，现行入口见上一行） | 一行「云端对话（只读 ›）」→ `router.pushUrl('pages/Chats')` |
 | `pages/Chats` | 会话列表；点行 → `router.pushUrl('pages/ChatDetail', { params: { id } })` |
 | `pages/ChatDetail` | 只读会话正文；返回按钮 → `router.back()` |
 
 - **首页页头不动**：仍只有「今天」+「⚙ 设置」（`tools/test/indexHeader.test.mjs` 守着）。
-- **b69 左轨**：首页只有三节 `本地 DSH`（默认 / 返回目标，id `localDsh`）、`日程`、`远程 DSH`，设置齿轮不变；旧 `dots` / `cloudChat` section 值只在内存且一律回落 `本地 DSH`。
-- **P1 时期的设置入口（历史记录）**：当时设置页只加一行入口，会话列表不塞进设置页（设置页是「改配置」，会话是「反复来读」）；现行主入口是上一行 `本地 DSH`。
+- **b69 左轨**（b73 起标签改为 `本机 DSH` / `打开本机 DSH` / `在电脑上新建会话`，见 §12）：首页只有三节 `本地 DSH`（默认 / 返回目标，id `localDsh`）、`日程`、`远程 DSH`，设置齿轮不变；旧 `dots` / `cloudChat` section 值只在内存且一律回落 `本地 DSH`。
+- **P1 时期的设置入口（历史记录）**：当时设置页只加一行入口，会话列表不塞进设置页（设置页是「改配置」，会话是「反复来读」）；现行主入口是上一行 `本机 DSH`。
 - 路由登记：`entry/src/main/resources/base/profile/main_pages.json` **与**
   `entry/src/harmony/resources/base/profile/main_pages.json` 都要加这两页。
   后者是鸿蒙构建的实际清单（`tools/overlay.mjs` 把 `entry/src/harmony/**` 覆盖到
@@ -37,9 +39,9 @@
 | `model/chatDeclaration.ts` | b40 纯逻辑（零 SDK import）：声明 id / 路径 / 上传窄例外 / 字节构造 / fail-closed 解析 / 标题校验 / `DECLARED_DETAIL`（全仓唯一一句现状句） |
 | `services/chatStore.ets` | 只读 IO：`listChats()` / `loadChat(id)`，读 `<filesDir>/git-repo/chats/**` **与** `chat-declarations/*.json`；会话载荷**一个字节都不写** |
 | `services/chatDeclarationStore.ets` | b40 平板的**唯一**声明写口：`declare(title, kind)`（单飞 + 提交锁 + tmp/回读/rename/终态回读）、待恢复记录、触发既有周期 |
-| `components/ChatCreateSheet.ets` | 「新建电脑端会话」弹层正文：标题输入 + 种类选择（`官方对话` / `Dots 模式`）；声明 kind 仍 `chat` / `dots`，`declaredKind` 与提交不变 |
-| `pages/panes/LocalDshPane.ets` | 首页合并面板：`打开本地 DSH` + `同步会话（只读）` 合并列表（两种预设，行带模式徽章）+ `新建电脑端会话`；保留只读目标事实行；`DotsPane` / `CloudChatPane` 已删除 |
-| `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；分段 `官方对话` / `Dots 模式`，含新建入口 `新建电脑端会话`；页面标题仍 `云端对话` |
+| `components/ChatCreateSheet.ets` | 「在电脑上新建会话」弹层正文：标题输入 + 种类选择（`官方对话` / `Dots 模式`）；声明 kind 仍 `chat` / `dots`，`declaredKind` 与提交不变 |
+| `pages/panes/LocalDshPane.ets` | 首页合并面板：`打开本机 DSH` + `同步会话（只读）` 合并列表（两种预设，行带模式徽章）+ `在电脑上新建会话`；保留只读目标事实行；`DotsPane` / `CloudChatPane` 已删除 |
+| `pages/Chats.ets` | 列表页：搜索、更新时间倒序、下拉刷新（先 Git 拉取再重读本地）；分段 `官方对话` / `Dots 模式`，含新建入口 `在电脑上新建会话`；页面标题 `同步会话` |
 | `pages/ChatDetail.ets` | 详情：顶部固定说明（只读 / 可发消息两句都由模型出）、消息流；b52 起 `tab-` 会话底部是**真输入区**（`components/ChatComposer.ets` + 本机已写气泡；b60 起气泡与转录用户气泡同形、无小字，转录到达后按关联键退场，b64 起 ack 到达后同一气泡可带「已送达」标签），电脑上人建的会话**仍然没有输入框**；声明行渲染诚实的「内容还没同步」空态 |
 | `components/ChatComposer.ets` | b52 输入区（薄渲染层）：`TextArea`（写入期间 `.enabled(!this.busy)` 锁住；b63 起 2→6 行自适应高度、b64 起超 6 行框内滚动——双参 `maxLines(6,{overflowMode:SCROLL})` + 显式 `.textOverflow(TextOverflow.Clip)`，高度封顶不变）+ 计数 + 原因行 + 失败危险行 + **记录没写成的警告行**（`app.color.warning`，排在失败行与发送键之间）+ 发送键；**自己一句文案都不写**（全部来自 `model/chatComposer.ts`），无 toast / 定时器 / 动画 |
 | `model/chatComposer.ts` | b52 输入区的闸门与全部文案（冻结文案，含修复轮的非致命警告 `COMPOSER_JOURNAL_WARN`；b60 删除 `LOCAL_BUBBLE_CAPTION` 后每颗本机气泡不再另挂小字）：`composerViewOf(sessionId, transcriptReady, busy, text)` → `{visible, sendable, reason}`、`pendingFactLine(n)`；**composer 模型里没有送达词汇**（b64 起全页唯一的「已送达」标签常量 `DELIVERED_TAG` 住在 `model/chatConversation.ts`，只凭 ack 在本地气泡上渲染，见 §5） |
@@ -69,24 +71,24 @@
 
 ```
 还没有官方对话。
-先在设置里配置仓库；官方对话可以在本页新建，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。
+先在设置里配置仓库；本页「在电脑上新建会话」可选「官方对话」，内容会随后台同步到达；电脑上以「官方对话」新建的会话也会同步过来；本页显示上次读取到的同步结果。
 ```
 
 `Dots 模式` 分段（`pages/Chats.ets` 的 `EMPTY_DOTS_TITLE` / `EMPTY_DOTS_DETAIL`；两段都只陈述事实、仍不渲染按钮，见 §9.2）：
 
 ```
 还没有 Dots 模式。
-Dots 模式会话也可以在本页新建（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。
+Dots 模式会话也可以在本页「在电脑上新建会话」（在新建弹层里选「Dots 模式」），内容会随后台同步到达；电脑上以 Dots 模式新建的会话也会同步过来；本页只读查看，暂不能发指令。
 ```
 
 首页合并面板 `LocalDshPane` 另有自己的空态（`EMPTY_LOCAL_DSH_TITLE` / `EMPTY_LOCAL_DSH_DETAIL`）：
 
 ```
 还没有同步会话。
-先在设置里配置仓库；电脑端会话可以在本页新建（选择「官方对话」或「Dots 模式」），内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。
+先在设置里配置仓库；本页「在电脑上新建会话」可选「官方对话」或「Dots 模式」，内容会随后台同步到达；电脑上以「官方对话」或「Dots 模式」新建的会话也会同步过来；本页显示上次读取到的同步结果。
 ```
 
-b46 当时改的是这两句的第二段：旧句「之后云端会话会在后台自动同步过来」把电脑写成了建造方，新句先说本机可新建（云端 / dots 各自的说法）、再说内容随后台同步到达。（b46 的旧文案已由 b69 改名 / 合并替代；历史说明保留。）
+b46 当时改的是这两句的第二段：旧句「之后云端会话会在后台自动同步过来」把电脑写成了建造方，新句先说本机可新建（云端 / dots 各自的说法）、再说内容随后台同步到达。（b46 的旧文案已由 b69 改名 / 合并替代；历史说明保留。b73 起空态改用 `本页「在电脑上新建会话」` 的现行措辞，见 §12。）
 
 **这两段空态不渲染按钮**（产品规则：不要有同步或导出按钮）。空态的契约是
 「**空态有出路：真按钮，或没有可点的东西时给一句事实**」——这里走后者，事实句写在 `detail` 里，
@@ -124,14 +126,14 @@ b46 当时改的是这两句的第二段：旧句「之后云端会话会在后�
 | 列表首次读取中 | 标题栏副标题「正在读取…」+ 一行灰字「正在读取云端会话…」 |
 | 详情首次读取中 | 一行灰字「正在读取会话…」 |
 | 详情没有可读消息 | 「这个会话没有可读的消息内容」+「工具输出、用量统计等事件不在只读视图里展示；换个会话看看。」 |
-| 详情 id 参数丢失 | 「会话 ID 缺失：请从云端对话列表重新进入」 |
+| 详情 id 参数丢失 | 「会话 ID 缺失：请从同步会话列表重新进入」 |
 
 ## 4. 列表页（`pages/Chats.ets`）
 
-- 骨架 `PageLayout(title:'云端对话', subtitle:…)`：返回按钮可用；副标题是「只读 · 共 N 个会话」
-  （有搜索词时补「筛选出 K 个」）；页面标题仍 `云端对话`（b69 残留）。
+- 骨架 `PageLayout(title:'同步会话', subtitle:…)`：返回按钮可用；副标题是「只读 · 共 N 个会话」
+  （有搜索词时补「筛选出 K 个」）；页面标题 `同步会话`。
 - 顶部分段（b69）：默认左 `官方对话`、右 `Dots 模式`；标签取 `model/chatConversation.ts` 的
-  `KIND_LABEL_CLOUD` / `KIND_LABEL_DOTS`；新建按钮文案 `新建电脑端会话`（两段都渲染，弹层默认 = 当前分段）。
+  `KIND_LABEL_CLOUD` / `KIND_LABEL_DOTS`；新建按钮文案 `在电脑上新建会话`（两段都渲染，弹层默认 = 当前分段）。
 - 搜索框：`filterChats`（**标题子串、大小写不敏感**；空/纯空白查询 = 全部），右侧「清空」。
 - 列表行 = 标题（最多 2 行 + 省略号）+ 右侧「只读」徽章 + 摘要行
   `chatSummaryLine(entry)` → `2026-11-18 14:03 · 42 条消息`；行高 ≥ `TOUCH_MIN`，整行可点。
@@ -313,7 +315,7 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
 
 ### 9.2 平板写入路径（谁在什么时候写）
 
-1. 合并面板 `LocalDshPane` 的 `新建电脑端会话` / `pages/Chats` 的同一按钮 → 弹层 `components/ChatCreateSheet.ets`
+1. 合并面板 `LocalDshPane` 的 `在电脑上新建会话` / `pages/Chats` 的同一按钮 → 弹层 `components/ChatCreateSheet.ets`
    （标题输入 + **种类选择**：`官方对话` / `Dots 模式`，词与预设显示名逐字相同、默认 = 打开弹层时所处的分段）。
    输入框只住在这个组件里。b69 起 `DotsPane` / `CloudChatPane` 已删除，不再有各自的「新建 dots 对话」入口；
    合并面板入口默认 `initialSegment = 'cloud'`（`LocalDshPane` 的 `PANE_SEGMENT`），`pages/Chats` 仍传当前分段。
@@ -417,3 +419,15 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
 - **OpenCode Go 请求头**：嵌入载荷 `dsh-llm-pi-ai` 接受每 provider `headers` 字典；app overlay 仅为 `providerId === 'opencode-go'` 添加 `headers['x-opencode-session']`，值取每应用进程内存 UUID v4（`currentAiSessionId()`），头名单一来源 `AI_SESSION_HEADER`（`model/aiRequest.ts:104`），会话 id 校验 `^[\x21-\x7E]+$`；单参 `buildProviderOverlay` 对 `opencode-go` fail-closed；overlay 仍无任何 key 字段，key 只经 `DSH_OHOS_APP_API_KEY` env。
 - **覆盖层文件与分层（取代 b65 旧描述）**：app 自有 overlay 为 `$DSH_HOME/ohos-app-provider.patch.yml`（归属 marker `.ohos-app-provider-overlay.marker`），**不是** `user-patch.yml`；`host.js` 按 `[user-patch.yml（若存在）, ohos-app-provider.patch.yml（若存在）]` 传给宿主，上游按 argv 顺序叠加 → 用户层先、app 层后生效（重叠的 `llm-pi-ai` / `agent-default-model` 键由 app 层覆盖）。app 从不读取 / 写入 `user-patch.yml` 内容；外来 app overlay 提示为 `检测到现有的 ohos-app-provider.patch.yml 不是本应用写入的，已保留原文件不覆盖；本机 DSH 仍可启动`；`LocalProvider` 边界句 `这里配置本应用嵌入的本机 DSH 使用的模型提供方与 API Key；不会覆盖外部手写的 user-patch.yml。` 仍为真。畸形用户 `user-patch.yml` 仍可能使宿主解析失败（既有、用户所有）。
 - **真机 / 下一步**：vc1000029 真机上 seed + overlay PASS（外来 `user-patch.yml` 保留不动、app overlay 写入、行自动 `已配置`）；`官方对话` 一条消息到达 OpenCode Go 后失败于账户配额 `QUOTA`（`当前请求的额度已用尽`，非配置 / 路由错误）；`x-opencode-session` 网线存在性、本地回答 / 表格、发布与 PC 显示均仍 `unverified`。需用户充值配额或更换 provider / key 后重跑；见 `docs/VERIFICATION.md` §15.52 I/J。
+
+## 12 b73：b71 Phase A 落地（内嵌宿主只读/冻结）+ 文案与模型页调整；日程裁定 B（2026-12-17）
+
+> 本节只追加，记录 b73 后的**现行**状态；§1–§11 及顶部历史批次说明中的旧标签按历史保留，现行以本节为准。完整事实见 `docs/VERIFICATION.md` §15.53 与 `docs/MODULES.md` §7.57。
+
+- **范围裁定**：b71 的 8 条建议均获批准；用户对日程的裁定为 **B「独立入口，暂不加只读」** —— 日程保持应用原生独立左轨入口，**不**做 DSH 插件日程 UI、**不**加只读日程可见性、**不**让 DSH 写日程。b71 Phase B（`chat.intent`、按电脑授权 UI、Dots 控制电脑、只读日程 B1）**未实现**，仅留下批计划；`.tmp/b71/INTEGRATION-MODEL.md` 中可选的 B1 被本裁定取代。Phase A 落地范围 = 平板内嵌宿主重复配置/工具冻结 + 文案改名 + 宿主模型页隐藏 + 版本/载荷/构建/签名/只读冒烟。
+- **插件内嵌门控（PC 不变）**：`src/index.ts:162` 以 `isEmbeddedHost(process.env)`（`DSH_OHOS_APP_REPO_DIR` 去空白非空）判定内嵌宿主；内嵌时不创建远程模块（`:199`，无监听 / 配对 / 自启 / dispose 副作用）、不挂日程工具（`:312`，`timeline_list` / `timeline_add` / `timeline_summary` / `dsh_dots` 缺席）、不挂 v2 同步运行时（`:324`，无 5 分钟定时器 / outbox / clone / native-git / 会话导出）；peer export 暂存（`:342-344`）与 `inject` 不变。PC（env 不存在）保持原行为（5 个基础 effect + 4 个日程工具）；内嵌仅 3 个 effect 且无工具。
+- **RPC 冻结与 `E_EMBEDDED_READONLY`**：`src/rpc.ts:243` 的 `embeddedHost` 选项；内嵌只放行 `getState`、`chatPresetInfo`、`peerList`、`peerRead`（`:336-346`），其余 action（含 `saveSettings` / `testConnection` / `push` / `preview` / `apply` / `listSnapshots` / `rollback` / `previewDiff` / `rollbackPreview` / `remote*` / `pairing*` / `instanceList` / `session*` / `sessionPrompt` / `chatExport*` / 未知 action）在触碰 store / queue 前统一返回 `E_EMBEDDED_READONLY`，message 逐字 `本机 DSH 内嵌宿主中不可用：同步仓库、远程控制与实例配置由平板应用管理`，无 `details` / 路径 / token（`:1443-1448`）。内嵌 `getState` 只回 `{embeddedHost:true,status,hints}`（`:486-502`，无 token / settings / snapshots / 可编辑字段）；PC 的 `getState` 形状、未知 action `E_UNKNOWN_ACTION` 等不变。错误码已在 `docs/CONTRACT.md` §2.3 登记；**仅 RPC 层，非模型可见工具错误**。
+- **设置页只读面板**：客户端 `src/client.js` 在 `getState` 未决前只渲染中性加载态（无输入 / 按钮 / 折叠分组），失败或拒绝时 fail-closed 保持中性（不回落 PC 编辑器）；仅当响应严格 `embeddedHost === true` 时渲染 `EmbeddedReadOnlyPanel`（`:1975`）：标题 `配置由平板应用管理` + 三行归属指针 —— `模型与 API Key：由平板应用管理（应用内 设置 → 模型 → 本机 DSH 模型）` / `同步仓库与令牌：由平板应用管理（应用内 设置 → 同步仓库）` / `远程控制与配对：由平板应用管理（应用内 设置 → 远程实例）` + 说明 `本机 DSH 内嵌宿主不会启动插件自身的同步、远程监听或日程工具；电脑端行为不变。`；无输入框 / 按钮 / 详情 / 二维码（`:55-60`、`:244-248` 双语键；`:1975-1990`、`:2003-2014`、`:2015-2064`）。PC 就绪后仍走原编辑器（`getState` 只发一次）；5 个槽位注册不变；locale 143→148 键且 zh/en 一致。真机上该面板尚未打开观察（`unverified`，见 §15.53 H）。
+- **应用文案（现行）**：左轨 `本机 DSH` / 日程 / `远程 DSH`；`LocalDshPane` 标题 `本机 DSH`、操作 `打开本机 DSH`（失败 toast `打开本机 DSH 失败：…`）、`在电脑上新建会话`、标题 `同步会话（只读）`；`LocalHost` 加载/失败标题 `本机 DSH`；`ChatCreateSheet` 标题与 `Chats` 新建按钮 / 空态均 `在电脑上新建会话`；`Chats` 页面标题 `同步会话`，`ChatDetail` 缺 id 提示 `会话 ID 缺失：请从同步会话列表重新进入`；设置根页第四行与 `SettingsApi` 标题均 `模型`；内层 `AI 汇总` / `本机 DSH 模型` 与 `同步仓库` / `远程实例` / `数据导入导出` 不变。保留项：legacy fallback `pages/Index.ets:1272,1279,1295` 的 `纯云端对话` / `与 dots 对话` 不可达、`EntryAbility` 加载 `pages/Home`；范围外残余 `云端会话`（`Chats.ets:723` / `ChatDetail.ets:127`）与 `DECLARED_DETAIL` 未改。
+- **宿主模型页隐藏（app overlay）**：`model/embeddedProvider.ts` 的 overlay 第三行 `{id:'ui-settings-models',disabled:true}`（`:367-373`），两个 builder 均恰好 3 行；仅停用上游 `dsh-web-app` 的 `ui-settings-models` 设置 UI（载荷 `dsh-web-app/cordis.patch.yml:335-336` 有该行），无 key 字段，所有权 / marker / 提示 / 清除 / 校验逻辑与 OpenCode Go 头行为不变。该 overlay 只由内嵌 `host.js` 加载，PC DSH 不加载。真机隐藏效果未观测（静态证据，`unverified`）。
+- **评审 / 测试 / 构建**：独立评审 `review-b73` **PASS-WITH-NOTES**（P2-1 首帧挂 PC 编辑器并自动触发 pairing RPC → 已在 fix 中关闭；P3 的额外 `getState` 已随 seed 修复；`E_EMBEDDED_READONLY` 文档登记为本批；Models 隐藏仅静态）。增量评审 `review-b73-fix`：**P2-1 CLOSED**；新 P3 `loginName` 在 PC 鉴权失败后未从 `seedState.settings.username` 回填，已接受不修；PC `getState` 失败改中性态直到重开设置属预期 fail-closed。门：插件全量 **1460 / 1455 pass / 0 fail / 5 skipped**（修复后，`TGR-04` PASS）、定向 7 文件 **60/60**；app `tsc` exit 0、全量 **4202 / 585 suites / 4202 pass / 0 fail / 0 skipped**（含 `OH3` / `OH3b`）、定向 **364/364**、`validate-app` **8/8**、overlay `applied=false` / `orphans=0`。载荷 refresh 后恰好 5 个 `dsh-dots` 文件变更，构建 / 签名 vc1000030，签名后 HAP 已装平板；**真机只读冒烟仅步骤 a（Home / 左轨 / 面板文案 / 3 行同步会话）通过，步骤 b–e 因设备被外部接管并进入 SLEEP（LID / 皮套）未跑，全部 `unverified`**（见 §15.53 F、H）。

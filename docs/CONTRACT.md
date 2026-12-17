@@ -264,6 +264,12 @@ branch 非空；token 空字符串表示保留现有 token，`null` 表示清除
 `E_NO_PEER_REPO`（对端仓库根 `DSH_OHOS_APP_REPO_DIR` 缺失 / 空 / 非绝对 / 目录不可用）与
 `E_PEER_BAD_RECORD`（meta / sha256 / 转录损坏，`details.reason` 为静态值，如 `bad-meta` / `hash-mismatch` /
 `bad-transcript` / `peer-session-too-large`）；两者只在 `peerList` / `peerRead` 路径出现。
+`E_EMBEDDED_READONLY`（b73 内嵌宿主只读冻结；**仅 RPC 信封，不是模型可见工具错误**）：`DSH_OHOS_APP_REPO_DIR`
+去空白后非空时（内嵌宿主），`/dsh-dots/rpc` 只放行 `getState` / `chatPresetInfo` / `peerList` / `peerRead`；
+其余 action（含未知 action）在触碰 store / queue / 端口之前返回
+`{ok:false,error:{code:'E_EMBEDDED_READONLY',message:'本机 DSH 内嵌宿主中不可用：同步仓库、远程控制与实例配置由平板应用管理'}}`，
+无 `details` / 路径 / token。内嵌 `getState` 只返回 `{embeddedHost:true,status,hints}`，不含 settings / token /
+snapshots / 可编辑字段；PC 无该 env，仍按原 action 语义执行，未知 action 仍为 `E_UNKNOWN_ACTION`。
 
 ### 2.4 客户端 UI（`src/client.js`，纯 JS，不需要构建）
 
