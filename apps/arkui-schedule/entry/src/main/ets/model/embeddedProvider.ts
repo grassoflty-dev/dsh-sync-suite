@@ -2,11 +2,16 @@
  * 本机 DSH 模型配置（provider + API Key）的纯模型（零 SDK import，Node 可直接跑）。
  *
  * 设计原文：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`。职责边界：
- * - **只做纯决策**：预设定源 → baseURL/model 校验、覆盖文件两行 JSON 的构建、覆盖文件所有权/动作判定、
+ * - **只做纯决策**：预设定源 → baseURL/model 校验、应用覆盖文件两行 JSON 的构建、应用覆盖文件所有权/动作判定、
  *   状态文案、密钥归一化。不读盘、不读偏好、不碰 env、不引 SDK。
  * - **构建器只收投影** `{providerId, model, baseURL, label}`：密钥**不是**参数，也永远不会被序列化。
- * - 覆盖文件 `$DSH_HOME/user-patch.yml` 由应用独占，但可能被用户手写占用：纯模型给出
- *   `absent / owned / foreign` 与 `write / clear / skip` 判定，服务据此决定写、清或原样保留。
+ *   覆盖文件可以携带**非密钥**请求头：OpenCode Go 路由额外写
+ *   `headers['x-opencode-session'] = <会话标识>`（值由调用方提供，纯模型只校验可打印 ASCII；
+ *   不是凭据、不进日志）；其它源不写 `headers`。密钥仍然只走环境变量引用名。
+ * - 应用覆盖文件 `$DSH_HOME/ohos-app-provider.patch.yml` 由应用独占，和用户手写的
+ *   `$DSH_HOME/user-patch.yml` 是两个文件；本模块只判定应用覆盖文件的 `absent / owned / foreign`
+ *   与 `write / clear / skip`，服务据此写、清或原样保留，永不读写用户的 `user-patch.yml`。
+ *   `host.js` 按 argv 顺序加载 `--patch`：用户 patch 在前、应用覆盖文件在后，因此应用配置可生效。
  * - DSH 路由 id 恒为 `ohos-app`，密钥引用名恒为 `DSH_OHOS_APP_API_KEY`，与应用的「AI 源预设 id」
  *   （deepseek / opencode-go / codex / openrouter / custom）是两套不同的命名空间。
  */
@@ -18,15 +23,29 @@ import {
   normalizeBaseURL
 } from './aiProvider';
 import type { AiProviderPreset } from './aiProvider';
+import { AI_SESSION_HEADER } from './aiRequest';
 
 /** 应用在 DSH `llm-pi-ai` 里声明的固定路由 id。 */
 export const EMBEDDED_APP_PROVIDER_ROUTE: string = 'ohos-app';
 /** 注入 `NodeRuntimeOptions.env` 的唯一密钥引用名（覆盖文件只写引用名，不写值）。 */
 export const EMBEDDED_PROVIDER_KEY_ENV: string = 'DSH_OHOS_APP_API_KEY';
+/**
+ * 唯一需要会话请求头的源（`AI_PROVIDERS` 里的 OpenCode Go）。
+ *
+ * 桌面 DSH 的 `dsh-opencode-go` 插件会在每次请求上注入 `x-opencode-session`；内嵌宿主没有该插件，
+ * 只能把同一头写进本应用的 `llm-pi-ai` provider profile（`headers` 字典，随包 payload 已支持）。
+ * 覆盖层是静态配置，读不到 DSH 自己的会话 id，因此用应用进程内 UUID v4（镜像桌面插件
+ * 「缺 sessionId 时 randomUUID()」的回落语义）；网关是否接受这种进程内静态 UUID 只由真机测试验证。
+ */
+export const OPENCODE_GO_PROVIDER_ID: string = 'opencode-go';
+/** 覆盖文件里 OpenCode Go 路由携带的会话请求头名（与应用侧 AI 请求同一常量，只在 aiRequest 定义）。 */
+export const EMBEDDED_PROVIDER_SESSION_HEADER: string = AI_SESSION_HEADER;
+/** OpenCode Go 路由缺少/带非法会话标识时的 static 错误句（不截图、不写密钥）。 */
+export const PROVIDER_SESSION_INVALID_MESSAGE: string = 'OpenCode Go 会话标识必须是可打印 ASCII 且有值';
 /** `$DSH_HOME` 在应用沙箱里的相对目录名（与 embeddedHost 的 `dshHome()` 同值）。 */
 export const EMBEDDED_OVERLAY_DIR: string = 'dsh-home';
-/** 应用独占的 DSH 覆盖文件（`host.js` 以 `--patch` 读取）。 */
-export const EMBEDDED_OVERLAY_FILE: string = 'user-patch.yml';
+/** 应用独占的 DSH 覆盖文件（`host.js` 以 `--patch` 加载，排在用户 `user-patch.yml` 之后）。 */
+export const EMBEDDED_OVERLAY_FILE: string = 'ohos-app-provider.patch.yml';
 /** 应用自有的覆盖文件标记：只有「覆盖文件存在且标记逐字匹配」才算应用自己的文件。 */
 export const EMBEDDED_OVERLAY_MARKER_FILE: string = '.ohos-app-provider-overlay.marker';
 export const EMBEDDED_OVERLAY_MARKER_TEXT: string = 'dsh-ohos-app-provider-overlay-v1';
@@ -48,9 +67,9 @@ export const PROVIDER_KEY_PLACEHOLDER: string = '已保存（不显示）';
 export const PROVIDER_KEY_REQUIRED_MESSAGE: string = '请填写 API Key';
 /** 密钥含换行时的拒绝原因（env 换行会被桥丢弃并告警）。 */
 export const PROVIDER_KEY_NEWLINE_MESSAGE: string = 'API Key 不能包含换行';
-/** 外来覆盖文件的 typed 提示（不覆盖、宿主照常启动）。 */
+/** 外来应用覆盖文件的 typed 提示（不覆盖、宿主照常启动）。 */
 export const PROVIDER_OVERLAY_FOREIGN_HINT: string =
-  '检测到现有的 user-patch.yml 不是本应用写入的，已保留原文件不覆盖；本机 DSH 仍可启动';
+  '检测到现有的 ohos-app-provider.patch.yml 不是本应用写入的，已保留原文件不覆盖；本机 DSH 仍可启动';
 /** 覆盖文件写入失败时的 typed 提示（本次启动不加载应用配置）。 */
 export const PROVIDER_OVERLAY_WRITE_FAILED_HINT: string =
   '本机 DSH 模型配置没有写入成功，本次启动不加载该配置';
@@ -97,6 +116,8 @@ interface OverlayProvider {
   baseURL: string;
   apiKeyEnv: string;
   models: OverlayModel[];
+  /** 仅 OpenCode Go 路由写会话头；值不是凭据，由调用方按进程生成。 */
+  headers?: Record<string, string>;
 }
 
 interface OverlayLlmConfig {
@@ -246,16 +267,53 @@ function indentJson(json: string): string {
 }
 
 /**
- * 构建 `$DSH_HOME/user-patch.yml` 的内容（合法 JSON，对 YAML 加载器 valid）。
+ * 会话标识校验（空串 = 合格）：非空、可打印 ASCII、不含空白/控制字符。
+ *
+ * 覆盖文件的 `headers` 只允许单行值；空白或非 ASCII 一律拒绝（fail-closed，由调用方给出 static 错误）。
+ * 该值不是凭据：它只用于网关路由 / prompt cache 归属，不落盘、不进日志。
+ */
+function sessionIdProblem(raw: string): string {
+  const text: string = typeof raw === 'string' ? raw : '';
+  if (text.length === 0) {
+    return PROVIDER_SESSION_INVALID_MESSAGE;
+  }
+  if (!/^[\x21-\x7E]+$/.test(text)) {
+    return PROVIDER_SESSION_INVALID_MESSAGE;
+  }
+  return '';
+}
+
+/**
+ * 构建 `$DSH_HOME/ohos-app-provider.patch.yml` 的内容（合法 JSON，对 YAML 加载器 valid）。
+ * `host.js` 把它排在用户 `$DSH_HOME/user-patch.yml` 之后加载，应用路由/默认模型覆盖用户层。
  *
  * 恰好两行：`llm-pi-ai`（唯一路由 `ohos-app` + 一个模型）与 `agent-default-model` 指向同一路由/模型。
  * 参数只有四字段投影；**没有密钥参数**，输出里也不会有密钥字段。校验失败抛 static 中文错误。
+ *
+ * OpenCode Go 路由需要会话标识，请用 `buildProviderOverlayWithSession`；本函数不带会话标识，
+ * 遇到 `opencode-go` 会 fail-closed（抛 static 错误），不会编造一个假会话。
  */
 export function buildProviderOverlay(projection: EmbeddedProviderProjection): string {
+  return buildProviderOverlayWithSession(projection, '');
+}
+
+/**
+ * 构建覆盖文件（带会话标识参数）。
+ *
+ * - 只有 `providerId === 'opencode-go'` 才写 `headers: { 'x-opencode-session': sessionId }`；
+ *   其它源的覆盖文件形状与旧版逐字节一致（没有 `headers` 字段）。
+ * - 会话标识必须是可打印 ASCII（不含空白）；为空/非法一律抛 static 错误（fail-closed）。
+ * - 仍然恰好两行，仍然没有密钥参数/密钥字段（密钥只走 `apiKeyEnv` 引用名）。
+ */
+export function buildProviderOverlayWithSession(
+  projection: EmbeddedProviderProjection,
+  sessionId: string
+): string {
   const problem: string = projectionProblem(projection);
   if (problem !== '') {
     throw new Error(problem);
   }
+  const providerId: string = knownProviderId(projection.providerId);
   const model: string = projection.model.trim();
   const baseURL: string = normalizeBaseURL(projection.baseURL);
   const modelEntry: OverlayModel = { id: model, name: model };
@@ -266,6 +324,15 @@ export function buildProviderOverlay(projection: EmbeddedProviderProjection): st
     apiKeyEnv: EMBEDDED_PROVIDER_KEY_ENV,
     models: [modelEntry]
   };
+  if (providerId === OPENCODE_GO_PROVIDER_ID) {
+    const sessionProblem: string = sessionIdProblem(sessionId);
+    if (sessionProblem !== '') {
+      throw new Error(sessionProblem);
+    }
+    const headers: Record<string, string> = {};
+    headers[EMBEDDED_PROVIDER_SESSION_HEADER] = sessionId;
+    route.headers = headers;
+  }
   const providers: Record<string, OverlayProvider> = {};
   providers[EMBEDDED_APP_PROVIDER_ROUTE] = route;
   const llmRow: OverlayLlmRow = {
@@ -281,7 +348,7 @@ export function buildProviderOverlay(projection: EmbeddedProviderProjection): st
 }
 
 /**
- * 覆盖文件所有权判定。
+ * 应用覆盖文件所有权判定。
  *
  * 只有「覆盖文件存在且标记内容逐字（trim 后）匹配」才算应用自己的文件；文件不存在 = absent
  * （即使有孤立标记也能重建）；其余（手写文件、被改过的标记、读不到标记）一律 foreign。
@@ -295,7 +362,7 @@ export function decideOverlayOwnership(overlayExists: boolean, markerText: strin
 }
 
 /**
- * 所有权 + 配置是否有效 → 动作。foreign 一律 skip（不写、不删）；未配置只清应用自有的文件。
+ * 所有权 + 配置是否有效 → 动作。foreign 一律 skip（不写、不删）；未配置只清应用自有的覆盖文件。
  */
 export function decideOverlayAction(ownership: string, configured: boolean): string {
   if (ownership === OVERLAY_OWNERSHIP_FOREIGN) {
@@ -365,7 +432,7 @@ export function canRemoveOverlayMarker(overlayExistsBefore: boolean, overlayRemo
   return overlayRemoved;
 }
 
-/** `$DSH_HOME/user-patch.yml` 的绝对路径（`filesDir` 由调用方给）。 */
+/** `$DSH_HOME/ohos-app-provider.patch.yml` 的绝对路径（`filesDir` 由调用方给）。 */
 export function embeddedOverlayPath(filesDir: string): string {
   return `${filesDir}/${EMBEDDED_OVERLAY_DIR}/${EMBEDDED_OVERLAY_FILE}`;
 }

@@ -28,6 +28,9 @@ const TYPES = readFileSync(join(APP, 'model/types.ts'), 'utf8');
 // b65 本机 DSH 模型配置：harmony-only 页面与服务（专用偏好 + 宿主启动 env）。
 const LOCAL_PROVIDER_PAGE = readFileSync(join(HARMONY, 'pages/LocalProvider.ets'), 'utf8');
 const EMBEDDED_PROVIDER_SERVICE = readFileSync(join(HARMONY, 'services/embeddedProvider.ets'), 'utf8');
+// b70 AI 汇总 → 本机 DSH 模型一次性播种：纯决策模型 + harmony 单飞服务（接触源密钥，必须无日志）。
+const EMBEDDED_PROVIDER_SEED_MODEL = readFileSync(join(APP, 'model/embeddedProviderSeed.ts'), 'utf8');
+const EMBEDDED_PROVIDER_SEED_SERVICE = readFileSync(join(HARMONY, 'services/embeddedProviderSeed.ets'), 'utf8');
 
 /** 可能接触凭据的 App 源码（页面 + 服务 + 模型）。 */
 const SECRET_TOUCHING_SOURCES = [
@@ -38,7 +41,9 @@ const SECRET_TOUCHING_SOURCES = [
   ['services/deepseek.ets', DEEPSEEK],
   ['model/types.ts', TYPES],
   ['pages/LocalProvider.ets', LOCAL_PROVIDER_PAGE],
-  ['services/embeddedProvider.ets', EMBEDDED_PROVIDER_SERVICE]
+  ['services/embeddedProvider.ets', EMBEDDED_PROVIDER_SERVICE],
+  ['model/embeddedProviderSeed.ts', EMBEDDED_PROVIDER_SEED_MODEL],
+  ['services/embeddedProviderSeed.ets', EMBEDDED_PROVIDER_SEED_SERVICE]
 ];
 
 /** 去掉整行注释（`//`、`*`、`/*`、`/**` 开头），只留代码行。 */

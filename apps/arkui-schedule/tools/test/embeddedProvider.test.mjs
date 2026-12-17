@@ -3,8 +3,8 @@
  *
  * 设计原文：`.tmp/b65/PROVIDER-CONFIG-DESIGN.md`。这里钉住六件事：
  *   P-1 纯模型 `model/embeddedProvider.ts`：两行覆盖配置、无密钥参数、URL/模型校验、状态文案、所有权判定；
- *   P-2 `services/embeddedProvider.ets`：独立偏好存储、原子写覆盖文件 + 应用自有标记、密钥只进 env、
- *       外来 `user-patch.yml` 绝不覆盖、未配置只清应用自有的文件、无日志；
+ *   P-2 `services/embeddedProvider.ets`：独立偏好存储、原子写应用覆盖文件 + 应用自有标记、密钥只进 env、
+ *       外来应用覆盖文件 `ohos-app-provider.patch.yml` 绝不覆盖、未配置只清应用自有的文件、无日志；
  *   P-3 `embeddedHost.ets`：provider 准备在 `ensureDirs` 之后、`runtime.start` 之前，env 合并、不打印；
  *   P-4 `pages/LocalProvider.ets`：密码框写入式密钥、只回显 presence、边界句逐字、无日志；
  *   P-5 平台钩子 / 路由 / Android no-op / 覆盖层生成物登记；
@@ -53,9 +53,13 @@ const {
   CUSTOM_PROVIDER_ID,
   DEFAULT_PROVIDER_ID
 } = await import('../.build/model/aiProvider.js');
+const { AI_SESSION_HEADER, newAiSessionId } = await import('../.build/model/aiRequest.js');
 const {
   EMBEDDED_APP_PROVIDER_ROUTE,
   EMBEDDED_PROVIDER_KEY_ENV,
+  EMBEDDED_PROVIDER_SESSION_HEADER,
+  OPENCODE_GO_PROVIDER_ID,
+  PROVIDER_SESSION_INVALID_MESSAGE,
   EMBEDDED_OVERLAY_DIR,
   EMBEDDED_OVERLAY_FILE,
   EMBEDDED_OVERLAY_MARKER_FILE,
@@ -78,6 +82,7 @@ const {
   OVERLAY_ACTION_CLEAR,
   OVERLAY_ACTION_SKIP,
   buildProviderOverlay,
+  buildProviderOverlayWithSession,
   validateEmbeddedProvider,
   decideOverlayOwnership,
   decideOverlayAction,
@@ -122,11 +127,11 @@ test('P-1 常量：DSH 路由 ohos-app、密钥引用 DSH_OHOS_APP_API_KEY、覆
   assert.equal(EMBEDDED_APP_PROVIDER_ROUTE, 'ohos-app');
   assert.equal(EMBEDDED_PROVIDER_KEY_ENV, 'DSH_OHOS_APP_API_KEY');
   assert.equal(EMBEDDED_OVERLAY_DIR, 'dsh-home');
-  assert.equal(EMBEDDED_OVERLAY_FILE, 'user-patch.yml');
+  assert.equal(EMBEDDED_OVERLAY_FILE, 'ohos-app-provider.patch.yml');
   assert.equal(EMBEDDED_PROVIDER_PROTOCOL, 'openai-completions');
   assert.ok(EMBEDDED_PROVIDER_PREFS_NAME.length > 0);
   assert.notEqual(EMBEDDED_PROVIDER_PREFS_NAME, 'schedule_settings');
-  assert.equal(embeddedOverlayPath('/data/files'), '/data/files/dsh-home/user-patch.yml');
+  assert.equal(embeddedOverlayPath('/data/files'), '/data/files/dsh-home/ohos-app-provider.patch.yml');
   assert.equal(embeddedProviderMarkerPath('/data/files'), `/data/files/dsh-home/${EMBEDDED_OVERLAY_MARKER_FILE}`);
   assert.equal(EMBEDDED_OVERLAY_MARKER_TEXT.length > 0, true);
 });
@@ -175,6 +180,105 @@ test('P-1 构建器只接受投影（四字段），输入里混入的密钥哨�
   assert.equal(text.includes('"apiKey"'), false, '覆盖文件不得有 apiKey 字段（只能有 apiKeyEnv 引用名）');
   assert.equal(text.includes('apiKeyEnv'), true, '必须保留 apiKeyEnv 引用名');
   assert.equal(JSON.stringify(PROJECTION).includes(SENTINEL), false);
+});
+
+// ---------------------------------------------------------------- b70 模块 1：OpenCode Go 会话头
+
+const OPENCODE_GO = AI_PROVIDERS.find((preset) => preset.id === 'opencode-go');
+const OPENCODE_PROJECTION = {
+  providerId: OPENCODE_GO.id,
+  model: OPENCODE_GO.models[0].id,
+  baseURL: OPENCODE_GO.baseURL,
+  label: OPENCODE_GO.label
+};
+
+test('P-1b OpenCode Go 覆盖文件携带 x-opencode-session（仅该源），仍是两行且无密钥', () => {
+  assert.equal(OPENCODE_GO.id, 'opencode-go', 'AI_PROVIDERS 的 id 必须逐字是 opencode-go');
+  assert.equal(OPENCODE_GO_PROVIDER_ID, 'opencode-go');
+  assert.equal(OPENCODE_GO_PROVIDER_ID, OPENCODE_GO.id);
+  assert.equal(EMBEDDED_PROVIDER_SESSION_HEADER, AI_SESSION_HEADER, '头名必须与应用侧 AI 请求同一来源');
+  assert.equal(EMBEDDED_PROVIDER_SESSION_HEADER, 'x-opencode-session');
+  const sessionId = newAiSessionId();
+  assert.match(sessionId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+  const text = buildProviderOverlayWithSession(OPENCODE_PROJECTION, sessionId);
+  const rows = JSON.parse(text);
+  assert.equal(rows.length, 2, '覆盖文件仍恰好两行');
+  assert.equal(rows[0].id, 'llm-pi-ai');
+  assert.equal(rows[1].id, 'agent-default-model');
+  const route = rows[0].config.providers[EMBEDDED_APP_PROVIDER_ROUTE];
+  assert.deepEqual(route.headers, { [AI_SESSION_HEADER]: sessionId }, 'OpenCode Go 路由必须带会话头');
+  assert.equal(route.headers[EMBEDDED_PROVIDER_SESSION_HEADER], sessionId);
+  assert.equal(route.api, 'openai-completions');
+  assert.equal(route.baseURL, OPENCODE_GO.baseURL);
+  assert.equal(route.apiKeyEnv, EMBEDDED_PROVIDER_KEY_ENV);
+  assert.equal(Array.isArray(route.models) && route.models.length, 1);
+  assert.deepEqual(rows[1].config, { provider: EMBEDDED_APP_PROVIDER_ROUTE, model: OPENCODE_PROJECTION.model });
+  assert.equal(text.includes(SENTINEL), false, '覆盖文件不得含密钥');
+  assert.equal(text.includes('"apiKey"'), false, '覆盖文件不得有 apiKey 字段');
+  assert.equal(text.endsWith('\n'), true);
+
+  // 单参数构建器不给 OpenCode Go 编造会话标识：缺会话标识 fail-closed。
+  assert.throws(() => buildProviderOverlay(OPENCODE_PROJECTION), /会话标识/);
+});
+
+test('P-1b 非 OpenCode Go 源不写 headers：会话 id 即使传入也不进覆盖文件', () => {
+  const sessionId = newAiSessionId();
+  for (const preset of AI_PROVIDERS) {
+    if (preset.id === OPENCODE_GO_PROVIDER_ID) {
+      continue;
+    }
+    const model = preset.id === CUSTOM_PROVIDER_ID ? 'my-model' : preset.models[0].id;
+    const baseURL = preset.id === CUSTOM_PROVIDER_ID ? 'https://my.example.com/v1' : preset.baseURL;
+    const projection = validateEmbeddedProvider({ providerId: preset.id, model, baseURL }).projection;
+    for (const text of [
+      buildProviderOverlayWithSession(projection, sessionId),
+      buildProviderOverlayWithSession(projection, '')
+    ]) {
+      const rows = JSON.parse(text);
+      assert.equal(rows.length, 2);
+      const route = rows[0].config.providers[EMBEDDED_APP_PROVIDER_ROUTE];
+      assert.equal('headers' in route, false, `${preset.id} 不得带 headers`);
+      assert.equal(text.includes('x-opencode-session'), false, `${preset.id} 覆盖文件不得出现会话头`);
+      assert.equal(text.includes(sessionId), false);
+      assert.equal(text.includes(SENTINEL), false);
+    }
+  }
+});
+
+test('P-1b 会话 id 校验 fail-closed：空/空白/换行/制表/非 ASCII/控制字符一律拒绝，合法 UUID 通过', () => {
+  assert.ok(PROVIDER_SESSION_INVALID_MESSAGE.length > 0, '拒绝原因必须是 static 文案');
+  for (const bad of ['', '   ', 'abc def', 'abc\ndef', 'abc\rdef', 'abc\tdef', 'abc\u0000def', 'sk-中文', 'abc\u007f']) {
+    assert.throws(
+      () => buildProviderOverlayWithSession(OPENCODE_PROJECTION, bad),
+      /会话标识/,
+      `应拒绝会话 id：${JSON.stringify(bad)}`
+    );
+  }
+  const ok = newAiSessionId();
+  const route = JSON.parse(buildProviderOverlayWithSession(OPENCODE_PROJECTION, ok))
+    [0].config.providers[EMBEDDED_APP_PROVIDER_ROUTE];
+  assert.equal(route.headers[EMBEDDED_PROVIDER_SESSION_HEADER], ok);
+  // 会话 id 不是密钥：任何字符串里都不得混入哨兵密钥。
+  for (const projection of [OPENCODE_PROJECTION, PROJECTION]) {
+    const text = buildProviderOverlayWithSession(projection, ok);
+    assert.equal(text.includes(SENTINEL), false);
+  }
+});
+
+test('P-1c prepareForHost 仅在 OpenCode Go 时用进程内会话 id 构建覆盖文件（不持久化、不打印）', () => {
+  assert.match(SERVICE_CODE, /import \{ currentAiSessionId \} from '\.\.\/model\/aiRequest';/);
+  assert.match(SERVICE_CODE, /OPENCODE_GO_PROVIDER_ID/);
+  const prepBlock = SERVICE_CODE.slice(
+    SERVICE_CODE.indexOf('async prepareForHost'),
+    SERVICE_CODE.indexOf('private ownership')
+  );
+  assert.match(prepBlock, /const sessionId: string = check\.projection\.providerId === OPENCODE_GO_PROVIDER_ID\s*\n?\s*\? currentAiSessionId\(\)\s*\n?\s*: '';/,
+    '只有 OpenCode Go 才取进程内会话 id（其它源为空串）');
+  assert.match(prepBlock, /buildProviderOverlayWithSession\(check\.projection, sessionId\)/);
+  assert.equal(/sessionId[^\n]*apiKey|apiKey[^\n]*sessionId/i.test(SERVICE_CODE), false, '会话 id 与密钥不得混用');
+  assert.equal(/put\([^)]*session/i.test(SERVICE_CODE), false, '会话 id 不得写入偏好（不是凭据，只活在本进程）');
+  assert.equal(/log\([^)]*session/i.test(SERVICE_CODE), false, '会话 id 不得进日志');
 });
 
 test('P-1 五个预设都映射到各自预设 baseURL；模型可编辑（不要求在白名单内）', () => {
@@ -278,6 +382,10 @@ test('P-1 状态文案逐字：已配置 / 未配置 / 边界句 / 重开应用�
   assert.equal(PROVIDER_KEY_PLACEHOLDER, '已保存（不显示）');
   assert.ok(PROVIDER_REOPEN_TEXT.includes('重新打开'), '宿主已启动时必须提示重开应用');
   assert.ok(PROVIDER_OVERLAY_FOREIGN_HINT.includes('不覆盖'), '外来文件提示必须说明未覆盖');
+  assert.ok(PROVIDER_OVERLAY_FOREIGN_HINT.includes('ohos-app-provider.patch.yml'),
+    '外来应用覆盖文件提示必须指向应用覆盖层文件名');
+  assert.equal(PROVIDER_OVERLAY_FOREIGN_HINT.includes('user-patch.yml'), false,
+    '外来应用覆盖文件提示不得误指用户手写 user-patch.yml');
 });
 
 test('P-1 覆盖文件所有权：缺失=absent；有文件且标记匹配=owned；其余一律 foreign', () => {
@@ -315,14 +423,14 @@ test('P-2 服务存在且无 hilog/console；独立偏好文件名，不碰 sett
 
 test('P-2 服务只通过统一校验构建覆盖文件；密钥仅作为 env 值且只在已配置时注入', () => {
   assert.match(SERVICE_CODE, /validateEmbeddedProvider\(/, '必须用纯模型校验保存/准备');
-  assert.match(SERVICE_CODE, /buildProviderOverlay\(check\.projection\)/, '覆盖文件只能由四字段投影构建');
+  assert.match(SERVICE_CODE, /buildProviderOverlayWithSession\(check\.projection, sessionId\)/, '覆盖文件只能由四字段投影 + 会话 id 构建');
   assert.match(
     SERVICE_CODE,
     /if \(config\.keyPresent\) \{\s*\n\s*const key: string = await this\.readKey\(context\);\s*\n\s*if \(key !== ''\) \{\s*\n\s*env\[EMBEDDED_PROVIDER_KEY_ENV\] = key;/,
     '密钥只在已保存时读入并写入 env，键名用常量'
   );
   // 覆盖文件中不得出现 key 值：唯一写入覆盖文件的内容来自 buildProviderOverlay(投影)。
-  const overlayCall = SERVICE_CODE.slice(SERVICE_CODE.indexOf('const overlay: string = buildProviderOverlay'));
+  const overlayCall = SERVICE_CODE.slice(SERVICE_CODE.indexOf('const overlay: string = buildProviderOverlayWithSession'));
   assert.ok(overlayCall.length > 0);
   assert.equal(/apiKey|readKey|KEY_API_KEY/.test(overlayCall.slice(0, 300)), false,
     '覆盖文件内容不得混入密钥/密钥读取');
@@ -356,7 +464,7 @@ test('P-2 原子写覆盖文件 + 应用自有标记；标记只由常量写入'
   assert.equal(SERVICE_CODE.includes('writeFile'), false, '只允许自己的原子写实现');
 });
 
-test('P-2 外来 user-patch.yml 绝不覆盖：SKIP 分支先于任何写操作，返回 typed hint', () => {
+test('P-2 外来应用覆盖文件 ohos-app-provider.patch.yml 绝不覆盖：SKIP 分支先于任何写操作，返回 typed hint', () => {
   const ownership = SERVICE_CODE.indexOf('decideOverlayAction(ownership, configured)');
   const skip = SERVICE_CODE.indexOf('action === OVERLAY_ACTION_SKIP');
   const clear = SERVICE_CODE.indexOf('action === OVERLAY_ACTION_CLEAR');
@@ -386,7 +494,7 @@ test('P-2 未配置只清应用自有文件：清理前必须核验 ownership ==
   // 清理分支只发生在 CLEAR 动作（absent/owned 且未配置），foreign 已被 SKIP 拦住。
   const clearBranch = SERVICE_CODE.slice(
     SERVICE_CODE.indexOf('if (action === OVERLAY_ACTION_CLEAR)'),
-    SERVICE_CODE.indexOf('const overlay: string = buildProviderOverlay')
+    SERVICE_CODE.indexOf('const overlay: string = buildProviderOverlayWithSession')
   );
   assert.ok(clearBranch.includes('this.clearOwnedOverlay(context, ownership)'));
   assert.equal(clearBranch.includes('writeOwnedOverlay'), false);
@@ -718,7 +826,7 @@ test('P2-2 prepareForHost 捕获构建器异常：给 static typed hint、返回
   );
   assert.match(
     prepBlock,
-    /try \{\s*\n\s*const overlay: string = buildProviderOverlay\(check\.projection\);[\s\S]*?\} catch \{\s*\n\s*this\.lastHint = PROVIDER_OVERLAY_WRITE_FAILED_HINT;\s*\n\s*return \{ env: emptyEnv, hint: this\.lastHint \};\s*\n\s*\}/,
+    /try \{\s*\n\s*const overlay: string = buildProviderOverlayWithSession\(check\.projection, sessionId\);[\s\S]*?\} catch \{\s*\n\s*this\.lastHint = PROVIDER_OVERLAY_WRITE_FAILED_HINT;\s*\n\s*return \{ env: emptyEnv, hint: this\.lastHint \};\s*\n\s*\}/,
     '构建器必须包在 try/catch 里，catch 给 static hint + 空 env'
   );
   assert.ok(PROVIDER_OVERLAY_WRITE_FAILED_HINT.length > 0, '失败提示必须是 static 文案');

@@ -54,6 +54,7 @@ apps/arkui-schedule/entry/src/main/ets/services/embeddedHostCapabilities.ets
 apps/arkui-schedule/entry/src/main/ets/services/embeddedPrepare.ets
 apps/arkui-schedule/entry/src/main/ets/pages/LocalHost.ets
 apps/arkui-schedule/entry/src/main/ets/services/embeddedProvider.ets
+apps/arkui-schedule/entry/src/main/ets/services/embeddedProviderSeed.ets
 apps/arkui-schedule/entry/src/main/ets/pages/LocalProvider.ets
 apps/arkui-schedule/entry/src/main/resources/rawfile/boot.html
 # leading slash: payload is NOT an overlay-generated path, stays outside the OH4 GENERATED_PATHS equality set above

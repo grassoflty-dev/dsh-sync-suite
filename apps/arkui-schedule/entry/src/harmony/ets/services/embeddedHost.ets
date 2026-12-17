@@ -42,6 +42,7 @@ import {
 import { EmbeddedHostCapabilities } from './embeddedHostCapabilities';
 import { EmbeddedProvider } from './embeddedProvider';
 import type { EmbeddedProviderPrepare } from './embeddedProvider';
+import { EmbeddedProviderSeed } from './embeddedProviderSeed';
 import { embeddedPeerRepoDir } from '../model/embeddedPeer';
 
 const DOMAIN: number = 0x0000;
@@ -408,6 +409,14 @@ export class EmbeddedHost {
     try {
       this.enter(EmbeddedLaunchPhase.PREPARING, EmbeddedHostStage.LAUNCHING, '正在准备运行目录…');
       ensureDirs(context);
+      // b70：先把「AI 汇总」配置一次性播种进本机 DSH 模型专用偏好（DSH 未配置且源完整时），
+      // 必须在 prepareForHost 之前完成，同一次宿主启动才会用上种子配置。
+      // 播种失败不阻塞宿主启动：吞掉异常，prepareForHost 按未配置处理（fail-closed）。
+      try {
+        await EmbeddedProviderSeed.get().seedIfNeeded(context);
+      } catch {
+        // 播种失败不影响宿主继续启动（专用偏好未写，本次按未配置处理）。
+      }
       // 本机 DSH 模型配置（b65）：在 Node 进程启动前写好只含非密钥路由的覆盖文件，
       // 并把 API Key 只放进 env（DSH_OHOS_APP_API_KEY）。外来 user-patch.yml 只提示、不覆盖。
       const providerPrep: EmbeddedProviderPrepare = await EmbeddedProvider.get().prepareForHost(context);

@@ -22,6 +22,7 @@ import { PageLayout } from '../components/PageLayout';
 import { describeError } from '../services/scheduleStore';
 import { EmbeddedHost } from '../services/embeddedHost';
 import { EmbeddedProvider } from '../services/embeddedProvider';
+import { EmbeddedProviderSeed } from '../services/embeddedProviderSeed';
 import type {
   EmbeddedProviderConfigView,
   EmbeddedProviderSaveResult
@@ -43,6 +44,7 @@ import {
   validateEmbeddedProvider
 } from '../model/embeddedProvider';
 import type { EmbeddedProviderCheck } from '../model/embeddedProvider';
+import { seedDisclosureText } from '../model/embeddedProviderSeed';
 
 /** 选择弹层的单行高度。 */
 const SHEET_ROW: number = 48;
@@ -63,10 +65,23 @@ struct LocalProvider {
   @State saveHint: string = '';
   @State pickerOpen: boolean = false;
   @State foreignHint: string = '';
+  /** 来源披露句：仅当播种 marker 为 `seeded` 时非空（配置来自「AI 汇总」）。 */
+  @State seedDisclosure: string = '';
   private disposed: boolean = false;
 
   aboutToAppear(): void {
-    this.loadConfig();
+    this.openPage();
+  }
+
+  /** 打开流程：先尝试一次性播种（失败不阻塞），再读取当前配置。 */
+  private async openPage(): Promise<void> {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    try {
+      await EmbeddedProviderSeed.get().seedIfNeeded(context);
+    } catch {
+      // 播种失败不阻塞页面：仍按当前配置展示。
+    }
+    await this.loadConfig();
   }
 
   aboutToDisappear(): void {
@@ -96,6 +111,12 @@ struct LocalProvider {
         baseURL: config.baseURL
       });
       this.configured = isProviderConfigured(saved, config.keyPresent);
+      // 来源披露只在 marker 为 seeded 时显示；清除/手工保存后 marker 会变 settled。
+      const seedMarker: string = await EmbeddedProvider.get().seedState(context);
+      if (this.disposed) {
+        return;
+      }
+      this.seedDisclosure = seedDisclosureText(seedMarker);
       this.foreignHint = EmbeddedProvider.get().hint();
       this.hostStarted = EmbeddedHost.get().snapshot().nodeStartAttempted;
       this.ready = true;
@@ -181,6 +202,8 @@ struct LocalProvider {
         baseURL: config.baseURL
       });
       this.configured = isProviderConfigured(savedCheck, config.keyPresent);
+      // 手工保存后 marker 已是 settled：披露行隐藏。
+      this.seedDisclosure = '';
       // 保存时刷新一次：页面打开期间宿主可能已启动，重开提示不能停留在旧值。
       this.hostStarted = EmbeddedHost.get().snapshot().nodeStartAttempted;
       this.saveHint = '已保存；修改后下次启动本机 DSH 生效';
@@ -207,6 +230,8 @@ struct LocalProvider {
       this.apiKey = '';
       this.keyPresent = false;
       this.configured = false;
+      // 清除后 marker 已是 settled：披露行隐藏，且不会自动再次复制。
+      this.seedDisclosure = '';
       this.saveHint = '已清除已保存的 API Key';
     } catch (error) {
       if (this.disposed) {
@@ -310,6 +335,14 @@ struct LocalProvider {
                 .fontColor($r('app.color.text_secondary'))
                 .width('100%')
                 .textAlign(TextAlign.Start)
+              if (this.seedDisclosure !== '') {
+                Text(this.seedDisclosure)
+                  .fontSize(FONT.caption)
+                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Start)
+              }
               if (this.foreignHint !== '') {
                 Text(this.foreignHint)
                   .fontSize(FONT.caption)

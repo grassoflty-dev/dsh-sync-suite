@@ -71,6 +71,7 @@ export const GENERATED_PATHS = [
   'ets/services/embeddedHostCapabilities.ets',
   'ets/services/embeddedPrepare.ets',
   'ets/services/embeddedProvider.ets',
+  'ets/services/embeddedProviderSeed.ets',
   'ets/pages/LocalHost.ets',
   'ets/pages/LocalProvider.ets',
   'resources/rawfile/boot.html',

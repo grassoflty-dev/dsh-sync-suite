@@ -18,6 +18,7 @@ import { setPlatform } from './platform';
 import { EmbeddedHost } from '../services/embeddedHost';
 import { EmbeddedPrepare } from '../services/embeddedPrepare';
 import { EmbeddedProvider } from '../services/embeddedProvider';
+import { EmbeddedProviderSeed } from '../services/embeddedProviderSeed';
 
 /** 安装鸿蒙平台能力：平台标记 + 打开手写/OCR/内嵌宿主。 */
 export function installPlatformFeatures(): void {
@@ -59,7 +60,15 @@ export function embeddedProviderPageRoute(): string {
   return 'pages/LocalProvider';
 }
 
-/** 本机 DSH 模型配置的设置行摘要：转调专用偏好服务（只读配置，不读密钥值）。 */
-export function embeddedProviderRowSummary(context: common.UIAbilityContext): Promise<string> {
+/**
+ * 本机 DSH 模型配置的设置行摘要：先一次性播种（b70，失败不阻塞），再转调专用偏好服务
+ * 读取摘要（只读配置，不读密钥值）。这样行在宿主 800ms 定时器启动前就能立即读作「已配置」。
+ */
+export async function embeddedProviderRowSummary(context: common.UIAbilityContext): Promise<string> {
+  try {
+    await EmbeddedProviderSeed.get().seedIfNeeded(context);
+  } catch {
+    // 播种失败保持原配置；行摘要照常读取（未配置显示「未配置」）。
+  }
   return EmbeddedProvider.get().rowSummary(context);
 }
