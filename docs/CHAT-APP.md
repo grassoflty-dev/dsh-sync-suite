@@ -9,6 +9,8 @@
 
 > **b69 起（2026-12-16）**：首页左轨合并为三节（`本地 DSH` 默认 / `日程` / `远程 DSH`），`DotsPane` / `CloudChatPane` 合并为单一 `LocalDshPane`；Dots 不再是 app 级入口，而是内嵌宿主里创建时选定的 `Dots 模式` 预设（`dots`），`chat` 预设显示名为 `官方对话`。本文 §1 / §2 / §3.1 / §4 / §5 / §9.2 / §9.3 的现行描述已按此更新，旧批次记录保留原样；宿主对端页改名 `同步会话` 与上游边界见 §10。
 
+> **b70 起（2026-12-17）**：`AI 汇总` 配置在 `本机 DSH 模型` 未配置且无 key 时**一次性**复制过去（marker `aiSeed`；清除后不再自动复制）；OpenCode Go route 由 overlay 加 `x-opencode-session` 请求头；app 自有 overlay 改为 `$DSH_HOME/ohos-app-provider.patch.yml`（app 不读写 `user-patch.yml`，宿主先加载用户层再加载 app 层）；真机 vc1000029 seed + overlay PASS，chat 因 OpenCode Go 账户配额 `QUOTA` 未取得回答。见 §11。
+
 ## 1. 入口与路由
 
 | 位置 | 行为 |
@@ -405,3 +407,13 @@ chat-declarations/<id>.json    ← 只由平板写：新建 = 新文件；电脑
 - **对端页**：标题从 `电脑端会话` 改为 `同步会话` / `Sync sessions`；列表行与读视图按有效 preset 显示中性 `官方对话` / 业务蓝 `Dots 模式` 徽章（读侧 `peer.mode.*`；`peer.preset.*` 保留为未用键）。只读 / 无 composer / owner 标签 / 冲突标 / 来源 key 语义不变；`peer.empty` / `peer.emptyHint` / `peer.unavailable` / `peer.missing` / `peer.continueOnOwner` 仍保留 `电脑端` 措辞，标题改名是本次批准范围。
 - **上游边界**：插件改不了上游原生行 DOM / 字号 / 时间 / 标题、header 布局 / 动作几何、转录 / composer / Markdown、hero chip 布局、内建预设名 / 隐藏内建、URL 路由；原生行上的模式标记在 hover / focus / 菜单打开时隐藏。改名后原生中性预设标签也读 `Dots 模式`，业务蓝 pill 是视觉区分、不是新信息（已批准）。
 - **真机 / 未验证**：vc1000027 已装机并只读冒烟（详情见 `docs/VERIFICATION.md` §15.51 H）；**宿主侧栏 dots 行尾 `✦` 与会话 header pill 在真机上未观测（宿主无本地 dots 会话）→ `unverified`**；对端页模式徽章已观测。`dsh-home/sessions` shell `Permission denied`；本地会话 → PC 发布 / 平板端 / 冲突 / 预设选择后发送的持久化仍 `unverified`。
+
+## 11 b70：本机 DSH 模型一次性自动复制、OpenCode Go 会话头与覆盖层分层（2026-12-17）
+
+> 本节只追加，记录 b70 后的**现行**状态；§1–§10 的历史批次说明保留。完整事实见 `docs/VERIFICATION.md` §15.52 与 `docs/MODULES.md` §7.56。
+
+- **配置来源（seed）**：应用 `AI 汇总`（`schedule_settings` 的 `aiProviderId/aiModel/aiBaseURL/aiKey`）在 `本机 DSH 模型`（`ohos_app_provider`）尚未配置且无已保存 key 时**一次性**复制过去（marker `aiSeed`：`''` / `'seeded'` / `'settled'`；同一性映射经 `AI_PROVIDERS` / `validateEmbeddedProvider` 校验；AI 汇总 store 只读）。已配置 / 已有 key 绝不覆盖并 settle；手动保存或清除 key → settle，**清除后不会再静默复制**；AI 汇总之后的改动不后台同步；AI 配不完整时静默 no-op、不写 marker。触发：宿主启动（`ensureDirs` 后、`prepareForHost` 前）、设置行摘要刷新前、`LocalProvider` 打开；单飞。
+- **可见文案**：行状态仍是 `已配置` / `未配置`；`LocalProvider` 仅在 marker 为 `seeded` 时显示披露句 `当前模型与 API Key 首次从「AI 汇总」复制，仅在本机使用、未上传；清除后不会自动再次复制。`；key 在页面只显示掩码 `已保存（不显示）`，不打印、不进日志 / DSH 文件。
+- **OpenCode Go 请求头**：嵌入载荷 `dsh-llm-pi-ai` 接受每 provider `headers` 字典；app overlay 仅为 `providerId === 'opencode-go'` 添加 `headers['x-opencode-session']`，值取每应用进程内存 UUID v4（`currentAiSessionId()`），头名单一来源 `AI_SESSION_HEADER`（`model/aiRequest.ts:104`），会话 id 校验 `^[\x21-\x7E]+$`；单参 `buildProviderOverlay` 对 `opencode-go` fail-closed；overlay 仍无任何 key 字段，key 只经 `DSH_OHOS_APP_API_KEY` env。
+- **覆盖层文件与分层（取代 b65 旧描述）**：app 自有 overlay 为 `$DSH_HOME/ohos-app-provider.patch.yml`（归属 marker `.ohos-app-provider-overlay.marker`），**不是** `user-patch.yml`；`host.js` 按 `[user-patch.yml（若存在）, ohos-app-provider.patch.yml（若存在）]` 传给宿主，上游按 argv 顺序叠加 → 用户层先、app 层后生效（重叠的 `llm-pi-ai` / `agent-default-model` 键由 app 层覆盖）。app 从不读取 / 写入 `user-patch.yml` 内容；外来 app overlay 提示为 `检测到现有的 ohos-app-provider.patch.yml 不是本应用写入的，已保留原文件不覆盖；本机 DSH 仍可启动`；`LocalProvider` 边界句 `这里配置本应用嵌入的本机 DSH 使用的模型提供方与 API Key；不会覆盖外部手写的 user-patch.yml。` 仍为真。畸形用户 `user-patch.yml` 仍可能使宿主解析失败（既有、用户所有）。
+- **真机 / 下一步**：vc1000029 真机上 seed + overlay PASS（外来 `user-patch.yml` 保留不动、app overlay 写入、行自动 `已配置`）；`官方对话` 一条消息到达 OpenCode Go 后失败于账户配额 `QUOTA`（`当前请求的额度已用尽`，非配置 / 路由错误）；`x-opencode-session` 网线存在性、本地回答 / 表格、发布与 PC 显示均仍 `unverified`。需用户充值配额或更换 provider / key 后重跑；见 `docs/VERIFICATION.md` §15.52 I/J。

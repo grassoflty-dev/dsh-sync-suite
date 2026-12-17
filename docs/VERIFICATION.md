@@ -4553,3 +4553,113 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - **回滚**：提交前 = 按 `docs/MODULES.md` §1 对应行删除 / 还原（`.ets` 回滚后须重新编译；插件回滚必须同批回滚 `dist`；载荷 / HAP 相应重出）；`mod-b69-docs`：提交前删除 §15.51、`docs/MODULES.md` §1 四行 / §7.55、`docs/CHAT-APP.md` 的 b69 增量与 §10、还原 `docs/UI-DESIGN.md` §12 追加覆盖；提交后 `git revert <hash>`（纯文档）。
 - **提交后回滚顺序**（逆序）：先 `mod-b69-docs`，再 `mod-app-version-1000027`（重出 HAP），再 `mod-app-entry-merge`（`.ets` 重编），最后 `mod-plugin-dots-mode`（重建 / 校验 `dist` 并刷新载荷 / 重出 HAP）。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b69/{app,review,plugin,copy-fix,payload,build,device}/`（含 `review/{REVIEW,DELTA-REVIEW}.md`、`device/REPORT.md`、`app/REPORT.md`）；设计备忘 `.tmp/b69/ENTRY-MERGE-DESIGN.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261216-222839.log`。`项目理解.md` 由 Designer 维护，本批未改。
+
+### 15.52 b70 批次：AI 汇总 → 本机 DSH 模型一次性自动复制 + OpenCode Go 请求头支持 + 覆盖层分层修复（2026-12-17；append-only）
+
+> 编号说明：§15.51 已是本文件最后一个小节，本节取下一个空号 **§15.52**，不重编、不改写 §15.1–§15.51。本批（b70）按用户决定：Part 1「做自动复制，并支持 OpenCode Go 的额外请求头」；Part 2「不做完整倒置，保持现状」（依据 `.tmp/b71/INTEGRATION-MODEL.md`，无代码）。落盘时 HEAD `3246fa8`；b70 的 **15 条代码 / 测试路径**在 worktree 未提交（11 modified + 4 untracked；`git diff --cached` 为空）；模块 `mod-app-ai-provider-seed`、`mod-app-version-1000029` 与 `mod-b70-docs` **均待 Lead 提交（hash TBD）**；本批文档只改授权文档，未 stage / commit / tag / push，未改代码 / 测试 / `项目理解.md` / `.tmp`。已构建 / 签名 / 安装 vc1000029；真机 e2e：seed + overlay **PASS**，chat 因 OpenCode Go 账户配额 `QUOTA` 失败，未到发布；详见 I/J。
+
+> **覆盖层文件名订正（supersession）**：本文件 §15.47 B（`:4086` 附近）与 `docs/MODULES.md` §1 `mod-app-provider-config` 行 / §7.51.2 里「app 自有 overlay = `user-patch.yml`」「外来 `user-patch.yml` 一律 SKIP」的旧描述自 b70 起被取代：app 自有 overlay 现为 **`$DSH_HOME/ohos-app-provider.patch.yml`**（app 归属 marker 仍为 `.ohos-app-provider-overlay.marker`）；宿主层 `host.js` 按「用户 `user-patch.yml`（若存在）→ app `ohos-app-provider.patch.yml`（若存在）」顺序加载，app 层最后生效；app **从不读取 / 写入 `user-patch.yml` 内容**（`host.js` 只做存在性检查）。历史段落（§15.47、§7.51）按 append-only / 不改写纪律保留原文，以本节与 `docs/MODULES.md` §7.56 为准。
+
+**A. 用户方向、设计依据与范围**
+
+1. Part 1：自动把应用 `AI 汇总` 的配置一次性复制到本机 DSH 模型存储，并支持 OpenCode Go 额外请求头 `x-opencode-session`（设计 `.tmp/b70/PART1-AI-CONFIG-SEED.md`、`MEMO.md`）。
+2. Part 2：不做「把应用主体倒置为内嵌 DSH」的完整倒置，保持现状（ArkUI 外壳 + 内嵌 DSH；`.tmp/b71/INTEGRATION-MODEL.md`，无代码）。
+3. 本批三个实现面：一次性 seed、OpenCode Go 头 overlay、overlay-layering 修复（vc1000028 真机失败根因）。
+
+**B. 一次性自动复制（seed）契约与状态机**
+
+- **源**：应用 `AI 汇总`（偏好 `schedule_settings` 的 `aiProviderId/aiModel/aiBaseURL/aiKey`）；**目标**：app 本地 `本机 DSH 模型` store（偏好 `ohos_app_provider` 的 `providerId/model/baseURL/apiKey`），标记键 `aiSeed`：`'' | 'seeded' | 'settled'`。AI 汇总 store 只读、从不被修改。
+- **映射 = 同一性**：经既有单一源 `AI_PROVIDERS` / `validateEmbeddedProvider` 校验，`aiProviderId→providerId`、`aiModel→model`、`aiBaseURL→baseURL`、`aiKey→apiKey`（trim 后校验；空白 / 换行 key、未知 provider、含空白 model、非法自定义 URL → 不 seed、不写 marker，fail-closed；用户修好后后续触发仍可 seed）。无第二张映射表。
+- **状态机**：marker 非空 → no-op；DSH 已配置（有效 + 有 key）或已有保存的 key → 只写 `settled`，**绝不覆盖**用户配置 / key（含「无效 DSH 配置但已有 key → 保留 key 并 settle」）；DSH 未配置且无 key、AI 源有效 → 写入四字段 + marker `seeded`；手动保存成功 → marker `settled`；`清除已保存的 API Key` → 删除 key + marker `settled`，此后**不会**被静默再次 seed；AI 汇总之后的改动不后台同步（一次性复制，两处配置独立）。部分 DSH 状态（有配置字段无 key）可被 seed 补全配置与 key。
+- **触发点（顺序硬约束）**：① 内嵌宿主启动：`EmbeddedHost.run()` 在 `ensureDirs` 之后、`prepareForHost` 之前 await seed，使同一次启动拿到 seed 后的 overlay + `DSH_OHOS_APP_API_KEY` env；② 设置页 `本机 DSH 模型` 行摘要刷新之前（鸿蒙 `embeddedProviderRowSummary` 先 seed 再取行摘要），使行在 800 ms 宿主定时器之前即可读 `已配置`；③ `LocalProvider` 打开时在 `loadConfig` 之前 seed。单飞（共享 in-flight Promise）；`EntryAbility` / `Home` 启动不调用。
+- **披露文案（逐字）**：`当前模型与 API Key 首次从「AI 汇总」复制，仅在本机使用、未上传；清除后不会自动再次复制。` 仅在 marker 为 `seeded` 时于 `LocalProvider` 显示；行状态仍是既有 `已配置` / `未配置` 两串。
+- **安全 / 卫生**：key 只在内存中于两处 app 本地偏好间传递，只落入 `ohos_app_provider`（以及启动时由 `prepareForHost` 放入 `DSH_OHOS_APP_API_KEY` env）；从不写入 `user-patch.yml`、`.credentials.yaml`、日志、错误串或 marker；AI 汇总 store 零写入；返回结果只含 status / reason，不含 key。
+
+**C. OpenCode Go 请求头 overlay 与载荷证据**
+
+- **载荷能力**：内嵌载荷 `dsh-llm-pi-ai` 的 provider profile schema 接受每 provider `headers: z.dict(z.string())`（`.tmp/b70/payload-src/dsh/node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js:1069,1113-1117,1137,1194,1955-1968,2148,3135`），并在请求上发出。
+- **overlay 行为**：只为 `providerId === 'opencode-go'` 添加 `headers['x-opencode-session']`，值取 `currentAiSessionId()`（每应用进程一个内存 UUID v4，不落盘、不进日志；与应用 AI 请求共用同一进程内 id）；头名单一来源 `AI_SESSION_HEADER`（`model/aiRequest.ts:104`）；会话 id 校验 `^[\x21-\x7E]+$`；单参 `buildProviderOverlay` 对 `opencode-go` fail-closed（不静默发出无头路由）；overlay 仍恰好两行、无 key 字段；key 仍只走 `DSH_OHOS_APP_API_KEY` env。
+- **桌面语义对照（外部源，未在本检出重读 → 仅作设计参照）**：桌面 `dsh-opencode-go` 插件以随机 UUID 作为 `opencodeSessionValue` 回退（`lib/index.js:7134-7138,7212-7216,7377`）；本批用同形状的每进程 UUID。网关是否接受该每进程静态 UUID、以及 `x-opencode-session` 实际出现在网线上，真机未观测 → `unverified`（见 I/J）。
+
+**D. vc1000028 真机失败根因与覆盖层分层修复**
+
+- **故障（vc1000028 真机，`.tmp/b70/device/REPORT.md`）**：seed PASS（行 `已配置`），但宿主启动时 `dsh-home` 已存在一个**外来** `user-patch.yml`（84 B，mtime 2026-12-14 19:30，无 app marker）；旧实现把 app overlay 也写在 `$DSH_HOME/user-patch.yml`，`prepareForHost` 见外来文件 → `OVERLAY_ACTION_SKIP`（仅提示）→ app 的 `ohos-app` 路由 / `agent-default-model` / `DSH_OHOS_APP_API_KEY` 均未生效 → 宿主回落到内建 `deepseek-official` 且无 key → `MISSING_CREDENTIAL ... provider route "deepseek-official"`，无回答、未到发布；b70 的 `x-opencode-session` 路径因此未被实际走到。
+- **修复**：app 自有 overlay 改为 **`$DSH_HOME/ohos-app-provider.patch.yml`**，归属 marker 不变（`.ohos-app-provider-overlay.marker`）；`host.js` 改为 `patchFiles = [user-patch.yml（若存在）, ohos-app-provider.patch.yml（若存在）]`（用户在前、app 在后）；上游 `profile-boot` 按 argv 顺序 overlay（后者胜，`.tmp/b70/payload-src/dsh/lib/profile-boot-QhDEDXsF.js:224-232,246`），故 app 层对 `llm-pi-ai` / `agent-default-model` 生效。app 代码从不读取 / 写入 `user-patch.yml` 内容（`host.js` 只 `existsSync`）；形似畸形的用户 `user-patch.yml` 仍可能在解析阶段让宿主失败——既有、归属用户，非本修复引入。外来 app overlay 的提示改为逐字：`检测到现有的 ohos-app-provider.patch.yml 不是本应用写入的，已保留原文件不覆盖；本机 DSH 仍可启动`；`LocalProvider` 边界句 `……不会覆盖外部手写的 user-patch.yml。` 仍为真（app 不碰该文件）。
+- **host.js 真源与外部 clone（R-1）**：`resfile/dsh-payload/` 为 gitignored / 生成物（`.gitignore:62`）；修复后的 `host.js`（sha256 `0161eef0ac1d4ee137f64f988dc46e2261a4587aabf033f102667d1a94c8b55a`，9167 B）已传播到外部 ark clone（`.tmp/b64-probe/main/work/clones/dsh-desktop-ark/payload/host.js`，该外部仓 HEAD `7773f54`，`M payload/host.js` **未提交**），并经 `sync-payload` → `embed-payload` 回同步（app 与 clone resfile `host.js` 逐字节一致；载荷归档不变 `9f51132c…`，99,796,120 B）。**owner 必须提交该外部仓改动**，否则未来干净重克隆 / 重置 / 从干净 clone 再同步会静默回退 `host.js` 并重新引入 vc1000028 故障；本批无法从产品仓提交外部仓。
+
+**E. 模块、暂存与路径重叠**
+
+> 三组改动共享文件（`embeddedProvider.ets` / `embeddedProvider.ts` / `embeddedProvider.test.mjs`），建议作为一个代码模块提交，或按 hunk 拆为 seed → headers → overlay-layering 顺序；**不可**让两个执行车道同时改同一文件。
+
+| 模块 id | 路径与规模 | 职责 |
+| --- | --- | --- |
+| `mod-app-ai-provider-seed`（建议合并 seed + header + overlay 修复） | 路径表见下（14 条非版本路径 + 版本模块 1 条） | 一次性 seed、OpenCode Go 会话头、覆盖层分层修复 |
+| `mod-app-version-1000029` | `apps/arkui-schedule/AppScope/app.json5`（+1/−1；第 5 行 `versionCode` 1000027→1000029） | 本批 HAP / 装机版本（1000028 为中间版本、从未提交；vc1000028 构建与签名均被取代） |
+| `mod-b70-docs` | 本文件 §15.52；`docs/MODULES.md` §1 三行 + §7.56；`docs/CHAT-APP.md` §11；`docs/UI-DESIGN.md` §12 追加覆盖 | 文档登记（待 Lead 提交，hash TBD） |
+
+路径表（含 diff 规模）：
+
+- 既有：`.gitignore`（+1）；`entry/src/harmony/ets/common/platformFeatures.ets`（+11/−2）；`entry/src/harmony/ets/pages/LocalProvider.ets`（+34/−1）；`entry/src/harmony/ets/services/embeddedHost.ets`（+9）；`entry/src/harmony/ets/services/embeddedProvider.ets`（+201/−58 合计）；`entry/src/main/ets/model/embeddedProvider.ts`（+78/−11）；`tools/overlay.mjs`（+1）；`tools/test/credentialHygiene.test.mjs`（+6/−1）；`tools/test/embeddedProvider.test.mjs`（+117/−9；48 例）；`tools/test/redactionSurface.test.mjs`（+2/−2）。
+- 新增：`entry/src/main/ets/model/embeddedProviderSeed.ts`（222 行）、`entry/src/harmony/ets/services/embeddedProviderSeed.ets`（90 行）、`tools/test/aiProviderSeed.test.mjs`（478 行 / 16 例 M-SEED-01..14）、`tools/test/overlayLayerOrder.test.mjs`（231 行 / 8 例）。
+- **按改动组拆（供 Lead 选择）**：seed = 两个 `embeddedProviderSeed.*`、`embeddedProvider.ets` 的 seed hunk、`embeddedHost.ets`、`platformFeatures.ets`、`LocalProvider.ets`、`overlay.mjs`、`.gitignore`、`credentialHygiene`、`aiProviderSeed.test`；headers = `embeddedProvider.ts` / `embeddedProvider.ets` 的 header hunk、`embeddedProvider.test.mjs`；overlay-layering = `host.js`（外部生成物 / 真源，不在产品仓跟踪）、`embeddedProvider.ts` 的 overlay 常量 / 提示、`embeddedProvider.ets` 注释、`embeddedProvider.test.mjs` retarget、`redactionSurface.test.mjs`、`overlayLayerOrder.test.mjs`。
+- **运维 / 未跟踪（不 stage）**：app resfile `host.js` / payload（gitignored）；外部 ark clone 的 `payload/host.js` 改动。
+- 落盘时上述代码 / 测试路径均未提交（11 modified + 4 untracked）；本批文档未 stage / commit / tag / push；未改 `项目理解.md`。
+
+**F. 独立只读评审**
+
+- 首轮 `review-b70 → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`：`.tmp/b70/review/REVIEW.md`，**PASS-WITH-NOTES**，无 P0 / P1 / P2。接受的 P3：P3-1 `settingsStore.load(context)` 在 store 未初始化时可能触发一次性 envelope 迁移写（冷初始化、非数据丢失、AI 汇总字段不改）；P3-2 `readString` 把偏好读取错误与缺失混同（`get` / `put` 通常同败；极端存储故障下「清除后永不静默再 seed」可能被削弱）；非阻塞观察：`currentAiSessionId()` 在 `prepareForHost` 的 `try` 之外（今日不可抛）、`applySeed` / `save` / `clearKey` 多 `put` 后单 `flush` 非原子、UUID 来自 `Math.random`（路由会话标识、非凭据）。
+- 增量 `review-b70-fix → inherit(dsh-opencode-go/deepseek-v4.1-flash/high)`：`.tmp/b70/review/DELTA-REVIEW.md`，**PASS-WITH-NOTES**；vc1000028 根因已在最终树修复；原 seed / header PASS 项保持；无 P0 / P1 / P2。P3 均为注释 / 文档：`embeddedHost.ets:421` 仍有旧 `user-patch.yml` 注释；`LocalProvider.ets:332` 边界句只提 `user-patch.yml`（仍为真）；旧文档的 app overlay 文件名错误（由本批 `mod-b70-docs` 订正 / 在本节加 supersession）；app 层最后加载的优先级（若用户 `user-patch.yml` 也设 `llm-pi-ai` / `agent-default-model`，app 层覆盖重叠键）。R-1：外部 clone 的 `host.js` 改动未提交的所有权风险。
+- 评审复核：HAP 内嵌 `host.js` 与 app / clone resfile 的 sha、载荷归档 `9f51132c…` 一致；评审自跑 overlay 修复后三文件 **72/72**。桌面 `opencodeSessionValue` 回退语义在本检出未重读，仍属外部源参照。
+
+**G. 测试 RED → GREEN 与门禁（数字来自留存捕获）**
+
+| 门 | 结果 | 证据 |
+| --- | --- | --- |
+| 纯模型编译 `tsc` | exit 0（捕获为空） | `.tmp/b70/impl/tsc.txt`、`.tmp/b70/fix-overlay/green-tsc.txt` |
+| seed / header 定向 | `aiProviderSeed` 16/16（M-SEED-01..14）、`embeddedProvider` 48/48；`aiProviderSeed` 红（模块缺失）1 fail → 绿；评审三文件 **76/76** | `.tmp/b70/impl/`、`.tmp/b70/review/REVIEW.md` |
+| seed / header guards | **63/63**（批次记录） | 批次记录 |
+| seed / header app 全量 | **4190 tests / 584 suites / 4190 pass / 0 fail / 0 skipped**，`OH3` + `OH3b` 通过 | `.tmp/b70/impl/full-suite-final.txt` |
+| `validate-app`（seed/header） | **8/8**（JSON5/JSON **72**、相对 import **765**、main 静态 import **1020**、页面 **12**、rawfile/git **2** 个文件） | `.tmp/b70/impl/validate-app.txt` |
+| overlay 修复 RED | **72 tests / 66 pass / 6 fail**（P-1 常量 / 路径、foreign hint、L-1 顺序 / 仅 app 层 / 文件名路径、L-2 hint 的真实 `host.start()` 探针） | `.tmp/b70/fix-overlay/red-tests.txt` |
+| overlay 修复 GREEN | **72/72**；扩展定向 **135/135**（6 suites）；评审自跑 **72/72** | `.tmp/b70/fix-overlay/green-redset.txt`、`green-targeted.txt`、`.tmp/b70/review/DELTA-REVIEW.md` |
+| overlay 修复 app 全量 | **4198 tests / 584 suites / 4198 pass / 0 fail / 0 skipped**，`OH3` + `OH3b` 通过 | `.tmp/b70/fix-overlay/full-suite.txt` |
+| `validate-app`（overlay 修复） | **8/8**（JSON 72 / 相对 import 765 / main 静态 import 1020 / 页面 12 / rawfile-git 2） | `.tmp/b70/fix-overlay/validate-app.txt` |
+| overlay 状态 | `applied=false` / `orphans=0`（构建前后） | `.tmp/b70/fix-overlay/overlay-status.txt`、`.tmp/b70/impl/overlay-status.txt` |
+
+**H. Rule-9 构建 / 签名（`.tmp/b70/build2`；vc1000028 已取代）**
+
+| 项 | 事实 |
+| --- | --- |
+| 版本模块 | `mod-app-version-1000029`：`AppScope/app.json5` 第 5 行 `versionCode` 1000027→1000029（相对 HEAD；1000028 未提交） |
+| Rule-9 构建 | 日志 `apps/arkui-schedule/.build-logs/build-20261217-192022.log` **110,565 B**，mtime `2026-12-17 19:23:27.280`；`Finished :entry:default@CompileArkTS... after 41 s 986 ms`（**EXECUTED**，`UP-TO-DATE` 计数 **0**）；`BUILD SUCCESSFUL in 2 min 9 s 893 ms`；`42 tasks in total: 32 executed, 10 up-to-date`；`ERROR` 计数 **0**；控制台 `Payload: dsh.tar.gz sha256 对账通过`、覆盖层 `覆盖 4 个、新建 13 个`、还原 `applied=false`、`✓ 产物验收通过`；包装器 exit 0；单独 `verify-hap` exit 0；overlay 最终 `applied=false` / `orphans=0` |
+| 未签名 HAP | **152,455,286 B** / **47 条目** / sha256 `4f2a7f2a2833699cbff01fb4c8f183a753b87d8120e297b9783af20be1f347cc` / mtime `2026-12-17 19:22:41.708` / `versionCode=1000029` / 内嵌 `host.js` 9167 B sha256 `0161eef0…` / 载荷 `9f51132cd84021405b6344df091cae0e2fc9482a0523e0c335b2f503c3c075af` |
+| 签名（v1 legacy，仅复现） | attempt 1 失败（既有口令读取失败，逐字见 `.tmp/b70/build2/sign-attempt1.raw`）；attempt 2 exit 0：`Sign Hap success!` / `verify permission sign success.` / `verify-app success`；泄露 v1 key 警告逐字保留；只读泄露扫描 **29 文件 / 0 命中** |
+| 已签名 HAP | **152,533,771 B** / **48 条目** / sha256 `3d4c1d5f9059af0d3fe8ca93320a630b23b077e69c7655037b062dbf740f2048` / mtime `2026-12-17 19:24:55.626` / `versionCode=1000029` / 内嵌 `host.js` 9167 B sha256 `0161eef0…` / 载荷 `9f51132c…`；**未复制到 `dist-harmony`** |
+| 被取代的 vc1000028 构建 | 日志 `build-20261217-182736.log` 110,686 B；未签名 HAP 152,454,751 B / sha `6e86bf74…`；已签名 HAP 152,533,796 B / sha `b871bd61…`（见 I 的历史设备失败）；**不再使用** |
+
+**I. 真机运行（`.tmp/b70/device/` 与 `.tmp/b70/device2/`）**
+
+- **vc1000028（历史，失败；`.tmp/b70/device/REPORT.md`）**：seed **PASS**（行自动 `已配置`，子页披露句准确），但真机已有外来 `user-patch.yml`（84 B，12-14 19:30，无 marker）导致 app overlay 被跳过；chat 一条消息后失败 `MISSING_CREDENTIAL ... provider route "deepseek-official"`，无回答 / 表格；未到发布。该失败直接催生 D 的覆盖层分层修复。
+- **vc1000029（最终；`.tmp/b70/device2/REPORT.md`）**：
+  - Preflight：平板 `192.168.1.6:33023` 可达、亮屏解锁、电量 **94%**（`chargingStatus: 0`）；HAP sha 与待装签名 HAP 匹配；唯一一次 `install -r` exit 0；`versionCode` **1000028→1000029**，`updateTime` **1797504076310→1797507100967**，`installTime` / `firstInstallTime` 不变。
+  - 数据保全：timeline **21 文件** manifest sha 前后一致 `bac8c575c64d28338ebd17a8b31a9667fbe2f510fc5c1669e072c86983607b67`（基线实际为 21 文件，含一条真实的 2026-12-17 `records.json`；此前「20 文件」描述已过时）；探针 `bm dump` sha `b8b54c91…` 逐字节相同；`chats` / `chat-prompts` / `chat-acks` = **7 / 10 / 10** 不变。
+  - **Seed + overlay：PASS**（无手动输入）。外来 `user-patch.yml` 未被修改（84 B，12-14 19:30）；app overlay `ohos-app-provider.patch.yml`（700 B）+ `.ohos-app-provider-overlay.marker`（32 B）于 19:32 写入；`本机 DSH 模型` 行读 **`已配置`**；子页 `状态：已配置`、`AI 源 OpenCode Go`、`模型 id deepseek-v4.1-flash`、无 baseURL 字段、key 掩码 `已保存（不显示）`、披露句逐字准确、**无外来 overlay 提示**；该页边界句 `……不会覆盖外部手写的 user-patch.yml。` 仍在。
+  - **Chat：FAILED（provider 配额）**。`官方对话` 会话（chip 已确认）发送恰好一条消息 `请用 Markdown 表格列出 3 种水果和它们的颜色，一句话即可`（19:34:58）；user 气泡正确；模型 `deepseek-v4.1-flash`；**未再出现 `MISSING_CREDENTIAL`**；assistant `处理失败`：`本轮运行失败` + `当前请求的额度已用尽`，code **`QUOTA`**，alert `当前请求的额度已用尽`；未重试 / 未发第二条。本地回答判定 **FAILED（provider quota）**——不是配置 / 路由错误；路由与请求头路径已到达 provider，但 `x-opencode-session` 是否确在网线上未被观测 → `unverified`；无 assistant 回复 / 无表格；b67 原生 `ChatDetail` 表格渲染 `unverified`（该界面是内嵌宿主上游 Web UI，不是原生 `ChatDetail`）。
+  - **Publish：未到达**。打开对端页 19:36:42（3 条 PC 行）并触发前台周期 19:37:42；`dsh-home/peer-export/` 始终 **ABSENT**（54 次轮询 19:38:06–19:47:55）；平板 `chat-sessions/` 与 refs 未变（`06c124f…`）；PC worktree 在 `06c124f…` 干净、无 `chat-sessions/`；无提交 → 精确 2 文件 / meta / sha256 校验 **N/A**。暂存为空的根因 **`unverified`**（失败回合可能没有产生可发布的持久化本地会话；`dsh-home/sessions` shell 不可读）。
+  - **PC 显示：`unverified-awaiting-user-restart`**。运行中的 PC DSH 主进程 PID **18092** 启动于 **2026-12-16 18:21:12**（插件 dist mtime 21:41，晚于进程启动）；未重启。
+  - 最终不变式与安装前一致；overlay 干净；应用停在 Home。
+
+**J. `unverified` 清单 / 下一步**
+
+1. OpenCode Go 账户配额 `当前请求的额度已用尽`：需用户充值，或在 `AI 汇总` 更换 provider / key；seed 是一次性的（在 `本机 DSH 模型` 手动保存会把 marker 置 `settled`；也可直接手动配置模型），之后重跑单消息 e2e 以验证本地回答 / Markdown 表格 / 发布 / PC 显示。
+2. `x-opencode-session` 在网线上的实际存在与网关接受性：`unverified`（只观察到请求到达 provider 并返回配额错误，而非凭据 / 路由错误）。
+3. `dsh-home/sessions` 内容与失败回合的持久化；本地会话发布链路（`peer-export` → 应用 `chat-sessions/` → 提交 / 推送 → PC 拉取与页面显示）整体仍 **`unverified`**。
+4. 原生 `ChatDetail` 表格渲染（b67）与内嵌宿主 Web UI 的表格渲染：`unverified`。
+5. 外部 ark clone 的 `payload/host.js` 改动归属：`unverified` / 待仓库 owner 提交（R-1）。
+6. 桌面 `opencodeSessionValue` 随机 UUID 回退语义：外部源、本检出未重读（设计参照，非本仓验证结论）。
+
+**K. 回滚 / 提交状态 / 证据指针**
+
+- **状态**：落盘时 HEAD `3246fa8`；b70 **15 条代码 / 测试路径**在 worktree 未提交（11 modified + 4 untracked），`git diff --cached` 为空；`mod-app-ai-provider-seed` / `mod-app-version-1000029` / `mod-b70-docs` 均待 Lead 提交（hash TBD）；本批文档未 stage / commit / tag / push；未改 `项目理解.md`（Designer 维护）与任何 `.tmp`。
+- **回滚**：提交前 = 按 `docs/MODULES.md` §1 对应行删除 / 还原（`.ets` 回滚后须重新编译；`host.js` 属外部生成物 / 外部 clone，回滚须同步恢复两者并重新 embed-payload；载荷归档不变）；提交后 `git revert <hash>`（代码 / 文档分别回滚，建议逆序：`mod-b70-docs` → `mod-app-version-1000029` → `mod-app-ai-provider-seed`，回滚后重出 HAP 才与已装机 vc1000029 区分）。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b70/{impl,fix-overlay,host-sync,review,payload-src,build,build2,device,device2}/`（含 `review/{REVIEW,DELTA-REVIEW}.md`、`device/REPORT.md`、`device2/REPORT.md`）；设计 `.tmp/b70/{MEMO.md,PART1-AI-CONFIG-SEED.md}`、`.tmp/b71/INTEGRATION-MODEL.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261217-192022.log`（被取代的 vc1000028 为 `build-20261217-182736.log`）。`项目理解.md` 由 Designer 维护，本批未改。
