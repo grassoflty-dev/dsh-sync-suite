@@ -166,7 +166,9 @@ async function renderSync(overrides = {}) {
     const payload = typeof handler === 'function' ? await handler(body) : handler
     return { status: 200, async text() { return JSON.stringify(payload || { ok: false, error: { code: 'E_NO_STUB', message: '' } }) } }
   }
-  activeMount = mountComponent(Panel.LeanSyncGroup, { t: (key) => zh[key] || key, close() {} })
+  const panelProps = { t: (key) => zh[key] || key, close() {} }
+  if (overrides.seedState !== undefined) panelProps.seedState = overrides.seedState
+  activeMount = mountComponent(Panel.LeanSyncGroup, panelProps)
   const mount = activeMount
   mount.render()
   await settle()
@@ -251,4 +253,24 @@ test('C4：lean 清单守卫复检——两组 / 仅地址令牌两输入 / 同�
   assert.equal(nodes.filter((n) => n.type === 'select').length, 0, '同步组没有下拉框（方式在远程组）')
   const client = readFileSync(path.join(pkgDir, 'src', 'client.js'), 'utf8')
   assert.equal(client.includes('lean.sync.login.required'), true)
+})
+
+test('C5：seedState 提供 settings.username 时，鉴权失败展开的登录名输入预填该值（P3 loginName prefill）', async () => {
+  const { mount, calls } = await renderSync({
+    seedState: {
+      settings: { repoUrl: GITEE_ORG_URL, hasToken: true, username: 'seed-login' },
+      status: { lastSyncAt: '', visibilityBlocked: false },
+    },
+    routes: {
+      saveSettings: () => ({ ok: false, error: { code: 'AUTH_ERROR', message: 'HTTP 401' } }),
+    },
+  })
+  assert.equal(calls.filter((c) => c.action === 'getState').length, 0, 'seedState 已提供时不再重复 getState')
+  await button(nodesOf(mount.tree), '保存').props.onClick()
+  await settle()
+  const after = nodesOf(mount.tree)
+  assert.equal(dataNode(after, 'sync-login-field').length, 1, '401 后必须展开登录名输入')
+  const inputs = after.filter((n) => n.type === 'input')
+  assert.equal(inputs.length, 3, '失败后恰好 3 个输入：地址 / 令牌 / 登录名')
+  assert.equal(inputs[2].props.value, 'seed-login', '登录名输入必须预填 seedState.settings.username')
 })

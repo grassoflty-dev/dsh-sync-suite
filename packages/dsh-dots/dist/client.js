@@ -1277,7 +1277,10 @@ window.__ModuleLoader__.load({
       const [failure, setFailure] = React.useState('')
       // mod-plugin-git-username：登录名默认不出现；只有 E_AUTH / 401 / 403 才展开。
       const [needLogin, setNeedLogin] = React.useState(false)
-      const [loginName, setLoginName] = React.useState('')
+      // P3：DotsPanel 已把 getState 结果作为 seedState 传入；鉴权失败展开登录名时也要预填本机已保存的 username。
+      const [loginName, setLoginName] = React.useState(
+        seedState && seedState.settings ? asText(seedState.settings.username) : ''
+      )
 
       React.useEffect(function () {
         if (seedState !== null) return function () {}

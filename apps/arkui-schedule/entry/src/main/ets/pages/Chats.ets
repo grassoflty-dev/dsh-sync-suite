@@ -720,7 +720,7 @@ struct Chats {
     Column() {
       LoadingState({
         compact: true,
-        title: loadingText('云端会话'),
+        title: loadingText('同步会话'),
         onCancel: (): void => {
           this.stopWaiting();
         }

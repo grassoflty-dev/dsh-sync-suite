@@ -124,7 +124,7 @@ const CONTENT_MAX_WIDTH: number = 720;
 const USER_BUBBLE_MAX_WIDTH: number = 560;
 
 /** 标题兜底（meta.title 缺失 / 为空时，页头也不能空着）。 */
-const FALLBACK_TITLE: string = '云端会话';
+const FALLBACK_TITLE: string = '同步会话';
 
 /** 诊断行里的错误码（详情读取失败）：固定值，便于用户反馈时检索。 */
 const CHAT_DETAIL_ERROR_CODE: string = 'CHAT_DETAIL';
