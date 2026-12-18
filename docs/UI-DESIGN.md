@@ -661,3 +661,11 @@ API Key 密码框、自定义源才显示接口地址，没有「高级」控制
 - **文案（现行）**：`pages/Chats.ets:723`、`pages/ChatDetail.ets:127` 的 `云端会话` → **`同步会话`**；`DECLARED_DETAIL`（`已在本机创建；内容会随后台同步到达`）不变；PC 设置 `loginName` 在鉴权失败后从 `seedState.settings.username` 回填（不新增可见字段）。
 - **交互边界**：开关只影响 dots 工具 `chat_intent`（create / prompt）；`accepted` 仅表示意图已写入共享仓库并触发既有周期，不代表送达；不提供实时查看 / 轮询 / 失败展示；`chat_status` 只显示可证的 `acked` / `delivered`（`delivered === acked`）/ `transcribed` / `published`。
 - **真机（`.tmp/b74/device4/REPORT.md`）：PASS** —— vc1000031 已装机（1000030→1000031，单次 `install -r` exit 0）；Home / rail PASS；授权开关 PASS（已配对行 `desktop-pvrp3qs` 两开关默认 OFF、首开关 ON 回读 ON / OFF 回读 OFF、系统 Back→重开两开关仍 OFF、未配对行无开关、helper 说明逐字一致）；`模型` PASS（`本机 DSH 模型` `已配置`、`AI 汇总` `未测试`）；内嵌宿主只读面板 sanity PASS（无 Models 导航，`DSH-dots` 面板只读）。仍 `unverified`：授权跨应用进程重启持久、写失败重读、rekey 撤销、代理工具端到端、发布 / PC 显示；vc1000030 只读冒烟 b–e 通过，一条 `官方对话` 仍 `QUOTA`。完整事实见 `docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58、`docs/CHAT-APP.md` §13。
+
+**b75 覆盖：`本机 DSH 模型` 子页新增手动带入 / 应用电脑配置（2026-12-18）**
+
+> 本段追加，覆盖上文 `mod-app-ai-provider-seed` 关于子页仅字段 / 披露的旧说明；历史正文保留，**现行以本段为准**。
+
+- **B 控件（`mod-app-model-refresh-b75`）**：`设置 → 模型 → 本机 DSH 模型` 子页在既有字段 / 披露句之后新增分隔线 + 标签与按钮 **`从「AI 汇总」重新带入`** + 帮助文案逐字 `从「AI 汇总」自动带入本机 DSH 模型仅在首次未配置时执行一次；之后修改「AI 汇总」不会自动同步，需先在「AI 汇总」填写并保存，再点『从「AI 汇总」重新带入』。「AI 汇总」的「测试」只检查该处表单/存储，不代表本机 DSH 宿主已使用该配置；退出应用并重新打开后生效。`；帮助文案与按钮同宽；结果行仅在非空时显示静态中文句（成功 `已从「AI 汇总」重新带入本机 DSH 模型；退出应用并重新打开后生效。`；无效 `未带入：AI 汇总配置不完整或不支持，请先在「AI 汇总」填写并保存。`；读取失败 `读取「AI 汇总」配置失败，未带入；请稍后重试。`；写入失败 `写入本机 DSH 模型配置失败，未带入；请稍后重试。`）。仅点击触发；读取已保存「AI 汇总」；密钥不显示。
+- **A 控件（`mod-app-pc-mirror-apply-b75`）**：同一子页再新增分隔线 + 标签与按钮 **`从电脑同步模型配置`** + 帮助文案逐字 `『从电脑同步模型配置』只读取共享仓库 config/nonsecret.json 中的非密钥配置（提供方、模型、接口地址），不会读取或写入 API Key；本机 DSH 模型需已保存 API Key，电脑需已更新并运行同步插件并同步共享仓库。退出应用并重新打开后生效，API Key 始终只存本机。`；结果行（成功 / 拒绝）为静态中文句；拒绝矩阵见 `docs/FAILURE-MODES.md` §15；`config/nonsecret.json` 按帮助文案逐字出现。
+- **布局 / 交互不变**：无新页面 / 路由 / 弹层 / 分段 / 定时器；原有 `AI 源` / `模型 id` / `API Key`（掩码 `已保存（不显示）`）/ `清除已保存的 API Key` / `保存`，自动 seed 披露句、边界句、外来 overlay 提示均不变；两按钮沿用现有 `control_fill` / `text_primary` / `RADIUS.sm` / `TOUCH_MIN` 风格，在 `ready` 前禁用；子页仍无 `测试`。真机渲染 **unverified**（vc1000032 未安装 / 未冒烟；SLEEP / LID 停在 preflight）。完整事实见 `docs/VERIFICATION.md` §15.55、`docs/MODULES.md` §7.59、`docs/CHAT-APP.md` §14。

@@ -407,3 +407,38 @@ b40 起平板新建云端会话只写一条 `chat-declarations/<id>.json` 声明
 2. **`journalWarning` 重试重复写**：store 写成功而幂等日志追加失败时返回 `accepted:true` + 逐字 `意图已写入，但本机幂等记录没有写成；重试同一请求可能再写一次`；插件仅在精确等值匹配时透传并在渲染行显示 `警告：…`；重试同一 intentId 可能再写一次是已记录的残余（不自动重试）。
 3. **已接受 P3（不改行为）**：`status` 未知合法 intentId → `E_INTENT_BAD_ARGS`（文案「请求参数不正确」对「没有记录」语义偏弱但 fail-closed、无数据泄漏）；读动作异常 → `E_INTENT_WRITE_FAILED`（低概率、无写入）；多平板共享 `tab-` 命名空间边界不变（无按平板 owner id）。
 4. **未验证**：真实桥往返、15 s 超时 / 串行行为、预设 scope 强制（dots 可见、chat / standard 不可见）、代理工具端到端均 `unverified`（伪邮箱测试 + `QUOTA` 阻断）。vc1000031 安装 / 授权开关默认关闭、ON→OFF 回读、Back→reopen 持久、未配对行无开关已 **PASS**（`.tmp/b74/device4/REPORT.md`）；写失败 typed 重读 / rekey 撤销仍 `unverified`。
+
+---
+
+## 15. b75 手动配置带入 / 应用电脑镜像的失败面（2026-12-18 追加）
+
+> 2026-12-18 追加；§2–§14 行一条不改。B（`从「AI 汇总」重新带入`）与 A（`从电脑同步模型配置`）都在应用本地 `设置 → 模型 → 本机 DSH 模型` 子页，由显式按钮触发；失败 / 成功文案均为 **UI 级静态中文句**，**不是** `/dsh-dots/rpc` 或 HostBridge 错误 envelope，也**不新增 `E_*` 码**。两条路径均无自动执行 / 定时器 / 轮询；失败一律零写入（写入半途尽力回滚，绝不报成功）；文案不含密钥 / 文件原文 / 路径 / 不可信 id。事实见 `docs/VERIFICATION.md` §15.55、`docs/MODULES.md` §7.59、`docs/CHAT-APP.md` §14 与 `docs/CONTRACT.md` §2.3。
+
+### 15.1 B：从「AI 汇总」重新带入（`mod-app-model-refresh-b75`）
+
+| 条件 | 冻结中文（逐字） | 写入 / 状态 | 可见位置 |
+| --- | --- | --- | --- |
+| 读取已保存 AI 汇总失败（`settingsStore.load` 异常 / 不可用） | `读取「AI 汇总」配置失败，未带入；请稍后重试。` | 零写入 | 子页结果行 |
+| 已保存源不完整 / 不支持（缺 key、key 空白或含换行、provider/model/baseURL 未过 `mapAiSourceToEmbeddedDraft` + `validateEmbeddedProvider`） | `未带入：AI 汇总配置不完整或不支持，请先在「AI 汇总」填写并保存。` | 零写入 | 同上 |
+| 写入 / 回滚失败（put / flush / 回读不一致 / 锁 / store 不可用；回滚尽力而为） | `写入本机 DSH 模型配置失败，未带入；请稍后重试。` | 尝试恢复旧五字段；结论失败 | 同上 |
+| 成功（有效源） | `已从「AI 汇总」重新带入本机 DSH 模型；退出应用并重新打开后生效。` | 覆盖 `providerId/model/baseURL/apiKey` + `aiSeed='settled'`；AI 汇总 store 只读；退出重开生效 | 同上 |
+
+### 15.2 A：从电脑同步模型配置（`mod-app-pc-mirror-apply-b75`）
+
+| 条件（按判定顺序） | 冻结中文（逐字） | 写入 / 状态 | 可见位置 |
+| --- | --- | --- | --- |
+| 镜像文件不存在 / `accessSync` 失败（P3 归为 absent；仅文案选择，零写入） | `电脑还没有同步可用的模型配置（需在电脑更新并运行同步插件并同步共享仓库）。` | 零写入 | 子页结果行 |
+| 文件存在但读取失败 | `读取电脑同步的模型配置失败，未应用。` | 零写入 | 同上 |
+| 格式 / schema 错误 / 超 1024 B / 额外键（headers、凭据、插件、MCP 等） | `电脑同步的模型配置格式不正确，未应用。` | 零写入 | 同上 |
+| 本机尚无已保存 API Key | `请先在本机 DSH 模型保存 API Key，再应用电脑配置。` | 零写入（不创建 / 不改 key） | 同上 |
+| provider 不是恰好五 id 之一（`deepseek` / `opencode-go` / `codex` / `openrouter` / `custom`；含 PC `dsh-opencode-go` / `deepseek-official`） | `电脑当前的模型提供方不在平板支持范围内（仅支持 deepseek、opencode-go、codex、openrouter、custom），未应用。` | 零写入；不回显不可信 id；无静默映射 | 同上 |
+| 组合未通过本机 `validateEmbeddedProvider` | `电脑同步的模型配置未通过本机校验，未应用。` | 零写入 | 同上 |
+| 写入 / 回滚失败 | `写入本机 DSH 模型配置失败，未应用；请稍后重试。` | 尝试恢复旧五字段；结论失败 | 同上 |
+| 成功 | `已应用电脑同步的模型配置：<providerId> / <model>；退出应用并重新打开后生效；API Key 仍只存本机。` | 仅覆盖 `providerId/model/baseURL` + `aiSeed='settled'`；本机 API Key 保持不写不动；退出重开生效 | 同上 |
+
+**诚实边界 / 已接受残余**
+
+1. **没有新的 `E_*` 码**：以上全部是应用 UI 级结果句，不经 `/dsh-dots/rpc`、不经 HostBridge；插件侧镜像提取 / 写入失败为 skip（保留旧镜像）或周期内静默跳过，不产生新的模型工具 / RPC 错误码。
+2. **已接受 P3**：应用镜像解析器比 PC canonical 门宽松（键序 / pretty JSON / 1–9 位小数 ISO / 反斜杠容忍）；`accessSync` 失败被报为「还没有同步可用的模型配置」而非「读取失败」，仅文案选择、零写入安全不变；均未在真机观测。
+3. **已接受 P3 / 残余**：A 成功 / 失败依赖 PC 镜像；PC 路由 `dsh-opencode-go` 不在应用五 id 内，按设计被拒绝（不回显 id），需 PC 使用可表示 provider 或用户改用 B / 手动；PC 插件重启加载 / 镜像写出前文件不存在；B / A 均需退出应用重开生效；`QUOTA` 仍可阻断 chat e2e。
+4. **未验证**：vc1000032 未安装 / 未冒烟（设备 SLEEP / LID 停在 preflight）；B / A 按钮与文案、A 拒绝 / 成功、B 重新带入、重启生效、宿主 sanity 均 `unverified`。

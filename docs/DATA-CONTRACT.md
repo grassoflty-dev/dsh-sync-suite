@@ -485,3 +485,9 @@ devices/phone-a/
 - b74 `chat.intent`（b71 Phase B）**没有新增或修改任何 DATA-CONTRACT 仓库路径、文件形状、上传白名单或提交形状**：既有 `chat-declarations/<tab>.json`、`chat-prompts/<tab>/<tp>.json`、`chat-acks/<tab>/<tp>.json` 与 `chats/`、`chat-sessions/` 语义不变；应用仍是声明 / prompt 的唯一写者，电脑插件仍是 ack 的唯一写者。
 - `chat.intent` 幂等日志 `<filesDir>/chat-intents.json` 位于应用私有目录、**仓库之外**（version-1 信封、有界 200），不是共享仓库事实，不进入本契约、导出或上传；电脑插件不读取它。
 - 新插件子模块 `dsh-dots/chatIntent`（`chat_intent` / `chat_status` 工具、文件邮箱客户端）是运行时工具，不产生仓库数据；`DSH_OHOS_MAILBOX` 缺失时惰性。详见 `docs/CHAT-APP.md` §13、`docs/CHAT-SYNC.md` Stage 3、`docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58。
+
+## b75 追加（2026-12-18）：v1 路径无变化；新路径仅属 v2
+
+- b75（B 手动 AI 汇总 → 本机 DSH 模型重新带入；A PC 非密钥配置镜像 `config/nonsecret.json` + 应用手动应用）**不修改本文件定义的任何 v1 路径、形状或 v1 配置快照**：`devices/<pcId>/{cordis.patch.yml,providers.json,plugins.json,mcp.json,manifest.json}`、`schedules/`、`summaries/`、`open.jsonl`、`attachments/`、`chats/`、`chat-declarations/`、`chat-sessions/` 语义均不变；`devices/**` 旧配置快照不读不写不改。
+- 新仓库路径 **`config/nonsecret.json`** 属于现行 **v2-only** 契约：PC 插件唯一写者、平板应用只读、仅非密钥三字段（`providerId/model/baseURL`）+ 固定元数据（`schemaVersion/source/updatedAt`），无 API Key / headers / 凭据 / 插件 / MCP；canonical 形状、提交门与应用拒绝矩阵见 `docs/DATA-CONTRACT-v2.md` b75 追加、`docs/CHAT-SYNC.md` Stage 4、`docs/FAILURE-MODES.md` §15、`docs/CHAT-APP.md` §14、`docs/VERIFICATION.md` §15.55 与 `docs/MODULES.md` §7.59。
+- 应用私有配置仍只在本机：`ohos_app_provider`（`providerId/model/baseURL/apiKey/aiSeed`）与「AI 汇总」`schedule_settings`；API Key 永不进入仓库；无新 RPC / 定时器 / 桥能力。

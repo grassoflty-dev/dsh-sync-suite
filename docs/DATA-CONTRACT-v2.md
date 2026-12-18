@@ -415,3 +415,24 @@ v2 替换的是 v1 的**日程时间线域**：`devices/<deviceId>/schedules/*.j
 ## b74 追加（2026-12-18）：无新 v2 仓库路径 / 格式变更
 
 - b74 `chat.intent`（b71 Phase B）只复用既有 v2 同步周期与既有 `chat-declarations/`、`chat-prompts/`、`chat-acks/` 文件形状；**无新路径、无新 schema、无新字段**。应用私有幂等日志 `<filesDir>/chat-intents.json` 在仓库外，不参与 v2 合并 / 导出 / 上传。详见 `docs/CHAT-SYNC.md` Stage 3、`docs/CHAT-APP.md` §13、`docs/VERIFICATION.md` §15.54 与 `docs/MODULES.md` §7.58。
+
+## b75 追加（2026-12-18）：新仓库路径 `config/nonsecret.json`（PC 插件唯一写者，应用只读）
+
+> 本节只追加，不改写 §1–§15 与 b74 追加正文。事实见 `docs/VERIFICATION.md` §15.55、`docs/MODULES.md` §7.59、`docs/CHAT-SYNC.md` Stage 4 与 `docs/CHAT-APP.md` §14。
+
+```
+<repo>/
+  config/nonsecret.json          # b75：PC 插件写、平板应用只读的非密钥配置镜像
+```
+
+- **唯一写者 / 方向**：PC 插件（`packages/dsh-dots/src/sync/configMirror.ts`）在既有 PC v2 5 分钟同步周期、唯一 commit + push 之前写；平板应用只在用户显式点击 `从电脑同步模型配置` 时读本地工作副本 `<filesDir>/git-repo/config/nonsecret.json`，**绝不写**（上传范围本已排除 `config/**`；桥提交白名单不含该路径；FF-15 真 git 测试与 IMP-10 静态守卫）；内嵌宿主阶段 no-op。单向，无自动应用 / 覆盖。
+- **canonical 形状**：恰好 6 键，固定键序 `schemaVersion,source,updatedAt,providerId,model,baseURL`，单行紧凑 JSON + 恰好一个结尾 LF，UTF-8 ≤1024 B：
+  `{"schemaVersion":1,"source":"pc-dsh","updatedAt":"<ISO-8601>","providerId":<string|null>,"model":<string|null>,"baseURL":<string|null>}\n`
+  - `schemaVersion===1`；`source==='pc-dsh'`；`updatedAt` 为 ISO-8601 时间戳（PC 写者输出 `toISOString()`，PC 严格校验 1–3 位小数或整秒 + `Z` / 偏移；应用解析器接受 1–9 位，已接受 P3）。
+  - `providerId`：`null` 或 `^[A-Za-z0-9._-]{1,64}$`（PC 路由 id 原样，**不做 id 映射**）。
+  - `model`：`null` 或 `^[\x21-\x7E]{1,128}$`（可打印非空白 ASCII）。
+  - `baseURL`：`null` 或可安全拼写的 http(s) 基址（≤512 B；无空白 / userinfo `@` / `?` / `#` / 反斜杠；写者接受大小写不敏感 `https?://` 并输出修剪后的原字符串；应用读取正则 `/i` 接受大写协议，归一后应用）。
+- **禁止内容**：额外键（含 `headers` / token / apiKey / 凭据 / 插件 / MCP）一律按格式错误拒绝；写者只输出上述三个可变字段 + 固定元数据；不读取也不输出 `apiKeyEnv` / 密钥；从不打开 `.credentials.yaml`；无 key 进入仓库。PC 提取失败 / 文件缺失 / 不可读 / 畸形 → skip（保留旧镜像）；字段非法 → `null`；写者不抛错、不记录密钥。
+- **周期 / 变更 / 提交门**：阶段在周期唯一 commit 前运行（`CycleOptions.configMirror`；`bootstrap` 注入 `profileDir`，`index.ts` 传递）；`updatedAt` 仅在 provider/model/baseURL 实际变化或旧文件非严格 schema 时更新（避免每周期时间戳抖动提交）；阶段 skip / 失败不影响时间线同步；内嵌宿主双守卫（v2 不挂载 + `DSH_OHOS_APP_REPO_DIR`）；无新定时器 / RPC。提交门只接受字面路径 `config/nonsecret.json`，且内容必须为严格 canonical schema（归属 / ahead `isOursCommit` / `describePendingOwnership` fail-closed；`gitPort.aheadCommits` 只读读取 blob；周期提交前剔除非法镜像）；`config/*` 其它文件、`.bak`、路径穿越、`devices/**` 拒绝；既有 `timeline/**`、`chats/`、`chat-acks/` 规则不变；`devices/**` 旧快照不动；`NOT_SYNCED_MESSAGE` 同步点名该字面路径。
+- **应用只读解析 / 应用**：应用侧 `model/embeddedProviderImport.ts` 校验相同 6 键集合 / 字段模式 / UTF-8 ≤1024 B，额外键（含 headers / 凭据）按格式错误拒绝；`providerId` 必须恰为应用支持的 5 个 id 之一（`deepseek` / `opencode-go` / `codex` / `openrouter` / `custom`），否则 typed 拒绝且不回显不可信 id（`dsh-opencode-go` / `deepseek-official` 被拒）；本机 API Key 必须已保存且保持不写不动（`replaceKey=false`）；应用只写 `providerId/model/baseURL` + marker `settled`；`baseURL` 经既有校验归一（大写协议 → 小写方案 + 主机，保留路径）。应用解析器对键序 / pretty JSON / 小数位数比 PC canonical 门宽松（已接受 P3；PC 写者 canonical 且提交门拒绝非 canonical 内容）。
+- **不涉及**：不新增 RPC / 定时器 / 桥能力 / 内嵌 allowlist；不改变 `chats/`、`chat-declarations/`、`chat-prompts/`、`chat-acks/`、`chat-sessions/`、`timeline/**` 或 `devices/**` 的任何形状。

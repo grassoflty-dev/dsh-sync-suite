@@ -207,6 +207,11 @@
 | `mod-app-copy-b74` | **b74 文案 / 回填**：`Chats.ets:723`、`ChatDetail.ets:127` 的 `云端会话` → `同步会话`；`DECLARED_DETAIL` 不变；PC 设置 `loginName` 从 `seedState.settings.username` 回填（`src/client.js` 初始化 + `dist/client.js` 重建）；`copyLabelsB74.test.mjs` 新增、`client-git-username.test.mjs` C5 additive | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；app / 插件定向与全量通过（见 §7.58 门表）；vc1000031 已装机（device4）；`同步会话` 页面标题 / `ChatDetail` 文案真机未单独观测 | 6 路径（见 §7.58.5） | 提交前回滚 = 还原 `Chats.ets`、`ChatDetail.ets`、`src/client.js`、`dist/client.js`、`client-git-username.test.mjs`，删除 `copyLabelsB74.test.mjs`；提交后 `git revert <hash>` | 独立文案 / 回填；不依赖 Phase B 安全语义；被 `mod-b74-docs` 引用；无下游 | 本文 §7.58.5；`docs/VERIFICATION.md` §15.54 D/E/F；`docs/UI-DESIGN.md` 追加 |
 | `mod-app-version-1000031` | `apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000030 → **1000031**（本批 HAP / 装机版本） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；已构建 / 签名 / 装机 vc1000031（device4：单次 `install -r` exit 0，versionCode 1000030→1000031） | 1 路径 | 提交前回滚 = 改回 1000030；提交后 `git revert <hash>`（回滚后不能与已装机 vc1000030 混用） | 独立版本行；被 `mod-app-chat-intent-model` 的构建 / 装机消费；无下游 | 本文 §7.58.6；`docs/VERIFICATION.md` §15.54 G/H |
 | `mod-b74-docs` | **b74 文档登记**：`docs/VERIFICATION.md` §15.54（append-only）、`docs/MODULES.md` §1 七行 / §7.58、`docs/CHAT-APP.md` §13、`docs/CHAT-SEND-PATH.md` 追加、`docs/CHAT-SYNC.md` 追加、`docs/REMOTE-INSTANCES.md` 追加、`docs/FAILURE-MODES.md` §14、`docs/CONTRACT.md` §2.3 登记 `E_INTENT_*`、`docs/UI-DESIGN.md` 追加、`docs/DATA-CONTRACT*.md` 无变化说明；不改写历史 §7.49–§7.57 / §15.53 正文 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；纯文档，未参与构建 / 测试 / 设备门禁 | 11 文档（见 §7.58.7） | 提交前回滚 = 删除 §15.54、§7.58 与 §1 七行，回退各文档追加；提交后 `git revert <hash>`（纯文档） | 引用上述六个代码 / 版本文档模块与 `.tmp/b74/**`；无代码下游 | 本文 §7.58.7；`docs/VERIFICATION.md` §15.54 J |
+| `mod-app-model-refresh-b75` | **b75 B 手动重新带入**：`LocalProvider` 子页按钮 `从「AI 汇总」重新带入` + 帮助文案；显式点击读取已保存「AI 汇总」（`settingsStore.load`，不读未保存表单），经 `mapAiSourceToEmbeddedDraft` + `validateEmbeddedProvider` 映射 / 校验后覆盖四字段 + `aiSeed='settled'`（已 settled / 已配置仍允许，源有 key 时覆盖 key）；无自动 / 定时器；无效 / 读取 / 写入 typed 拒绝零写入；「AI 汇总」store 只读；密钥不日志 / 不显示；新纯模型 `model/embeddedProviderImport.ts` + `embeddedProviderSeed.reimportFromAiSummary` + 回滚安全 `writeProviderRecord` / `restoreProviderRecord`（五字段快照、回读校验、失败尽力回滚）；自动 seed 披露句不变 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；`tsc` exit 0；定向 107/107（6 suites）、全量 **4281 / 597 suites / 4281 pass / 0 fail / 0 skipped**（OH3+OH3b）、`validate-app` 8/8、overlay `applied=false` / `orphans=0`；已随载荷 / Rule-9 构建 / 签名 vc1000032；真机 **未安装 / 未冒烟（`unverified`；SLEEP / LID 停在预检）** | 7 路径（见 §7.59.1；与 A 共享 5 路径） | 提交前回滚 = 删除新 `model/embeddedProviderImport.ts`、`tools/test/embeddedProviderImport.test.mjs`，还原 `LocalProvider.ets`、`embeddedProvider.ets`、`embeddedProviderSeed.ets`、`aiProviderSeed.test.mjs`、`credentialHygiene.test.mjs`；提交后 `git revert <hash>`（`.ets` 回滚后重编并重出 HAP；与 A 共享文件必须同批处理） | 依赖既有 `settingsStore` / `AI_PROVIDERS` / `embeddedProviderSeed` / `validateEmbeddedProvider`；被 `mod-app-pc-mirror-apply-b75` 共享文件、`mod-b75-docs` 引用；无下游 | 本文 §7.59.1；`docs/VERIFICATION.md` §15.55 B/F/G/H；`docs/CHAT-APP.md` §14；`docs/UI-DESIGN.md` 追加；`docs/FAILURE-MODES.md` §15 |
+| `mod-app-pc-mirror-apply-b75` | **b75 A 应用只读应用电脑镜像**：同一子页按钮 `从电脑同步模型配置` + 帮助文案；显式点击只读 `<filesDir>/git-repo/config/nonsecret.json`（应用绝不写 / 不触发同步 / 无定时器）；严格 6 键 schema / UTF-8 ≤1024 B，额外键含 headers / 凭据 → 格式不正确；`baseURL` 正则 `/i`（接受大写协议）；本机 API Key 必须已存在且不变（`replaceKey=false`）；provider 必须恰为 `deepseek` / `opencode-go` / `codex` / `openrouter` / `custom` 之一（无静默映射、不回显不可信 id）；仅应用 `providerId/model/baseURL` + marker `settled`；typed 拒绝矩阵零写入；应用上传范围 / 桥白名单仍排除 `config/**`（FF-15 / IMP-10） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；app 定向 / 全量 / `validate-app` 通过（同 §7.59 门表）；真机 **未安装 / 未冒烟（`unverified`）**；PC 镜像尚待 PC DSH 重启加载新插件后才可能写出；当前 PC 路由 `dsh-opencode-go` 按设计被 A 拒绝 | 6 路径（见 §7.59.2；与 B 共享 5 路径） | 提交前回滚 = 删除新 `model/embeddedProviderImport.ts`、`tools/test/embeddedProviderImport.test.mjs`，还原 `LocalProvider.ets`、`embeddedProvider.ets`、`credentialHygiene.test.mjs`、`fastForwardWorktree.test.mjs`（与 B 共享文件必须同批）；提交后 `git revert <hash>`（`.ets` 回滚后重编并重出 HAP） | 依赖 `mod-plugin-config-mirror-b75` 产出的镜像格式与 PC 唯一写者；共享 `mod-app-model-refresh-b75` 的应用模型 / 服务 / 测试文件；被 `mod-b75-docs` 引用；无下游 | 本文 §7.59.2；`docs/VERIFICATION.md` §15.55 C/F/G/H；`docs/CHAT-APP.md` §14；`docs/DATA-CONTRACT-v2.md` b75 追加；`docs/FAILURE-MODES.md` §15 |
+| `mod-plugin-config-mirror-b75` | **b75 A 插件非密钥镜像**：新 `src/sync/configMirror.ts` + `dist/sync/configMirror.js`；唯一字面路径 `config/nonsecret.json`；canonical 6 键 JSON ≤1024 B 尾 LF；只读 `<profileDir>/cordis.patch.yml` 提取 `agent-default-model.config.provider/model` + 字面匹配 provider 的 `baseURL`（无 id 映射、无 headers / keys / 凭据；`.credentials.yaml` 从不打开）；缺失 / 不可读 / 畸形 → skip 保留旧镜像；PC v2 5 分钟周期在唯一 commit 前运行（`CycleOptions.configMirror`，`bootstrap` 注入 `profileDir`，`index.ts` 传递）；`updatedAt` 仅内容变化或旧文件非严格 schema 时更新；提交门只收字面路径 + 镜像内容 fail-closed（归属 / `isOursCommit` / `describePendingOwnership` / `gitPort` 只读 blob / 提交前剔除非法）；内嵌 no-op（v2 不挂载 + `DSH_OHOS_APP_REPO_DIR` 守卫）；无新定时器 / RPC；`NOT_SYNCED_MESSAGE` 更新；HG-04 additive | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；插件 RED（缺 dist）→ 定向 **23/23**、受影响 **163/163**、全量 **1495 / 1490 pass / 0 fail / 5 skipped**（`TGR-04` 通过）；`dist` fresh；已随载荷 / Rule-9 构建 / 签名 vc1000032；真实 PC profile 提取 `dsh-opencode-go` / `deepseek-v4.1-flash` / `baseURL=null`；PC 重启加载与真机镜像 / 应用路径 `unverified` | 12 路径（见 §7.59.3） | 提交前回滚 = 删除 `src/sync/configMirror.ts`、`dist/sync/configMirror.js`、`test/config-mirror.test.mjs`，还原 `src/sync/{cycle,bootstrap,gitPort}.ts`、`src/index.ts`、对应 `dist/sync/{cycle,bootstrap,gitPort}.js`、`dist/index.js`、`test/chat-hide-gate.test.mjs`；提交后 `git revert <hash>`（`dist` 随 `src` 同回滚并重新生成载荷） | 依赖既有 `parsePatch` / `parseYamlSubset` / `isEmbeddedHost` / v2 唯一提交路径；被 `mod-app-pc-mirror-apply-b75`（契约对端）、`mod-app-version-1000032`、`mod-b75-docs` 引用；无下游 | 本文 §7.59.3；`docs/VERIFICATION.md` §15.55 D/F/G/H；`docs/DATA-CONTRACT-v2.md` b75 追加；`docs/CHAT-SYNC.md` Stage 4 |
+| `mod-app-version-1000032` | `apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000031 → **1000032**（本批 HAP / 装机版本） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；已构建 / 签名 vc1000032（未签名 `6b41912f…` / 已签名 `8b70f463…`）；真机 **未安装（`unverified`；SLEEP / LID）**；release1 产物已被取代 | 1 路径 | 提交前回滚 = 改回 1000031；提交后 `git revert <hash>`（回滚后不能与已装机 vc1000031 混用） | 独立版本行；被 `mod-app-model-refresh-b75` / `mod-app-pc-mirror-apply-b75` / `mod-plugin-config-mirror-b75` 的构建 / HAP 消费；无下游 | 本文 §7.59.4；`docs/VERIFICATION.md` §15.55 G/H |
+| `mod-b75-docs` | **b75 文档登记（纯文档）**：`docs/VERIFICATION.md` §15.55（append-only）、`docs/MODULES.md` §1 五行 + §7.59、`docs/CHAT-APP.md` §14、`docs/CHAT-SYNC.md` Stage 4、`docs/DATA-CONTRACT-v2.md` b75 追加（`config/nonsecret.json` schema / PC 唯一写者 / 应用只读）、`docs/DATA-CONTRACT.md` b75 追加（v1 无变化）、`docs/CONTRACT.md` §2.3（UI 级拒绝非 RPC 码 / 无新动作）、`docs/FAILURE-MODES.md` §15、`docs/UI-DESIGN.md` 追加；不改写历史 §7.49–§7.58 / §15.53 / §15.54 正文 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；纯文档，未参与构建 / 测试 / 设备门禁 | 9 文档（见 §7.59.5） | 提交前回滚 = 删除 §15.55、§7.59 与 §1 五行，回退各文档 b75 追加；提交后 `git revert <hash>`（纯文档） | 引用上述四个代码 / 版本文档模块与 `.tmp/b75/**`；无代码下游 | 本文 §7.59.5；`docs/VERIFICATION.md` §15.55 I |
 
 `mod-v2-dual-read` 已被 `mod-v2-dual-write-off` 取代，见契约 §13。
 
@@ -3368,3 +3373,107 @@ PC 侧加一句「已送达」也不行：它对发送方（平板）不可见�
 - 落盘时 HEAD `7f0cfb1`；b74 **27 条代码 / 测试路径**未提交（13 modified + 14 untracked；`git diff --cached` 为空）；七个模块均待 Lead 提交（hash TBD）；本批文档（`VERIFICATION.md` §15.54、`MODULES.md` §1 七行 + §7.58、`CHAT-APP.md` §13、`CHAT-SEND-PATH.md` / `CHAT-SYNC.md` / `REMOTE-INSTANCES.md` / `UI-DESIGN.md` 追加、`FAILURE-MODES.md` §14、`CONTRACT.md` §2.3 登记、`DATA-CONTRACT*.md` 无变化说明）未 stage / commit / tag / push；未改代码 / 测试 / AppScope / `项目理解.md` / `.tmp`。
 - 回滚：按 §7.58.1–§7.58.7 清单删除 / 还原（`dist` 随 `src` 同回滚并重新生成载荷；`.ets` 回滚后重编并重出 HAP；版本号改回 1000030）；文档回滚见 §7.58.7；提交后逆序 `git revert`（文档 → 版本 / copy / preset / plugin tools / grant UI / intent model）。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b74/{app,plugin,review,fix,fix2,release2,release3,device,device2,device3,device4}/`（含 `PHASE-B-PLAN.md`、`app/EVIDENCE.md`、`plugin/EVIDENCE.md`、`review/{REVIEW,DELTA-REVIEW}.md`、`fix/REPORT.md`、`fix2/REPORT.md`、`release2/REPORT.md`、`release3/REPORT.md` + `unsigned-hap.txt` / `signed-hap.txt`、`device*/REPORT.md`）；设计 `.tmp/b71/INTEGRATION-MODEL.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261218-203638.log`（失败：`build-20261218-194644.log`、`build-20261218-202505.log`）。`项目理解.md` 由 Designer 维护，本批未改。
+
+## 7.59 b75 批次：A 电脑非密钥配置镜像 + B 手动从「AI 汇总」重新带入（2026-12-18；待 Lead 提交；HEAD `10c277d`）
+
+**与 §7.58 / §7.57 / `.tmp/b75/CONFIG-SYNC-MEMO.md` 的关系（先读这段）**：本节是新的 **b75 批次**，不是 b73 / b74 的增量。落盘时 HEAD `10c277d`（== `origin/main`）；b75 共 **21 条代码 / 测试 / 版本路径**在 worktree 未提交（16 modified + 5 untracked；含 `apps/arkui-schedule/AppScope/app.json5`），`git diff --cached` 为空；五个模块 `mod-app-model-refresh-b75`、`mod-app-pc-mirror-apply-b75`、`mod-plugin-config-mirror-b75`、`mod-app-version-1000032`、`mod-b75-docs` **均待 Lead 提交（hash TBD）**。用户对 `.tmp/b75/CONFIG-SYNC-MEMO.md` 的两个决定选择 **BOTH**：B（手动 AI 汇总 → 本机 DSH 模型重新带入）+ A（PC 非密钥配置镜像 + 应用手动应用）。API Key 永不进仓库，选项 C 否决。§7.49–§7.58 正文不改写；b73 内嵌冻结 / 只读面板与 b74 `chat.intent` / 授权开关 / 文案保持；本批无新仓库 RPC / 定时器 / 远程动作。
+
+**§7.59.0 模块概览与路径数**
+
+| 模块 | 路径数 | 范围 | 状态 |
+| --- | --- | --- | --- |
+| `mod-app-model-refresh-b75` | 7 | B 手动「从「AI 汇总」重新带入」：控件 / 帮助 / 已保存源读取 / 四字段覆盖 / marker `settled` / 回滚安全写 | 已写完，待 Lead 提交；app 定向 107/107、全量 4281/4281、`validate-app` 8/8；已随载荷 / 构建 / 签名 vc1000032；真机未安装 / 未冒烟（`unverified`） |
+| `mod-app-pc-mirror-apply-b75` | 6 | A 应用：只读 `<filesDir>/git-repo/config/nonsecret.json`，严格 schema，仅应用 provider/model/baseURL，本机 key 保持 | 已写完，待 Lead 提交；测试 / 门通过；真机未安装 / 未冒烟（`unverified`）；PC 镜像待 PC 重启加载插件 |
+| `mod-plugin-config-mirror-b75` | 12 | A 插件：PC 5 分钟周期只读 profile 写 canonical `config/nonsecret.json`；提交门 + 归属 + 内容 fail-closed | 已写完，待 Lead 提交；插件 1495 / 1490 pass / 0 fail / 5 skipped、定向 23/23、受影响 163/163；`dist` fresh；已进载荷 |
+| `mod-app-version-1000032` | 1 | `versionCode` 1000031 → 1000032 | 已写完，待 Lead 提交；已构建 / 签名 vc1000032；未安装（`unverified`） |
+| `mod-b75-docs` | 9 文档 | 本批文档登记（纯文档） | 已写完，待 Lead 提交 |
+
+> 注：B 与 A 共享 5 条应用路径（`LocalProvider.ets`、`embeddedProvider.ets`、`model/embeddedProviderImport.ts`、`credentialHygiene.test.mjs`、`embeddedProviderImport.test.mjs`）；两模块的路径数有重叠，**去重后** 代码 / 测试 / 版本路径合计 **21 条**（16 modified + 5 untracked）。
+
+**§7.59.1 `mod-app-model-refresh-b75`（7 路径，待 Lead 提交）**
+
+- **行为（B）**：`pages/LocalProvider.ets` 在 `设置 → 模型 → 本机 DSH 模型` 子页新增按钮 **`从「AI 汇总」重新带入`** + 帮助文案 `从「AI 汇总」自动带入本机 DSH 模型仅在首次未配置时执行一次；之后修改「AI 汇总」不会自动同步，需先在「AI 汇总」填写并保存，再点『从「AI 汇总」重新带入』。「AI 汇总」的「测试」只检查该处表单/存储，不代表本机 DSH 宿主已使用该配置；退出应用并重新打开后生效。`；仅在显式点击调用。`embeddedProviderSeed.ets` 新增 `reimportFromAiSummary`：每次调用 `settingsStore.load(context)` 读取**已保存**的「AI 汇总」（不读未保存表单，只读该 store），经 `mapAiSourceToEmbeddedDraft` + `validateEmbeddedProvider` 映射 / 校验；有效 → `embeddedProvider.ets` 的 `applyAiReimport` 覆盖 `providerId/model/baseURL/apiKey` 并置 `aiSeed='settled'`（自动 seed 此后不会触发；显式点击在已 settled / 已配置时仍允许；源有 key 时覆盖 key）。无效 / 不完整 → `未带入：AI 汇总配置不完整或不支持，请先在「AI 汇总」填写并保存。`；读取失败 → `读取「AI 汇总」配置失败，未带入；请稍后重试。`；写入 / 回滚失败 → `写入本机 DSH 模型配置失败，未带入；请稍后重试。`；均零写入。成功 → `已从「AI 汇总」重新带入本机 DSH 模型；退出应用并重新打开后生效。` 密钥从不记录 / 显示 / 返回；自动 seed 披露句 `当前模型与 API Key 首次从「AI 汇总」复制，仅在本机使用、未上传；清除后不会自动再次复制。` 不变（仅 `seeded` 显示）；行状态仍 `已配置` / `未配置`。
+- **事务（B / A 共用）**：`writeProviderRecord` / `restoreProviderRecord` 先快照全部 5 个原始值（`providerId/model/baseURL/apiKey/aiSeed`），写入后回读校验，任一 put / flush / 回读失败则尽力恢复旧 5 值并返回 false，绝不报成功；B `replaceKey=true`、A `replaceKey=false`；既有 `save` / `applySeed` 语义不变。
+- **精确暂存清单（7，不 stage）**：`apps/arkui-schedule/entry/src/harmony/ets/pages/LocalProvider.ets`、`apps/arkui-schedule/entry/src/harmony/ets/services/embeddedProvider.ets`、`apps/arkui-schedule/entry/src/harmony/ets/services/embeddedProviderSeed.ets`、`apps/arkui-schedule/entry/src/main/ets/model/embeddedProviderImport.ts`（新）、`apps/arkui-schedule/tools/test/aiProviderSeed.test.mjs`、`apps/arkui-schedule/tools/test/credentialHygiene.test.mjs`、`apps/arkui-schedule/tools/test/embeddedProviderImport.test.mjs`（新）。其中 5 条与 A 共享，必须同批提交 / 同批回滚。
+
+**§7.59.2 `mod-app-pc-mirror-apply-b75`（6 路径，待 Lead 提交）**
+
+- **行为（A）**：同一子页新增按钮 **`从电脑同步模型配置`** + 帮助文案 `『从电脑同步模型配置』只读取共享仓库 config/nonsecret.json 中的非密钥配置（提供方、模型、接口地址），不会读取或写入 API Key；本机 DSH 模型需已保存 API Key，电脑需已更新并运行同步插件并同步共享仓库。退出应用并重新打开后生效，API Key 始终只存本机。`；仅显式点击。只读本地工作副本 `<filesDir>/git-repo/config/nonsecret.json`（只读；不触发同步、无定时器、应用绝不写该路径）；严格 schema：恰好 6 键 `{schemaVersion:1,source:'pc-dsh',updatedAt:ISO-8601 ≤64 字符,providerId:null|^[A-Za-z0-9._-]{1,64}$,model:null|^[\x21-\x7E]{1,128}$,baseURL:null|^https?://[^\s@?#]+$ ≤512}`、UTF-8 ≤1024 字节；额外键 / headers / 凭据 / 插件 / MCP → 格式不正确。解析器 `regex /i`（接受 `HTTPS://…`）；应用后经既有 `validateEmbeddedProvider` / `normalizeBaseURL` 归一（`HTTPS://Example.test/v1` → `https://example.test/v1`，IMP-12）。
+- **拒绝矩阵（逐字，UI 级静态中文，非 RPC / 非新 `E_` 码）**：缺失 → `电脑还没有同步可用的模型配置（需在电脑更新并运行同步插件并同步共享仓库）。`；读取失败 → `读取电脑同步的模型配置失败，未应用。`；格式 / schema / 超限 → `电脑同步的模型配置格式不正确，未应用。`；本机无 key → `请先在本机 DSH 模型保存 API Key，再应用电脑配置。`；provider 不支持 → `电脑当前的模型提供方不在平板支持范围内（仅支持 deepseek、opencode-go、codex、openrouter、custom），未应用。`（必须恰为五 id 之一；`dsh-opencode-go` / `deepseek-official` 拒绝；不回显不可信 id）；本机校验失败 → `电脑同步的模型配置未通过本机校验，未应用。`；写入 / 回滚失败 → `写入本机 DSH 模型配置失败，未应用；请稍后重试。`；全部零写入。成功 → `已应用电脑同步的模型配置：<providerId> / <model>；退出应用并重新打开后生效；API Key 仍只存本机。`；本机 API Key 必须已存在且保持不变（`replaceKey=false`）；仅写 `providerId/model/baseURL` + marker `settled`；无自动应用 / 覆盖；预设 / 自定义归一沿用既有校验。
+- **提交范围不变**：应用上传范围原已排除 `config/**`；`git-bridge.js` 提交白名单不含该路径；`protect` 过滤不变；IMP-10 静态守卫；FF-15 真 git 测试证明远端新增 `config/nonsecret.json` 的 pull / checkout 成功，而应用 `addCommit` 拒绝该路径（应用永不写）。
+- **精确暂存清单（6，不 stage）**：`apps/arkui-schedule/entry/src/harmony/ets/pages/LocalProvider.ets`、`apps/arkui-schedule/entry/src/harmony/ets/services/embeddedProvider.ets`、`apps/arkui-schedule/entry/src/main/ets/model/embeddedProviderImport.ts`（新）、`apps/arkui-schedule/tools/test/credentialHygiene.test.mjs`、`apps/arkui-schedule/tools/test/embeddedProviderImport.test.mjs`（新）、`apps/arkui-schedule/tools/test/fastForwardWorktree.test.mjs`。其中 5 条与 B 共享，必须同批提交 / 同批回滚。
+
+**§7.59.3 `mod-plugin-config-mirror-b75`（12 路径，待 Lead 提交）**
+
+- **行为（A 插件）**：新增 `src/sync/configMirror.ts` + 重建 `dist/sync/configMirror.js`；仓库路径字面量 **`config/nonsecret.json`**；canonical JSON 固定键序 `schemaVersion,source,updatedAt,providerId,model,baseURL`、单行紧凑 + 恰好一个结尾 LF、≤1024 B；**PC 插件唯一写者，应用只读**。只读提取：仅打开 `<profileDir>/cordis.patch.yml`，`agent-default-model.config.provider` → `providerId`、`.model` → `model`、匹配 provider 块（`llm-pi-ai` 的 `config.providers[providerId]` 或插件行 `id/name === providerId`）的 `baseURL`/`baseUrl` → `baseURL`；不做 id 映射；不读取 / 不输出 headers / `apiKeyEnv` / 密钥 / 凭据；`.credentials.yaml` 从不打开；非法字符 / 形状 → `null`；文件缺失 / 不可读 / 畸形或没有 `agent-default-model` 行 → skip（保留旧镜像、不抛错、不记录密钥）；行可读但字段缺失 / 非法 → 字段置 `null`。真实 PC profile 侦察：`providerId=dsh-opencode-go`、`model=deepseek-v4.1-flash`、`baseURL=null`（非密钥事实；内嵌阶段 skip）。
+- **周期 / 提交门**：在既有 PC v2 5 分钟周期、唯一 commit + push 之前运行（`CycleOptions.configMirror`；`sync/bootstrap.ts` 的 `configMirror` 阶段工厂，`profileDir` 由 `index.ts` 传入）；原子 tmp → 校验 → rename；`updatedAt` 仅在 provider/model/baseURL 实际变化或旧文件非严格 schema 时更新（无每周期空转提交）；阶段失败 / skip 绝不破坏时间线同步；内嵌宿主 no-op（v2 不挂载 + 额外 `DSH_OHOS_APP_REPO_DIR` 守卫）；无新定时器 / RPC。提交门（`sync/cycle.ts`）只接受字面路径 `config/nonsecret.json`；其它 `config/*`、`.bak`、路径穿越、`devices/**` 拒绝；镜像内容额外 fail-closed（归属 / ahead `isOursCommit` / `describePendingOwnership` 缺合法镜像 blob 即不算 ours；`gitPort.aheadCommits` 只读读取 blob；周期提交前剔除非法镜像）；既有 timeline / chats / acks 规则不变；`devices/` 旧路径不动；`NOT_SYNCED_MESSAGE` 同步点名字面路径；`chat-hide-gate.test.mjs` HG-04 仅 additive 重定向。内嵌 allowlist / 预设 / 工具 / RPC 不变。
+- **精确暂存清单（12，不 stage）**：`packages/dsh-dots/src/sync/configMirror.ts`（新）、`packages/dsh-dots/src/sync/cycle.ts`、`packages/dsh-dots/src/sync/bootstrap.ts`、`packages/dsh-dots/src/sync/gitPort.ts`、`packages/dsh-dots/src/index.ts`、`packages/dsh-dots/dist/sync/configMirror.js`（新）、`packages/dsh-dots/dist/sync/cycle.js`、`packages/dsh-dots/dist/sync/bootstrap.js`、`packages/dsh-dots/dist/sync/gitPort.js`、`packages/dsh-dots/dist/index.js`、`packages/dsh-dots/test/config-mirror.test.mjs`（新）、`packages/dsh-dots/test/chat-hide-gate.test.mjs`。
+
+**§7.59.4 `mod-app-version-1000032`（1 路径，待 Lead 提交）**
+
+- 唯一路径：`apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000031 → **1000032**。已构建 / 签名 vc1000032；**真机未安装（`unverified`）**。精确暂存清单（1，不 stage）：`apps/arkui-schedule/AppScope/app.json5`。
+
+**§7.59.5 `mod-b75-docs`（9 文档，待 Lead 提交）**
+
+- **路径**：`docs/VERIFICATION.md`（§15.55，append-only）、`docs/MODULES.md`（§1 五行 + §7.59）、`docs/CHAT-APP.md`（§14）、`docs/CHAT-SYNC.md`（Stage 4）、`docs/DATA-CONTRACT-v2.md`（b75 追加）、`docs/DATA-CONTRACT.md`（b75 追加，v1 无变化）、`docs/CONTRACT.md`（§2.3）、`docs/FAILURE-MODES.md`（§15）、`docs/UI-DESIGN.md`（追加）。未改 `docs/CHAT-SEND-PATH.md`（本批不涉 chat.intent 通道）与 `docs/REMOTE-INSTANCES.md`（A 不是远程实例）。
+- **不包含**：`项目理解.md`（Designer 维护）、任何代码 / 测试 / AppScope / `.tmp`；本模块不参与构建 / 测试 / 设备门禁。落盘时未 stage / commit / tag / push。
+
+**独立评审 / 修复 / 构建历史**
+
+- `review-b75`（`.tmp/b75/review/REVIEW.md`）：**PASS-WITH-NOTES**，无 P0 / P1。P2-1：写者可输出大写协议 `HTTPS://…` 而应用解析正则大小写敏感；P2-2：`.tmp/b75/app/` 证据缺失；P3：应用解析器比 PC canonical 门宽松、`accessSync` 失败被报为 `absent`；已核验真实 profile 提取与部分测试。
+- `fix-b75-parity`（`.tmp/b75/fix/REPORT.md`）：应用 `embeddedProviderImport.ts:289` 正则改 `/i`；新增 `IMP-12`；生成 `.tmp/b75/app/` 证据（`tsc` exit 0、定向 107/107 / 6 suites、全量 4281/4281 / 597 suites / 0 fail / 0 skip、OH3+OH3b、`validate-app` 8/8、overlay `applied=false` / `orphans=0`）。
+- `review-b75-fix`（`.tmp/b75/review/DELTA-REVIEW.md`）：**PASS-WITH-NOTES**；P2-1 FIXED（探针验证大写协议 URL 归一）、P2-2 CLOSED；P3 接受；无 P0–P2 打开；残余 Rule-9 重建 / 真机 / PC 重启（随后 release2 重建成功）。
+- `release2`（`.tmp/b75/build2/REPORT.md`）：parity 修复后按 Rule-9 重新构建并重签 vc1000032；release1 未签名 `e73be3d7…` / 已签名 `6fb42a00…` 已被新产物取代（未签名 `6b41912f…` / 已签名 `8b70f463…`）。
+
+**门 / 测试（最终树）**
+
+| 门 | 结果 | 证据 |
+| --- | --- | --- |
+| 应用 `tsc` | exit 0 | `.tmp/b75/app/tsc.out` |
+| 应用定向 | **107 tests / 6 suites / 107 pass / 0 fail / 0 skipped**（`embeddedProviderImport` 12 含 IMP-01..12、`aiProviderSeed` 16、`embeddedProvider` 49、`credentialHygiene` 12、`fastForwardWorktree` 18） | `.tmp/b75/app/targeted.out` |
+| 应用全量 | **4281 tests / 597 suites / 4281 pass / 0 fail / 0 skipped**；`OH3` + `OH3b` 通过 | `.tmp/b75/app/full-suite.out` |
+| `validate-app` | **8/8**（JSON 72 / 相对导入 795 / main 静态 1064 / 页面 12 / rawfile 2） | `.tmp/b75/app/validate-app.out` |
+| overlay | `applied=false` / `orphans=0` | `.tmp/b75/app/overlay-status.out` |
+| 插件 RED | 文件级失败（缺 `dist/sync/configMirror.js`） | `.tmp/b75/plugin/red-config-mirror.txt` |
+| 插件定向 | **23 / 23**（`config-mirror` 19 / 19 含 CM-01..19 + `chat-hide-gate` 4）；受影响 163 / 163 | `.tmp/b75/plugin/green-config-mirror.txt`、`targeted.txt` |
+| 插件全量 | **1495 tests / 1490 pass / 0 fail / 5 skipped**；`TGR-04` 通过 | `.tmp/b75/plugin/full-suite-final.txt` |
+| 插件 dist | fresh：新 `dist/sync/configMirror.js`；变更 `dist/index.js`、`dist/sync/{bootstrap,cycle,gitPort}.js`；`dist/client.js` 重建后字节相同 | `.tmp/b75/plugin/build-final.txt`、git status |
+| 测试改写 | 仅 additive：HG-04 重定向并保留旧断言；应用既有测试仅追加 | `.tmp/b75/review/{REVIEW,DELTA-REVIEW}.md` |
+
+**载荷 / Rule-9 构建 / 签名（vc1000032）**
+
+| 项 | 事实 |
+| --- | --- |
+| 载荷 refresh | 原 b74 载荷 `6e1fe022…` / 99,810,105 B / 19,990 成员 → **99,816,125 B / 19,991 成员 / 353,735,324 成员字节 / sha256 `23f6f6e1e60155db082611082ddff2832fe77781900af36947073afd53ca9e5b`**；`dsh.version` 行 `23f6f6e1… 19991 353735324 2026-12-18T13:54:58.608Z`；tar 差异 vs b74：新增 `dsh/node_modules/dsh-dots/dist/sync/configMirror.js`，变更 `dist/index.js`、`dist/sync/{bootstrap,cycle,gitPort}.js` |
+| stage `cordis.patch.yml` | 保持 sha256 `2e3c943a9ef70f788b4564374076bc795cc519407ca3c80a96094b4243b7eb5b` |
+| `host.js` | 保持 9,167 B / sha256 `0161eef0ac1d4ee137f64f988dc46e2261a4587aabf033f102667d1a94c8b55a` |
+| Rule-9 构建 | `apps/arkui-schedule/.build-logs/build-20261218-222059.log` **110,869 B**；`CompileArkTS` **EXECUTED 4 s 94 ms**（`UP-TO-DATE` 0）；`BUILD SUCCESSFUL in 25 s 279 ms`；42 tasks（23 executed / 19 up-to-date）；0 ERROR；载荷对账通过；overlay 应用并还原；verify ✓；包装器 exit 0 |
+| 未签名 HAP | **152,663,790 B / 47 条目 / sha256 `6b41912f81c57162500bec3ebf4825736676cebd0bf89c0bc7f4ce2d53bbefef`** / mtime 2026-12-18T14:21:16.658Z / vc1000032 / 内嵌载荷 `23f6f6e1…` / `host.js` `0161eef0…` |
+| 签名（v1 legacy 仅复现） | attempt 1 按文档失败；attempt 2 成功；泄露 v1 key 警告逐字包裹；泄露扫描 `.tmp/b75` **142 文件 / 0 命中**；release1 扫描 **85 文件 / 0 命中** |
+| 已签名 HAP | **152,742,574 B / 48 条目 / sha256 `8b70f46354a7a5d786536f2f79a3556eae2d7b142b81a441152b3847b35761cf`** / mtime 2026-12-18T14:22:02.441Z / vc1000032 / 载荷 `23f6f6e1…` / `host.js` `0161eef0…`；**未复制到 `dist-harmony`** |
+| 构建后状态 | `git status` 仍为 b75 delta + AppScope，未 stage；overlay clean |
+
+**真机（vc1000032 未安装 / 未冒烟；`.tmp/b75/device/REPORT.md`）**
+
+| 项 | 事实 |
+| --- | --- |
+| 预检 | 目标 `192.168.1.6:33023` 已连接；设备时钟 2026-12-18 22:25；平板 PowerManager **SLEEP**，`INACTIVE/SLEEP Reason: LID`（合盖）；应用 PID 56283（未强杀 / 未重启） |
+| 停止点 | 按硬规则未唤醒 / 未解锁，停在 preflight；未做 HAP sha 重算、未安装、未启动、未点按钮、未采集布局 / 截图；**vc1000032 未安装** |
+| 最后已知已装 | **vc1000031**（`device4` 20:46 / 20:52，PID 56283）；本轮未重读安装版本 |
+| `unverified` | vc1000032 安装 / 版本 / `updateTime` / `installTime`；时间线 / 探针 / 计数不变式；B / A 按钮、帮助文案、A 拒绝或成功、B 重新带入与重启生效；宿主 sanity；chat e2e（`QUOTA`） |
+| 待用户 | 解锁并保持平板亮屏后复跑 vc1000032 安装 / 冒烟；在 `设置 → 模型 → 本机 DSH 模型` 保存 key 并完全退出重开应用再试 e2e；重启 PC DSH 以加载 b74 / b75 插件（之后镜像才可能写出；当前 PC 路由 `dsh-opencode-go` 不在应用支持五个 id 内，A 按设计 typed 拒绝，除非 PC provider 可表示或改用 B / 手动）；`config/nonsecret.json` 在 PC 重启并同步前不存在；R-1 外部 ark clone 的 `payload/host.js`（`0161eef0…`）仍须 owner 提交 |
+
+**未验证 / 待办**
+
+1. **vc1000032 真机**：未安装 / 未冒烟（SLEEP / LID 停在预检），见上表；`.ets` 编译已由 Rule-9 构建成功，UI 行为 `unverified`。
+2. **PC 侧镜像**：PC 需用户重启 DSH 以加载 b75 插件并写出 `config/nonsecret.json`；当前 PC 路由 `dsh-opencode-go` 与 A 的五个 id 不兼容（A typed 拒绝是设计行为）；PC 显示 / 实际镜像文件 `unverified`。
+3. **B / A 重启生效**：两按钮都要求退出应用并重新打开后生效；真机未观测；`QUOTA` 仍可能阻断 chat e2e。
+4. **R-1 外部 ark clone**：`payload/host.js` 修复未提交；owner 须提交。
+5. **已接受 P3**：应用解析器比 PC canonical 门宽松（键序 / pretty JSON / 1–9 位小数 / 反斜杠容忍）；`accessSync` 失败报 `absent` 而非 `read-failed`（仅文案选择，零写入不变）；均未在设备观测。
+6. **范围外**：`docs/CHAT-SEND-PATH.md` 与 `docs/REMOTE-INSTANCES.md` 本批无需变更；`项目理解.md` 由 Designer 维护。
+
+**回滚 / 提交状态 / 证据指针**
+
+- 落盘时 HEAD `10c277d`；b75 **21 条代码 / 测试 / 版本路径**未提交（16 modified + 5 untracked；含 AppScope）；本批 9 份 docs 修改也不在该 21 条内，均未 stage / commit / tag / push；`docs/MODULES.md` 的 5 个模块均待 Lead 提交（hash TBD）。
+- 回滚：按 §7.59.1–§7.59.5 清单删除 / 还原（`dist` 随 `src` 同回滚并重新生成载荷；`.ets` 回滚后重编并重出 HAP；版本号改回 1000031）；文档回滚见 §7.59.5；提交后逆序 `git revert`（文档 → 版本 / 镜像插件 / 应用 A / 应用 B）。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b75/{app,plugin,review,fix,build2,device,payload,payload-inspect}/`（含 `CONFIG-SYNC-MEMO.md`、`app/EVIDENCE.md`、`plugin/EVIDENCE.md`、`review/{REVIEW,DELTA-REVIEW}.md`、`fix/REPORT.md`、`build2/REPORT.md` + `unsigned-hap.txt` / `signed-hap.txt`、`device/REPORT.md`）；构建日志 `apps/arkui-schedule/.build-logs/build-20261218-222059.log`。`项目理解.md` 由 Designer 维护，本批未改。

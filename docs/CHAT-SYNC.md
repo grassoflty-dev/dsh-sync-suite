@@ -648,3 +648,12 @@ b55 把 `deny` 装到**视图求值必然经过**的那一层：chat preset 自�
 - **应用中介**：模型经 dots 预设级工具 `chat_intent` / `chat_status` 调用内嵌 HostBridge 能力 `chat.intent`；应用 handler 只调用既有 `chatDeclarationStore.declare(title,'dots')` 与 `chatPromptStore.send(sessionId,text)`，随后由既有 v2 周期推送；电脑插件在既有阶段 1.4 采纳声明、1.45 投递 prompt、成功投递后唯一写 ack 并随导出提交（Stage 1 / §5 语义不变）。应用不是第二写者，也没有绕开既有锁 / 单飞 / 上传白名单。
 - **边界**：`chat.intent` 只对已配对目标 + 有效 `session.create` / `session.prompt` grant 生效；prompt 只接受 `tab-` 且可证明的 Dots 会话（声明 kind dots / 待处理声明日志 / 已发布转录 `agentPreset:'dots'`）；`accepted` 只表示写入，不代表送达；`acked` / `delivered` / `transcribed` / `published` 来自既有本地事实，`delivered === acked`；无新 RPC / 无新监听 / 无新定时器；插件内嵌冻结（`E_EMBEDDED_READONLY`、allowlist）与 PC 行为不变。
 - **未验证**：真实代理工具调用 → 声明 → PC 采纳 / 投递 / ack 端到端、预设 scope 强制、真实邮箱往返均 `unverified`（provider `QUOTA`）；**vc1000031 安装 / 授权开关 smoke 已 PASS**（`.tmp/b74/device4/REPORT.md`）；见 `docs/VERIFICATION.md` §15.54 H/I。
+
+## Stage 4（b75，2026-12-18）：PC 只写非密钥配置镜像 `config/nonsecret.json`，应用只读
+
+> 本节只追加，不改写 §1–§9 与 Stage 1–3 的历史正文；既有所有权规则不变，仅新增一条范围受限的单向事实路径。完整事实见 `docs/VERIFICATION.md` §15.55、`docs/MODULES.md` §7.59、`docs/DATA-CONTRACT-v2.md` b75 追加与 `docs/CHAT-APP.md` §14。
+
+- **所有权（补记，不改写 §2 表）**：共享仓库新增唯一字面路径 **`config/nonsecret.json`**；**PC 插件是唯一写者**（仅 PC v2 同步周期；内嵌宿主不挂载 / 阶段 no-op），**平板应用只读**其本地工作副本 `<filesDir>/git-repo/config/nonsecret.json`，且仅在用户显式点击 `从电脑同步模型配置` 时读取。应用上传范围原已排除 `config/**`，桥提交白名单不含该路径，`protect` 过滤不变；应用绝不写该路径，PC 插件不读应用侧配置。
+- **内容边界**：明文、非密钥、只有三个可变字段 `providerId/model/baseURL` + 固定元数据 `schemaVersion/source/updatedAt`（canonical 6 键 JSON ≤1024 B 尾 LF）；**绝无** API Key / headers / `apiKeyEnv` / 凭据 / 插件 / MCP；从 `<profileDir>/cordis.patch.yml` 只读提取 `agent-default-model` 的 provider/model 与字面匹配 provider 的 `baseURL`；`.credentials.yaml` 从不打开；无 id 映射（PC 的 `dsh-opencode-go` 原样写入，由应用按五 id 白名单 typed 拒绝）。API Key 仍只存设备本地。
+- **周期 / 提交门**：写入发生在既有 PC v2 5 分钟同步周期内、唯一 commit + push 之前（`CycleOptions.configMirror`，`bootstrap` 注入 `profileDir`，`index.ts` 传递）；`updatedAt` 仅在字段变化或旧文件非严格 schema 时更新；阶段 skip / 失败绝不影响时间线同步；**无新定时器 / RPC / 监听 / 远程动作**。提交门只接受字面路径 `config/nonsecret.json`；其它 `config/*`、`.bak`、路径穿越、`devices/**` 拒绝；镜像内容额外 fail-closed 校验（归属 / ahead `isOursCommit` / `describePendingOwnership` / `gitPort` 只读 blob / 周期提交前剔除非法镜像）；既有 timeline / chats / acks 规则与 `devices/` 旧路径不变；`NOT_SYNCED_MESSAGE` 同步点名该字面路径。
+- **未验证 / 限制**：真实 PC DSH 重启加载 b75 插件并写出镜像、真机 A 应用或 typed 拒绝、B/A 重启生效均 `unverified`（vc1000032 未安装 / 未冒烟；设备处于 SLEEP / LID）。当前 PC 路由 `dsh-opencode-go` 不在应用支持的五个 provider id 内，A 按设计拒绝；PC 镜像文件在 PC 重启并同步前不存在。
