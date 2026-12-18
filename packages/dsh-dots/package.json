@@ -8,6 +8,7 @@
     ".": "./dist/index.js",
     "./client": "./dist/client.js",
     "./chat-preset-guard": "./dist/chatPreset/guard.js",
+    "./chat-intent-tools": "./dist/chatIntent/tools.js",
     "./remote": "./dist/remote/index.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"

@@ -117,6 +117,10 @@
                 have read, written, or modified a local file or run a command unless a
                 tool for that is actually available in this conversation.
               includeRuntimeContext: false
+          # b74 / mod-plugin-chat-intent-tools：chat_intent / chat_status 装配行。
+          # 只在当前 dots preset scope 的 tools 服务上注册；PC 无 DSH_OHOS_MAILBOX 时本行惰性零注册。
+          - id: chat-intent-tools
+            name: 'dsh-dots/chat-intent-tools'
           # 上下文压缩不碰文件系统，长对话需要它；组合方式与随 DSH 发布的 minimal preset
           # 一致（<ASAR>/dsh-web-app/presets/minimal.patch.yml:24-33）。
           - id: compaction

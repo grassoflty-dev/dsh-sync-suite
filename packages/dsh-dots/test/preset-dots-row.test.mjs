@@ -108,11 +108,18 @@ test('(c) both preset rows carry a numeric order and the two orders differ', () 
   assert.notEqual(orders[0][1], orders[1][1], `chat 与 dots 的 order 必须不同（实际 ${orders[0][0]}=${orders[0][1]}, ${orders[1][0]}=${orders[1][1]}）`)
 })
 
-test('(d) dots plugins: exactly one persona with includeRuntimeContext false plus the verbatim compaction group', () => {
+test('(d) dots plugins: persona + chat-intent-tools + verbatim compaction group', () => {
   const text = patchText()
   const chat = presetOf(text, 'chat')
   const dots = presetOf(text, 'dots')
-  assert.equal((dots.match(/^ {10}- id:\s*\S+\s*$/gm) || []).length, 2, 'dots 的 plugins 必须恰好 2 项：persona + compaction 组')
+  const rows = [...dots.matchAll(/^ {10}- id:\s*(\S+)\s*$/gm)].map((match) => match[1])
+  assert.equal(rows.length, 3, 'dots 的 plugins 必须恰好 3 项：persona + chat-intent-tools + compaction 组')
+  assert.deepEqual(rows, ['persona', 'chat-intent-tools', 'compaction'], 'dots 的 plugins 必须按 persona / chat-intent-tools / compaction 排列（装配行在 compaction 组之前）')
+  assert.match(
+    dots,
+    /^ {10}- id: chat-intent-tools\s*\n {12}name:\s*'dsh-dots\/chat-intent-tools'\s*$/m,
+    "chat-intent-tools 行的 name 必须是包内子路径导出 'dsh-dots/chat-intent-tools'",
+  )
   const personas = dots.match(/name:\s*'@deepseek-ai\/dsh-persona'/g) || []
   assert.equal(personas.length, 1, 'dots 必须恰好有一个 @deepseek-ai/dsh-persona 条目')
   assert.match(dots, /^ {14}includeRuntimeContext:\s*false\s*$/m, 'dots persona 必须 includeRuntimeContext: false（与 chat 一致）')
