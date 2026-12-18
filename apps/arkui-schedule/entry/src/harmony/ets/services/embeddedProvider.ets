@@ -62,6 +62,22 @@ import {
   AI_SEED_MARKER_SEEDED,
   AI_SEED_MARKER_SETTLED
 } from '../model/embeddedProviderSeed';
+import {
+  PC_MIRROR_ABSENT_MESSAGE,
+  PC_MIRROR_MAX_BYTES,
+  PC_MIRROR_READ_FAILED_MESSAGE,
+  PC_MIRROR_STATUS_ABSENT,
+  PC_MIRROR_STATUS_READ_FAILED,
+  PC_MIRROR_STATUS_TEXT,
+  PC_MIRROR_STATUS_TOO_LARGE,
+  PC_MIRROR_WRITE_FAILED_MESSAGE,
+  decidePcMirrorImport,
+  pcMirrorPath
+} from '../model/embeddedProviderImport';
+import type {
+  PcMirrorSnapshot,
+  ProviderImportDecision
+} from '../model/embeddedProviderImport';
 
 const KEY_PROVIDER_ID: string = 'providerId';
 const KEY_MODEL: string = 'model';
@@ -96,6 +112,15 @@ export interface EmbeddedProviderSaveResult {
 export interface EmbeddedProviderPrepare {
   env: Record<string, string>;
   hint: string;
+}
+
+/** 专用偏好五字段原始快照（仅服务内部用于失败回滚；密钥不返回、不打印）。 */
+interface EmbeddedProviderRecord {
+  providerId: string;
+  model: string;
+  baseURL: string;
+  apiKey: string;
+  aiSeed: string;
 }
 
 export class EmbeddedProvider {
@@ -341,6 +366,210 @@ export class EmbeddedProvider {
     } finally {
       release();
     }
+  }
+
+  // ---------------------------------------------------------------- 手动带入/应用（b75）
+
+  /**
+   * B 写入：把已保存 AI 汇总的四字段（providerId/model/baseURL/apiKey）覆盖进专用偏好，
+   * 并把 marker 置 `settled`。显式点击才调用：不检查 marker/已配置状态（settled 后仍可覆盖）。
+   * 失败时尽力回滚旧值并返回 false；调用方给 typed 文案，绝不谎报成功。
+   */
+  async applyAiReimport(
+    context: common.UIAbilityContext,
+    projection: EmbeddedProviderProjection,
+    rawKey: string
+  ): Promise<boolean> {
+    const providedKey: string = normalizeProviderKey(typeof rawKey === 'string' ? rawKey : '');
+    if (providedKey.length === 0) {
+      return false;
+    }
+    const check: EmbeddedProviderCheck = validateEmbeddedProvider({
+      providerId: projection.providerId,
+      model: projection.model,
+      baseURL: projection.baseURL
+    });
+    if (!check.ok) {
+      return false;
+    }
+    const release: () => void = await this.lock();
+    try {
+      const store: preferences.Preferences | null = await this.prefs(context);
+      if (store === null) {
+        return false;
+      }
+      const next: EmbeddedProviderRecord = {
+        providerId: check.projection.providerId,
+        model: check.projection.model,
+        baseURL: check.projection.baseURL,
+        apiKey: providedKey,
+        aiSeed: AI_SEED_MARKER_SETTLED
+      };
+      return await this.writeProviderRecord(store, next, true);
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * A 应用：只读取本地工作副本 `<filesDir>/git-repo/config/nonsecret.json`（非密钥镜像），
+   * 先快照/校验，再只覆盖 providerId/model/baseURL 并把 marker 置 `settled`；本机 API Key 必须已存在、
+   * 且保持不写不动。镜像缺失/读失败/格式错误/密钥缺失/provider 不支持/校验失败一律 typed 拒绝零写入。
+   */
+  async applyPcMirror(context: common.UIAbilityContext): Promise<EmbeddedProviderSaveResult> {
+    const snapshot: PcMirrorSnapshot = this.readPcMirrorSnapshot(context);
+    if (snapshot.status === PC_MIRROR_STATUS_ABSENT) {
+      return { ok: false, message: PC_MIRROR_ABSENT_MESSAGE };
+    }
+    if (snapshot.status === PC_MIRROR_STATUS_READ_FAILED) {
+      return { ok: false, message: PC_MIRROR_READ_FAILED_MESSAGE };
+    }
+    const release: () => void = await this.lock();
+    try {
+      const store: preferences.Preferences | null = await this.prefs(context);
+      let keyPresent: boolean = false;
+      if (store !== null) {
+        keyPresent = (await this.readString(store, KEY_API_KEY)).length > 0;
+      }
+      const decision: ProviderImportDecision = decidePcMirrorImport(snapshot, keyPresent);
+      if (!decision.ok) {
+        return { ok: false, message: decision.text };
+      }
+      if (store === null) {
+        return { ok: false, message: PC_MIRROR_WRITE_FAILED_MESSAGE };
+      }
+      const next: EmbeddedProviderRecord = {
+        providerId: decision.projection.providerId,
+        model: decision.projection.model,
+        baseURL: decision.projection.baseURL,
+        apiKey: '',
+        aiSeed: AI_SEED_MARKER_SETTLED
+      };
+      const applied: boolean = await this.writeProviderRecord(store, next, false);
+      if (!applied) {
+        return { ok: false, message: PC_MIRROR_WRITE_FAILED_MESSAGE };
+      }
+      return { ok: true, message: decision.text };
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * 只读镜像文件：不存在=absent；>1024 字节=too-large；access/stat/read 任一失败=read-failed。
+   * 不使用任何写/删/rename API；路径来自纯模型 `pcMirrorPath`（应用从不写该仓库路径）。
+   */
+  private readPcMirrorSnapshot(context: common.UIAbilityContext): PcMirrorSnapshot {
+    const path: string = pcMirrorPath(context.filesDir);
+    let exists: boolean = false;
+    try {
+      exists = fs.accessSync(path);
+    } catch {
+      exists = false;
+    }
+    if (!exists) {
+      return { status: PC_MIRROR_STATUS_ABSENT, text: '' };
+    }
+    try {
+      const stat = fs.statSync(path);
+      if (stat.size > PC_MIRROR_MAX_BYTES) {
+        return { status: PC_MIRROR_STATUS_TOO_LARGE, text: '' };
+      }
+      const text: string = fs.readTextSync(path);
+      return { status: PC_MIRROR_STATUS_TEXT, text: text };
+    } catch {
+      return { status: PC_MIRROR_STATUS_READ_FAILED, text: '' };
+    }
+  }
+
+  /** 原样读取一个偏好值（不 trim；读失败返回 null）。快照与回读校验用。 */
+  private async readRawValue(store: preferences.Preferences, key: string): Promise<string | null> {
+    try {
+      const value: preferences.ValueType = await store.get(key, '');
+      return typeof value === 'string' ? value : '';
+    } catch {
+      return null;
+    }
+  }
+
+  /** 失败回滚：把五个字段写回快照并 flush；尽力而为，失败不改变「本次未成功」的结论。 */
+  private async restoreProviderRecord(
+    store: preferences.Preferences,
+    snapshot: EmbeddedProviderRecord
+  ): Promise<void> {
+    try {
+      await store.put(KEY_PROVIDER_ID, snapshot.providerId);
+      await store.put(KEY_MODEL, snapshot.model);
+      await store.put(KEY_BASE_URL, snapshot.baseURL);
+      await store.put(KEY_API_KEY, snapshot.apiKey);
+      await store.put(KEY_AI_SEED, snapshot.aiSeed);
+      await store.flush();
+    } catch {
+      // 回滚尽力而为：不覆盖原始失败结论。
+    }
+  }
+
+  /**
+   * 多字段写入事务（B/A 共用）：
+   *   1. 先快照五字段（任一读不到 → 零写入返回 false）；
+   *   2. 写 providerId/model/baseURL（+ `replaceKey` 时密钥）+ marker + flush；
+   *   3. 回读校验五字段（`replaceKey=false` 时密钥须与快照一致）；
+   *   4. 任一 put/flush 失败或回读不一致 → 尽力恢复旧五字段并返回 false（绝不谎报成功）。
+   */
+  private async writeProviderRecord(
+    store: preferences.Preferences,
+    next: EmbeddedProviderRecord,
+    replaceKey: boolean
+  ): Promise<boolean> {
+    const prevProviderId: string | null = await this.readRawValue(store, KEY_PROVIDER_ID);
+    const prevModel: string | null = await this.readRawValue(store, KEY_MODEL);
+    const prevBaseURL: string | null = await this.readRawValue(store, KEY_BASE_URL);
+    const prevApiKey: string | null = await this.readRawValue(store, KEY_API_KEY);
+    const prevAiSeed: string | null = await this.readRawValue(store, KEY_AI_SEED);
+    if (prevProviderId === null || prevModel === null || prevBaseURL === null ||
+      prevApiKey === null || prevAiSeed === null) {
+      return false;
+    }
+    const snapshot: EmbeddedProviderRecord = {
+      providerId: prevProviderId,
+      model: prevModel,
+      baseURL: prevBaseURL,
+      apiKey: prevApiKey,
+      aiSeed: prevAiSeed
+    };
+    const expectedKey: string = replaceKey ? next.apiKey : prevApiKey;
+    let writeFailed: boolean = false;
+    try {
+      await store.put(KEY_PROVIDER_ID, next.providerId);
+      await store.put(KEY_MODEL, next.model);
+      await store.put(KEY_BASE_URL, next.baseURL);
+      if (replaceKey) {
+        await store.put(KEY_API_KEY, next.apiKey);
+      }
+      await store.put(KEY_AI_SEED, next.aiSeed);
+      await store.flush();
+    } catch {
+      writeFailed = true;
+    }
+    if (writeFailed) {
+      await this.restoreProviderRecord(store, snapshot);
+      return false;
+    }
+    const verifyProviderId: string | null = await this.readRawValue(store, KEY_PROVIDER_ID);
+    const verifyModel: string | null = await this.readRawValue(store, KEY_MODEL);
+    const verifyBaseURL: string | null = await this.readRawValue(store, KEY_BASE_URL);
+    const verifyApiKey: string | null = await this.readRawValue(store, KEY_API_KEY);
+    const verifyAiSeed: string | null = await this.readRawValue(store, KEY_AI_SEED);
+    const verified: boolean = verifyProviderId === next.providerId &&
+      verifyModel === next.model &&
+      verifyBaseURL === next.baseURL &&
+      verifyApiKey === expectedKey &&
+      verifyAiSeed === next.aiSeed;
+    if (!verified) {
+      await this.restoreProviderRecord(store, snapshot);
+      return false;
+    }
+    return true;
   }
 
   // ---------------------------------------------------------------- 宿主启动准备

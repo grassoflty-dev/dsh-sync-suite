@@ -21,7 +21,16 @@ import { common } from '@kit.AbilityKit';
 import { settingsStore } from '../services/settingsStore';
 import type { ScheduleSettings } from '../services/settingsStore';
 import { EmbeddedProvider } from './embeddedProvider';
-import type { EmbeddedProviderConfigView } from './embeddedProvider';
+import type {
+  EmbeddedProviderConfigView,
+  EmbeddedProviderSaveResult
+} from './embeddedProvider';
+import {
+  AI_REIMPORT_READ_FAILED_MESSAGE,
+  AI_REIMPORT_WRITE_FAILED_MESSAGE,
+  decideAiReimport
+} from '../model/embeddedProviderImport';
+import type { ProviderImportDecision } from '../model/embeddedProviderImport';
 import {
   AI_SEED_ACTION_SEED,
   AI_SEED_ACTION_SETTLE,
@@ -103,5 +112,48 @@ export class EmbeddedProviderSeed {
       return seedOutcome(applied ? AI_SEED_STATUS_SEEDED : AI_SEED_STATUS_FAILED, decision.reason);
     }
     return seedOutcome(AI_SEED_STATUS_NOOP, decision.reason);
+  }
+
+  /**
+   * B 手动「从「AI 汇总」重新带入」（b75）：只在用户显式点击时调用。
+   *
+   * - 每次调用都重新读取**已保存**的 AI 汇总（`settingsStore.load`），不读任何页面表单；
+   *   只读、绝不写 AI 汇总 store。
+   * - 不检查 marker / 已配置状态：settled 之后显式点击仍可覆盖（用户意图）；成功写四字段 + 密钥，
+   *   marker 由配置服务置 `settled`（此后不会再次自动播种）。
+   * - 读取失败 / 源无效或不完整 / 写入（含回滚）失败 → typed `{ ok:false, message }`，零成功写入；
+   *   消息永远是静态中文句，不含密钥/异常原文，不打印。
+   */
+  async reimportFromAiSummary(context: common.UIAbilityContext): Promise<EmbeddedProviderSaveResult> {
+    let source: AiSeedSource | null = null;
+    try {
+      const settings: ScheduleSettings = await settingsStore.load(context);
+      const loaded: AiSeedSource = {
+        providerId: settings.aiProviderId,
+        model: settings.aiModel,
+        baseURL: settings.aiBaseURL,
+        apiKey: settings.aiKey
+      };
+      source = loaded;
+    } catch {
+      source = null;
+    }
+    if (source === null) {
+      return { ok: false, message: AI_REIMPORT_READ_FAILED_MESSAGE };
+    }
+    const decision: ProviderImportDecision = decideAiReimport(source);
+    if (!decision.ok) {
+      return { ok: false, message: decision.text };
+    }
+    let applied: boolean = false;
+    try {
+      applied = await EmbeddedProvider.get().applyAiReimport(context, decision.projection, source.apiKey);
+    } catch {
+      applied = false;
+    }
+    if (!applied) {
+      return { ok: false, message: AI_REIMPORT_WRITE_FAILED_MESSAGE };
+    }
+    return { ok: true, message: decision.text };
   }
 }

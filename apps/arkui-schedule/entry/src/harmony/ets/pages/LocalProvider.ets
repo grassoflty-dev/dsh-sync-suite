@@ -45,6 +45,14 @@ import {
 } from '../model/embeddedProvider';
 import type { EmbeddedProviderCheck } from '../model/embeddedProvider';
 import { seedDisclosureText } from '../model/embeddedProviderSeed';
+import {
+  AI_REIMPORT_BUTTON_TEXT,
+  AI_REIMPORT_HELP_TEXT,
+  AI_REIMPORT_WRITE_FAILED_MESSAGE,
+  PC_MIRROR_BUTTON_TEXT,
+  PC_MIRROR_HELP_TEXT,
+  PC_MIRROR_WRITE_FAILED_MESSAGE
+} from '../model/embeddedProviderImport';
 
 /** 选择弹层的单行高度。 */
 const SHEET_ROW: number = 48;
@@ -67,6 +75,10 @@ struct LocalProvider {
   @State foreignHint: string = '';
   /** 来源披露句：仅当播种 marker 为 `seeded` 时非空（配置来自「AI 汇总」）。 */
   @State seedDisclosure: string = '';
+  /** B 手动从「AI 汇总」重新带入的结果句（仅 static 中文，不含密钥）。 */
+  @State reimportHint: string = '';
+  /** A 手动应用电脑镜像的结果句（仅 static 中文，不含密钥/文件原文）。 */
+  @State mirrorHint: string = '';
   private disposed: boolean = false;
 
   aboutToAppear(): void {
@@ -238,6 +250,61 @@ struct LocalProvider {
         return;
       }
       this.saveHint = `清除已保存的 API Key 失败：${describeError(error)}`;
+    }
+  }
+
+  /**
+   * B 手动「从「AI 汇总」重新带入」（b75）：只在按钮点击时调用；读已保存的 AI 汇总配置
+   * （不是本页表单），成功/拒绝只写 static 结果文案，绝不显示密钥。
+   */
+  private async reimportFromAiSummary(): Promise<void> {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    try {
+      const result: EmbeddedProviderSaveResult =
+        await EmbeddedProviderSeed.get().reimportFromAiSummary(context);
+      if (this.disposed) {
+        return;
+      }
+      if (result.ok) {
+        this.apiKey = '';
+        await this.loadConfig();
+        if (this.disposed) {
+          return;
+        }
+      }
+      this.reimportHint = result.message;
+    } catch {
+      if (this.disposed) {
+        return;
+      }
+      this.reimportHint = AI_REIMPORT_WRITE_FAILED_MESSAGE;
+    }
+  }
+
+  /**
+   * A 手动「从电脑同步模型配置」（b75）：只在按钮点击时调用；只读取本地工作副本里的
+   * 非密钥镜像（由服务读盘/校验/回滚写入），结果只写 static 文案，绝不显示密钥。
+   */
+  private async applyPcMirror(): Promise<void> {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    try {
+      const result: EmbeddedProviderSaveResult = await EmbeddedProvider.get().applyPcMirror(context);
+      if (this.disposed) {
+        return;
+      }
+      if (result.ok) {
+        this.apiKey = '';
+        await this.loadConfig();
+        if (this.disposed) {
+          return;
+        }
+      }
+      this.mirrorHint = result.message;
+    } catch {
+      if (this.disposed) {
+        return;
+      }
+      this.mirrorHint = PC_MIRROR_WRITE_FAILED_MESSAGE;
     }
   }
 
@@ -422,6 +489,64 @@ struct LocalProvider {
                   .onClick((): void => {
                     this.clearKey();
                   })
+              }
+              Divider()
+                .strokeWidth(DIVIDER)
+                .color($r('app.color.divider'))
+              this.Label('从「AI 汇总」重新带入')
+              Text(AI_REIMPORT_HELP_TEXT)
+                .fontSize(FONT.caption)
+                .lineHeight(LINE_HEIGHT.caption)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+                .textAlign(TextAlign.Start)
+              Button(AI_REIMPORT_BUTTON_TEXT)
+                .width('100%')
+                .height(TOUCH_MIN)
+                .fontSize(FONT.body)
+                .backgroundColor($r('app.color.control_fill'))
+                .fontColor($r('app.color.text_primary'))
+                .borderRadius(RADIUS.sm)
+                .enabled(this.ready)
+                .onClick((): void => {
+                  this.reimportFromAiSummary();
+                })
+              if (this.reimportHint !== '') {
+                Text(this.reimportHint)
+                  .fontSize(FONT.caption)
+                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Start)
+              }
+              Divider()
+                .strokeWidth(DIVIDER)
+                .color($r('app.color.divider'))
+              this.Label('从电脑同步模型配置')
+              Text(PC_MIRROR_HELP_TEXT)
+                .fontSize(FONT.caption)
+                .lineHeight(LINE_HEIGHT.caption)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+                .textAlign(TextAlign.Start)
+              Button(PC_MIRROR_BUTTON_TEXT)
+                .width('100%')
+                .height(TOUCH_MIN)
+                .fontSize(FONT.body)
+                .backgroundColor($r('app.color.control_fill'))
+                .fontColor($r('app.color.text_primary'))
+                .borderRadius(RADIUS.sm)
+                .enabled(this.ready)
+                .onClick((): void => {
+                  this.applyPcMirror();
+                })
+              if (this.mirrorHint !== '') {
+                Text(this.mirrorHint)
+                  .fontSize(FONT.caption)
+                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Start)
               }
               Divider()
                 .strokeWidth(DIVIDER)

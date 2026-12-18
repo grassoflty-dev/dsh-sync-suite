@@ -481,6 +481,14 @@ test('M-SEED-12 LocalProvider：打开先播种再 loadConfig；仅 seeded 显�
   assert.match(LOCAL_PROVIDER_SRC, /PROVIDER_BOUNDARY_TEXT/);
   assert.match(LOCAL_PROVIDER_SRC, /PROVIDER_REOPEN_TEXT/);
   assert.match(LOCAL_PROVIDER_SRC, /providerStatusLabel\(/);
+
+  // b75 追加（既有断言不变）：手动带入控件与帮助文案由纯模型常量提供，
+  // 首次自动播种仍是一次性；更细的按钮/结果/零写入语义见 embeddedProviderImport.test.mjs。
+  assert.match(LOCAL_PROVIDER_SRC, /AI_REIMPORT_BUTTON_TEXT/);
+  assert.match(LOCAL_PROVIDER_SRC, /AI_REIMPORT_HELP_TEXT/);
+  assert.match(LOCAL_PROVIDER_SRC, /PC_MIRROR_BUTTON_TEXT/);
+  assert.match(LOCAL_PROVIDER_SRC, /PC_MIRROR_HELP_TEXT/);
+  assert.match(LOCAL_PROVIDER_SRC, /from '\.\.\/model\/embeddedProviderImport'/);
 });
 
 // ---------------------------------------------------------------- S-7 生成路径 / 凭据卫生登记

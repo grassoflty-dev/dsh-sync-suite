@@ -31,6 +31,8 @@ const EMBEDDED_PROVIDER_SERVICE = readFileSync(join(HARMONY, 'services/embeddedP
 // b70 AI 汇总 → 本机 DSH 模型一次性播种：纯决策模型 + harmony 单飞服务（接触源密钥，必须无日志）。
 const EMBEDDED_PROVIDER_SEED_MODEL = readFileSync(join(APP, 'model/embeddedProviderSeed.ts'), 'utf8');
 const EMBEDDED_PROVIDER_SEED_SERVICE = readFileSync(join(HARMONY, 'services/embeddedProviderSeed.ets'), 'utf8');
+// b75 手动重新带入 / 电脑非密钥镜像：纯决策模型（B 输入含源密钥、A 仅判定 presence；必须无日志）。
+const EMBEDDED_PROVIDER_IMPORT_MODEL = readFileSync(join(APP, 'model/embeddedProviderImport.ts'), 'utf8');
 
 /** 可能接触凭据的 App 源码（页面 + 服务 + 模型）。 */
 const SECRET_TOUCHING_SOURCES = [
@@ -43,7 +45,8 @@ const SECRET_TOUCHING_SOURCES = [
   ['pages/LocalProvider.ets', LOCAL_PROVIDER_PAGE],
   ['services/embeddedProvider.ets', EMBEDDED_PROVIDER_SERVICE],
   ['model/embeddedProviderSeed.ts', EMBEDDED_PROVIDER_SEED_MODEL],
-  ['services/embeddedProviderSeed.ets', EMBEDDED_PROVIDER_SEED_SERVICE]
+  ['services/embeddedProviderSeed.ets', EMBEDDED_PROVIDER_SEED_SERVICE],
+  ['model/embeddedProviderImport.ts', EMBEDDED_PROVIDER_IMPORT_MODEL]
 ];
 
 /** 去掉整行注释（`//`、`*`、`/*`、`/**` 开头），只留代码行。 */

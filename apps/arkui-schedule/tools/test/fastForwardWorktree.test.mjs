@@ -555,6 +555,52 @@ describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库�
       assert.match(String(result.error && result.error.message), /越界/, `typed 错误必须点明越界：${path}`);
     }
   });
+
+  test('FF-15 电脑只写 config/nonsecret.json：平板 pull 接受远端新文件、protect 不拦、addCommit 拒绝', async () => {
+    const fx = makeFixture();
+    const mirrorText = `${JSON.stringify({
+      schemaVersion: 1,
+      source: 'pc-dsh',
+      updatedAt: '2026-12-18T21:37:26.000Z',
+      providerId: 'deepseek',
+      model: 'deepseek-chat',
+      baseURL: null
+    })}\n`;
+    mkdirSync(join(fx.desktop, 'config'), { recursive: true });
+    writeFileSync(join(fx.desktop, 'config/nonsecret.json'), mirrorText);
+    g(['add', '-A'], fx.desktop);
+    g(['commit', '-m', '[v2] sync 0 days'], fx.desktop);
+    g(['push', 'origin', 'main'], fx.desktop);
+    const mirrorSha = g(['rev-parse', 'HEAD'], fx.desktop).trim();
+    g(['fetch', 'origin', 'main'], fx.tablet);
+    assert.equal(existsSync(join(fx.tablet, 'config/nonsecret.json')), false, '快进前平板本地没有镜像');
+    const call = bridgeOf(fx.tablet);
+    // protect 里故意塞入镜像路径：它不在 protect 白名单 → 被忽略 → 远端新文件照常 checkout。
+    const ff = await call('v2Git', {
+      op: 'fastForward', protect: JSON.stringify(['config/nonsecret.json']), protectFull: 'true'
+    });
+    assert.equal(ff.ok, true, `远端只有 config/nonsecret.json 的快进必须成功：${JSON.stringify(ff.error)}`);
+    assert.equal(g(['rev-parse', 'HEAD'], fx.tablet).trim(), mirrorSha);
+    assert.equal(existsSync(join(fx.tablet, 'config/nonsecret.json')), true, 'pull 必须接受远端镜像文件');
+    assert.equal(readFileSync(join(fx.tablet, 'config/nonsecret.json'), 'utf8'), mirrorText);
+    assert.equal(g(['status', '--porcelain'], fx.tablet).trim(), '', '镜像进工作树后工作区干净');
+    // 对齐工作副本也不应因为镜像而失败。
+    const aligned = await call('v2Git', {
+      op: 'alignWorktree', protect: JSON.stringify(['config/nonsecret.json']), protectFull: 'true'
+    });
+    assert.equal(aligned.ok, true, `alignWorktree 必须成功：${JSON.stringify(aligned.error)}`);
+    // 应用提交白名单不含镜像：addCommit 必须 typed 拒绝。
+    const commit = await call('v2Git', {
+      op: 'addCommit', paths: JSON.stringify(['config/nonsecret.json']), message: '[v2] sync 0 days'
+    });
+    assert.equal(commit.ok, false, 'addCommit 不得接受 config/nonsecret.json');
+    assert.match(String(commit.error && commit.error.message), /越界/);
+    // 下一轮只提交本机 timeline 改动时，镜像仍逐字节保留（不会被旧 index 从树里删掉）。
+    writeFileSync(join(fx.tablet, 'timeline/2026-12-06.json'), '{"id":"local-after-mirror"}\n');
+    g(['add', '-A'], fx.tablet);
+    g(['commit', '-m', '[v2] sync 1 days'], fx.tablet);
+    assert.equal(g(['show', 'HEAD:config/nonsecret.json'], fx.tablet), mirrorText);
+  });
 });
 
 describe('b39 / D-1：桥源码形状（protect 校验 / 只同步改动路径 / 回滚）', () => {
