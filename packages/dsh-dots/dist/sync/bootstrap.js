@@ -17,7 +17,7 @@
  */
 import path from 'node:path';
 import { SettingsStore, LocalStateStore } from '../engine/settings.js';
-import { statePaths } from '../engine/paths.js';
+import { resolveProfileDir, statePaths } from '../engine/paths.js';
 import { SyncError } from '../engine/errors.js';
 import { NodeTimelineFs } from '../timeline/write.js';
 import { NodeMigrationIo, ensureRepoRoot, legacyWorkDir, migrateIfNeeded, resolveV2RepoDirDetailed, } from './repoPath.js';
@@ -36,6 +36,8 @@ import { createPromptLedger } from '../remote/promptLedger.js';
 import { PROMPT_PENDING_FILE, createPromptPendingGuard } from '../chats/promptPendingGuard.js';
 // b37：激活身份落盘（「本进程加载了哪个构建」），纯诊断，从不 throw。
 import { writeHostLoadStamp } from './hostLoad.js';
+// b75 / mod-plugin-config-mirror：PC 非敏感配置镜像阶段（只读 profile；embedded 环境下 run() no-op）。
+import { createConfigMirrorPhase as createConfigMirrorPhaseFn } from './configMirror.js';
 /**
  * 写入侧的同步判据（**总函数**，任何输入都返回 boolean，绝不抛）。
  *
@@ -284,6 +286,8 @@ export class V2SyncRuntime {
     repoRootSource;
     repoRootLogLine;
     homeDir;
+    /** b75：镜像阶段只读的 profile 目录（只在构造时解析一次，运行期不读其它目录）。 */
+    profileDir;
     appFilesDir;
     settings;
     allowLocalRepo;
@@ -352,6 +356,10 @@ export class V2SyncRuntime {
     busy = false;
     constructor(options) {
         this.homeDir = options.homeDir;
+        this.profileDir = resolveProfileDir({
+            ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
+            ...(options.profileDir === undefined ? {} : { profileDir: options.profileDir }),
+        });
         this.appFilesDir = (options.appFilesDir ?? process.env.DSH_DOTS_APP_FILES_DIR ?? '').trim();
         this.allowLocalRepo = options.allowLocalRepo === true;
         const injected = options.now;
@@ -500,6 +508,14 @@ export class V2SyncRuntime {
         });
     }
     /**
+     * b75 / mod-plugin-config-mirror：PC 非敏感配置镜像阶段。
+     * 只做只读提取（profileDir 在构造时解析一次）；写入/提交由周期在唯一 commit 路径完成。
+     * 内嵌宿主环境（DSH_OHOS_APP_REPO_DIR 非空）在阶段内部直接 no-op，作为 index 挂载门禁之外的双保险。
+     */
+    createConfigMirrorPhase() {
+        return createConfigMirrorPhaseFn({ profileDir: this.profileDir });
+    }
+    /**
      * 状态基线：未配置时点名「未配置同步仓库，自动发布暂停」，绝不伪装成已同步。
      * 采纳 / 投递那两行与逐码计数从 `state.json` 的持久记录恢复：进程重启后，上一轮的失败仍然可见，
      * 不必等下一次周期（码只可能来自冻结表，重新映射回去即可；两个 `*CodesOf` 再过一遍白名单）。
@@ -635,6 +651,8 @@ export class V2SyncRuntime {
             // 投递排在采纳之后、导出之前（阶段 1.45）：刚采纳出来的会话能在同一轮收到消息。
             chatPrompt: this.createChatPromptPhase(),
             chatExport: this.createChatExportPhase(),
+            // 镜像阶段只读 profile 三个非敏感字段；写入/提交由周期唯一 commit 路径完成。
+            configMirror: this.createConfigMirrorPhase(),
         };
         const cycle = await withCycleLock(async () => this.cycleRunner !== undefined
             ? await this.cycleRunner(options)

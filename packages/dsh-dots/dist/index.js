@@ -236,6 +236,8 @@ export function apply(ctx, config = {}) {
     if (!embedded) {
         v2Runtime = mountV2Sync(ctx, {
             homeDir: config.homeDir,
+            // b75 / mod-plugin-config-mirror：镜像阶段只读提取本机 profile 的 cordis.patch.yml。
+            ...(config.profileDir === undefined ? {} : { profileDir: config.profileDir }),
             allowLocalRepo: config.allowLocalRepo === true,
             // 会话声明的宿主端口（mod-chat-declaration）：闭包每次调用时才经 `ctx.get` 免 inject
             // 取 `sessionController`，服务比插件晚挂载也能用上；没有服务 ⇒ 整轮短路成 E_HOST_UNAVAILABLE（不崩、不假装成功）。

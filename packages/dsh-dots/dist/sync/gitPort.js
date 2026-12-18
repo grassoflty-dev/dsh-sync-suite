@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import { GitRepo, PUSH_TIMEOUT_MS, hasAuthRejectedEvidence, httpStatusCodesOf, httpStatusFailureOf, gitTimeoutMessage, hasTransportEvidence, } from '../engine/git.js';
 import { SyncError } from '../engine/errors.js';
 import { ASKPASS_NODE_MISSING_CODE } from '../engine/nodePath.js';
+import { CONFIG_MIRROR_PATH } from './configMirror.js';
 const COMMIT_IDENTITY = ['-c', 'user.name=dsh-dots', '-c', 'user.email=sync@localhost'];
 /**
  * 底层执行器：execFile，不拼 shell、不拼 token。
@@ -364,7 +365,15 @@ export class GitRepoV2Port {
             const paths = changed.code === 0
                 ? changed.stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '')
                 : [];
-            out.push({ subject, body, paths });
+            // b75：镜像路径的归属还要求内容合规。只在这条提交真的改了镜像时读它的 blob 原文
+            // （只读 show）；读不到 / 非 0 退出就不提供文件内容，让 isOursCommit fail-closed。
+            const files = {};
+            if (paths.includes(CONFIG_MIRROR_PATH)) {
+                const mirror = await this.git(['show', `${sha}:${CONFIG_MIRROR_PATH}`], true);
+                if (mirror.code === 0)
+                    files[CONFIG_MIRROR_PATH] = mirror.stdout;
+            }
+            out.push(Object.keys(files).length > 0 ? { subject, body, paths, files } : { subject, body, paths });
         }
         return out;
     }

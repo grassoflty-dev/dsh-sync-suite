@@ -77,6 +77,15 @@ import {
   promptAckTextOf,
 } from '../chats/promptAcks.js'
 import type { PromptAckCandidate } from '../chats/promptAcks.js'
+// b75 / mod-plugin-config-mirror：PC 非敏感配置镜像（严格 schema + 精确字面路径门禁）。
+import {
+  CONFIG_MIRROR_PATH,
+  buildConfigMirrorText,
+  isValidConfigMirrorText,
+  parseConfigMirrorText,
+  sameConfigMirrorFields,
+} from './configMirror.js'
+import type { ConfigMirrorPhasePort } from './configMirror.js'
 
 // ---------------------------------------------------------------- typed 错误与常量
 
@@ -217,7 +226,7 @@ export function chatExportFailureLineOf(reason: string): string {
  * 快进通道上线后它依然准确：只有双方各有对方没有的提交时才会走到这里。
  */
 export const NOT_SYNCED_MESSAGE =
-  '本地 HEAD 与 origin/main 不一致，本层不改写历史；下一步：确认本地领先提交是否带 dsh-dots-v2 尾注且只改白名单路径（timeline/**、恰为 chats/index.jsonl 或恰为 chat-acks/<tab>/<tp>.json），否则请人工协调后重试'
+  '本地 HEAD 与 origin/main 不一致，本层不改写历史；下一步：确认本地领先提交是否带 dsh-dots-v2 尾注且只改白名单路径（timeline/**、恰为 chats/index.jsonl、恰为 chat-acks/<tab>/<tp>.json 或恰为 config/nonsecret.json），否则请人工协调后重试'
 
 /** 快进成功之后本地仍未对齐（含事实自相矛盾）：点名「是快进没到位」，且说明不会循环重试。 */
 export const FF_INCOMPLETE_MESSAGE =
@@ -309,6 +318,11 @@ export interface AheadCommit {
   body: string
   /** 该提交改动的文件（仓库相对路径）。 */
   paths: string[]
+  /**
+   * 只读的内容证明（b75）：提交树里 `config/nonsecret.json` 的 blob 原文。
+   * 只有 paths 含镜像路径时才由 gitPort 读取；缺省 = 无法证明内容合规，归属判定 fail-closed。
+   */
+  files?: Record<string, string>
 }
 
 /**
@@ -337,9 +351,13 @@ export function isConfinedTimelinePath(p: string): boolean {
  * 不是 `chat-acks/**` 前缀）。与上面两类刻意相反——回执的唯一写者是本进程（投递落账之后由本周期
  * 暂存、随同一次提交带出），它就是要被 `isOursCommit()` 认领的自家提交内容，放行范围因此恰好
  * 收窄到这一个字面形状；`chat-prompts/**` 与 `chat-declarations/**` 依旧不收容。
+ *
+ * b75 起再多一条**字面路径** `config/nonsecret.json`：路径谓词只认这一个精确路径，内容还必须
+ * 通过 `configMirror.ts` 的严格 schema（见 `isOursCommit` / 周期提交前的内容闸）；`config/`
+ * 其它文件、`config/nonsecret.json.bak` 等近似形状一律拒绝。
  */
 export function isConfinedSyncPath(p: string): boolean {
-  return p === 'chats/index.jsonl' || isConfinedTimelinePath(p) || isConfinedAckPath(p)
+  return p === 'chats/index.jsonl' || p === CONFIG_MIRROR_PATH || isConfinedTimelinePath(p) || isConfinedAckPath(p)
 }
 
 /**
@@ -386,7 +404,11 @@ export function isOursCommit(commit: AheadCommit, instanceId = DEFAULT_V2_INSTAN
   // 条件 2：载荷路径必须带导出尾注；平板隐藏提交即使改了载荷也绝不算 ours。
   if (commit.paths.some(isChatExportPayloadPath) && !hasChatExportTrailer(commit.body, instanceId)) return false
   const allowed = pathPredicateOf(commit, instanceId)
-  return commit.paths.every(allowed)
+  if (!commit.paths.every(allowed)) return false
+  // b75：镜像路径虽为字面量，内容仍必须是严格 schema；缺内容 / 非法内容一律不算 ours（fail-closed）。
+  if (commit.paths.includes(CONFIG_MIRROR_PATH) &&
+      !isValidConfigMirrorText(commit.files?.[CONFIG_MIRROR_PATH])) return false
+  return true
 }
 
 /**
@@ -434,6 +456,12 @@ export function describePendingOwnership(
     if (outsideScopePaths > 0) reasons.push(`diff 越界 ${outsideScopePaths} 条`)
     if (commit.paths.some(isChatExportPayloadPath) && !hasChatExportTrailer(commit.body, instanceId)) {
       reasons.push('载荷缺少导出尾注')
+    }
+    // b75：镜像路径的内容证明也必须到位；缺内容或非严格 schema 都让这条提交不算 ours。
+    if (commit.paths.includes(CONFIG_MIRROR_PATH)) {
+      const mirrorText = commit.files?.[CONFIG_MIRROR_PATH]
+      if (typeof mirrorText !== 'string') reasons.push('镜像文件内容不可证明')
+      else if (!isValidConfigMirrorText(mirrorText)) reasons.push('镜像文件不是严格 schema')
     }
     if (commit.paths.length === 0) reasons.push('无 timeline 改动')
     const ours = isOursCommit(commit, instanceId)
@@ -580,6 +608,12 @@ export interface CycleOptions {
    * 相位本身不直接产生任何待提交路径。不注入时 `result.chatPrompt` 是空视图（面板据此不渲染那一行）。
    */
   chatPrompt?: ChatPromptPhasePort
+  /**
+   * PC 非敏感配置镜像阶段（b75 / mod-plugin-config-mirror，可选）：在导出阶段之后、
+   * 周期唯一 commit + push 之前跑一次，只产出 providerId/model/baseURL 三个字段。
+   * 不注入时周期行为逐字节不变；提取 skip／阶段抛错都只跳过镜像，不影响时间线同步。
+   */
+  configMirror?: ConfigMirrorPhasePort
 }
 
 export interface CycleResult {
@@ -2133,6 +2167,34 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
   // ── 门禁通过、完整性/形状校验通过后的第一个写：缺标记则幂等创建规范 schema（④）。
   const writtenPaths: string[] = []
   /*
+   * ── 阶段 1.55（写句柄）：PC 非敏感配置镜像（b75 / mod-plugin-config-mirror）。
+   *
+   * 位置：pull / 至多一次快进之后、周期唯一 commit + push 之前。只写字面路径
+   * `config/nonsecret.json`；覆盖条件是「提取成功且字段变化，或已有文件不是严格 schema」。
+   * 同字段只保留旧 `updatedAt`、绝不重写——避免每 5 分钟制造仅时间戳变化的提交振荡。
+   * 提取 skip / 读失败 / 写失败一律只跳过镜像，不把时间线同步带崩，也不写日志。
+   */
+  if (options.configMirror !== undefined) {
+    try {
+      const extracted = await options.configMirror.run()
+      if (extracted.status === 'ok') {
+        const existingText = await fs.read(CONFIG_MIRROR_PATH)
+        const existing = existingText === null ? null : parseConfigMirrorText(existingText)
+        const unchanged = existing !== null && existing.ok &&
+          sameConfigMirrorFields(existing.value, extracted.fields)
+        if (!unchanged) {
+          const mirrorText = buildConfigMirrorText(extracted.fields, now.toISOString())
+          if (isValidConfigMirrorText(mirrorText)) {
+            await atomicReplace(fs, CONFIG_MIRROR_PATH, mirrorText, 'config-mirror')
+            if (!writtenPaths.includes(CONFIG_MIRROR_PATH)) writtenPaths.push(CONFIG_MIRROR_PATH)
+          }
+        }
+      }
+    } catch {
+      // 镜像只是非敏感旁路事实：提取 / 读取 / 写盘失败只跳过镜像，不改变周期成败。
+    }
+  }
+  /*
    * 采纳阶段**零写入**：没有 ack、没有判决文件，因此这里没有"它写下的路径"要入列。
    * 唯一提交仍然是下面这一组（导出载荷 + schema 标记 + 时间线文件）。
    */
@@ -2220,6 +2282,25 @@ async function runV2CycleCore(options: CycleOptions): Promise<CycleResult> {
 
   // dropped 与推送成败无关：先出队（不计 attempts）。
   all = dequeueIntents(all, dropped)
+
+  /*
+   * 提交前最后一道镜像内容闸（b75）：路径字面量放行之外，工作树内容必须逐字节通过严格 schema。
+   * 内容不合法（或读不到）就从待提交路径里剔除——不提交、不推送、不抛错；正常由镜相位只写
+   * 已校验的 canonical 文本，因此这一闸只防端口异常 / 外部篡改，不改变既有路径规则。
+   */
+  if (writtenPaths.includes(CONFIG_MIRROR_PATH)) {
+    let mirrorValid = false
+    try {
+      const mirrorText = await fs.read(CONFIG_MIRROR_PATH)
+      mirrorValid = typeof mirrorText === 'string' && isValidConfigMirrorText(mirrorText)
+    } catch {
+      mirrorValid = false
+    }
+    if (!mirrorValid) {
+      const mirrorIndex = writtenPaths.indexOf(CONFIG_MIRROR_PATH)
+      if (mirrorIndex >= 0) writtenPaths.splice(mirrorIndex, 1)
+    }
+  }
 
   // ── 提交 + 推送：只有真正有文件变化才提交；push 实参固定、无 force。
   let attempts = 0

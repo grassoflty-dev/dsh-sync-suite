@@ -68,7 +68,9 @@ test('HG-03 隐藏提交判 ours；混合路径仍是 untrusted，且解释不�
 })
 
 test('HG-04 分叉文案与归属解释同步点名新白名单', () => {
-  // b64：白名单多了回执字面形状 chat-acks/<tab>/<tp>.json，文案须与谓词同步（谓词面见 ACK-05）。
-  assert.match(NOT_SYNCED_MESSAGE, /白名单路径（timeline\/\*\*、恰为 chats\/index\.jsonl 或恰为 chat-acks\/<tab>\/<tp>\.json）/)
+  // b64：白名单多了回执字面形状 chat-acks/<tab>/<tp>.json；b75：再多镜像字面路径 config/nonsecret.json。
+  // 文案须与谓词同步（谓词面见 ACK-05 与 config-mirror.test.mjs CM-15）。
+  assert.match(NOT_SYNCED_MESSAGE, /白名单路径（timeline\/\*\*、恰为 chats\/index\.jsonl、恰为 chat-acks\/<tab>\/<tp>\.json 或恰为 config\/nonsecret\.json）/)
+  assert.match(NOT_SYNCED_MESSAGE, /timeline\/\*\*、恰为 chats\/index\.jsonl/)
   assert.equal(NOT_SYNCED_MESSAGE.includes('且只改 timeline/**，否则'), false)
 })
