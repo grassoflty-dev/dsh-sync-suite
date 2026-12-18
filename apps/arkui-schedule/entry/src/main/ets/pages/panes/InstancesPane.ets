@@ -75,6 +75,20 @@ import {
 import type { RemoteOutcome } from '../../model/remoteOutcome';
 import { instanceStore } from '../../services/instanceStore';
 import { instanceGrantStore } from '../../services/instanceGrantStore';
+// b74 / mod-app-intent-grants：两枚 Dots 授权开关的纯规则（工具映射 / 确定性 grantId / 配对 / rekey）。
+import {
+  GRANT_CREATE_LABEL,
+  GRANT_NOTE,
+  GRANT_PROMPT_LABEL,
+  firstGrantForInstance,
+  grantProblemReason,
+  grantUiStateOf,
+  isPairedInstance,
+  planGrantToggle,
+  shouldRevokeOnRekey
+} from '../../model/instanceGrantUi';
+import type { GrantTogglePlan, InstanceGrantUiState } from '../../model/instanceGrantUi';
+import type { InstanceGrant } from '../../model/instanceGrant';
 import { tcpConnectProbe } from '../../services/pairingProbeService';
 import { remoteAnnounceRefreshService } from '../../services/remoteAnnounceRefresh';
 import { settingsStore } from '../../services/settingsStore';
@@ -164,6 +178,10 @@ export struct InstancesPane {
   @State deleteBusy: boolean = false;
   /** 删除结果 / 失败说明（空串 = 不显示；失败时如实写「删除未完成」）。 */
   @State deleteHint: string = '';
+  /** b74：每台实例的 Dots 授权开关状态（从既有授权表实时计算；空数组 = 默认关）。 */
+  @State grantStates: InstanceGrantUiState[] = [];
+  /** b74：授权写入失败的 typed 原因（空串 = 不显示；只在配置模式渲染）。 */
+  @State grantErrorText: string = '';
   /**
    * mod-pairing-badge-truth：远程打开终局的**唯一消费者**。
    * 本面板是保活 @Component，`onPageShow()` 永远不会被框架调用，Home 也不传刷新 tick，
@@ -262,7 +280,66 @@ export struct InstancesPane {
     this.rows = instanceStore.list();
     this.views = instanceStore.redacted();
     this.problem = instanceStore.lastProblem();
+    this.grantStates = this.buildGrantStates();
     this.loading = false;
+  }
+
+  /** b74：从既有授权表按当前时刻重算每台实例的两枚开关（不缓存；默认关）。 */
+  private buildGrantStates(): InstanceGrantUiState[] {
+    const states: InstanceGrantUiState[] = [];
+    const grants = instanceGrantStore.list();
+    const nowMs: number = Date.now();
+    for (let index = 0; index < this.rows.length; index++) {
+      const row: DsInstance = this.rows[index];
+      states.push(grantUiStateOf(grants, row.id, nowMs));
+    }
+    return states;
+  }
+
+  /** 取某台实例的开关状态；未加载到按两枚都关（fail-closed）。 */
+  private grantStateOf(id: string): InstanceGrantUiState {
+    for (let index = 0; index < this.grantStates.length; index++) {
+      if (this.grantStates[index].instanceId === id) {
+        return this.grantStates[index];
+      }
+    }
+    return { instanceId: id, canCreate: false, canPrompt: false, active: false };
+  }
+
+  /** 该行是否已配对：纯模型判据 token + pairingInstanceId/tlsFingerprint；未配对不显示开关。 */
+  private pairedFor(view: RedactedInstance): boolean {
+    const full: DsInstance | null = this.fullOf(view.id);
+    return full !== null && isPairedInstance(full);
+  }
+
+  /**
+   * b74：切换某台电脑的一个 Dots 授权开关。
+   * 变更计划由纯模型 `planGrantToggle` 给出：开 = 既有 store upsert 确定性 grant；
+   * 两项都关 = 既有 store revoke 该实例既有 grantId；已是目标态 = 不写。
+   * 写失败的 typed 原因来自 `grantProblemReason`（store.lastProblem()），随后 reload 重读 store 真值。
+   */
+  private toggleGrant(view: RedactedInstance, which: string, on: boolean): void {
+    const full: DsInstance | null = this.fullOf(view.id);
+    if (full === null || !isPairedInstance(full)) {
+      this.reload();
+      return;
+    }
+    const current: InstanceGrantUiState = this.grantStateOf(view.id);
+    const canCreate: boolean = which === 'create' ? on : current.canCreate;
+    const canPrompt: boolean = which === 'prompt' ? on : current.canPrompt;
+    const nowMs: number = Date.now();
+    const existing: InstanceGrant | null = firstGrantForInstance(instanceGrantStore.list(), view.id);
+    const plan: GrantTogglePlan = planGrantToggle(existing, full, canCreate, canPrompt, nowMs);
+    if (plan.writeKind === 'upsert' && plan.grant !== null) {
+      instanceGrantStore.upsert(plan.grant);
+    } else if (plan.writeKind === 'revoke') {
+      instanceGrantStore.revoke(plan.grantId, nowMs);
+    }
+    if (plan.writeKind !== 'none') {
+      const problem = instanceGrantStore.lastProblem();
+      this.grantErrorText = problem === 'ok' ? '' : grantProblemReason(problem);
+    }
+    this.reload();
   }
 
   /**
@@ -513,10 +590,18 @@ export struct InstancesPane {
     }
     // 改地址 = 换 id：一步 rekey（旧 id 写墓碑、新 id 落表），避免列表里同时留两条。
     // 这是编辑动作，不是用户可见的删除；删除入口在每行行尾的「删除」（bindSheet 两步确认）。
+    // b74：换 id 时旧实例的 Dots 授权必须先撤销（不静默带到新 id），再走原有 rekey。
     if (this.panelMode === PANEL_EDIT && id !== this.formId) {
+      if (shouldRevokeOnRekey(this.formId, id)) {
+        instanceGrantStore.revokeAllForInstance(this.formId, Date.now());
+      }
       instanceStore.rekey(this.formId, result.instance);
     } else {
       instanceStore.upsert(result.instance);
+    }
+    if (this.panelMode === PANEL_EDIT && id !== this.formId) {
+      const problem = instanceGrantStore.lastProblem();
+      this.grantErrorText = problem === 'ok' ? '' : grantProblemReason(problem);
     }
     this.panelMode = '';
     this.reload();
@@ -1013,6 +1098,54 @@ export struct InstancesPane {
         })
       }
       .width('100%')
+      // b74 / mod-app-intent-grants：仅配置模式 + 已配对电脑出现两枚 Dots 授权开关；
+      // 只读（首页）面板不显示，未配对行也不显示（fail-closed）。默认关来自授权表真值。
+      if (this.configurable) {
+        if (this.pairedFor(view)) {
+          Column({ space: SPACING.xs }) {
+            Row({ space: SPACING.sm }) {
+              Text(GRANT_CREATE_LABEL)
+                .fontSize(FONT.caption)
+                .lineHeight(LINE_HEIGHT.caption)
+                .fontColor($r('app.color.text_primary'))
+                .flexShrink(1)
+                .textAlign(TextAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: this.grantStateOf(view.id).canCreate })
+                .selectedColor($r('app.color.brand'))
+                .flexShrink(0)
+                .onChange((isOn: boolean) => {
+                  this.toggleGrant(view, 'create', isOn);
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Row({ space: SPACING.sm }) {
+              Text(GRANT_PROMPT_LABEL)
+                .fontSize(FONT.caption)
+                .lineHeight(LINE_HEIGHT.caption)
+                .fontColor($r('app.color.text_primary'))
+                .flexShrink(1)
+                .textAlign(TextAlign.Start)
+              Toggle({ type: ToggleType.Switch, isOn: this.grantStateOf(view.id).canPrompt })
+                .selectedColor($r('app.color.brand'))
+                .flexShrink(0)
+                .onChange((isOn: boolean) => {
+                  this.toggleGrant(view, 'prompt', isOn);
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+            Text(GRANT_NOTE)
+              .fontSize(FONT.caption)
+              .lineHeight(LINE_HEIGHT.caption)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .textAlign(TextAlign.Start)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -1250,6 +1383,17 @@ export struct InstancesPane {
           .textAlign(TextAlign.Start)
         this.ProblemRow()
         this.AnnounceNoticeRow()
+        // b74：授权写入失败的 typed 原因；只在配置模式显示（只读面板不出现任何授权相关行）。
+        if (this.configurable) {
+          if (this.grantErrorText.length > 0) {
+            Text(this.grantErrorText)
+              .fontSize(FONT.caption)
+              .lineHeight(LINE_HEIGHT.caption)
+              .fontColor($r('app.color.danger'))
+              .width('100%')
+              .textAlign(TextAlign.Start)
+          }
+        }
         // 删除结果行：成功与失败同一位置；失败文案是「删除未完成：…」，绝不冒充成功。
         if (this.deleteHint.length > 0) {
           Text(this.deleteHint)
