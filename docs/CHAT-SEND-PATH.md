@@ -274,3 +274,14 @@ schema `{v:1,items:[{sessionId,promptId,atMs}]}`，原子写 + 回读，解码 f
 | 电脑删掉已投递的 prompt 文件 | 电脑获得仓库写权限、破坏「一个事实一个写者」；且删除与投递不是一个原子动作 |
 | 灰掉的输入框 / 假发送键 / 打字机 | 用户明确要求「像 demo 一样」，但**不许**假装；`docs/CHAT-DEMO-INTEGRATION.md` §7 已列为不做 |
 | 让 prompt 也能写电脑上人建的会话 | 需要「这条会话现在没人在用」的判据，今天不存在（§1） |
+
+## 8. b74 追加：应用中介的 `chat.intent` 通道（2026-12-18；只追加）
+
+> 本节只追加，不改写 §1–§7 的历史设计与交付记录。b74 起，模型可在 dots 预设内经两个工具（`chat_intent` / `chat_status`）发起同一套「声明 → 电脑采纳 → prompt → ack」链路；**没有新仓库路径、没有新写者、没有新传输通道**。完整事实见 `docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58、`docs/CHAT-APP.md` §13。
+
+- **请求入口**：插件 `chat_intent`（`action:create|prompt`）→ 内嵌 HostBridge 能力 `chat.intent`（仅内嵌宿主，`DSH_OHOS_MAILBOX` 存在时插件侧才注册工具）→ 应用 `chatIntentService.handle`；应用仍只调用既有 `chatDeclarationStore.declare(title,'dots')` 与 `chatPromptStore.send(sessionId,text)`。文件形状与唯一写者完全沿用 §2 / §3：`chat-declarations/<tab>.json` 由平板应用唯一写、`chat-prompts/<tab>/<tp>.json` 由平板应用唯一写、电脑插件只在阶段 1.4 / 1.45 采纳 / 投递，投递成功后由电脑唯一写 `chat-acks/<tab>/<tp>.json`（§5）。
+- **语义（只承诺可证事实）**：`accepted:true` 只表示「声明 / prompt 已写入共享仓库并触发既有同步周期」，**不等于**已送达 / 已处理；`chat_status` 返回的 `acked` / `delivered`（`delivered === acked`）/ `transcribed` / `published` 来自既有 ack、转录与会话导出事实，无 ack 即未证明送达（不是失败）；不提供等待 / 轮询 / 失败断言；`chat_intent` 的 accepted 结果绝不暗示 delivered 或 failed。
+- **幂等**：应用在仓库外 `<filesDir>/chat-intents.json` 记录 intentId ↔ 载荷指纹；同 id 同载荷回放返回原结果、不二次写；不同载荷 `E_INTENT_ID_REUSED`；日志不可用 fail-closed `E_INTENT_JOURNAL_UNAVAILABLE`（写前拒绝）。store 写成功后日志追加失败仍是已知残余：返回 accepted + `journalWarning` 固定句（重试可能再写一次），插件以精确等值透传并显示 `警告：…`。
+- **授权**：`create` 需有效 `session.create`、`prompt` 需有效 `session.prompt`；在 `设置 → 远程实例` 对已配对电脑各设一个开关（默认关闭）；两开均关即撤销；未配对行无开关；无只读查看开关。
+- **错误码**（固定中文，见 `docs/CONTRACT.md` §2.3 与 `docs/FAILURE-MODES.md` §14）：`E_INTENT_BAD_ARGS`、`E_INTENT_TARGET_UNKNOWN`、`E_INTENT_TARGET_NOT_PAIRED`、`E_INTENT_NOT_GRANTED`、`E_INTENT_SESSION_UNKNOWN`、`E_INTENT_SESSION_NOT_DOTS`、`E_INTENT_ID_REUSED`、`E_INTENT_JOURNAL_UNAVAILABLE`、`E_INTENT_BUSY`、`E_INTENT_WRITE_FAILED`；插件侧桥不可用为 `E_INTENT_BRIDGE_UNAVAILABLE`。此处 `E_INTENT_*` 是应用桥 capability 结果，不是 §5 的 `E_PROMPT_*` 电脑侧投递码；`E_PROMPT_*` / `E_SESSION_*` 语义不变。
+- **未验证**：真实模型调用工具 → 声明 → PC 采纳 → prompt → ack / 转录的端到端因 provider `QUOTA` 未跑；预设 scope（dots 可见、chat / standard 不可见）与真实邮箱往返未运行；见 §15.54 H/I。

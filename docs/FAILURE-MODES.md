@@ -380,3 +380,30 @@ b40 起平板新建云端会话只写一条 `chat-declarations/<id>.json` 声明
 > 因此将来任何人改导出器（新增事件类型 / 新增需要发布的字段），必须**先扩这张 allow-list 并在平板侧接住**，
 > 否则新数据会安静地消失，而两端都不会有错误提示——这是 fail-closed 的代价，也是本批留给下一批的唯一硬约束。
 > 同一批把 `meta.messageCount` 改成「已发布行数」，所以老索引行上的 `4 条消息` 会在下一次导出后变成 `2 条消息`（预期，不是回归）。
+
+---
+
+## 14. `chat.intent` 的失败面（b74，2026-12-18 追加）
+
+> 2026-12-18 追加；§2–§13 的行一条不改。本节登记 b74 Phase B 的应用桥能力 `chat.intent` 错误表与已接受的诚实边界。`E_INTENT_*` 是**应用桥 capability 结果**（经内嵌 HostBridge 文件邮箱返回；不经 `/dsh-dots/rpc`），由插件 `chat_intent` / `chat_status` 渲染为固定中文（`意图请求未受理：<code>\n<message>` / `状态查询未受理：…`）；**不是** §11 的电脑侧采纳码或 §3 的 `E_PROMPT_*` 投递码。事实见 `docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58、`docs/CONTRACT.md` §2.3。
+
+| 码 | 冻结中文（message） | 触发 / 条件 | 可见位置 |
+| --- | --- | --- | --- |
+| `E_INTENT_BAD_ARGS` | 请求参数不正确 | 非 JSON / 未知 action / 缺或多余键 / 格式不合规（含 intentId 非 `ci-16hex`、sessionId 非 `tab-16hex`、title / text 越界或含 NUL）；**`status` 带格式合法但未知的 intentId 也回此码**（已接受 P3） | 插件工具错误行 + 应用桥响应 |
+| `E_INTENT_TARGET_UNKNOWN` | 找不到这台电脑 | `targetInstanceId` 不在 `instances.json` | 同上 |
+| `E_INTENT_TARGET_NOT_PAIRED` | 这台电脑还没有配对 | 目标存在但未配对（缺 token 或缺 `pairingInstanceId` / TLS 指纹） | 同上 |
+| `E_INTENT_NOT_GRANTED` | 平板应用还没有授予 Dots 这项权限 | `create` 无有效 `session.create`、`prompt` 无有效 `session.prompt`（`isGranted` 现查，含过期 / 未生效 / 已撤销 / 仅只读） | 同上 |
+| `E_INTENT_SESSION_UNKNOWN` | 找不到这个会话 | prompt 的 `tab-` 会话无任何 dots 证据（声明 / 待处理声明日志 / 已发布转录） | 同上 |
+| `E_INTENT_SESSION_NOT_DOTS` | 这个会话不是 Dots 会话 | `tab-` 会话存在但证据为 chat / 非 dots | 同上 |
+| `E_INTENT_ID_REUSED` | 这个意图编号已经用于另一条请求 | 同 intentId 但载荷指纹不同 | 同上 |
+| `E_INTENT_JOURNAL_UNAVAILABLE` | 本机意图记录不可用 | `<filesDir>/chat-intents.json` 损坏 / 不可读（写前 fail-closed 拒绝） | 同上 |
+| `E_INTENT_BUSY` | 上一条请求还在处理，请稍后再试 | 既有声明 / prompt store 单飞忙（映射既有 `REASON_BUSY`） | 同上 |
+| `E_INTENT_WRITE_FAILED` | 写入共享仓库失败，没有创建任何东西 | 既有 store 写失败；**读动作异常经外层 catch 也映射到此码**（已接受 P3） | 同上 |
+| `E_INTENT_BRIDGE_UNAVAILABLE`（插件侧） | 本机 DSH 与平板应用桥当前不可用 | 插件邮箱调用失败 / 超时 / 桥无响应（仅插件返回，应用不会返回此码） | 插件工具错误行 |
+
+**诚实边界 / 已接受残余**
+
+1. **`accepted` ≠ 送达**：`chat_intent` 成功只表示声明 / prompt 已写入共享仓库并触发既有同步周期；`chat_status` 的 `acked` / `delivered`（`delivered === acked`）/ `transcribed` / `published` 来自既有本地事实；无 ack 只表示尚未证明送达（不是失败）；PC 侧失败码不进平板。工具绝不伪造 failed / delivered。
+2. **`journalWarning` 重试重复写**：store 写成功而幂等日志追加失败时返回 `accepted:true` + 逐字 `意图已写入，但本机幂等记录没有写成；重试同一请求可能再写一次`；插件仅在精确等值匹配时透传并在渲染行显示 `警告：…`；重试同一 intentId 可能再写一次是已记录的残余（不自动重试）。
+3. **已接受 P3（不改行为）**：`status` 未知合法 intentId → `E_INTENT_BAD_ARGS`（文案「请求参数不正确」对「没有记录」语义偏弱但 fail-closed、无数据泄漏）；读动作异常 → `E_INTENT_WRITE_FAILED`（低概率、无写入）；多平板共享 `tab-` 命名空间边界不变（无按平板 owner id）。
+4. **未验证**：真实桥往返、15 s 超时 / 串行行为、预设 scope 强制（dots 可见、chat / standard 不可见）、代理工具端到端均 `unverified`（伪邮箱测试 + `QUOTA` 阻断）。vc1000031 安装 / 授权开关默认关闭、ON→OFF 回读、Back→reopen 持久、未配对行无开关已 **PASS**（`.tmp/b74/device4/REPORT.md`）；写失败 typed 重读 / rekey 撤销仍 `unverified`。

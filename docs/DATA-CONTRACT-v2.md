@@ -411,3 +411,7 @@ v2 替换的是 v1 的**日程时间线域**：`devices/<deviceId>/schedules/*.j
 | 模块口径（P1-7） | v2-only：无双读、无 v1 写回退、无激活开关；`devices/**` 永不删除；`mod-v2-media-migration` 独立登记 | 源码静态断言可测；端侧 `unverified` |
 
 此外仍需补齐的工程门（同样 `unverified`）：真实双端 git 并发下的并集稳定性、仓库体积增长对 fetch 耗时的影响、ArkTS 严格类型编译与 Node 纯逻辑测试在改动后的全绿（当前 v2 尚无实现，故无测试结果）。
+
+## b74 追加（2026-12-18）：无新 v2 仓库路径 / 格式变更
+
+- b74 `chat.intent`（b71 Phase B）只复用既有 v2 同步周期与既有 `chat-declarations/`、`chat-prompts/`、`chat-acks/` 文件形状；**无新路径、无新 schema、无新字段**。应用私有幂等日志 `<filesDir>/chat-intents.json` 在仓库外，不参与 v2 合并 / 导出 / 上传。详见 `docs/CHAT-SYNC.md` Stage 3、`docs/CHAT-APP.md` §13、`docs/VERIFICATION.md` §15.54 与 `docs/MODULES.md` §7.58。

@@ -271,6 +271,9 @@ branch 非空；token 空字符串表示保留现有 token，`null` 表示清除
 无 `details` / 路径 / token。内嵌 `getState` 只返回 `{embeddedHost:true,status,hints}`，不含 settings / token /
 snapshots / 可编辑字段；PC 无该 env，仍按原 action 语义执行，未知 action 仍为 `E_UNKNOWN_ACTION`。
 
+`E_INTENT_*`（b74 `chat.intent` 应用桥能力；**能力 / RPC-only 登记，不属于 `/dsh-dots/rpc` 动作错误，也不是经 RPC 直接暴露给模型的工具错误面**）：内嵌宿主 HostBridge 能力 `chat.intent`（与 `/dsh-dots/rpc` 不同通道，仅内嵌宿主注册；能力清单 8 已实现 + 7 待实现 = 15，`chat.intent` 最后）失败时返回 `{ok:false,error:{code,message}}`（handler 永不抛），固定中文：
+`E_INTENT_BAD_ARGS` 请求参数不正确；`E_INTENT_TARGET_UNKNOWN` 找不到这台电脑；`E_INTENT_TARGET_NOT_PAIRED` 这台电脑还没有配对；`E_INTENT_NOT_GRANTED` 平板应用还没有授予 Dots 这项权限；`E_INTENT_SESSION_UNKNOWN` 找不到这个会话；`E_INTENT_SESSION_NOT_DOTS` 这个会话不是 Dots 会话；`E_INTENT_ID_REUSED` 这个意图编号已经用于另一条请求；`E_INTENT_JOURNAL_UNAVAILABLE` 本机意图记录不可用；`E_INTENT_BUSY` 上一条请求还在处理，请稍后再试；`E_INTENT_WRITE_FAILED` 写入共享仓库失败，没有创建任何东西。插件侧另有 `E_INTENT_BRIDGE_UNAVAILABLE`（本机 DSH 与平板应用桥当前不可用，仅插件返回）。dots 预设级工具 `chat_intent` / `chat_status` 在模型侧以固定中文渲染（`意图请求未受理：<code>\n<message>` / `状态查询未受理：<code>\n<message>`）；`accepted` 仅表示声明 / prompt 已写入并触发既有同步周期，不代表送达。已接受 P3：`status` 带合法但未知的 intentId → `E_INTENT_BAD_ARGS`；读动作异常 → `E_INTENT_WRITE_FAILED`；`journalWarning`（逐字 `意图已写入，但本机幂等记录没有写成；重试同一请求可能再写一次`）重试重复写残余。详见 `docs/CHAT-APP.md` §13、`docs/VERIFICATION.md` §15.54、`docs/FAILURE-MODES.md` §14。
+
 ### 2.4 客户端 UI（`src/client.js`，纯 JS，不需要构建）
 
 严格按 BRIEF §2.2 的 `window.__ModuleLoader__.load({ id:'dsh-dots', factory(require){...} })`

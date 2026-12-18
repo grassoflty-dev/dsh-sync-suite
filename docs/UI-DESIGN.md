@@ -652,3 +652,12 @@ API Key 密码框、自定义源才显示接口地址，没有「高级」控制
 - **宿主模型页隐藏**：app overlay `embeddedProvider.ts:367-373` 新增第三行 `{id:'ui-settings-models',disabled:true}`（两个 builder 均恰好 3 行、无 key 字段），停用上游 `ui-settings-models` 设置 UI（载荷 `dsh-web-app/cordis.patch.yml:335-336`）；只有内嵌 `host.js` 加载该 overlay，PC DSH 不变。平板唯一模型编辑处是应用 `模型 → 本机 DSH 模型`；key 仍只走 `DSH_OHOS_APP_API_KEY`；无新增布局 / 控件。设备隐藏效果 `unverified`。
 - **日程裁定**：用户裁定 B「独立入口，暂不加只读」——日程保持应用原生独立左轨入口，不新增 DSH 插件日程 UI、只读日程可见性或日程写入；b71 Phase B 未实现。
 - **真机 / 边界**：vc1000030 已安装；只读冒烟仅步骤 a（Home、左轨 / 面板 / 会话列表文案、3 行同步会话）通过，步骤 b–e（新建弹层、设置 / 模型页、宿主只读面板与模型页隐藏、预设名单）因设备被外部接管并显示 SLEEP（LID / 皮套）未跑，均 `unverified`。完整事实见 `docs/VERIFICATION.md` §15.53 与 `docs/MODULES.md` §7.57。
+
+**b74 覆盖：按电脑授权开关与「同步会话」文案（2026-12-18；b71 Phase B 落地）**
+
+> 本段追加，覆盖上文关于 `设置 → 远程实例` 只读现状与 `云端会话` 残余的旧说明；历史批次正文保留，现行以本段为准。
+
+- **授权开关**：`设置 → 远程实例` 中，仅**可配置 + 已配对**的电脑行出现两个开关：**`允许 Dots 在电脑上新建会话`**（`session.create`）与 **`允许 Dots 继续已创建的 Dots 会话`**（`session.prompt`）；**默认关闭**（默认拒绝）；不提供只读查看开关；**两开关均关闭 = 撤销**；写失败显示 typed 原因并重新读取 store 真值渲染；修改电脑地址 / id（rekey）与删除实例时撤销；未配对行不显示开关；复用既有 `instance-grants.json` / `instanceGrantStore`，无新布局组件、无新 grant id / 工具 id；插件侧死 `dots-instances.json` / `instance-grants.json` 不读不写。
+- **文案（现行）**：`pages/Chats.ets:723`、`pages/ChatDetail.ets:127` 的 `云端会话` → **`同步会话`**；`DECLARED_DETAIL`（`已在本机创建；内容会随后台同步到达`）不变；PC 设置 `loginName` 在鉴权失败后从 `seedState.settings.username` 回填（不新增可见字段）。
+- **交互边界**：开关只影响 dots 工具 `chat_intent`（create / prompt）；`accepted` 仅表示意图已写入共享仓库并触发既有周期，不代表送达；不提供实时查看 / 轮询 / 失败展示；`chat_status` 只显示可证的 `acked` / `delivered`（`delivered === acked`）/ `transcribed` / `published`。
+- **真机（`.tmp/b74/device4/REPORT.md`）：PASS** —— vc1000031 已装机（1000030→1000031，单次 `install -r` exit 0）；Home / rail PASS；授权开关 PASS（已配对行 `desktop-pvrp3qs` 两开关默认 OFF、首开关 ON 回读 ON / OFF 回读 OFF、系统 Back→重开两开关仍 OFF、未配对行无开关、helper 说明逐字一致）；`模型` PASS（`本机 DSH 模型` `已配置`、`AI 汇总` `未测试`）；内嵌宿主只读面板 sanity PASS（无 Models 导航，`DSH-dots` 面板只读）。仍 `unverified`：授权跨应用进程重启持久、写失败重读、rekey 撤销、代理工具端到端、发布 / PC 显示；vc1000030 只读冒烟 b–e 通过，一条 `官方对话` 仍 `QUOTA`。完整事实见 `docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58、`docs/CHAT-APP.md` §13。

@@ -479,3 +479,9 @@ devices/phone-a/
   「高级 ▸」并显示原因（另外两种自动展开：设备标识重复、Gitee 用户名推不出来）。
 - **与 `devices/<id>/` 的关系**：登记表是**唯一**允许写 `devices/` 顶层（非自己的 `<id>/`）的文件；
   其它文件仍然只写本机目录（§6 的提交范围不变量不变）。
+
+## b74 追加（2026-12-18）：无新仓库路径 / 格式变更
+
+- b74 `chat.intent`（b71 Phase B）**没有新增或修改任何 DATA-CONTRACT 仓库路径、文件形状、上传白名单或提交形状**：既有 `chat-declarations/<tab>.json`、`chat-prompts/<tab>/<tp>.json`、`chat-acks/<tab>/<tp>.json` 与 `chats/`、`chat-sessions/` 语义不变；应用仍是声明 / prompt 的唯一写者，电脑插件仍是 ack 的唯一写者。
+- `chat.intent` 幂等日志 `<filesDir>/chat-intents.json` 位于应用私有目录、**仓库之外**（version-1 信封、有界 200），不是共享仓库事实，不进入本契约、导出或上传；电脑插件不读取它。
+- 新插件子模块 `dsh-dots/chatIntent`（`chat_intent` / `chat_status` 工具、文件邮箱客户端）是运行时工具，不产生仓库数据；`DSH_OHOS_MAILBOX` 缺失时惰性。详见 `docs/CHAT-APP.md` §13、`docs/CHAT-SYNC.md` Stage 3、`docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58。

@@ -200,6 +200,14 @@
 | `mod-app-version-1000030` | `apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000029→**1000030**（本批 HAP / 装机版本） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；已构建 / 签名 / 装机 vc1000030；真机只读冒烟见 §7.57 | 1 路径 | 提交前回滚 = 改回 1000029；提交后 `git revert <hash>`（回滚后版本不能与已装机 1000030 混用） | 独立版本行；被 `mod-plugin-embedded-readonly` / `mod-app-copy-b73` / `mod-app-overlay-models-hide` 的构建 / 装机消费；无下游 | 本文 §7.57.4；`docs/VERIFICATION.md` §15.53 G/H |
 | `mod-b73-docs` | **b73 文档登记**：`docs/VERIFICATION.md` §15.53（append-only）、`docs/MODULES.md` §1 五行 / §7.57、`docs/CHAT-APP.md` §12 与现行标签、`docs/UI-DESIGN.md` §12 追加覆盖、`docs/CONTRACT.md` §2.3 登记 `E_EMBEDDED_READONLY`；旧 b69 / b71 B1 说明加 supersession（不改写历史 §7.55 / §15.51 / §15.52 正文） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；纯文档，未参与构建 / 测试 / 设备门禁 | 5 文档 | 提交前回滚 = 删除 §15.53、§7.57 与 §1 五行；回退 `CHAT-APP` 现行标签与 §12、`UI-DESIGN` §12 追加、`CONTRACT` §2.3 登记；提交后 `git revert <hash>`（纯文档） | 引用 `mod-plugin-embedded-readonly` / `mod-app-copy-b73` / `mod-app-overlay-models-hide` / `mod-app-version-1000030` 与 `.tmp/b73/**`；无代码下游 | 本文 §7.57.5；`docs/VERIFICATION.md` §15.53 J |
 
+| `mod-app-chat-intent-model` | **b74 Phase B 应用桥**：内嵌宿主 ArkTS 能力 `chat.intent`（`targets` / `create` / `prompt` / `status`；固定中文错误、handler 永不抛；能力清单 8+7=15、`chat.intent` 最后）、幂等日志 `<filesDir>/chat-intents.json`（仓库外、原子写、有界 200、version-1）、只调用既有 `chatDeclarationStore.declare(title,'dots')` / `chatPromptStore.send(sessionId,text)`（应用仍唯一 git 写者）；`E_INTENT_*` 码与 `journalWarning` 固定句 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；`tsc` exit 0；定向 66/66、全量 **4268 / 4268**（597 suites、`OH3`+`OH3b`）、`validate-app` 8/8、overlay `applied=false` / `orphans=0`；已随载荷 / Rule-9 构建 / 签名 / 装机 vc1000031；授权开关真机 smoke **PASS**（device4）；真机代理工具路径仍 `unverified`（`QUOTA`） | 7 路径（见 §7.58.1） | 提交前回滚 = 删除新 `model/chatIntent.ts`、`services/chatIntentJournalStore.ets`、`services/chatIntentService.ets`、`tools/test/chatIntent.test.mjs`，还原 `embeddedHostCapabilities.ets`、`chatDeclarationStore.ets`、`chatPromptStore.ets`；提交后 `git revert <hash>`（`.ets` 回滚后重编并重出 HAP） | 依赖既有 `chatDeclarationStore` / `chatPromptStore` / `instanceStore` / `instanceGrantStore` / HostBridge（`@fellow99/node-bridge`）；被 `mod-app-intent-grants` / `mod-plugin-chat-intent-tools` / `mod-b74-docs` 引用；无下游 | 本文 §7.58.1；`docs/VERIFICATION.md` §15.54 B/C/E/F/G/H；`docs/CONTRACT.md` §2.3；`docs/FAILURE-MODES.md` §14 |
+| `mod-app-intent-grants` | **b74 按电脑授权开关**：新纯模型 `model/instanceGrantUi.ts`（配对谓词、确定性 `dots-<instanceId>`、`session.create`/`session.prompt` 映射、开关计划、rekey 撤销）；`InstancesPane.ets` 仅在可配置 + 已配对行渲染两开关（`允许 Dots 在电脑上新建会话` / `允许 Dots 继续已创建的 Dots 会话`），默认关闭；两关 = 撤销；失败 typed 原因 + 重读 store；rekey / 删除撤销；未配对行无开关；无只读查看开关；复用 `instance-grants.json` / `instanceGrantStore`，无新 store / 工具 id | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；app 全量与定向通过（见 §7.58 门表）；真机开关 smoke **PASS**（device4：默认 OFF / ON→OFF 回读 / Back→reopen 持久 / 未配对行无开关）；写失败重读、rekey 撤销真机 `unverified` | 3 路径（见 §7.58.2） | 提交前回滚 = 删除新 `model/instanceGrantUi.ts`、`tools/test/instanceGrantUi.test.mjs`，还原 `InstancesPane.ets`；提交后 `git revert <hash>`（`.ets` 回滚后重编并重出 HAP） | 依赖既有 `instanceGrantStore` / `instanceStore` / `problemText`；被 `mod-app-chat-intent-model` 的 `targets` / grant 校验间接依赖；无下游 | 本文 §7.58.2；`docs/VERIFICATION.md` §15.54 D/H；`docs/REMOTE-INSTANCES.md` §8；`docs/UI-DESIGN.md` 追加 |
+| `mod-plugin-chat-intent-tools` | **b74 插件 chatIntent 模块**：零依赖文件邮箱客户端（`.req` → `.done`/`.fail`、双编码 `result`、15 s 超时、串行、50 ms 轮询）；`DSH_OHOS_MAILBOX` 缺失 / 空白 → 惰性（零工具、零 ctx 访问、零 fs I/O）；存在 → 经传入 ctx 恰好注册 `chat_intent` / `chat_status`；中文描述 / 固定渲染、`accepted` 不暗示 delivered / failed；`journalWarning` 精确等值透传 + `警告：` 渲染行；不 import `@dsh-ohos`；不读写插件死 `dots-instances.json` / `instance-grants.json` | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；插件 RED 24（9/15）→ 定向 26/26、全量 **1476 / 1471 pass / 0 fail / 5 skipped**（`TGR-04` 通过）；`dist` 已重建且二次重建零哈希差异；真实桥 / 设备路径 `unverified` | 7 路径（见 §7.58.3） | 提交前回滚 = 删除 `src/chatIntent/**`、`dist/chatIntent/**`、`test/chat-intent-tools.test.mjs`；提交后 `git revert <hash>`（`dist` 随 `src` 同回滚） | 依赖既有 HostBridge 邮箱协议、`ctx.tools.register`；被 `mod-plugin-dots-preset-scope` 装配；被 `mod-b74-docs` 引用 | 本文 §7.58.3；`docs/VERIFICATION.md` §15.54 B/E/F；`docs/CHAT-APP.md` §13 |
+| `mod-plugin-dots-preset-scope` | **b74 dots 预设级工具装配**：`cordis.patch.yml` 在 dots 预设 `plugins` 内（compaction 之前）新增 `- id: chat-intent-tools` / `name: 'dsh-dots/chat-intent-tools'`；`package.json` 新增 `./chat-intent-tools` 导出；`preset-dots-row.test.mjs`（d）2→3 additive；chat / standard 预设不变；`src/index.ts`、`src/rpc.ts`、`remote/**`、`sync/**`、`schedule/**` 未改 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；定向 / 全量插件套件通过（见 §7.58 门表）；预设 scope 强制（dots 可见、chat / standard 不可见）为上游 / 设备级 `unverified` | 3 路径（见 §7.58.4） | 提交前回滚 = 还原 `cordis.patch.yml`、`package.json`、`test/preset-dots-row.test.mjs`；提交后 `git revert <hash>`（`dist` 需一致性重建） | 依赖 `mod-plugin-chat-intent-tools` 与上游 preset scope 链；被 `mod-b74-docs` 引用；无下游 | 本文 §7.58.4；`docs/VERIFICATION.md` §15.54 B/I；`docs/CHAT-APP.md` §13 |
+| `mod-app-copy-b74` | **b74 文案 / 回填**：`Chats.ets:723`、`ChatDetail.ets:127` 的 `云端会话` → `同步会话`；`DECLARED_DETAIL` 不变；PC 设置 `loginName` 从 `seedState.settings.username` 回填（`src/client.js` 初始化 + `dist/client.js` 重建）；`copyLabelsB74.test.mjs` 新增、`client-git-username.test.mjs` C5 additive | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；app / 插件定向与全量通过（见 §7.58 门表）；vc1000031 已装机（device4）；`同步会话` 页面标题 / `ChatDetail` 文案真机未单独观测 | 6 路径（见 §7.58.5） | 提交前回滚 = 还原 `Chats.ets`、`ChatDetail.ets`、`src/client.js`、`dist/client.js`、`client-git-username.test.mjs`，删除 `copyLabelsB74.test.mjs`；提交后 `git revert <hash>` | 独立文案 / 回填；不依赖 Phase B 安全语义；被 `mod-b74-docs` 引用；无下游 | 本文 §7.58.5；`docs/VERIFICATION.md` §15.54 D/E/F；`docs/UI-DESIGN.md` 追加 |
+| `mod-app-version-1000031` | `apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000030 → **1000031**（本批 HAP / 装机版本） | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；已构建 / 签名 / 装机 vc1000031（device4：单次 `install -r` exit 0，versionCode 1000030→1000031） | 1 路径 | 提交前回滚 = 改回 1000030；提交后 `git revert <hash>`（回滚后不能与已装机 vc1000030 混用） | 独立版本行；被 `mod-app-chat-intent-model` 的构建 / 装机消费；无下游 | 本文 §7.58.6；`docs/VERIFICATION.md` §15.54 G/H |
+| `mod-b74-docs` | **b74 文档登记**：`docs/VERIFICATION.md` §15.54（append-only）、`docs/MODULES.md` §1 七行 / §7.58、`docs/CHAT-APP.md` §13、`docs/CHAT-SEND-PATH.md` 追加、`docs/CHAT-SYNC.md` 追加、`docs/REMOTE-INSTANCES.md` 追加、`docs/FAILURE-MODES.md` §14、`docs/CONTRACT.md` §2.3 登记 `E_INTENT_*`、`docs/UI-DESIGN.md` 追加、`docs/DATA-CONTRACT*.md` 无变化说明；不改写历史 §7.49–§7.57 / §15.53 正文 | 已写完（待 Lead 提交，状态 / 哈希 Lead 填）；纯文档，未参与构建 / 测试 / 设备门禁 | 11 文档（见 §7.58.7） | 提交前回滚 = 删除 §15.54、§7.58 与 §1 七行，回退各文档追加；提交后 `git revert <hash>`（纯文档） | 引用上述六个代码 / 版本文档模块与 `.tmp/b74/**`；无代码下游 | 本文 §7.58.7；`docs/VERIFICATION.md` §15.54 J |
+
 `mod-v2-dual-read` 已被 `mod-v2-dual-write-off` 取代，见契约 §13。
 
 > **2026-11-20 v2-only 订正**：`mod-v2-dual-write-off` 的**激活部分**（`timeline.v2WriteEnabled` 显式激活闸、readMode 翻转、激活失败拒绝）已被 `mod-v2-only` 取代，见契约 §9/§10/§11。
@@ -3249,3 +3257,114 @@ PC 侧加一句「已送达」也不行：它对发送方（平板）不可见�
 - 落盘时 HEAD `06c5434`；b73 **68 条代码 / 测试路径**未提交（64 modified + 4 untracked；`git diff --cached` 为空）；五个模块均待 Lead 提交（hash TBD）；本批文档（5 路径）未 stage / commit / tag / push；未改代码 / 测试 / AppScope / `项目理解.md` / `.tmp`。
 - 回滚：按 §7.57.1–§7.57.5 清单删除 / 还原（`dist` 随 `src` 同回滚并重新生成载荷；`.ets` 回滚后重编并重出 HAP；版本号改回 1000029）；文档回滚见 §7.57.5；提交后逆序 `git revert`（文档 → 版本 / overlay / copy / plugin）。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b73/{plugin,app,review,fix-p2,payload,build,device}/`（含 `review/{REVIEW,DELTA-REVIEW}.md`、`device/REPORT.md`、`app/EVIDENCE.md`）；设计 `.tmp/b71/INTEGRATION-MODEL.md`、日程裁定 `.tmp/b72/SCHEDULE-MODEL.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261217-214313.log`。`项目理解.md` 由 Designer 维护，本批未改。
+
+## 7.58 b74 批次：b71 Phase B 落地（chat.intent 应用桥 + 按电脑授权开关 + dots 预设级工具）（2026-12-18；待 Lead 提交；HEAD `7f0cfb1`）
+
+**与 §7.57 / §7.56 / `.tmp/b71` 的关系（先读这段）**：本节是新的 **b74 批次**，不是 b73 的增量。落盘时 HEAD `7f0cfb1`（== `origin/main`）；b74 的 **27 条代码 / 测试路径**在 worktree 未提交（13 modified + 14 untracked），`git diff --cached` 为空；模块 `mod-app-chat-intent-model`、`mod-app-intent-grants`、`mod-plugin-chat-intent-tools`、`mod-plugin-dots-preset-scope`、`mod-app-copy-b74`、`mod-app-version-1000031` 与 `mod-b74-docs` **均待 Lead 提交（hash TBD）**。§7.49–§7.57 正文按纪律不改写；b73 的内嵌冻结 / 只读面板保持；本批按用户批准的 b71 Phase B 实施，日程维持用户裁定 B（独立入口，暂不加只读），**无 PC 侧插件代码改动**。
+
+**§7.58.0 模块概览与路径数**
+
+| 模块 | 路径数 | 范围 | 状态 |
+| --- | --- | --- | --- |
+| `mod-app-chat-intent-model` | 7 | 应用桥 `chat.intent` + 幂等日志 + 既有声明 / prompt store 调用 + 能力清单 15 | 已写完，待 Lead 提交；构建 / 签名 vc1000031 通过、已装机（device4）；授权开关 smoke PASS；真机工具路径 `unverified` |
+| `mod-app-intent-grants` | 3 | 按电脑两开关（默认关闭）+ 撤销 / rekey 规则 + 复用既有 grant store | 已写完，待 Lead 提交；真机开关 smoke PASS（device4） |
+| `mod-plugin-chat-intent-tools` | 7 | 零依赖邮箱客户端 + 两工具 + `journalWarning` 透传 + `DSH_OHOS_MAILBOX` 门 | 已写完，待 Lead 提交；插件全套通过；真实桥 `unverified` |
+| `mod-plugin-dots-preset-scope` | 3 | dots 预设 `plugins` 行 + `./chat-intent-tools` 导出 + 行测试 2→3 | 已写完，待 Lead 提交；scope 强制 `unverified` |
+| `mod-app-copy-b74` | 6 | `云端会话`→`同步会话` + PC `loginName` 回填 | 已写完，待 Lead 提交 |
+| `mod-app-version-1000031` | 1 | `versionCode` 1000030→1000031 | 已写完，待 Lead 提交；已构建 / 签名 / 装机 vc1000031（device4） |
+| `mod-b74-docs` | 11 | 本批文档登记（纯文档） | 已写完，待 Lead 提交 |
+
+**§7.58.1 `mod-app-chat-intent-model`（7 路径，待 Lead 提交）**
+
+- **行为**：`entry/src/harmony/ets/services/embeddedHostCapabilities.ets:7,188` 导入单例 `chatIntentService` 并注册 `chatIntentService.handle(args, context)`（实例方法；`image.normalize` 之后、未实现能力块之前；仅内嵌宿主在 `node::Start` 前注册）；能力清单 **8 已实现 + 7 待实现 = 15**，`chat.intent` 最后。`handle` 只调用既有 `chatDeclarationStore.declare(title,'dots')` / `chatPromptStore.send(sessionId,text)`，按 `targets` / `create` / `prompt` / `status` 返回固定 shapes（`accepted:true` 仅表示声明 / prompt 已写入并触发既有同步周期，绝不表示 delivered）；错误信封 `{ok:false,error:{code,message}}` 固定中文、handler 永不抛。日志 `<filesDir>/chat-intents.json`（仓库外、原子 tmp→回读→rename→回读、version-1、有界 200）；同 id + 同载荷回放不二次写，不同载荷 `E_INTENT_ID_REUSED`，日志损坏 fail-closed `E_INTENT_JOURNAL_UNAVAILABLE`（写前拒绝）；store 写成功后日志追加失败 → accepted + `journalWarning` 逐字 `意图已写入，但本机幂等记录没有写成；重试同一请求可能再写一次`。校验：`inst-16hex` 存在且已配对、有效 grant（`session.create` / `session.prompt`）、`titleProblem` / `textProblem`、`tab-16hex` + dots 证据（声明 / 待处理声明日志 / 已发布转录 `agentPreset:'dots'`）、回放前重新校验。`chatDeclarationStore.ets` / `chatPromptStore.ets` 仅导出既有 `REASON_BUSY` 做 `E_INTENT_BUSY` 映射。新增 `tools/test/chatIntent.test.mjs`（含静态注册 / 写入顺序 / 导入守卫 `:941,976`）。
+- **精确暂存清单（7，不 stage）**：`apps/arkui-schedule/entry/src/main/ets/model/chatIntent.ts`（新）、`apps/arkui-schedule/entry/src/main/ets/services/chatIntentJournalStore.ets`（新）、`apps/arkui-schedule/entry/src/main/ets/services/chatIntentService.ets`（新）、`apps/arkui-schedule/entry/src/harmony/ets/services/embeddedHostCapabilities.ets`、`apps/arkui-schedule/entry/src/main/ets/services/chatDeclarationStore.ets`、`apps/arkui-schedule/entry/src/main/ets/services/chatPromptStore.ets`、`apps/arkui-schedule/tools/test/chatIntent.test.mjs`（新）。
+
+**§7.58.2 `mod-app-intent-grants`（3 路径，待 Lead 提交）**
+
+- **行为**：`model/instanceGrantUi.ts` 纯逻辑（配对谓词 = 非空 `token` + `pairingInstanceId` 或有效 TLS 指纹；确定性 grantId `dots-<instanceId>`；`允许 Dots 在电脑上新建会话` → `session.create`、`允许 Dots 继续已创建的 Dots 会话` → `session.prompt`；开关计划 upsert / revoke / none；rekey 撤销；typed 失败文案）。`InstancesPane.ets` 仅在可配置 + 已配对行渲染两开关，默认关闭；两开关均关撤销；写失败显示 typed 原因并重读 store 事实；rekey 与删除时撤销；未配对行无开关；无只读查看开关；复用 `instance-grants.json` / `instanceGrantStore`，无新 store / 工具 id；插件死 `dots-instances.json` / `instance-grants.json` 不读不写；可选 `LocalDshPane.ets` 摘要行跳过。
+- **精确暂存清单（3，不 stage）**：`apps/arkui-schedule/entry/src/main/ets/model/instanceGrantUi.ts`（新）、`apps/arkui-schedule/entry/src/main/ets/pages/panes/InstancesPane.ets`、`apps/arkui-schedule/tools/test/instanceGrantUi.test.mjs`（新）。
+
+**§7.58.3 `mod-plugin-chat-intent-tools`（7 路径，待 Lead 提交）**
+
+- **行为**：`src/chatIntent/{types,mailbox,tools}.ts` + 重建 `dist/chatIntent/{types,mailbox,tools}.js`；邮箱客户端 `.req` → `.done` / `.fail`、双编码 `result`、15 s 默认超时、串行、50 ms 轮询，零 npm 依赖、不 import `@dsh-ohos`；`DSH_OHOS_MAILBOX` 缺失 / 空白 → 惰性（零工具、零 ctx 访问、零 fs I/O，PC 行为不变）；存在 → 经传入 ctx 恰两工具 `chat_intent`（`action:create|prompt`）/ `chat_status`（`intentId?`），中文描述 / 固定渲染，`accepted` 绝不暗示 delivered / failed；错误渲染 `意图请求未受理：<code>\n<message>` / `状态查询未受理：<code>\n<message>`；`chat_status` 无回执 / 超时文案 `没有回执只表示尚未证明送达，不代表失败。`；`INTENT_JOURNAL_WARNING` 冻结常量、精确等值透传 + schema `journalWarning` + `警告：` 渲染行；插件侧 `E_INTENT_BRIDGE_UNAVAILABLE`（本机 DSH 与平板应用桥当前不可用）。新增 `test/chat-intent-tools.test.mjs`（CI-01..CI-15，含伪邮箱与 CI-14 / CI-15）。
+- **精确暂存清单（7，不 stage）**：`packages/dsh-dots/src/chatIntent/types.ts`、`packages/dsh-dots/src/chatIntent/mailbox.ts`、`packages/dsh-dots/src/chatIntent/tools.ts`（均新）、`packages/dsh-dots/dist/chatIntent/types.js`、`packages/dsh-dots/dist/chatIntent/mailbox.js`、`packages/dsh-dots/dist/chatIntent/tools.js`（均新）、`packages/dsh-dots/test/chat-intent-tools.test.mjs`（新）。
+
+**§7.58.4 `mod-plugin-dots-preset-scope`（3 路径，待 Lead 提交）**
+
+- **行为**：`cordis.patch.yml` 在 **dots 预设 `plugins`** 内（compaction 之前）新增 `- id: chat-intent-tools` / `name: 'dsh-dots/chat-intent-tools'`；`package.json` 新增 `./chat-intent-tools` 导出；`test/preset-dots-row.test.mjs`（d）从 2 项改 3 项（additive，保留 persona / compaction 断言）；chat / standard 预设不变。`src/index.ts`、`src/rpc.ts`、`remote/**`、`sync/**`、`schedule/**` 未改，`dist/index.js` / `dist/rpc.js` 未改；内嵌 allowlist / `E_EMBEDDED_READONLY` 冻结不变。scope 强制属上游 / 设备级 `unverified`。
+- **精确暂存清单（3，不 stage）**：`packages/dsh-dots/cordis.patch.yml`、`packages/dsh-dots/package.json`、`packages/dsh-dots/test/preset-dots-row.test.mjs`。
+
+**§7.58.5 `mod-app-copy-b74`（6 路径，待 Lead 提交）**
+
+- **行为**：`pages/Chats.ets:723` 与 `pages/ChatDetail.ets:127` 的 `云端会话` → `同步会话`；`DECLARED_DETAIL` 不变；插件 PC 设置 `loginName` 在鉴权失败后从 `seedState.settings.username` 回填（`src/client.js` 初始化 + `dist/client.js` 重建）；新增 `tools/test/copyLabelsB74.test.mjs`；`test/client-git-username.test.mjs` 新增 C5（additive）。
+- **精确暂存清单（6，不 stage）**：`apps/arkui-schedule/entry/src/main/ets/pages/Chats.ets`、`apps/arkui-schedule/entry/src/main/ets/pages/ChatDetail.ets`、`apps/arkui-schedule/tools/test/copyLabelsB74.test.mjs`（新）、`packages/dsh-dots/src/client.js`、`packages/dsh-dots/dist/client.js`、`packages/dsh-dots/test/client-git-username.test.mjs`。
+
+**§7.58.6 `mod-app-version-1000031`（1 路径，待 Lead 提交）**
+
+- 唯一路径：`apps/arkui-schedule/AppScope/app.json5` 第 5 行 `versionCode` 1000030 → **1000031**。用于本批 HAP 构建 / 签名（vc1000031）；已装机 **vc1000031**（device4：单次 `install -r` exit 0；versionCode 1000030→1000031、`updateTime` 1797515670304→1797598002023、`installTime` / `firstInstallTime` 不变，见下）。
+- 精确暂存清单（1，不 stage）：`apps/arkui-schedule/AppScope/app.json5`。
+
+**§7.58.7 `mod-b74-docs`（11 文档，待 Lead 提交）**
+
+- **路径**：`docs/VERIFICATION.md`（§15.54，append-only）、`docs/MODULES.md`（§1 七行 + §7.58）、`docs/CHAT-APP.md`（§13）、`docs/CHAT-SEND-PATH.md`（追加）、`docs/CHAT-SYNC.md`（追加）、`docs/REMOTE-INSTANCES.md`（追加）、`docs/FAILURE-MODES.md`（§14）、`docs/CONTRACT.md`（§2.3 登记 `E_INTENT_*`）、`docs/UI-DESIGN.md`（追加）、`docs/DATA-CONTRACT.md` 与 `docs/DATA-CONTRACT-v2.md`（无新仓库路径 / 格式说明）。
+- **不包含**：`项目理解.md`（Designer 维护）、任何代码 / 测试 / AppScope / `.tmp`；本模块不参与构建 / 测试 / 设备门禁。落盘时未 stage / commit / tag / push。
+
+**独立评审 / 修复 / 构建历史**
+
+- `review-b74`（`.tmp/b74/review/REVIEW.md`）：**FAIL** —— P1 注册调用不存在的静态 `ChatIntentService.handle`（能力未接线 + ArkTS 构建破坏）与两处联合 `.code` 未收窄；P2 插件 sanitizer 丢弃 `journalWarning`；P3 `status` 未知合法 id → `E_INTENT_BAD_ARGS`（接受）、读动作异常 → `E_INTENT_WRITE_FAILED`（接受）、`journalWarning` 重试重复写残余（接受）；静态测试当时钉住了 bug。
+- `fix-b74-p1p2`（`.tmp/b74/fix/REPORT.md`）：单例 `chatIntentService.handle(args, context)` + 显式断言（`IntentArgsFail` / `IntentArgsOk` / `IntentWriteDecisionFail` / `IntentWriteDecisionOk`）；静态测试加强；插件冻结 `INTENT_JOURNAL_WARNING` 精确等值透传、schema、`警告：` 渲染行、伪邮箱 CI-14、应用源文等值守卫 CI-15；重建 dist。
+- `fix-b74-import`（`.tmp/b74/fix2/REPORT.md`）：补 `IntentArgsResult` 导入（`chatIntentService.ets:51`）；审计 275 个具名导入（0 缺失）；导入守卫测试（`chatIntent.test.mjs:941,976`）；定向 66/66、全量 4268/4268。
+- `review-b74-fix`（`.tmp/b74/review/DELTA-REVIEW.md`）：**PASS-WITH-NOTES**；P1 / P2 已修；N1 ArkTS 构建待 release 复跑（后由 release3 通过）；N2 freshness 证据偏薄（评审独立核验 dist 内容）；N3 报告行号漂移；N4 三项 P3 未变。
+- **构建历史**：`build-20261218-194644.log` 失败（3 个 ArkTS 错误：2 处联合 `.code` + 静态 `handle`）；`build-20261218-202505.log` 失败（1 个：缺 `IntentArgsResult` 导入）；`build-20261218-203638.log` 成功（见下表）。载荷在 release2 刷新并校验通过（失败构建前），release3 复核一致、未再刷新。
+
+**门 / 测试（最终树）**
+
+| 门 | 结果 | 证据 |
+| --- | --- | --- |
+| 应用 `tsc` | exit 0 | `.tmp/b74/fix2/tsc.out` |
+| 应用定向 | **66 tests / 12 suites / 66 pass / 0 fail / 0 skipped** | `.tmp/b74/fix2/app-targeted.out` |
+| 应用全量 | **4268 tests / 597 suites / 4268 pass / 0 fail / 0 skipped**；`OH3` + `OH3b` 通过 | `.tmp/b74/fix2/app-full-suite.out` |
+| 应用 RED / 改写 | 实现前 6 fail / 1 pass；既有测试 0 改写（仅新增测试文件） | `.tmp/b74/app/red-targeted.out`、`git status` |
+| `validate-app` | **8/8**（JSON 72 / 相对导入 789 / main 静态 1059 / 页面 12 / rawfile-git 2） | `.tmp/b74/fix2/validate-app.out` |
+| overlay | `applied=false` / `orphans=0` | `.tmp/b74/fix2/overlay-status.out` |
+| 插件 RED → 定向 | RED 24（9 pass / 15 fail）→ **26 / 26**（CI-14/15 后） | `.tmp/b74/plugin/red-targeted.out`、`.tmp/b74/fix/REPORT.md` |
+| 插件全量 | **1476 tests / 1471 pass / 0 fail / 5 skipped**；`TGR-04` 通过 | `.tmp/b74/fix/plugin-full-suite.out` |
+| 插件测试改写 | 仅 `preset-dots-row`（d）2→3 additive、`client-git-username` C5 additive | `.tmp/b74/review/DELTA-REVIEW.md` |
+| 插件 dist | `dist/chatIntent/{types,mailbox,tools}.js` 已重建；二次重建零哈希差异；`dist/client.js` 与 `src/client.js` 一致 | `.tmp/b74/plugin/dist-freshness.out`、`.tmp/b74/fix/REPORT.md` |
+
+**载荷 / Rule-9 构建 / 签名（vc1000031）**
+
+| 项 | 事实 |
+| --- | --- |
+| 载荷 refresh | 原 b73 99,799,300 B / 19,987 / `8903679c…` → **99,810,105 B / 19,990 成员 / 353,715,441 成员字节 / sha256 `6e1fe0222ea415cdcdab642f3e6e4c3ab70595142336cb616fa125b74c40bad1`**；`dsh.version` 行 `6e1fe022… 19990 353715441 2026-12-18T12:21:03.705Z`；tar 差异：新增 `dist/chatIntent/{mailbox,tools,types}.js`、变更 `dsh-dots/{cordis.patch.yml,dist/client.js,package.json}` |
+| stage `cordis.patch.yml` | sha256 `2e3c943a9ef70f788b4564374076bc795cc519407ca3c80a96094b4243b7eb5b`（仓库行 + stage-only `allowLocalRepo: true`） |
+| `host.js` / 校验 | `host.js` 9167 B / `0161eef0ac1d4ee137f64f988dc46e2261a4587aabf033f102667d1a94c8b55a`（clone 载荷 / clone resfile / app resfile）；`verify-embedded-payload` ok（`dots.compared=95`、`expectedLocalDelta` = stage cordis） |
+| Rule-9 构建 | `.build-logs/build-20261218-203638.log` **110,486 B**；`CompileArkTS` **EXECUTED 20 s 540 ms**（`UP-TO-DATE` 0）；`BUILD SUCCESSFUL in 51 s 170 ms`；42 tasks（26 executed / 16 up-to-date）；ERROR 0；载荷对账通过；overlay 4 / 13 应用并还原；verify ✓；包装器 exit 0 |
+| 未签名 HAP | **152,594,580 B / 47 条目 / `950f43a80ce3d08f1c3fa91594f5c96386f00190d8a7f6ff0657fe1f868b5e47`** / 2026-12-18T12:37:19.160Z / vc1000031 / 载荷 `6e1fe022…` / `host.js` `0161eef0…` |
+| 签名（v1 legacy 仅复现） | attempt 1 文档失败（未打印口令）；attempt 2 exit 0；泄露 v1 key 警告逐字保留；泄露扫描 `.tmp/b74` **653 文件 / 0 命中** |
+| 已签名 HAP | **152,671,747 B / 48 条目 / `ed189f5fbee0f2255989205fbabe02c8758f9169d93fc8f18951d79e99039ebd`** / 2026-12-18T12:39:13.527Z / vc1000031 / 载荷 `6e1fe022…` / `host.js` `0161eef0…`；**未复制到 `dist-harmony`** |
+
+**真机（vc1000030 冒烟 / QUOTA；vc1000031 安装 + smoke 已 PASS）**
+
+| 项 | 事实 |
+| --- | --- |
+| b73 冒烟步骤 b–e（vc1000030） | **PASS**（`.tmp/b74/device/REPORT.md`）：设置根页四行 `同步仓库` / `远程实例` / `数据导入导出` / `模型`；`模型` 页含 `本机 DSH 模型` → `已配置` / `AI 汇总`；新建弹层 `在电脑上新建会话` + `官方对话` / `Dots 模式` + `取消`（未创建会话）；宿主首帧可开、预设名单 6 项含 `官方对话` / `Dots 模式`；宿主 `同步会话` 对端页 3 行只读；宿主设置导航无 Models 节；`DSH-dots` 只读面板 `配置由平板应用管理` + 3 行 + 说明、无可编辑控件 |
+| 配额（vc1000030） | `device` 19:18–19:19 一条 `官方对话` 消息 → `QUOTA`（`处理失败` / `本轮运行失败当前请求的额度已用尽` / `当前请求的额度已用尽`），无回答 / 表格；`device2` 19:26–19:28 复核 `已配置`，`官方对话` 一条消息（19:27:36 一次）仍 `QUOTA`；`device3` 查明 **仅 `AI 汇总` 有 `测试` 按钮**（可见 `成功 · 2272ms`），**`本机 DSH 模型` 子页无 `测试`**（`选择` / `保存` / `清除` + 披露）；一次干净重启（force-stop 旧 pid 45675 → 新 pid 50132，overlay 762 B 于 20:11 重写），20:14:42 新 `官方对话` 一条消息仍 `QUOTA`，停止；未发布（`chat-sessions/`、`peer-export/` 缺席） |
+| 不变式 | 时间线 21 文件 manifest sha `1595d03a5b64808b1a9a147b9c4f02b832bbba6e73d49de4a555065f0adf2b37`；探针 sha `b8b54c91562cd3e4aa69248a29a71684b2cf4b5089a00c96630f10392a639959`；计数 7 / 10 / 10；PC DSH PID 18092（启动 2026-12-16 18:21:12 未重启）→ 对端显示 `unverified-awaiting-user-restart` |
+| vc1000031 安装 / smoke（`.tmp/b74/device4/REPORT.md`） | **PASS**：预检可达、Home 前台、0 锁屏节点、电量 92%（`PowerManager` 起始 `DIM Reason: 1` / 最终 `AWAKE`），已装 vc1000030；签名 HAP `ed189f5f…` / 152,671,747 B 重算一致；单次 `install -r` exit 0（`msg:install bundle successfully.` / `AppMod finish`）；**1000030→1000031**，`updateTime` 1797515670304→**1797598002023**，`installTime` 1794720327159 / `firstInstallTime` 1794719972407 不变；timeline 21 文件 sha `1595d03a…`、探针 `b8b54c91…`、计数 7/10/10 相同，`chat-sessions/` / `peer-export/` 缺席；Home / rail PASS；授权开关 PASS（`desktop-pvrp3qs` 两开关默认 OFF、首开关 ON 回读 ON / OFF 回读 OFF、系统 Back→重开两开关仍 OFF、未配对行无开关、helper 说明逐字一致、ON→OFF 后 Home `dots 权限（只读）` 行为 `没有可控制的目标实例；命令工具 session.prompt 未授予。`，两开关留 OFF）；`模型` PASS（`本机 DSH 模型` = `已配置`，`AI 汇总` = `未测试`，未点 key / 保存 / 清除 / 测试）；内嵌宿主只读面板 sanity PASS（宿主加载；设置导航 `通用设置` / `内置插件` / `Agent 预设` / `Git 凭据` / `插件市场` / `DSH-dots`，无 Models；`DSH-dots` 面板 `配置由平板应用管理` + 3 行 + 说明、无可编辑控件）；最终 vc1000031、pid 56283、`AWAKE`、电量 91%、停在 Home，overlay 762 B（20:47 重写）/ `user-patch.yml` 84 B / marker 32 B，平板 refs `a39eb3e…`；PC 主进程 PID 18092（2026-12-16 18:21:12）未变 → `unverified-awaiting-user-restart`，PC worktree 干净 `a39eb3e`、overlay `applied=false` / `orphans=0` |
+
+**未验证 / 待办**
+
+1. **代理工具端到端**：dots 预设内模型看到 / 调用 `chat_intent` / `chat_status` → 声明 → PC 采纳 → prompt → ack / 转录，以及 chat / standard 看不到工具（依赖上游 scope 与可用 provider；`QUOTA` 阻断）。
+2. **vc1000031 安装 / 授权开关 smoke——已 PASS**（`device4`，见上）；仍 `unverified`：授权跨应用进程重启持久（仅同进程 Back→reopen）、写失败 typed 重读、rekey 撤销、Home `已配置` 呈现。
+3. **发布 / PC 显示**：`chat-sessions/` 发布与 PC 对端显示未跑；PC DSH 需用户重启（PID 18092 早于构建）。
+4. **R-1 外部 ark clone**：`payload/host.js` 修复（`0161eef0…`）仍未提交；owner 须提交，否则重克隆 / `sync-payload` 回退。
+5. **邮箱 / 桥运行时**：仅伪邮箱测试；真实桥与 `chat.intent` 邮件往返 `unverified`。
+6. **已接受 P3**：`status` 未知合法 id → `E_INTENT_BAD_ARGS`；读动作异常 → `E_INTENT_WRITE_FAILED`；`journalWarning` 重试重复写残余；多平板共享 `tab-` 边界不变；`LocalDshPane` 摘要行未做。
+7. **日程**：按用户裁定 B 保持排除。
+
+**回滚 / 提交状态 / 证据指针**
+
+- 落盘时 HEAD `7f0cfb1`；b74 **27 条代码 / 测试路径**未提交（13 modified + 14 untracked；`git diff --cached` 为空）；七个模块均待 Lead 提交（hash TBD）；本批文档（`VERIFICATION.md` §15.54、`MODULES.md` §1 七行 + §7.58、`CHAT-APP.md` §13、`CHAT-SEND-PATH.md` / `CHAT-SYNC.md` / `REMOTE-INSTANCES.md` / `UI-DESIGN.md` 追加、`FAILURE-MODES.md` §14、`CONTRACT.md` §2.3 登记、`DATA-CONTRACT*.md` 无变化说明）未 stage / commit / tag / push；未改代码 / 测试 / AppScope / `项目理解.md` / `.tmp`。
+- 回滚：按 §7.58.1–§7.58.7 清单删除 / 还原（`dist` 随 `src` 同回滚并重新生成载荷；`.ets` 回滚后重编并重出 HAP；版本号改回 1000030）；文档回滚见 §7.58.7；提交后逆序 `git revert`（文档 → 版本 / copy / preset / plugin tools / grant UI / intent model）。
+- **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b74/{app,plugin,review,fix,fix2,release2,release3,device,device2,device3,device4}/`（含 `PHASE-B-PLAN.md`、`app/EVIDENCE.md`、`plugin/EVIDENCE.md`、`review/{REVIEW,DELTA-REVIEW}.md`、`fix/REPORT.md`、`fix2/REPORT.md`、`release2/REPORT.md`、`release3/REPORT.md` + `unsigned-hap.txt` / `signed-hap.txt`、`device*/REPORT.md`）；设计 `.tmp/b71/INTEGRATION-MODEL.md`；构建日志 `apps/arkui-schedule/.build-logs/build-20261218-203638.log`（失败：`build-20261218-194644.log`、`build-20261218-202505.log`）。`项目理解.md` 由 Designer 维护，本批未改。

@@ -639,3 +639,12 @@ b55 把 `deny` 装到**视图求值必然经过**的那一层：chat preset 自�
 
 - **真实平板本地 chat/dots 会话 → PC 可见：`unverified`** —— 真机未观察到可发布的平板本地会话（需已配置 provider + 真实用户回合产出冻结 `chat` / `dots` header 的会话）；未注入合成会话。PC 侧对真实平板记录的实时读取同样 `unverified`（仅 fixture 往返测试证明）。
 - 真机已确认：内嵌宿主加载了新载荷、可打开对端页、暂存钩子产出零记录；`<filesDir>/git-repo/chat-sessions/` 与 `<filesDir>/dsh-home/peer-export/` 均缺席；`dsh-home/sessions` shell 不可读（`Permission denied`）。
+
+## Stage 3（b74，2026-12-18）：应用中介 `chat.intent` —— 无新路径、无新写者
+
+> 本节只追加，不改写 §1–§9 与 Stage 2 的历史正文；§2.5 / §5 的既有所有权不变。完整事实见 `docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58、`docs/CHAT-APP.md` §13 与 `docs/CHAT-SEND-PATH.md` §8。
+
+- **所有权表（补记，不改写 §2 表）**：`chat-declarations/**`、`chat-prompts/**` 仍由平板应用唯一写；`chat-acks/**` 仍由电脑插件唯一写；`chats/**` 仍由既有写者写；**新增的 `<filesDir>/chat-intents.json` 是应用私有、仓库之外的幂等记录**（version-1 信封、有界 200、原子写），**不是**共享仓库路径、不进 DATA-CONTRACT / 上传白名单，也不被电脑插件读取。本批**没有新增任何仓库路径**：没有新目录、没有新提交形状。
+- **应用中介**：模型经 dots 预设级工具 `chat_intent` / `chat_status` 调用内嵌 HostBridge 能力 `chat.intent`；应用 handler 只调用既有 `chatDeclarationStore.declare(title,'dots')` 与 `chatPromptStore.send(sessionId,text)`，随后由既有 v2 周期推送；电脑插件在既有阶段 1.4 采纳声明、1.45 投递 prompt、成功投递后唯一写 ack 并随导出提交（Stage 1 / §5 语义不变）。应用不是第二写者，也没有绕开既有锁 / 单飞 / 上传白名单。
+- **边界**：`chat.intent` 只对已配对目标 + 有效 `session.create` / `session.prompt` grant 生效；prompt 只接受 `tab-` 且可证明的 Dots 会话（声明 kind dots / 待处理声明日志 / 已发布转录 `agentPreset:'dots'`）；`accepted` 只表示写入，不代表送达；`acked` / `delivered` / `transcribed` / `published` 来自既有本地事实，`delivered === acked`；无新 RPC / 无新监听 / 无新定时器；插件内嵌冻结（`E_EMBEDDED_READONLY`、allowlist）与 PC 行为不变。
+- **未验证**：真实代理工具调用 → 声明 → PC 采纳 / 投递 / ack 端到端、预设 scope 强制、真实邮箱往返均 `unverified`（provider `QUOTA`）；**vc1000031 安装 / 授权开关 smoke 已 PASS**（`.tmp/b74/device4/REPORT.md`）；见 `docs/VERIFICATION.md` §15.54 H/I。

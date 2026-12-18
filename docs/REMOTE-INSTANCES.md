@@ -177,3 +177,15 @@ grant 过期 → 降只读 + 「授权已过期，请重新授权」，**不换�
 **推荐顺序**：remote hints fix → export JSON → home filters（三者可并行、独立回滚）→ v2-only + import-v1
 （解锁写入）→ `mod-instance-model` → `mod-instance-list` → `mod-instance-session-create` →
 `mod-chat-lease` → `mod-chat-write` → `mod-instance-grant`。第一片三模块可在两个前置完成前先交付。
+
+## 8. b74 按电脑授权开关（`设置 → 远程实例`；2026-12-18 追加）
+
+> 本节只追加，不改写 §1–§7 的设计记录（其中 `grant*` RPC 与 `mod-instance-grant` 仍属设计 / 后期项，未在本批实现）。本批不是远程 RPC 授权：它复用应用本地既有 `instanceGrantStore` 与 10 个工具 id 中的两个，为 dots 工具提供最小授权入口。事实见 `docs/VERIFICATION.md` §15.54、`docs/MODULES.md` §7.58、`docs/CHAT-APP.md` §13。
+
+- **开关**：`设置 → 远程实例` 的 `InstancesPane` 仅在可配置模式 + **已配对**行（`token` 非空 + `pairingInstanceId` 或有效 TLS 指纹）渲染两个开关，标签逐字 **`允许 Dots 在电脑上新建会话`**（工具 `session.create`）与 **`允许 Dots 继续已创建的 Dots 会话`**（工具 `session.prompt`）；默认关闭 / 默认拒绝；不提供只读查看开关；未配对行不显示开关。
+- **存储**：复用既有 `instance-grants.json` / `services/instanceGrantStore.ets` 与既有 `session.create` / `session.prompt` 工具 id，**无新 store、无新 grant id、无 plugin 侧表**；确定性 `grantId` 为 `dots-<instanceId>`，工具按规范顺序写入。
+- **撤销与失败**：两开关均关闭 → 撤销该实例的 dots 授权；修改电脑地址 / id（rekey）与删除实例时撤销既有授权（不静默继承）；写入失败显示 typed 原因并重新读取 store 真值渲染；未配对 / 读取失败 fail-closed，不显示可操作开关。
+- **可见范围**：开关仅约束 dots 工具（`chat.intent` create / prompt）；不改变 `session.list` 等只读权限语义；不改 `/dsh-dots/rpc`；不新增远程 RPC 动作、监听或定时器；内嵌宿主只读面板与 PC 行为不变；不读取 / 不写入插件侧死文件 `dots-instances.json` / `instance-grants.json`。
+- **bridge 元数据**：`chat.intent` 的 `targets` / `status` 每次现读 `instanceStore.list()` 与有效 grant，只返回 `{instanceId,name,canCreate,canPrompt}`，不含 URL / token / TLS pin / 路径；无缓存。
+- **真机（vc1000031，`.tmp/b74/device4/REPORT.md`）：PASS** —— 已配对行 `desktop-pvrp3qs` 两开关默认 **OFF**；首开关 ON 回读 ON（另一保持 OFF）、OFF 回读 OFF；系统 Back→重开 `远程实例` 两开关仍 **OFF**；未配对行无开关；helper 说明 `只允许本机 Dots 模式通过共享仓库在这台电脑上新建 / 继续由本机创建的 Dots 会话；异步生效，不会读取或控制电脑上其它会话。电脑需运行本机 DSH 并同步同一仓库。` 逐字一致；ON→OFF 后 Home `dots 权限（只读）` 行为 `没有可控制的目标实例；命令工具 session.prompt 未授予。`，无 `发指令` / 远程命令，两开关留 OFF。
+- **未验证**：授权跨应用进程重启持久（仅同进程 Back→reopen）、写失败 typed 重读、rekey 撤销、Home `已配置` 状态呈现 `unverified`。可选 `LocalDshPane` 只读摘要行跳过，未实现。
