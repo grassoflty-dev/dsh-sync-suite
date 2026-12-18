@@ -4,6 +4,7 @@ import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HostBridge } from '@fellow99/node-bridge';
+import { chatIntentService } from '../services/chatIntentService';
 
 /**
  * 宿主能力面 —— 自探针工程 `dsh-desktop-ark` 的 `host/HostCapabilities.ets` 原样移植（b64 P1a），
@@ -181,6 +182,10 @@ export class EmbeddedHostCapabilities {
     host.register('shell.openExternal', (args: string): Promise<string> => EmbeddedHostCapabilities.openExternal(context, args));
     // 图像规范化（S4 的像素后端）：SharpPipeline 的每个像素操作都走这里。
     host.register('image.normalize', (args: string): Promise<string> => EmbeddedHostCapabilities.normalizeImage(context, args));
+    // b74 / b71 Phase B：Dots 的异步意图入口（在已配对/已授权的电脑上新建或继续 Dots 会话）。
+    // 处理器自己校验 target / 配对 / 授权 / 会话证据 / 幂等，只调用 app 既有声明/消息写者；
+    // 只在嵌入宿主（有 mailbox）注册，PC 进程没有本能力（也无 DSH_OHOS_MAILBOX）。
+    host.register('chat.intent', (args: string): Promise<string> => chatIntentService.handle(args, context));
 
     // 已注册但未实现：显式返回 not-implemented（宪法 C2）。
     EmbeddedHostCapabilities.notImplemented(host, 'fs.pickFolder', 'workspace-picker 将经 directoryPicker seam 提供；本轮请用 browse 后端');
@@ -404,7 +409,7 @@ export class EmbeddedHostCapabilities {
   private static capabilities(): CapabilityStatus[] {
     const implemented: string[] = [
       'runtime.facts', 'log.hilog', 'perm.check', 'perm.request', 'perm.openAppInfo', 'shell.openExternal',
-      'image.normalize'
+      'image.normalize', 'chat.intent'
     ];
     const pending: string[] = [
       'fs.pickFolder', 'fs.pickFiles', 'fs.saveFile', 'notify.show',

@@ -72,7 +72,7 @@ const HEX_DIGITS: string = '0123456789abcdef';
 const REASON_WRITE: string = '声明没有写成功，没有创建任何东西';
 
 /** 并发保护（单飞）：同一时刻只允许一条声明在写入，重复点击不得铸出两个 id。 */
-const REASON_BUSY: string = '上一条会话声明还在写入，请稍候再试';
+export const REASON_BUSY: string = '上一条会话声明还在写入，请稍候再试';
 
 /**
  * 一次声明的结果：成功时 `id` 是写下的声明 id（页面可据此高亮 / 打开），`reason` 为空串；
