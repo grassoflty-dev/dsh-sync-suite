@@ -436,9 +436,14 @@ b40 起平板新建云端会话只写一条 `chat-declarations/<id>.json` 声明
 | 写入 / 回滚失败 | `写入本机 DSH 模型配置失败，未应用；请稍后重试。` | 尝试恢复旧五字段；结论失败 | 同上 |
 | 成功 | `已应用电脑同步的模型配置：<providerId> / <model>；退出应用并重新打开后生效；API Key 仍只存本机。` | 仅覆盖 `providerId/model/baseURL` + `aiSeed='settled'`；本机 API Key 保持不写不动；退出重开生效 | 同上 |
 
+### 15.3 运行期 provider 错误观测（b76 设备续跑，2026-12-19）
+
+- 一条 `官方对话` 消息在 **08:46:06** 发送一次；08:46:11 首轮显示 `处理失败` / `已注入上下文` / **`本轮运行失败API 密钥无效`**、code **`AUTH`**（`1 轮 1 步`）；无 assistant 回复、无 Markdown 表格；按规则未重试、未发第二条、未发布（`.tmp/b76/device/REPORT.md`）。这是**上游 provider 错误**，不是 B / A 的 UI 级静态拒绝句，也不新增 `E_*` 码。
+- 前一晚 20:14 的 `QUOTA`（`当前请求的额度已用尽`）**未复现**，保留为历史；`AUTH` 为最新观测；key 为何无效、配额是否也耗尽 `unverified`（未读 prefs / key）。
+
 **诚实边界 / 已接受残余**
 
 1. **没有新的 `E_*` 码**：以上全部是应用 UI 级结果句，不经 `/dsh-dots/rpc`、不经 HostBridge；插件侧镜像提取 / 写入失败为 skip（保留旧镜像）或周期内静默跳过，不产生新的模型工具 / RPC 错误码。
 2. **已接受 P3**：应用镜像解析器比 PC canonical 门宽松（键序 / pretty JSON / 1–9 位小数 ISO / 反斜杠容忍）；`accessSync` 失败被报为「还没有同步可用的模型配置」而非「读取失败」，仅文案选择、零写入安全不变；均未在真机观测。
-3. **已接受 P3 / 残余**：A 成功 / 失败依赖 PC 镜像；PC 路由 `dsh-opencode-go` 不在应用五 id 内，按设计被拒绝（不回显 id），需 PC 使用可表示 provider 或用户改用 B / 手动；PC 插件重启加载 / 镜像写出前文件不存在；B / A 均需退出应用重开生效；`QUOTA` 仍可阻断 chat e2e。
-4. **未验证**：vc1000032 未安装 / 未冒烟（设备 SLEEP / LID 停在 preflight）；B / A 按钮与文案、A 拒绝 / 成功、B 重新带入、重启生效、宿主 sanity 均 `unverified`。
+3. **已接受 P3 / 残余**：A 成功 / 失败依赖 PC 镜像；PC 路由 `dsh-opencode-go` 不在应用五 id 内，按设计被拒绝（不回显 id），需 PC 使用可表示 provider 或用户改用 B / 手动；PC 插件重启加载 / 镜像写出前文件不存在；B / A 均需退出应用重开生效；chat e2e 仍受 provider 错误阻断（b76 最新为 `AUTH`；`QUOTA` 为历史）。
+4. **未验证**：b76 设备续跑（`.tmp/b76/device/REPORT.md`）：vc1000032 已安装 + UI 冒烟 PASS（B / A 按钮与帮助文案已渲染、宿主 sanity PASS）；**B / A 均未点击**，A 拒绝 / 成功、B 重新带入、重启生效仍 `unverified`；单条 e2e 停在 provider `AUTH`（见 15.3），真实回复 / 表格 `unverified`。
