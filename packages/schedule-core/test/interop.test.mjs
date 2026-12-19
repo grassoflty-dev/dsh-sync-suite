@@ -1,0 +1,211 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { apply } from '../../dsh-schedule/index.mjs'
+import { invoke as dsh } from '../../dsh-schedule/lib/calendar.mjs'
+import { invoke as codex } from '../../codex-schedule/lib/calendar.mjs'
+import { git as run, verifyPrivate } from '../../codex-schedule/lib/repository.mjs'
+
+const root = resolve(import.meta.dirname, '../../..')
+const date = '2026-12-12'
+const records = 'timeline/' + date + '/records.json'
+const env = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@localhost',
+  GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@localhost' }
+
+function git(cwd, ...args)
+{
+
+  return execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim()
+}
+
+function put(dir, file, text)
+{
+  mkdirSync(resolve(dir, file, '..'), { recursive: true })
+  writeFileSync(join(dir, file), text)
+}
+
+function setup(t)
+{
+  const dir = mkdtempSync(join(tmpdir(), 'calendar-test-'))
+  const work = join(dir, 'work')
+  const bare = join(dir, 'remote.git')
+  const old = process.env.SCHEDULE_GIT_URL
+
+  t.after(() =>
+  {
+    if (old === undefined)
+    {
+      delete process.env.SCHEDULE_GIT_URL
+    }
+    else
+    {
+      process.env.SCHEDULE_GIT_URL = old
+    }
+    rmSync(dir, { force: true, recursive: true, maxRetries: 3 })
+  })
+  git(dir, 'init', '-b', 'main', work)
+  git(dir, 'init', '--bare', '-b', 'main', bare)
+  process.env.SCHEDULE_GIT_URL = bare
+
+  return { work, bare }
+}
+
+function sync(work, bare)
+{
+  git(work, 'add', '.')
+  git(work, 'commit', '-m', 'Fixture')
+  git(bare, 'fetch', work, 'main:refs/heads/main')
+}
+
+async function transport(dir, args, signal)
+{
+  if (args[0] === 'push')
+  {
+    const [, , bare, spec] = args
+
+    assert.deepEqual(args.slice(0, 3), ['push', '--', process.env.SCHEDULE_GIT_URL])
+    assert.match(spec, /^[a-f0-9]{40}:refs\/heads\/main$/)
+    git(dir, 'update-ref', 'refs/heads/main', spec.split(':')[0])
+    git(bare, 'fetch', dir, 'main:refs/heads/main')
+
+    return ''
+  }
+
+  return run(dir, args, signal)
+}
+
+function mcp(params)
+{
+  const input = [['initialize', { protocolVersion: '2025-06-18' }], ['tools/list'], ['tools/call', params]]
+    .map(([method, params], id) => JSON.stringify({ jsonrpc: '2.0', id, method, params })).join('\n')
+  const server = resolve(root, 'packages/codex-schedule/server.mjs')
+  const child = spawnSync(process.execPath, [server], { input, encoding: 'utf8' })
+  const replies = child.stdout.trim().split('\n').map(line => JSON.parse(line))
+
+  assert.equal(child.status, 0)
+  assert.equal(replies[0].result.protocolVersion, '2025-06-18')
+  assert.equal(replies[1].result.tools.length, 3)
+
+  return replies[2].result
+}
+
+test('仅向目标仓库的官方接口验证私有状态，拒绝公开、未知和无凭据目标', async () =>
+{
+  const repo = 'git@github.com:owner/sample.git'
+  const token = async () => 'fixture-only'
+  const request = async (url, options) =>
+  {
+    assert.equal(url, 'https://api.github.com/repos/owner/sample')
+    assert.equal(options.headers.Authorization, 'Bearer fixture-only')
+    assert.equal(options.redirect, 'error')
+
+    return Response.json({ full_name: 'owner/sample', private: true })
+  }
+
+  await verifyPrivate('.', repo, undefined, token, request)
+  await assert.rejects(verifyPrivate('.', repo, undefined, token, async () => Response.json({ full_name: 'owner/sample', private: false })), /公开/)
+  await assert.rejects(verifyPrivate('.', repo, undefined, async () => undefined, request), /凭据/)
+  await assert.rejects(verifyPrivate('.', 'https://unknown.invalid/a/b', undefined, token, request), /目标/)
+  await assert.rejects(verifyPrivate('.', repo, undefined, token, async () => Response.error()), /可见性|网络/)
+})
+
+test('空仓库由日程插件初始化，两个宿主可读写且拒绝过期编辑', async t =>
+{
+  const { bare } = setup(t)
+  const registry = new Map()
+  const created = await dsh('schedule_add', { date, title: '测试' }, undefined, transport)
+  const response = mcp({ name: 'schedule_list', arguments: { date } })
+  const [entry] = JSON.parse(response.content[0].text).records
+  const edit = { date, id: entry.id, revision: entry.revision, done: true, body: '合成数据' }
+  const edited = await codex('schedule_edit', edit, undefined, transport)
+  let result
+
+  apply({ tools: { register: tool => registry.set(tool.name, tool) } })
+  result = await registry.get('schedule_list').execute({ date })
+  assert.equal(created.record.id, entry.id)
+  assert.equal(created.record.revision, entry.revision)
+  assert.equal(result.records[0].body, '合成数据')
+  assert.equal(result.records[0].done, true)
+  assert.deepEqual(JSON.parse(git(bare, 'show', 'main:' + records)).open, [])
+  await assert.rejects(dsh('schedule_edit', edit, undefined, transport), /变化/)
+  await dsh('schedule_edit', { ...edit, done: false, revision: edited.record.revision }, undefined, transport)
+  assert.deepEqual(JSON.parse(git(bare, 'show', 'main:' + records)).open, [entry.id])
+  await assert.rejects(codex('schedule_add', { title: 'x', date: '2026-02-30' }), /日期/)
+})
+
+test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及指定的五个目录', async t =>
+{
+  const { work, bare } = setup(t)
+  const media = 'synthetic'
+  const sha256 = createHash('sha256').update(media).digest('hex')
+  const file = 'timeline/' + date + '/media/' + sha256.slice(0, 16) + '.jpg'
+  const row = { id: 'a', title: '原始', ts: date + 'T01:00:00Z', attachments: [{ sha256, pageIndex: 0 }] }
+  const script = join(root, 'tools/retire-chat.mjs')
+  let doc
+  let entry
+  let before
+
+  put(work, 'devices/t1/schedules/' + date + '.jsonl', JSON.stringify(row) + '\n')
+  execFileSync(process.execPath, [join(root, 'tools/migrate-v1-to-v2.mjs'), '--repo', work, '--apply', '--quiet'])
+  doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
+  doc.records[0].extra = 'keep'
+  put(work, records, JSON.stringify(doc))
+  put(work, file, media)
+  for (const dir of ['chat-acks', 'chat-prompts', 'chat-requests', 'chat-sessions', 'chats', 'chat-other'])
+  {
+    put(work, dir + '/sample', 'test')
+  }
+  sync(work, bare)
+  entry = (await codex('schedule_list', { date })).records[0]
+  assert.equal(entry.hasMedia, true)
+  await dsh('schedule_edit', { date, id: entry.id, revision: entry.revision, title: '已改' }, undefined, transport)
+  git(work, 'pull', '--ff-only', bare, 'main')
+  doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
+  assert.equal(doc.records[0].extra, 'keep')
+  assert.equal(doc.records[0].media[0].sha256, sha256)
+  assert.equal(doc.records[0].title, '已改')
+  assert.equal(git(bare, 'show', 'main:' + file), media)
+  before = git(work, 'rev-parse', 'HEAD:timeline')
+  assert.equal(JSON.parse(execFileSync(process.execPath, [script, work])).count, 5)
+  assert.equal(git(work, 'status', '--porcelain'), '')
+  execFileSync(process.execPath, [script, work, '--stage', git(work, 'rev-parse', 'HEAD')])
+  sync(work, bare)
+  assert.equal(git(bare, 'rev-parse', 'main:timeline'), before)
+  assert.equal(git(bare, 'show', 'main:chat-other/sample'), 'test')
+  assert.equal(git(bare, 'diff', '--name-only', 'main^', 'main').split('\n').length, 5)
+})
+
+test('损坏数据、删除账本、远端并发更新和敏感地址均不能静默覆盖', async t =>
+{
+  const { work, bare } = setup(t)
+  const created = await codex('schedule_add', { date, title: 'x' }, undefined, transport)
+  const { id, revision, ts } = created.record
+  const edit = { date, id, revision, title: 'y' }
+  const ledger = 'timeline/' + date + '/deleted.jsonl'
+  let response
+
+  git(work, 'pull', '--ff-only', bare, 'main')
+  await assert.rejects(codex('schedule_edit', edit, undefined, async (dir, args, signal) =>
+  {
+    if (args[0] === 'push')
+    {
+      put(work, ledger, JSON.stringify({ id, ts, deletedAt: ts }) + '\n')
+      sync(work, bare)
+    }
+
+    return transport(dir, args, signal)
+  }), /fetch/)
+  assert.equal((await dsh('schedule_list', { date })).records.length, 0)
+  await assert.rejects(dsh('schedule_edit', edit, undefined, transport), /删除/)
+  put(work, records, '{')
+  sync(work, bare)
+  await assert.rejects(codex('schedule_add', { date, title: 'y' }, undefined, transport), /损坏/)
+  process.env.SCHEDULE_GIT_URL = 'https://user:secret@example.invalid/private'
+  response = mcp({ name: 'schedule_list', arguments: { date } })
+  assert.equal(response.isError, true)
+  assert.doesNotMatch(JSON.stringify(response), /secret|example.invalid/)
+})

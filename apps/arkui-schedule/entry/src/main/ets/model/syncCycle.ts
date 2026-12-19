@@ -174,7 +174,7 @@ export interface GitPort {
   localSchemaText?(): Promise<string>;
   /**
    * mod-app-git-commit-atomic（可选）：把整段 add → commit → push 放进 runner 自己的
-   * 写闸。生产绑定的 BridgeGitRunner 实现它，与 hideChat 共用同一把实例级锁；
+   * 写闸。生产绑定的 BridgeGitRunner 实现它；
    * 旧端口 / 内存 fake 未实现时退回原来的直接调用，语义不变。
    */
   withWriteLock?<T>(task: () => Promise<T>): Promise<T>;
@@ -631,7 +631,6 @@ async function bootstrapEmptyRemote(
   // 阶段 3：commit + push（无 force / 无 reset / 不改写历史）。失败即 typed 错误 + outbox 停放，
   // 绝不把「本地已提交但没推成功」的中间态报成成功。
   try {
-    // mod-app-git-commit-atomic：与 chatStore.hideChat 共用同一把写闸，
     // 整段 add → commit → push 不可分割；异常由下方既有 typed 路径收口。
     await runGitWrite(port, async (): Promise<void> => {
       await port.addPaths(paths);
@@ -763,11 +762,6 @@ export async function runCyclePure(
     return gateFailure(gate, outbox);
   }
   // 步骤 3：behind（HEAD 是 origin/main 的祖先）→ 快进；失败在端口层抛错，此处 typed 返回。
-  // b39 / D-1（主修）：快进必须同时把 index / 工作树对齐到新 HEAD，否则平板下一次 commit
-  // 用旧 index 造树，会把快进带进来的文件（电脑导出的 chats/**、别的设备写的声明）从远端删掉。
-  // protect = 本轮「git 实测的脏路径」——与状态行「本地改动 N 处」、待上传诊断同一份事实，
-  // 这些路径由本轮 union / 提交负责，绝不能被 checkout 覆盖（桥侧再按白名单收窄到
-  // timeline/** 与 chat-declarations/tab-*.json，见 git-bridge.js 的 protectPathsFromJson）。
   let protect: string[] = [];
   // 终审 §15.1 A：`protect` 必须带上「这份列表是不是真的拿到了」。`dirtyPathsOf()` 抛错时退回的
   // 空数组**不是**「本机没有脏路径」，把它当完整声明会让 force checkout 覆盖已 stage 的改动。
@@ -916,10 +910,6 @@ export async function runCyclePure(
     }
     const stagePaths: string[] = stagePathsForCycle(changedPaths, dirtyPaths, days);
 
-    // 步骤 5+6：add → commit → push 在**与 chatStore.hideChat 共用的同一把闸**内完成。
-    // 两个写口共用 runner 单例的 pendingPaths 缓冲；不串行就会互相覆盖（隐藏行被误提交 /
-    // 提交错文件却返回 ok:true）。stage 只为保留原错误语义：commit 抛错仍原样上抛，
-    // 不被当作 push 失败去 reset / bump。
     let stage: 'commit' | 'push' = 'commit';
     try {
       await runGitWrite(port, async (): Promise<void> => {

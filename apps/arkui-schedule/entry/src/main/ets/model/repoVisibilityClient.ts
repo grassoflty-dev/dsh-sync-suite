@@ -59,7 +59,7 @@ export function providerEndpoint(target: RepoVisibilityTarget): string {
 export function visibilityHeaders(target: RepoVisibilityTarget, token: string): Record<string, string> {
   const scheme: string = target !== null && target !== undefined && target.host === 'gitee.com' ? 'token' : 'Bearer';
   const headers: Record<string, string> = {
-    'User-Agent': 'dsh-arkui-schedule',
+    'User-Agent': 'arkui-schedule',
     'Accept': 'application/json',
     'Authorization': `${scheme} ${token}`
   };
@@ -69,11 +69,15 @@ export function visibilityHeaders(target: RepoVisibilityTarget, token: string): 
 /** 仓库地址 → 目标；非法地址 / 非 owner/repo 形态返回 null（调用方给中文下一步）。 */
 export function repoTargetFromUrl(rawUrl: string): RepoVisibilityTarget | null {
   const check = validateRepoUrl(rawUrl);
-  if (!check.ok) {
+  if (!check.ok || !/^https:\/\/(?:github\.com|gitee\.com)\/[\w.-]+\/[\w.-]+\/?$/i.test(check.url))
+  {
+
     return null;
   }
   const parts: string[] = check.repoPath.split('/');
-  if (parts.length < 2 || parts[0].length === 0 || parts[1].length === 0) {
+  if (parts.length !== 2 || parts.some((part: string): boolean => !part || part === '.' || part === '..'))
+  {
+
     return null;
   }
   const target: RepoVisibilityTarget = { host: check.host, owner: parts[0], repo: parts[1] };

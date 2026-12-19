@@ -1,7 +1,7 @@
-// 设置根页「四行菜单」的**渲染绑定形状**唯一来源（模块 `mod-app-settings-summary-resolve`）。
+// 设置根页「三行菜单」的**渲染绑定形状**唯一来源（模块 `mod-app-settings-summary-resolve`）。
 //
 // 为什么要有这个 helper：2026-11-26 21:36 新构建的真机缺陷不是数据、不是超时，而是**绑定**。
-// 四行摘要原先经 `@Builder MenuRow(title: string, summary: string, route: string)` 按值传参：
+// 三行摘要原先经 `@Builder MenuRow(title: string, summary: string, route: string)` 按值传参：
 // ArkUI 的 @Builder 按值参数不会因为 @State 变化重建那个 Text 节点（同一缺陷在本仓库
 // `docs/VERIFICATION.md` §15.6.1 已被真机抓过一次，修法是让状态读取发生在节点闭包里）。
 // 于是 `applyRows()` 写了 @State、屏幕却永远停在初始的「读取中…」，连 typed 失败行都上不了屏。
@@ -29,7 +29,7 @@ export function rowBindingRe(title, summary, route) {
   );
 }
 
-/** 该源码里四行组件的出现次数（`MenuSummaryRow({`）。 */
+/** 该源码里三行组件的出现次数（`MenuSummaryRow({`）。 */
 export function countRows(source) {
   return (source.match(/MenuSummaryRow\(\{/g) ?? []).length;
 }

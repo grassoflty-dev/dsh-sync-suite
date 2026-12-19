@@ -1,12 +1,12 @@
 {
-  "name": "dsh-sync-suite",
+  "name": "schedule-suite",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "DSH 跨设备配置同步插件 + ArkUI-X DSH-Dots",
+  "description": "平板日程、手写、AI 汇总及 Git 日程插件",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node --test \"packages/dsh-dots/test/*.test.mjs\" \"apps/arkui-schedule/tools/test/*.test.mjs\"",
+    "test": "node --test \"packages/schedule-core/test/*.test.mjs\" \"apps/arkui-schedule/tools/test/*.test.mjs\"",
     "validate": "node apps/arkui-schedule/tools/validate-app.mjs",
     "typecheck": "node tools/build.mjs --check",
     "verify": "pnpm build && pnpm test && pnpm validate"

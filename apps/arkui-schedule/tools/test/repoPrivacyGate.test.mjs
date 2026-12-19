@@ -1,19 +1,10 @@
-// mod-repo-privacy-gate：仓库可见性门禁的共享夹具 / 纯模型 / 适配器 / 接线测试。
-//
-// 前置（与全仓其它纯模型测试一致）：
-//   node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json
-//   node --test apps/arkui-schedule/tools/test/repoPrivacyGate.test.mjs
-//
-// 夹具在仓库根 test-vectors/repo-visibility/（App 与插件共用，SHA256SUMS 钉死字节）。
-// 插件编译模型尚未落地（D1 pending）：本轮只在 App 侧对 14 份夹具逐字比对，并打印 PARITY 行。
-// DSH_ALLOW_PARITY_SKIP=1 时允许 App 编译模型缺席，但会显式打印 UNPROVEN 警示。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { requireOverlayRestored } from './guard.mjs';
 
 requireOverlayRestored('repoPrivacyGate.test.mjs');
@@ -40,7 +31,7 @@ const TOKEN = 'ghp_LeakProbe_7c1f9a';
 
 /** typed 码 → 逐字中文文案（这里重复声明，是为了让夹具断言不依赖被测实现自身）。 */
 const MESSAGES = {
-  E_REPO_PUBLIC: '仓库是公开的：日程与远程控制配置不允许提交到公开仓库。请把仓库改成私有后重试',
+  E_REPO_PUBLIC: '仓库是公开的：日程和附件不允许提交到公开仓库。请把仓库改成私有后重试',
   E_REPO_AUTH: '令牌无权读取该仓库：请确认令牌有效且具备仓库读权限',
   E_REPO_NOT_FOUND: '仓库不存在：请检查地址（owner/repo）后重试',
   E_REPO_HOST_UNSUPPORTED: '不支持自动校验该仓库的可见性。请改用 Gitee 或 GitHub 的私有仓库；本应用不会把无法校验的仓库当作私有',
@@ -65,7 +56,7 @@ try {
   appClient = await import('../.build/model/repoVisibilityClient.js');
   appGate = await import('../.build/model/repoVisibilityGate.js');
 } catch (error) {
-  if (process.env.DSH_ALLOW_PARITY_SKIP === '1') {
+  if (process.env.SCHEDULE_ALLOW_PARITY_SKIP === '1') {
     console.log('!!! PARITY SKIPPED — UNPROVEN !!!');
   } else {
     throw error;
@@ -154,39 +145,24 @@ test('V3 固定优先级 host → auth → status → parse → private', () => 
     true);
 });
 
-// ---------------------------------------------------------------- 奇偶校验 / parity
-
-test('P1 插件编译模型存在则逐夹具对拍；否则打印 D1 pending 行', async () => {
-  assert.ok(appModel !== null, 'App 编译模型必须存在（除非 DSH_ALLOW_PARITY_SKIP=1）');
-  const candidates = [
-    fileURLToPath(new URL('../../../../packages/dsh-dots/dist/remote/repoVisibility.js', import.meta.url)),
-    fileURLToPath(new URL('../../../packages/dsh-dots/dist/remote/repoVisibility.js', import.meta.url))
-  ];
-  let plugin = null;
-  for (const candidate of candidates) {
-    try {
-      plugin = await import(pathToFileURL(candidate).href);
-      break;
-    } catch (error) {
-      void error; // 候选路径不存在 = 插件模块尚未落地
-    }
-  }
-  const pluginDecide = plugin === null ? null : (plugin.decideRepoVisibility ?? (plugin.default?.decideRepoVisibility));
-  if (pluginDecide === null) {
-    console.log('PARITY: plugin model not present yet (D1 pending) — 14 fixtures compared on the app side');
-    return;
-  }
-  for (const name of EXPECTED_NAMES) {
-    const request = fixture(name).request;
-    const a = appModel.decideRepoVisibility(request);
-    const b = pluginDecide(request);
-    assert.deepEqual({ ok: b.ok, code: b.code, message: b.message }, { ok: a.ok, code: a.code, message: a.message },
-      `${name} App / 插件判定不一致`);
-  }
-  console.log(`PARITY: plugin model present — ${EXPECTED_NAMES.length} fixtures compared, 0 mismatch`);
-});
-
 // ---------------------------------------------------------------- token 卫生
+
+test('推送只使用当前周期核对过的完整仓库地址', () =>
+{
+  const store = readEts('services/syncProtocolStore.ets');
+  const checker = readEts('services/repoVisibilityChecker.ets');
+  const target = appClient.repoTargetFromUrl('https://github.com/example/plan.git');
+
+  assert.deepEqual(target, { host: 'github.com', owner: 'example', repo: 'plan' });
+  for (const url of ['http://github.com/example/plan', 'https://gitee.com/example/plan/other',
+    'https://github.com:8888/example/plan', 'https://github.com/example/plan?other'])
+  {
+    assert.equal(appClient.repoTargetFromUrl(url), null);
+  }
+  assert.match(store, /syncController\.configureForCycle\(settings\)/);
+  assert.match(store, /repoVisibilityChecker\.guardPush\(repoConfig\)/);
+  assert.match(checker, /repo === this\.checkedRepo && !shouldRunRepoVisibilityCheck/);
+});
 
 test('T1 token 只进 Authorization header：URL 不含、日志不打印、返回值不回显', async () => {
   assert.ok(appClient !== null, '适配器必须已编译');
@@ -294,7 +270,7 @@ test('A1 public 判定：本地写成功 + 停放 outbox，推送拒绝，状态
   assert.equal(unknownStatus, '无法确认仓库可见性，已停止上传（最近尝试 13:40）');
   // 生产接线：门禁只在 runConfiguredCycle 的推送入口；被挡结果 ok=false 且无「已同步」。
   const storeSrc = readEts('services/syncProtocolStore.ets');
-  assert.match(storeSrc, /repoVisibilityChecker\.guardPush\(\)/);
+  assert.match(storeSrc, /repoVisibilityChecker\.guardPush\(repoConfig\)/);
   assert.match(storeSrc, /ok: false, code: guard\.decision\.code, message: guard\.decision\.message/);
   const statusSrc = readEts('services/syncStatusStore.ets');
   assert.match(statusSrc, /repoBlockStatusText\(/);
@@ -371,5 +347,5 @@ test('S2 force 校验（保存 / 测试连接）绕过 60 s 窗口，且公开�
   assert.equal(/lastSyncAt\s*=/.test(body), false);
   assert.equal(/lastSyncError\s*=/.test(body), false);
   const section = readEts('components/settings/SyncSection.ets');
-  assert.match(section, /仓库必须是私有仓库（日程、聊天与远程控制配置会提交到这里）/);
+  assert.match(section, /仓库必须是私有仓库（日程和附件会提交到这里）/);
 });

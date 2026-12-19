@@ -290,7 +290,8 @@ test('F17 文档口径：旧 bundle 不支持；旧设备数据仅忽略、不�
   const exp = readFileSync(join(docs, 'EXPORT-IMPORT.md'), 'utf8');
   assert.match(exp, /不支持|不支持的备份|只支持 bundleVersion=2/);
   const run = readFileSync(join(docs, 'RUNBOOK.md'), 'utf8');
-  assert.match(run, /start fresh|start-fresh|空仓库|首次使用|首用/);
+  assert.match(run, /\.\.\/README\.md/);
+  assert.match(readFileSync(join(docs, '..', 'README.md'), 'utf8'), /空仓库.*v2/);
   assert.doesNotMatch(run, /mod-v2-import-v1[\s\S]{0,40}待交付/);
 });
 

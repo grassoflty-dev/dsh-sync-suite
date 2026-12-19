@@ -201,7 +201,7 @@ test('UH-00 真桥：未出生 HEAD + 空远端 ⇒ remoteLayout 判空、curren
   vm.runInThisContext(readFileSync(GIT_BUNDLE_PATH, 'utf8'), { filename: GIT_BUNDLE_PATH });
   const realGit = globalThis.git;
   const fs = await import('node:fs');
-  const dir = fs.mkdtempSync(join(await import('node:os').then((m) => m.tmpdir()), 'dsh-unborn-head-'));
+  const dir = fs.mkdtempSync(join(await import('node:os').then((m) => m.tmpdir()), 'schedule-unborn-head-'));
   const root = join(dir, 'git-repo');
   fs.mkdirSync(root, { recursive: true });
   await realGit.init({ fs: fs.promises, dir: root, defaultBranch: 'main' });
@@ -215,7 +215,7 @@ test('UH-00 真桥：未出生 HEAD + 空远端 ⇒ remoteLayout 判空、curren
       return Object.prototype.hasOwnProperty.call(stubs, prop) ? stubs[prop] : target[prop];
     }
   });
-  globalThis.dshGitHost = {
+  globalThis.scheduleGitHost = {
     readFileBase64(p) { try { return fs.readFileSync(p).toString('base64'); } catch { return ''; } },
     writeFileBase64(p, b) { fs.mkdirSync(dirname(p), { recursive: true }); fs.writeFileSync(p, Buffer.from(b, 'base64')); return true; },
     fileExists(p) { return fs.existsSync(p); },
@@ -230,10 +230,11 @@ test('UH-00 真桥：未出生 HEAD + 空远端 ⇒ remoteLayout 判空、curren
     getRepoRoot() { return root.replace(/\\/g, '/'); },
     httpRequest() { throw new Error('diagnostic must not use HTTP'); }, onEvent() {}
   };
-  delete globalThis.DshGitBridge;
+  delete globalThis.ScheduleGitBridge;
   vm.runInThisContext(BRIDGE_SRC, { filename: BRIDGE_PATH });
-  const v2 = globalThis.DshGitBridge.internals.opHandlers.v2Git;
+  const v2 = globalThis.ScheduleGitBridge.internals.opHandlers.v2Git;
   const args = { op: '', autoInit: 'true', repoUrl: 'https://gitee.com/example/empty.git', branch: 'main' };
+  await realGit.addRemote({ fs: fs.promises, dir: root, remote: 'origin', url: args.repoUrl });
   const call = (op, extra = {}) => v2({ ...args, op, ...extra });
 
   assert.equal(fs.readFileSync(join(root, '.git/HEAD'), 'utf8').trim(), 'ref: refs/heads/main');
@@ -247,7 +248,7 @@ test('UH-00 真桥：未出生 HEAD + 空远端 ⇒ remoteLayout 判空、curren
   assert.equal(remoteStateDecision(layout.hasMain, layout.isEmpty), 'bootstrap');
   assert.equal(branch, 'main', '未出生 HEAD 的符号引用仍解析成 main，分支门禁不会拒绝');
   assert.ok(blobError, 'origin/main 缺失时真桥 readBlob 抛错（设备失败的真正位置）');
-  const normalized = globalThis.DshGitBridge.internals.normalizeError(blobError);
+  const normalized = globalThis.ScheduleGitBridge.internals.normalizeError(blobError);
   assert.match(normalized.message, /远端仓库为空，或分支\/引用不存在：Could not find origin\/main/);
   assert.equal(classifySyncError(normalized.code, normalized.message).kind, 'no-main',
     '归到 no-main 的是错误分类，不是引导决策');
@@ -339,9 +340,9 @@ test('UH-07 EOF / 未出生 HEAD 伪引用不算「远端已有引用」，仍�
       return target[prop];
     }
   });
-  delete globalThis.DshGitBridge;
+  delete globalThis.ScheduleGitBridge;
   vm.runInThisContext(BRIDGE_SRC, { filename: BRIDGE_PATH });
-  const probe = globalThis.DshGitBridge.internals.probeRemoteRefs;
+  const probe = globalThis.ScheduleGitBridge.internals.probeRemoteRefs;
   const result = await probe(globalThis.git, {}, 'https://gitee.com/example/empty.git');
   assert.deepEqual(result, { empty: true, heads: [], names: [] });
   globalThis.git = realGit;

@@ -99,8 +99,6 @@ export function describeBridgeFailure(error: Object | undefined | null): string 
 export const SYNC_ACTION_PULL: string = 'pull';
 /** 动作名：推送（写远端分支 + 本机工作副本；附件 zip 还会被临时挪走/放回）。 */
 export const SYNC_ACTION_PUSH: string = 'push';
-/** 动作名：设备编号登记（写 `devices/registry.jsonl` + 本机指纹文件，内部会真拉/真提交）。 */
-export const SYNC_ACTION_REGISTER: string = 'register';
 /** 动作名：查看状态（**只读**，不参与忙判定）。 */
 export const SYNC_ACTION_STATUS: string = 'status';
 
@@ -152,9 +150,6 @@ function actionLabelOf(action: string): string {
   if (action === SYNC_ACTION_PUSH) {
     return '推送';
   }
-  if (action === SYNC_ACTION_REGISTER) {
-    return '设备登记';
-  }
   if (action === SYNC_ACTION_STATUS) {
     return '查看状态';
   }
@@ -190,9 +185,6 @@ export function describeElapsed(elapsedMs: number): string {
  *    不写远端，**不会覆盖任何同步结果**；设置页每次同步完都要刷新状态，拦它只会把
  *    「同步中」变成一堆「正在同步，不能查状态」的噪音；
  * 3. 同一动作重复（连点「立即同步」→ pull + pull）→ 拒绝；
- * 4. **任意两个写动作互斥**（pull ↔ push ↔ register）：它们都改同一个 repository 的工作副本
- *    与远端引用，并行跑必然互相覆盖（pull 快进时另一条正在 commit，或 push 时另一条刚改了
- *    HEAD）。注意 `registerDevice` 内部会真拉 + 真提交 registry，所以它也是写动作、也要参与互斥。
  *
  * 文案一律含「还没结束」+ 已跑时长，且**不带裸错误码**（错误码在结果对象的 `code` 里）。
  *
@@ -282,91 +274,4 @@ export function endExclusive(state: SyncRunState, owner: string = ''): void {
   }
   state.action = '';
   state.startedAt = 0;
-}
-
-// ---------------------------------------------------------------- pull 在飞闸（C 批：启动 pull 双发）
-
-/**
- * 为什么需要这一节：`syncController.pullNow()` 的节流只看 `lastPullAt`，而 `lastPullAt` 要等 pull
- * **跑完**才写 → 「启动 pull」还在飞的时候，「回前台 pull」（`pullOnStartup`）能通过节流再发一次：
- * 双倍流量 + 两条结果互相覆盖（后完成的把先完成的 message 盖掉）。
- *
- * 修法**不新造状态机**：把上面的 `beginExclusive` / `endExclusive` 复用到 pull 上，并把
- * 「什么时候允许推进 `lastPullAt`」收进同一个对象——只有**真正发出** pull 并拿到结果（成功或失败）
- * 才推进；忙跳过 / 桥未就绪都不推进（老代码里「忙跳过」会把 60s 节流续上，是副作用）。
- *
- * 为什么不用 `syncController` 已有的 `starting` 字段：那个字段守的是 `ensureStarted`（建服务 +
- * 读设置），它的 `finally` 会无条件清零；若 pull 复用它，`ensureStarted` 的一次收尾就能把正在飞的
- * pull 标志清掉，反而制造双发。所以 pull 用自己的一份 `SyncRunState`（仍是同一套闸语义）。
- *
- * 纯对象（不 import `@kit.*`），测试见 `tools/test/syncPullInflight.test.mjs`。
- */
-
-/** 抢闸结论（对象字面量必须有显式 interface）。 */
-export interface PullGateDecision {
-  /** 是否真的去拉（`false` = 已有 pull 在飞，本次**跳过**，不是失败）。 */
-  proceed: boolean;
-  /** 跳过原因（可直接展示的中文；`proceed: true` 时为空串）。 */
-  message: string;
-}
-
-/** pull 的在飞闸 + 上次完成时间（`syncController` 持有一份，跨调用存活）。 */
-export class PullGate {
-  /** 在飞状态（复用 `SyncRunState` 语义：`action` 为空 = 空闲）。 */
-  private run: SyncRunState = idleRunState();
-  /** 上次**真正跑完**的 pull 的完成时间（毫秒；`0` = 从未跑过；忙跳过不算）。 */
-  private lastPullAtMs: number = 0;
-
-  /** 上次真正跑完的 pull 的完成时间（`0` = 从未跑过）。 */
-  lastPullAt(): number {
-    return this.lastPullAtMs;
-  }
-
-  /** 当前是否已有 pull 在飞（诊断/测试用；判定请用 `enter`）。 */
-  inFlight(): boolean {
-    return this.run.action.length > 0;
-  }
-
-  /**
-   * 60s 节流判定（只读，不改状态）：距上次**完成**不足 `windowMs` → true。
-   *
-   * 时间倒退/异常（`nowMs` 非有限数）一律按「不节流」处理：宁可多拉一次，也不要永远跳过节流。
-   */
-  throttled(windowMs: number, nowMs: number): boolean {
-    if (this.lastPullAtMs <= 0) {
-      return false;
-    }
-    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) {
-      return false;
-    }
-    return nowMs - this.lastPullAtMs < windowMs;
-  }
-
-  /**
-   * 抢闸。**必须在调用方的第一个 `await` 之前调**（JS 单线程：只有 `await` 会让出执行权，
-   * 同步抢闸后第二个入口必然看得到「已在飞」）。
-   *
-   * 在飞 → `proceed: false` + 可读中文原因；**不碰** `lastPullAt`（跳过不是「刚刚拉过」）。
-   */
-  enter(nowMs: number): PullGateDecision {
-    const begin: SyncRunBegin = beginExclusive(this.run, SYNC_ACTION_PULL, nowMs);
-    if (!begin.ok) {
-      return { proceed: false, message: begin.message };
-    }
-    return { proceed: true, message: '' };
-  }
-
-  /**
-   * 记账：只有**真正发出**的 pull 拿到结果（成功或失败）才调；异常抛出、忙跳过、桥未就绪都不调。
-   *
-   * `nowMs` 非法（0/NaN/负数）回落到系统时钟：宁可记一个近似时间，也不要让节流永久失效。
-   */
-  markCompleted(nowMs: number): void {
-    this.lastPullAtMs = typeof nowMs === 'number' && Number.isFinite(nowMs) && nowMs > 0 ? nowMs : Date.now();
-  }
-
-  /** 放闸：只在**抢到闸那一次**的 `finally` 里调（幂等；异常/超时路径也必须走到）。 */
-  leave(): void {
-    endExclusive(this.run, SYNC_ACTION_PULL);
-  }
 }

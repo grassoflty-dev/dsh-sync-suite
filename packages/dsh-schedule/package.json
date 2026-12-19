@@ -1,0 +1,10 @@
+{
+  "name": "dsh-schedule",
+  "version": "1.0.0",
+  "description": "查看和编辑共享 Git 日程",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": { ".": "./index.mjs" },
+  "files": ["index.mjs", "lib", "cordis.patch.yml"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

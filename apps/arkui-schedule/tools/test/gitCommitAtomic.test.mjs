@@ -1,17 +1,3 @@
-// mod-app-git-commit-atomic：add→commit→push 串行闸的确定性并发回归。
-//
-// 背景（review of mod-app-chat-hide / 6b176d1）：BridgeGitRunner 把待提交路径缓冲在
-// 单例 pendingPaths，hideChat 与 syncCycle 各自 addPaths(...) → await → commit(...) 两次
-// 调用之间可以互相覆盖：隐藏行被并进 `[v2] sync N days`，或隐藏路径被同步提交吃掉，
-// 而 hideChat 照样返回 ok:true。修复采用形状 B：runner 实例持有一把 GitCommitLock，
-// 两个写口（hideChat 直接、syncCycle 经可选 GitPort.withWriteLock）把整段
-// add→commit→push 放进同一把闸；runner 的缓冲仍只在 commit 里排空一次。
-//
-// 本文件是**确定性**并发测试：用 deferred 钩子在「addPaths 之后、commit 之前」强制开窗，
-// 不用 sleep / 随机竞态。GCA-01 证明持闸写者不会被越过；GCA-02 是负控（去掉闸后同一
-// 交错必然损坏缓冲，证明测试对该突变敏感）；GCA-03 用真实的编译后 runCyclePure 证明
-// 同步周期确实走端口的写闸，并给出无闸负控；GCA-04 是接线守卫（任一写口摘掉
-// withWriteLock / runGitWrite 即红灯）。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -43,10 +29,10 @@ const src = (rel) => readFileSync(new URL(rel, ETS), 'utf8').replace(/\r\n/g, '\
 const { GitCommitLock } = await import('../.build/model/gitCommitLock.js');
 const { runCyclePure } = await import('../.build/model/syncCycle.js');
 
-const HIDE_PATH = 'chats/index.jsonl';
+const FIRST_PATH = 'timeline/2026-11-27/summary.json';
 const DAY = '2026-11-28';
 const TIMELINE_PATH = `timeline/${DAY}/records.json`;
-const HIDE_MESSAGE = 'chats: delete sess-1';
+const FIRST_MESSAGE = '[v2] sync 2 days';
 const SYNC_MESSAGE = '[v2] sync 1 days';
 
 function deferred() {
@@ -86,25 +72,25 @@ function recordingBridge() {
 
 // ---------------------------------------------------------------- GCA-01/02: forced interleaving
 
-test('GCA-01 locked writers: sync cannot enter addPaths inside hide add→commit→push', async () => {
+test('GCA-01 locked writers: sync cannot enter addPaths inside first add→commit→push', async () => {
   const lock = new GitCommitLock();
   assert.equal(lock.active(), 0, '前置条件：闸必须空闲');
   const bridge = recordingBridge();
-  const holdHide = deferred();
-  const hideAtAdd = deferred();
+  const holdFirst = deferred();
+  const firstAtAdd = deferred();
 
-  const hide = lock.run(async () => {
-    bridge.events.push('hide-enter');
-    await bridge.addPaths([HIDE_PATH]);
-    bridge.events.push('hide-at-add');
-    hideAtAdd.resolve();
-    await holdHide.promise; // 强制窗口：此刻任何无闸写者都会覆盖 pendingPaths
-    await bridge.commit(HIDE_MESSAGE);
+  const first = lock.run(async () => {
+    bridge.events.push('first-enter');
+    await bridge.addPaths([FIRST_PATH]);
+    bridge.events.push('first-at-add');
+    firstAtAdd.resolve();
+    await holdFirst.promise; // 强制窗口：此刻任何无闸写者都会覆盖 pendingPaths
+    await bridge.commit(FIRST_MESSAGE);
     await bridge.pushMain();
-    bridge.events.push('hide-done');
+    bridge.events.push('first-done');
   });
 
-  await hideAtAdd.promise;
+  await firstAtAdd.promise;
   const sync = lock.run(async () => {
     bridge.events.push('sync-enter');
     await bridge.addPaths([TIMELINE_PATH]);
@@ -116,42 +102,42 @@ test('GCA-01 locked writers: sync cannot enter addPaths inside hide add→commit
   await microtasks();
   assert.equal(
     bridge.events.includes(`add:${TIMELINE_PATH}`), false,
-    '同步周期不得在隐藏写者持闸期间触碰共享缓冲');
-  assert.equal(bridge.pending.length, 1, '隐藏路径仍独占缓冲');
-  assert.equal(bridge.pending[0], HIDE_PATH);
+    '同步周期不得在第一轮写者持闸期间触碰共享缓冲');
+  assert.equal(bridge.pending.length, 1, '第一轮路径仍独占缓冲');
+  assert.equal(bridge.pending[0], FIRST_PATH);
 
-  holdHide.resolve();
-  await Promise.all([hide, sync]);
+  holdFirst.resolve();
+  await Promise.all([first, sync]);
   assert.deepEqual(bridge.events, [
-    'hide-enter', `add:${HIDE_PATH}`, 'hide-at-add',
-    `commit:${HIDE_MESSAGE}`, 'push', 'hide-done',
+    'first-enter', `add:${FIRST_PATH}`, 'first-at-add',
+    `commit:${FIRST_MESSAGE}`, 'push', 'first-done',
     'sync-enter', `add:${TIMELINE_PATH}`, `commit:${SYNC_MESSAGE}`, 'push', 'sync-done'
   ]);
   assert.deepEqual(bridge.commits, [
-    { message: HIDE_MESSAGE, paths: [HIDE_PATH] },
+    { message: FIRST_MESSAGE, paths: [FIRST_PATH] },
     { message: SYNC_MESSAGE, paths: [TIMELINE_PATH] }
   ], '两次提交各带各的缓冲路径：共享 pendingPaths 不被另一写口覆盖；闸只消除缓冲竞态，'
-    + '落盘后被周期扫到的发现竞态由 mod-app-hide-commit-reconcile 在闸内对账处理');
+    + '落盘后被周期扫到的发现竞态由 mod-app-first-commit-reconcile 在闸内对账处理');
   assert.equal(lock.active(), 0, '闸必须在成功路径释放');
 });
 
 test('GCA-02 negative control: the same interleaving corrupts the buffer with the lock removed', async () => {
   // This is the mutation GCA-01 catches: drop withWriteLock from either writer.
   const bridge = recordingBridge();
-  const holdHide = deferred();
-  const hideAtAdd = deferred();
+  const holdFirst = deferred();
+  const firstAtAdd = deferred();
   const syncAtAdd = deferred();
   const holdSync = deferred();
 
-  const hide = (async () => {
-    await bridge.addPaths([HIDE_PATH]);
-    hideAtAdd.resolve();
-    await holdHide.promise;
-    await bridge.commit(HIDE_MESSAGE); // 此刻 pending 已被同步写口覆盖
+  const first = (async () => {
+    await bridge.addPaths([FIRST_PATH]);
+    firstAtAdd.resolve();
+    await holdFirst.promise;
+    await bridge.commit(FIRST_MESSAGE); // 此刻 pending 已被同步写口覆盖
     await bridge.pushMain();
   })();
 
-  await hideAtAdd.promise;
+  await firstAtAdd.promise;
   const sync = (async () => {
     await bridge.addPaths([TIMELINE_PATH]);
     syncAtAdd.resolve();
@@ -161,17 +147,17 @@ test('GCA-02 negative control: the same interleaving corrupts the buffer with th
   })();
 
   await syncAtAdd.promise;
-  holdHide.resolve(); // 隐藏提交先落地，但提交的是同步写口缓冲的路径
-  await hide;
-  holdSync.resolve(); // 隐藏提交完成后才放同步提交（仍拿到空缓冲）
+  holdFirst.resolve(); // 第一轮提交先落地，但提交的是同步写口缓冲的路径
+  await first;
+  holdSync.resolve(); // 第一轮提交完成后才放同步提交（仍拿到空缓冲）
   await sync;
 
   assert.deepEqual(bridge.commits[0],
-    { message: HIDE_MESSAGE, paths: [TIMELINE_PATH] },
+    { message: FIRST_MESSAGE, paths: [TIMELINE_PATH] },
     '无闸时时间线路径被提交在 `chats: delete <id>` 下（review 的点名坏结果）');
   assert.deepEqual(bridge.commits[1],
     { message: SYNC_MESSAGE, paths: [] },
-    '隐藏行留在工作区未提交，两个写口却都走完了成功路径');
+    '第一轮行留在工作区未提交，两个写口却都走完了成功路径');
 });
 
 test('GCA-02b negative control: an exception releases the lock (no deadlock on throw)', async () => {
@@ -278,9 +264,8 @@ test('GCA-03b negative control: the same compiled model without the port lock in
 
 // ---------------------------------------------------------------- GCA-04: wiring guards
 
-test('GCA-04 both writers take the same lock; buffer drain, subject and trailers unchanged', () => {
+test('GCA-04 sync takes the write lock; buffer drain, subject and trailers unchanged', () => {
   const lockSrc = src('model/gitCommitLock.ts');
-  const chatSrc = src('services/chatStore.ets');
   const cycleSrc = src('model/syncCycle.ts');
   const runnerSrc = src('services/gitRunner.ets');
 
@@ -291,24 +276,6 @@ test('GCA-04 both writers take the same lock; buffer drain, subject and trailers
   assert.match(runnerSrc, /private readonly writeLock: GitCommitLock = new GitCommitLock\(\)/);
   assert.match(runnerSrc, /withWriteLock<T>\(task: \(\) => Promise<T>\): Promise<T>/);
   assert.match(runnerSrc, /return this\.writeLock\.run\(task\)/, 'runner 只有一把实例级闸');
-
-  const hideBody = chatSrc.slice(chatSrc.indexOf('async hideChat('));
-  const lockAt = hideBody.indexOf('bridgeGitRunner.withWriteLock(');
-  const addAt = hideBody.indexOf('addPaths([HIDE_INDEX_PATH])', lockAt);
-  const commitAt = hideBody.indexOf('commit(message)', addAt);
-  const pushAt = hideBody.indexOf('pushMain()', commitAt);
-  assert.ok(lockAt >= 0 && addAt > lockAt && commitAt > addAt && pushAt > commitAt,
-    'hideChat 必须把 add→commit→push 全部包进同一把闸');
-  // 只扫 withWriteLock 之后的尾巴：空 subject 早退也有 'commit'，
-  // 不切片则「catch 里所有失败都归 push」的突变会假绿。
-  const lockCatchBody = hideBody.slice(lockAt);
-  assert.match(lockCatchBody, /this\.hideFailure\('commit'\)/,
-    '闸内 catch 仍须保留 commit 失败分支');
-  assert.match(lockCatchBody, /this\.hideFailure\('push'\)/,
-    '闸内 catch 仍须保留 push 失败分支');
-  assert.match(hideBody, /hideCommitMessageOf\(safeId\)/, 'subject 仍由纯模型给出');
-  assert.equal(/dsh-dots-chat-(export|sync):/.test(chatSrc), false,
-    '隐藏提交绝不能带会话发布尾注');
 
   assert.match(cycleSrc, /withWriteLock\?<T>\(task: \(\) => Promise<T>\): Promise<T>;/);
   assert.match(cycleSrc, /async function runGitWrite<T>\(port: GitPort, task: \(\) => Promise<T>\): Promise<T>/);

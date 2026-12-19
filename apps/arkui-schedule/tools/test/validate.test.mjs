@@ -127,7 +127,7 @@ export struct Handwriting {
   "src": ["pages/Index", "pages/Edit", "pages/Handwriting"]
 }`,
     'entry/src/main/resources/rawfile/git/isomorphic-git.js': bigIsomorphicGit,
-    'entry/src/main/resources/rawfile/git/git-bridge.js': `globalThis.DshGitBridge = { version: 'fixture' };\n`,
+    'entry/src/main/resources/rawfile/git/git-bridge.js': `globalThis.ScheduleGitBridge = { version: 'fixture' };\n`,
     'entry/src/main/resources/rawfile/git/index.html': `<!doctype html>
 <html>
   <body>

@@ -1,3 +1,5 @@
+> 历史归档。旧版功能、开发流程与配置说明已停用，现行说明见 [项目首页](../README.md)。
+
 # 实施契约（CONTRACT v1）
 
 > 唯一需求基准是 `C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite\BRIEF.md`。

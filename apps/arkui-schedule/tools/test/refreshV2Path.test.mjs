@@ -1,7 +1,3 @@
-// mod-app-refresh-v2-path（R9 / audit-sync R6）：下拉刷新、桥就绪启动、聊天页下拉
-// 必须跑**与自动周期同一条** v2 周期（单飞协调器 + runConfiguredCycle），
-// 不能再调 v1 `syncController.pullNow()/pullOnStartup()`；也不许因此新增任何手动同步 / 导出按钮。
-// 前置：node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,7 +12,6 @@ const readSrc = (rel) => stripComments(readFileSync(join(ETS, rel), 'utf8'));
 
 const INDEX = readSrc('pages/Index.ets');
 const PANE = readSrc('pages/panes/SchedulePane.ets');
-const CHATS = readSrc('pages/Chats.ets');
 const HOME = readSrc('pages/Home.ets');
 
 const countOf = (text, needle) => text.split(needle).length - 1;
@@ -45,11 +40,6 @@ test('RV-01 页面里不再有 v1 pull 调用（pullNow / pullOnStartup 回归�
   assert.deepEqual(offenders, [], `这些页面仍在跑 v1 pull：${offenders.join(', ')}`);
 });
 
-test('RV-02 Chats 页彻底不再依赖 v1 syncController', () => {
-  assert.ok(!CHATS.includes('services/syncController'),
-    'Chats 页不应再 import v1 syncController（下拉已改走 v2 周期）');
-});
-
 // ---------------------------------------------------------- 2. 三条入口都走单飞协调器
 
 test('RV-03 Index：启动 / 下拉都经协调器跑 runConfiguredCycle', () => {
@@ -70,26 +60,10 @@ test('RV-03 Index：启动 / 下拉都经协调器跑 runConfiguredCycle', () =>
 test('RV-04 SchedulePane：下拉 / 桥就绪共用同一个周期入口，且只有一个实现', () => {
   assert.ok(PANE.includes('globalRefreshCoordinator.runOnce({'),
     'SchedulePane 下拉必须经协调器');
-  const at = PANE.indexOf('private onBridgeReady(');
-  assert.ok(at > 0);
-  const body = PANE.slice(at, at + 900);
-  assert.ok(body.includes('this.onPullRefresh()'), '桥就绪后必须走 onPullRefresh()');
-  assert.ok(!body.includes('pullOnStartup'), '桥就绪不得再调 v1 pullOnStartup');
+  assert.equal(countOf(HOME, 'GitBridgeHost({'), 1);
+  assert.equal(countOf(PANE, 'GitBridgeHost({'), 0);
+  assert.match(HOME, /homeStartupSync\.onBridgeReady\(\)/);
 });
-
-test('RV-05 Chats：下拉跑 v2 周期并保留 typed 失败提示', () => {
-  assert.ok(CHATS.includes('globalRefreshCoordinator.runOnce({'),
-    'Chats 下拉必须经协调器（与自动周期同一把单飞闸）');
-  assert.ok(CHATS.includes('syncProtocolStore.runConfiguredCycle()'),
-    'Chats 下拉必须跑 v2 周期');
-  assert.ok(CHATS.includes('同步失败：${describeError(error)}'),
-    '协调器自身抛错时仍要给出 typed 原因，不得改成通用文案');
-  const at = CHATS.indexOf('private async pullAndReload(');
-  const body = CHATS.slice(at, at + 1500);
-  assert.ok(body.includes('await this.reload()'), '周期结束后仍要重读本地索引');
-});
-
-// ---------------------------------------------------------- 3. 自动触发器仍在（注释与事实一致）
 
 test('RV-06 四类自动触发都是真实存在的（Home 的 runOnce 触发名）', () => {
   for (const trigger of ['cold-launch', 'foreground', 'network', 'pull']) {
@@ -103,7 +77,7 @@ test('RV-06 四类自动触发都是真实存在的（Home 的 runOnce 触发名
 });
 
 test('RV-07 没有借这次改动新增手动同步 / 导出按钮', () => {
-  for (const [name, source] of [['Index', INDEX], ['SchedulePane', PANE], ['Chats', CHATS]]) {
+  for (const [name, source] of [['Index', INDEX], ['SchedulePane', PANE]]) {
     // 静态守卫：这些页面不得出现「立即同步 / 手动同步 / 导出」形状的控件文案。
     assert.ok(!/['"`](立即同步|手动同步|同步全部|导出备份)['"`]/.test(source),
       `${name} 出现了新的手动同步 / 导出控件文案`);

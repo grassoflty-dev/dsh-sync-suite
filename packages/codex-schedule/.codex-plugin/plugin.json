@@ -1,0 +1,11 @@
+{
+  "name": "git-schedule",
+  "version": "1.0.0",
+  "description": "按日期查看、新建和编辑与平板同步的 Git 日程。",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "日程",
+    "shortDescription": "通过私有 Git 仓库与平板共享日程"
+  }
+}

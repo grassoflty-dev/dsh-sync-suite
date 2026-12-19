@@ -114,6 +114,19 @@ const fail = (message) => {
 
 if (mode === 'harmony') {
   const pages = entries.get('resources/base/profile/main_pages.json')
+  const forbidden = /dsh-payload|libnode\.so|node[-_]bridge|rawfile\/boot\.html/i
+  const disabled = /pages\/(LocalHost|LocalProvider|Chats|ChatDetail|RemoteControl|Instances)\b/
+
+  if (Array.from(entries.keys()).some(name => forbidden.test(name)) ||
+      disabled.test(pages?.toString('utf8') ?? '') ||
+      /EmbeddedHost|peerPublish|chat-sessions/.test(entries.get('ets/modules.abc')?.toString('latin1') ?? ''))
+  {
+    fail('安装包仍包含旧宿主、会话或远控入口')
+  }
+  else
+  {
+    ok('未发现旧宿主载荷、会话或远控入口')
+  }
   if (pages === undefined) {
     fail('缺少 resources/base/profile/main_pages.json')
   } else {

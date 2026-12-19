@@ -1,3 +1,5 @@
+> 历史归档。旧版功能、开发流程与配置说明已停用，现行说明见 [项目首页](../README.md)。
+
 # DSH 重启后复测清单（远程访问域）
 
 > 背景：桌面 profile 的插件是 **junction 链接**（`~/.dsh/profiles/desktop/package.json` 里

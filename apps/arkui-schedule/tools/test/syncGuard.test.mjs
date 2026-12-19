@@ -19,7 +19,6 @@ const {
   SYNC_BUSY_CODE,
   SYNC_ACTION_PULL,
   SYNC_ACTION_PUSH,
-  SYNC_ACTION_REGISTER,
   SYNC_ACTION_STATUS,
   busyRejection,
   describeElapsed,
@@ -133,14 +132,8 @@ describe('busyRejection：重入闸的纯函数判定', () => {
     assert.ok(pushing.includes('还没结束') && pushing.includes('拉取'), pushing);
   });
 
-  test('设备登记也是写动作：与 pull / push 互斥，重复登记也拒', () => {
-    assert.notEqual(busyRejection(run(SYNC_ACTION_REGISTER, 1000), SYNC_ACTION_PULL, 2000), '');
-    assert.notEqual(busyRejection(run(SYNC_ACTION_PULL, 1000), SYNC_ACTION_REGISTER, 2000), '');
-    assert.notEqual(busyRejection(run(SYNC_ACTION_REGISTER, 1000), SYNC_ACTION_REGISTER, 2000), '');
-  });
-
   test('status 只读 → 任何写动作在跑时都放行（不拦状态刷新）', () => {
-    for (const action of [SYNC_ACTION_PULL, SYNC_ACTION_PUSH, SYNC_ACTION_REGISTER]) {
+    for (const action of [SYNC_ACTION_PULL, SYNC_ACTION_PUSH]) {
       assert.equal(busyRejection(run(action, 1000), SYNC_ACTION_STATUS, 2000), '');
     }
   });
@@ -154,7 +147,6 @@ describe('busyRejection：重入闸的纯函数判定', () => {
     const messages = [
       busyRejection(run(SYNC_ACTION_PULL, 1000), SYNC_ACTION_PULL, 2000),
       busyRejection(run(SYNC_ACTION_PUSH, 1000), SYNC_ACTION_PULL, 2000),
-      busyRejection(run(SYNC_ACTION_REGISTER, 1000), SYNC_ACTION_PUSH, 2000)
     ];
     for (const message of messages) {
       assert.equal(/E_[A-Z_]+/.test(message), false, '不得出现裸错误码：' + message);

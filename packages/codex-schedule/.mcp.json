@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "schedule": {
+      "cwd": ".",
+      "command": "node",
+      "args": ["./server.mjs"]
+    }
+  }
+}

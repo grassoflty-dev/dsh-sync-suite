@@ -37,7 +37,7 @@ function fromB64(text) {
 
 /** 构造 ArkTS 侧的 host 代理（只实现 zip 需要的 4 个方法）。 */
 function installHost() {
-  globalThis.dshGitHost = {
+  globalThis.scheduleGitHost = {
     fileExists(path) {
       return memFs.has(path) || [...memFs.keys()].some((key) => key.startsWith(`${path}/`));
     },
@@ -75,8 +75,8 @@ function loadBridge() {
 
   installHost();
   require(joinPath(bridgeDir, 'git-bridge.js'));
-  const loaded = globalThis.DshGitBridge;
-  assert.equal(typeof loaded, 'object', 'git-bridge.js 必须暴露 DshGitBridge');
+  const loaded = globalThis.ScheduleGitBridge;
+  assert.equal(typeof loaded, 'object', 'git-bridge.js 必须暴露 ScheduleGitBridge');
   assert.equal(typeof loaded.internals.zipUpsert, 'function', 'internals 必须暴露 zipUpsert（供 Node 单测）');
   return loaded;
 }

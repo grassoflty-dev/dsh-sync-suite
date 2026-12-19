@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ETS_ROOT, readApiPage, readExportPage, readSettingsFile, readSettingsPage, readSettingsRoot, readSettingsSources } from './settingsSources.mjs';
+import { ETS_ROOT, readApiPage, readExportPage, readSettingsFile, readSettingsRoot, readSettingsSources } from './settingsSources.mjs';
 import { countRows, rowBindingRe } from './helpers/settingsRowBinding.mjs';
 
 const FILES = [
@@ -15,13 +15,10 @@ const FILES = [
   'pages/SettingsSync.ets',
   'pages/SettingsExportImport.ets',
   'pages/SettingsApi.ets',
-  'components/settings/SettingsHost.ets',
   'components/settings/SettingsBits.ets',
   'components/settings/SyncSection.ets',
   'components/settings/AiSection.ets',
-  // RemoteSection.ets 随 mod-settings-remote-dedupe 删除（配置统一在 pages/Instances）
   'components/settings/DataSection.ets',
-  'components/settings/AboutSection.ets',
   'components/ExportImportPanel.ets', // 由 DataSection 直接渲染，属设置页界面树
   'services/syncStatusStore.ets'       // 设置页/首页共用的状态行文案来源
 ];
@@ -233,31 +230,17 @@ test('C4 AI 配置无「高级」按钮与手输模型名文案，预设服务/�
   assert.match(aiCode, /\.type\(InputType\.Password\)/, 'API Key 仍以密码框掩码显示');
 });
 
-// ---------------------------------------------------------------- mod-settings-root
-//
-// 旧断言组（组锚点 5 段、长滚动五组）随实现迁到 SettingsHost，原来的文本断言在
-// readSettingsPage() 换锚点后逐字保留、没有删。下面三条是新增的正向断言，钉住新结构：
-// C5 恰好四行 + 摘要来源 + 「删除实例」行绝迹（不是「只有四个字」的空壳），
-// C6 根页不渲染任何 section body，C7 四个设置子页 + Instances 在两份 main_pages.json 都登记
-// （页数 12 / 13 与 validate-app 一致）。删除实例子页已随 mod-app-instance-delete-in-row 删除。
-// 设置入口唯一性继续由 uiTokens.test.mjs 的 U-S4 `settingsPushFiles() === ['Home.ets']` 钉住，
-// 本文件不重复、也不放宽那条断言。
-
-test('C5 根页恰好四行菜单：标题 / 摘要来源 / 页脚版本号，且「删除实例」行已不存在', () => {
+test('C5 根页恰好三行菜单：标题 / 摘要来源 / 页脚版本号，且「删除实例」行已不存在', () => {
   const root = readSettingsRoot();
-  assert.equal(countRows(root), 4, '根页只能有四行菜单（删除实例已移到实例列表的每一行）');
+  assert.equal(countRows(root), 3, '根页只能有三行菜单');
   for (const [title, summary, route] of [
     ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
-    ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
     ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
     ['模型', 'apiSummary', 'ROUTE_API']
   ]) {
     assert.match(root, rowBindingRe(title, summary, route),
       `缺少「${title}」行或其摘要接线`);
   }
-  // 第五行「删除实例」随 mod-app-instance-delete-in-row 删除：行内删除在 InstancesPane 的每一行上
-  // （bindSheet 两步确认，文案来自 deletePlanOf()）。根页不得再出现这一行，也不得再引用已删子页的
-  // 路由常量——旧入口回潮就红（四行集合因此是确定的一集，不只是数出来的四条）。
   assert.equal(/title: '删除实例'|ROUTE_INSTANCE_DELETE/.test(withoutComments(root)), false,
     '根页不得再有「删除实例」行或 ROUTE_INSTANCE_DELETE');
   // 摘要来源必须读真实持久化状态，不允许写死文案。
@@ -265,7 +248,6 @@ test('C5 根页恰好四行菜单：标题 / 摘要来源 / 页脚版本号，�
   assert.match(root, /syncRowSummary\(\s*settings\.lastSyncAt, settings\.lastSyncError, syncStatusStore\.latestAttempt\(\)\s*\)/,
     '同步行摘要来源必须是权威最新尝试');
   assert.match(root, /repoHostOf\(settings\.repoUrl\)/, '同步行的仓库主机来源');
-  assert.match(root, /instanceStore\.list\(\)\.length/, '实例行计数来源');
   assert.match(root, /dataRowSummary\(/, '数据行摘要来源');
   assert.match(root, /LAST_EXPORT_AT_KEY/, '导出时刻键');
   assert.match(root, /LAST_IMPORT_AT_KEY/, '导入时刻键');
@@ -281,29 +263,26 @@ test('C6 根页不渲染任何 section body（也不直接挂实现宿主）', (
   ]) {
     assert.equal(root.includes(token), false, `根页不得渲染 ${token}`);
   }
-  // 旧五组锚点也绝不在根页复活：那会退回长滚动、破坏四行菜单。
+  // 旧五组锚点也绝不在根页复活：那会退回长滚动、破坏三行菜单。
   for (const token of ['CompactBody()', 'WideBody()', 'GroupAnchorBar()', 'SaveButton()']) {
     assert.equal(root.includes(`this.${token}`), false, `根页不得调用 ${token}`);
   }
 });
 
-test('C7 四个设置子页（+ Instances）在两份页面清单都登记（main 12 / harmony 15，含 LocalHost 与 LocalProvider）', () => {
+test('C7 两份清单都包含全部设置页面', () =>
+{
   const readPages = (relative) => JSON.parse(readFileSync(join(ETS_ROOT, '..', 'resources', relative), 'utf8')).src;
   const main = readPages('base/profile/main_pages.json');
   const harmony = readPages('../../harmony/resources/base/profile/main_pages.json');
   for (const route of [
     'pages/Settings', 'pages/SettingsSync', 'pages/SettingsExportImport',
-    'pages/SettingsApi', 'pages/Instances'
+    'pages/SettingsApi'
   ]) {
     assert.ok(main.includes(route), `main 清单缺少 ${route}`);
     assert.ok(harmony.includes(route), `harmony 清单缺少 ${route}`);
   }
-  assert.equal(main.length, 12, 'main 清单应为 12 页（原 9 + 三个设置子页）');
-  assert.equal(harmony.length, 15, 'harmony 清单应为 15 页（main 12 + Handwriting + LocalHost + LocalProvider）');
-  assert.ok(harmony.includes('pages/LocalHost'),
-    'harmony 清单必须登记 pages/LocalHost（b64 内嵌宿主页）');
-  assert.ok(harmony.includes('pages/LocalProvider'),
-    'harmony 清单必须登记 pages/LocalProvider（b65 本机 DSH 模型页；仅鸿蒙）');
+  assert.equal(main.length, 8);
+  assert.deepEqual([...harmony].sort(), [...main, 'pages/Handwriting'].sort());
   assert.equal(new Set(main).size, main.length, 'main 清单不得重复登记');
   // 删除实例子页已删除：两份清单都不得再登记它（否则打包会因缺文件失败、或留下一条死路由）。
   assert.equal(main.some((page) => page.includes('SettingsInstances'))

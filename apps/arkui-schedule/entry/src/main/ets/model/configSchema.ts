@@ -9,8 +9,6 @@
  * 的「版本标记 + 未知版本只读门槛」先例与 `model/freshStart.ts` 的纯决策 + typed 结果写法：
  * 未知版本**绝不覆盖**、绝不抛到 UI。
  *
- * 信封约定：沿用仓库既有的 `{v:1,items}` / `{v:1,applied}` 数据信封（instanceStore /
- * remoteAnnounceStore）的键名 `v` 与起始版本 1，配置信封为 `{v:1,values:{...}}`。
  * 版本只住在信封里；旧的无版本 store 是一张扁平 `Record<string, ConfigValue>`。
  */
 

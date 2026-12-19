@@ -1,23 +1,3 @@
-/**
- * 首页全局下拉刷新的纯编排（mod-home-global-refresh / P1-D）。
- *
- * 为什么要有这一层：ArkUI 不能进 Node 单测，而「一次下拉 ⇒ 一个周期 ⇒ 四个读回」这条
- * 不变量必须能用 spy 断言调用次数与顺序。这里把副作用全部注入（`GlobalRefreshHooks`），
- * 只保留两件纯逻辑：
- *   ① **单飞 + 共享 Promise**：两个手势（首页外壳的下拉 / 日程面板自己的下拉）同时到达时，
- *      第二个直接 `await` 第一个的在飞 Promise——周期只跑一次、四个读回只跑一次，
- *      但第二个调用方**不会**被静默跳过，它拿到同一份已完成结果；
- *   ② **固定顺序**：周期 settle 之后依次 日程 → dots → 同步会话 → 状态存储（最后），
- *      且这份读回清单住在 `execute()` 的 `finally` 里——抛错也照样按序读回四个面，
- *      因此状态行与三个列表看到的是同一次周期的结果（即使周期只写了一半）。
- *
- * 复用 `model/syncGuard.ts` 的 `beginExclusive` / `endExclusive` 作为单飞闸原语
- * （与启动 pull 的 `PullGate` 同一套语义），**不另造状态机、不实现第二份同步**：
- * 真正的周期由调用方注入（ETS 侧就是 `syncProtocolStore.runConfiguredCycle()`）。
- *
- * 失败只有一个落点：周期返回失败结果走 `commitStatus`，抛错走 `reportFailure`，
- * 二者互斥且都只写唯一的状态存储（ETS 侧 `syncStatusStore`），本层不 toast、不生成第二份错误文案。
- */
 import { beginExclusive, endExclusive, idleRunState } from './syncGuard';
 import type { SyncRunState } from './syncGuard';
 
@@ -62,12 +42,6 @@ export interface RefreshCycleResult {
   attempts: number;
 }
 
-/**
- * 一次全局刷新要注入的全部副作用。ETS 侧接真实 store / 面板 tick；Node 测试传 spy。
- *
- * `reloadSchedule` / `reloadDots` / `reloadCloudChat` 是三个面板「从磁盘/store 重读」的钩子，
- * `commitStatus` 是第四个（状态存储最后写）——顺序由本层固定，注入方不能改。
- */
 export interface GlobalRefreshHooks {
   /** 唯一同步周期入口（ETS 注入 `syncProtocolStore.runConfiguredCycle`）。 */
   runCycle: () => Promise<RefreshCycleResult | null>;
@@ -75,11 +49,7 @@ export interface GlobalRefreshHooks {
   markSyncing?: () => void;
   /** ① 日程面板重读 timelineStore。 */
   reloadSchedule?: () => void;
-  /** ② dots 面板重读 chatStore（kind=dots）。 */
-  reloadDots?: () => void;
-  /** ③ 同步会话面板重读 chatStore（kind=cloud）。 */
-  reloadCloudChat?: () => void;
-  /** ④ 状态存储最后写（ETS 注入 `syncStatusStore.fromCycle` + 状态行重读 tick）。 */
+  /** ② 状态存储最后写（ETS 注入 `syncStatusStore.fromCycle` + 状态行重读 tick）。 */
   commitStatus?: (result: RefreshCycleResult | null) => void;
   /** 周期抛错时的 typed 失败唯一落点（与 commitStatus 互斥，恰好走一条）。 */
   reportFailure?: (reason: string) => void;
@@ -139,18 +109,10 @@ function repoBlocked(hooks: GlobalRefreshHooks): boolean {
   return hooks.isRepoBlocked !== undefined && hooks.isRepoBlocked();
 }
 
-/**
- * 单飞协调器：一个实例全 App 共用（ETS 侧导出单例）。
- *
- * `configure()` 由 Home 在 `aboutToAppear()` 调一次，登记「四个读回 + 状态提交」的完整钩子；
- * 日程面板自己的下拉只传**覆盖项**（它自己的 reload / 状态 @State），其余两个面板的读回
- * 仍来自 Home 登记的那份——于是无论哪个手势先到，四个面都会被重读一次。
- */
 export class GlobalRefreshCoordinator {
   private run: SyncRunState = idleRunState();
   /** 在飞的唯一 Promise：`null` = 空闲。第二个下拉直接 await 它，不另起周期。 */
   private inFlight: Promise<GlobalRefreshOutcome> | null = null;
-  /** Home 登记的完整钩子（含 dots / cloud 读回），面板下拉传覆盖项时继承它。 */
   private configured: GlobalRefreshHooks | null = null;
   /** 最近一次**真正发起**周期的进程内时刻（epoch ms；`null` = 本进程还没跑过）。 */
   private lastAttemptMs: number | null = null;
@@ -208,8 +170,6 @@ export class GlobalRefreshCoordinator {
       runCycle: runCycle,
       markSyncing: overrides?.markSyncing ?? base?.markSyncing,
       reloadSchedule: overrides?.reloadSchedule ?? base?.reloadSchedule,
-      reloadDots: overrides?.reloadDots ?? base?.reloadDots,
-      reloadCloudChat: overrides?.reloadCloudChat ?? base?.reloadCloudChat,
       commitStatus: overrides?.commitStatus ?? base?.commitStatus,
       reportFailure: overrides?.reportFailure ?? base?.reportFailure,
       isRepoBlocked: overrides?.isRepoBlocked ?? base?.isRepoBlocked,
@@ -222,7 +182,7 @@ export class GlobalRefreshCoordinator {
    * 发起或跟随一次全局刷新。
    *
    * 在飞时**共享同一个 Promise**（不是静默返回 skipped）：第二个手势 await 到同一结果，
-   * 周期与四个读回都只发生一次；调用方据此复位自己的转圈即可。
+   * 周期与日程和状态读回都只发生一次；调用方据此复位自己的转圈即可。
    */
   async runOnce(
     overrides?: Partial<GlobalRefreshHooks>,
@@ -257,12 +217,11 @@ export class GlobalRefreshCoordinator {
   }
 
   /**
-   * 真正的编排：一个周期 →（无论成败）按序四个读回 → 单一失败落点。
+   * 真正的编排：一个周期 →（无论成败）按序日程和状态读回 → 单一失败落点。
    *
-   * 四个读回**只写在 `finally`**：周期抛错时旧实现会在 catch 里提前 return，
-   * 把三个列表留在周期之前的旧快照；现在 catch 只记录 typed 原因，
+   * 日程和状态读回**只写在 `finally`**：周期抛错时旧实现会在 catch 里提前 return，
+   * 把日程列表留在周期之前的旧快照；现在 catch 只记录 typed 原因，
    * 真正的状态面写入（失败走 reportFailure / 成功走 commitStatus）也在 finally 的最后一步。
-   * 因此成功与抛错两条路径都恰好按 日程 → dots → 云端 → 状态 各读回一次。
    */
   private async execute(
     hooks: GlobalRefreshHooks,
@@ -284,20 +243,12 @@ export class GlobalRefreshCoordinator {
     try {
       result = await hooks.runCycle();
     } catch (error) {
-      // 只记 typed 原因，**不 return**：return 会跳过 finally 的四个读回（P1-D 的 Minor 1）。
       thrown = true;
       thrownReason = reasonOf(error);
     } finally {
-      // 固定顺序（注入方不能改）：日程 → dots → 云端 → 状态存储最后。
       // 状态这一步互斥：抛错只走 reportFailure，不再写 commitStatus（失败仍只有一个落点）。
       if (hooks.reloadSchedule !== undefined) {
         hooks.reloadSchedule();
-      }
-      if (hooks.reloadDots !== undefined) {
-        hooks.reloadDots();
-      }
-      if (hooks.reloadCloudChat !== undefined) {
-        hooks.reloadCloudChat();
       }
       if (thrown) {
         const repoCode: string = repoBlockCodeOf(thrownReason);

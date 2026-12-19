@@ -37,7 +37,7 @@ const SETTINGS_STORE = readEts('services/settingsStore.ets');
 const SYNC_PAGE = readEts('pages/SettingsSync.ets');
 const PURE = readEts('model/repoConfigured.ts');
 
-const REPO = 'https://gitee.com/ding_haoran/dsh-dots-test.git';
+const REPO = 'https://gitee.com/example/schedule-test.git';
 const TOKEN = 'x'.repeat(32); // 形状占位，不是任何真实凭据
 const FLAT = { repoUrl: REPO, token: TOKEN, authMode: 'https' };
 
@@ -114,7 +114,7 @@ test('C4 被隐私阻断的仓库 ⇒ 已配置 AND 阻断，文案不是「未�
   assert.match(text, /阻断/);
   assert.equal(text.includes('未配置'), false, '阻断 ≠ 未配置，绝不能混为一谈');
   // 推送许可仍是独立的 privacy lane，没有因为新判据被删掉或放宽。
-  assert.match(CYCLE_STORE, /repoVisibilityChecker\.guardPush\(\)/);
+  assert.match(CYCLE_STORE, /repoVisibilityChecker\.guardPush\(repoConfig\)/);
   assert.match(CYCLE_STORE, /if \(!guard\.allowed\)/);
   assert.match(PURE, /repoCycleGuard/);
 });

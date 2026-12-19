@@ -1,15 +1,15 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * `git-bridge.js` 的真实行为测试（Node，无需网络、不写真实 profile）。
  *
  * 覆盖：
  * 1. vendored `isomorphic-git.js`（1.25.3 UMD）在 Node 下真实加载，核心 API 存在；
  * 2. 桥的 fs 适配器 + `init`/`status`/`log`/`currentBranch`/`resolveRef` 在**真实 git 仓库**上跑通
- *    （仓库由系统 git 建立，桥通过 `dshGitHost` 同步代理读写同一份文件）；
+ *    （仓库由系统 git 建立，桥通过 `scheduleGitHost` 同步代理读写同一份文件）；
  * 3. 桥的 http 适配器：`httpRequest` → `onHttpResult` 回传 404/401 时状态码正确透传，
  *    认证失败时 token 只出现在 Authorization 头、不出现在错误信息里；
  * 4. `push` 的路径限定与前置校验（无 repoUrl / 未初始化时给出中文错误）；
- * 5. `index.html` 的脚本顺序与 `DshGitBridge` 暴露；两个 rawfile JS 通过 `node --check`；
+ * 5. `index.html` 的脚本顺序与 `ScheduleGitBridge` 暴露；两个 rawfile JS 通过 `node --check`；
  * 6. 内部纯函数（base64/utf8/jsonl 并集/克隆后本地文件补回）单测。
  */
 import assert from 'node:assert/strict';
@@ -148,9 +148,9 @@ function createFakeHost(repoRoot, responseProvider) {
       calls.push(['httpRequest', id]);
       httpRequests.push({ id, options });
       const response = responseProvider(id, options);
-      // 与 ArkTS 一致：异步完成后通过 runJavaScript 调 window.DshGitBridge.onHttpResult
+      // 与 ArkTS 一致：异步完成后通过 runJavaScript 调 window.ScheduleGitBridge.onHttpResult
       Promise.resolve().then(() => {
-        globalThis.DshGitBridge.onHttpResult(JSON.stringify({ ...response, id }));
+        globalThis.ScheduleGitBridge.onHttpResult(JSON.stringify({ ...response, id }));
       });
     },
     onEvent(json) {
@@ -179,11 +179,11 @@ const nodeRequire = createRequire(import.meta.url);
  * 使用 vm.runInThisContext 模拟 WebView 的经典脚本加载语义（非 ESM）。
  */
 function loadBridge(host) {
-  globalThis.dshGitHost = host;
-  delete globalThis.DshGitBridge;
+  globalThis.scheduleGitHost = host;
+  delete globalThis.ScheduleGitBridge;
   vm.runInThisContext(readFileSync(BRIDGE_PATH, 'utf8'), { filename: BRIDGE_PATH });
-  assert.equal(typeof globalThis.DshGitBridge, 'object', 'git-bridge.js 应暴露 globalThis.DshGitBridge');
-  return globalThis.DshGitBridge;
+  assert.equal(typeof globalThis.ScheduleGitBridge, 'object', 'git-bridge.js 应暴露 globalThis.ScheduleGitBridge');
+  return globalThis.ScheduleGitBridge;
 }
 
 let requestSeq = 0;
@@ -261,7 +261,7 @@ describe('vendored isomorphic-git UMD', () => {
 
 describe('fs 桥（真实 git 仓库）', () => {
   test('init/status/log/currentBranch/resolveRef 都经过宿主代理并读出真实仓库状态', async () => {
-    const work = makeTempDir('dsh-git-bridge-');
+    const work = makeTempDir('schedule-git-bridge-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     mkdirSync(repoRoot, { recursive: true });
 
@@ -349,8 +349,40 @@ describe('fs 桥（真实 git 仓库）', () => {
     );
   });
 
+  test('初次绑定后拒绝跨仓库传输，校验前不触碰远端或日程', async () =>
+  {
+    const work = makeTempDir('schedule-binding-');
+    const root = toPosix(join(work, 'git-repo'));
+    const original = 'https://github.com/example/first.git';
+    const other = 'https://github.com/example/second.git';
+    const record = join(root, 'timeline/2026-12-01/records.json');
+    const fixture = createFakeHost(root, () =>
+    {
+      throw new Error('跨仓库操作不应发起请求');
+    });
+    const host = fixture.host;
+    const bridge = loadBridge(host);
+    const args = { repoUrl: other, autoInit: 'true', fetchRemote: 'true' };
+    const operations = ['clone', 'status', 'fetch', 'push', 'remoteLayout', 'addCommit'];
+
+    await expectOk(bridge, host, 'init', { repoUrl: original, branch: 'main' });
+    mkdirSync(dirname(record), { recursive: true });
+    writeFileSync(record, 'local-only');
+    await expectOk(bridge, host, 'status', { repoUrl: original.slice(0, -4) + '/', autoInit: 'true' });
+    for (const op of operations)
+    {
+      const outer = op === 'clone' || op === 'status' ? op : 'v2Git';
+      const error = await expectFail(bridge, host, outer, { ...args, op });
+
+      assert.equal(error.code, 'E_REPO_MISMATCH');
+    }
+    assert.equal(fixture.httpRequests.length, 0);
+    assert.equal(readFileSync(record, 'utf8'), 'local-only');
+    assert.equal(runGit(['-C', root, 'remote', 'get-url', 'origin'], work).trim(), original);
+  });
+
   test('在空目录上 init → 生成 .git 配置与 HEAD，status 返回已初始化', async () => {
-    const work = makeTempDir('dsh-git-init-');
+    const work = makeTempDir('schedule-git-init-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host } = createFakeHost(repoRoot, () => {
       throw new Error('本用例不应发起 HTTP 请求');
@@ -380,7 +412,7 @@ describe('fs 桥（真实 git 仓库）', () => {
   });
 
   test('未知 op / 非法 JSON 返回 E_GIT 中文错误且 call 不抛异常', async () => {
-    const work = makeTempDir('dsh-git-ops-');
+    const work = makeTempDir('schedule-git-ops-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host, events } = createFakeHost(repoRoot, () => {
       throw new Error('本用例不应发起 HTTP 请求');
@@ -401,9 +433,9 @@ describe('fs 桥（真实 git 仓库）', () => {
     assert.match(invalid.error.message, /JSON/);
 
     // 宿主未注册时不得抛异常（没有回传通道，只能静默失败）
-    delete globalThis.dshGitHost;
+    delete globalThis.scheduleGitHost;
     assert.doesNotThrow(() => bridge.call(JSON.stringify({ id: 'no-host', op: 'status', args: {} })));
-    globalThis.dshGitHost = host;
+    globalThis.scheduleGitHost = host;
   });
 });
 
@@ -411,7 +443,7 @@ describe('fs 桥（真实 git 仓库）', () => {
 
 describe('http 桥（不联网，宿主回传伪造响应）', () => {
   test('clone 遇 404：URL/方法正确、statusCode 透传、中文 E_HTTP', async () => {
-    const work = makeTempDir('dsh-git-http404-');
+    const work = makeTempDir('schedule-git-http404-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host, httpRequests } = createFakeHost(repoRoot, (id, options) => ({
       statusCode: 404,
@@ -441,7 +473,7 @@ describe('http 桥（不联网，宿主回传伪造响应）', () => {
   });
 
   test('401：onAuth 用 x-access-token + token 重试，最终 E_AUTH 且不泄漏 token', async () => {
-    const work = makeTempDir('dsh-git-http401-');
+    const work = makeTempDir('schedule-git-http401-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host, httpRequests } = createFakeHost(repoRoot, (id, options) => ({
       statusCode: 401,
@@ -473,7 +505,7 @@ describe('http 桥（不联网，宿主回传伪造响应）', () => {
   });
 
   test('无 token 时 401 直接给出 E_AUTH 中文提示（不发空密码重试）', async () => {
-    const work = makeTempDir('dsh-git-httpauth-');
+    const work = makeTempDir('schedule-git-httpauth-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host, httpRequests } = createFakeHost(repoRoot, (id, options) => ({
       statusCode: 401,
@@ -496,7 +528,7 @@ describe('http 桥（不联网，宿主回传伪造响应）', () => {
   });
 
   test('非 http(s) 远端直接拒绝（不下发请求）', async () => {
-    const work = makeTempDir('dsh-git-ssh-');
+    const work = makeTempDir('schedule-git-ssh-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host, httpRequests } = createFakeHost(repoRoot, () => {
       throw new Error('不应发起 HTTP 请求');
@@ -514,8 +546,8 @@ describe('http 桥（不联网，宿主回传伪造响应）', () => {
     assert.equal(httpRequests.length, 0);
   });
 
-  test('clone 失败后隔离半成品 .git，再次 pull 会重新尝试克隆（不会卡死）', async () => {
-    const work = makeTempDir('dsh-git-quarantine-');
+  test('clone 失败后隔离半成品 .git，再次 clone 会重新尝试克隆（不会卡死）', async () => {
+    const work = makeTempDir('schedule-git-quarantine-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host, httpRequests } = createFakeHost(repoRoot, (id, options) => ({
       statusCode: 404,
@@ -543,195 +575,15 @@ describe('http 桥（不联网，宿主回传伪造响应）', () => {
     assert.equal(statusData.initialized, false, '隔离后应视为未初始化，可重新克隆');
 
     const before = httpRequests.length;
-    const second = await expectFail(bridge, host, 'pull', config);
+    const second = await expectFail(bridge, host, 'clone', config);
     assert.equal(second.code, 'E_HTTP');
     assert.ok(httpRequests.length > before, '第二次 pull 应重新发起 clone 请求');
   });
 });
 
-// ------------------------------------------------------------------ 4. push 前置校验
-
-describe('push 的路径限定与前置校验', () => {
-  test('未配置 repoUrl → 中文 E_GIT，不触碰网络', async () => {
-    const work = makeTempDir('dsh-git-push-nourl-');
-    const repoRoot = toPosix(join(work, 'git-repo'));
-    mkdirSync(repoRoot, { recursive: true });
-    runGit(['init', '-b', 'main', repoRoot], work);
-    mkdirSync(join(repoRoot, 'devices/phone-a/schedules'), { recursive: true });
-    writeFileSync(join(repoRoot, 'devices/phone-a/schedules/2026-11-14.jsonl'), '{}\n', 'utf8');
-    const { host, httpRequests } = createFakeHost(repoRoot, () => {
-      throw new Error('不应发起 HTTP 请求');
-    });
-    const bridge = loadBridge(host);
-
-    const error = await expectFail(bridge, host, 'push', {
-      branch: 'main',
-      deviceId: 'phone-a',
-      message: '测试推送'
-    });
-    assert.equal(error.code, 'E_GIT');
-    assert.match(error.message, /repoUrl/);
-    assert.equal(httpRequests.length, 0);
-  });
-
-  test('仓库未初始化 → 提示先拉取；设备标识非法 → E_GIT', async () => {
-    const work = makeTempDir('dsh-git-push-noinit-');
-    const repoRoot = toPosix(join(work, 'git-repo'));
-    const { host } = createFakeHost(repoRoot, () => {
-      throw new Error('不应发起 HTTP 请求');
-    });
-    const bridge = loadBridge(host);
-
-    const statusBefore = await expectOk(bridge, host, 'status', {
-      repoUrl: 'https://git.example.invalid/owner/repo.git',
-      branch: 'main',
-      deviceId: 'phone-a'
-    });
-    assert.equal(statusBefore.initialized, false);
-    assert.equal(statusBefore.config.hasToken, false);
-    assert.equal(statusBefore.config.branch, 'main');
-
-    const notInitialized = await expectFail(bridge, host, 'push', {
-      repoUrl: 'https://git.example.invalid/owner/repo.git',
-      branch: 'main',
-      deviceId: 'phone-a',
-      token: FAKE_TOKEN,
-      message: '测试推送'
-    });
-    assert.equal(notInitialized.code, 'E_GIT');
-    assert.match(notInitialized.message, /尚未初始化/);
-  });
-
-  test('设备标识不合规时不接受（即使仓库已初始化）', async () => {
-    const work = makeTempDir('dsh-git-push-device-');
-    const repoRoot = toPosix(join(work, 'git-repo'));
-    mkdirSync(repoRoot, { recursive: true });
-    runGit(['init', '-b', 'main', repoRoot], work);
-    const { host, httpRequests } = createFakeHost(repoRoot, () => {
-      throw new Error('不应发起 HTTP 请求');
-    });
-    const bridge = loadBridge(host);
-
-    const error = await expectFail(bridge, host, 'push', {
-      repoUrl: 'https://git.example.invalid/owner/repo.git',
-      branch: 'main',
-      deviceId: 'Phone_A',
-      token: FAKE_TOKEN,
-      message: '测试推送'
-    });
-    assert.equal(error.code, 'E_GIT');
-    assert.match(error.message, /deviceId/);
-    assert.equal(httpRequests.length, 0, '设备标识校验在联网之前');
-  });
-
-  test('push 只 add+commit 本设备目录：其它设备的未提交改动不进入提交；远端 404 转 E_HTTP', async () => {
-    const work = makeTempDir('dsh-git-push-scope-');
-    const repoRoot = toPosix(join(work, 'git-repo'));
-    mkdirSync(repoRoot, { recursive: true });
-    runGit(['init', '-b', 'main', repoRoot], work);
-    mkdirSync(join(repoRoot, 'devices/pc-a/schedules'), { recursive: true });
-    mkdirSync(join(repoRoot, 'devices/phone-a/schedules'), { recursive: true });
-    writeFileSync(join(repoRoot, 'devices/pc-a/schedules/2026-11-13.jsonl'), '{"id":"pc-a-1"}\n', 'utf8');
-    writeFileSync(join(repoRoot, 'devices/phone-a/schedules/2026-11-14.jsonl'), '{"id":"phone-a-1"}\n', 'utf8');
-    runGit(['-C', repoRoot, ...GIT_IDENTITY, 'add', '-A'], work);
-    runGit(['-C', repoRoot, ...GIT_IDENTITY, 'commit', '-m', '初始提交'], work);
-    runGit(['-C', repoRoot, 'remote', 'add', 'origin', 'https://git.example.invalid/owner/repo.git'], work);
-
-    // 另一台设备目录有未提交改动：push 必须无视它
-    writeFileSync(join(repoRoot, 'devices/pc-a/schedules/2026-11-13.jsonl'), '{"id":"pc-a-1"}\n{"id":"pc-a-2"}\n', 'utf8');
-    // 本设备目录新增一条
-    writeFileSync(
-      join(repoRoot, 'devices/phone-a/schedules/2026-11-14.jsonl'),
-      '{"id":"phone-a-1"}\n{"id":"phone-a-2"}\n',
-      'utf8'
-    );
-
-    const { host, httpRequests } = createFakeHost(repoRoot, (id, options) => ({
-      statusCode: 404,
-      statusMessage: 'Not Found',
-      headers: {},
-      bodyBase64: '',
-      url: options.url
-    }));
-    const bridge = loadBridge(host);
-
-    const error = await expectFail(bridge, host, 'push', {
-      repoUrl: 'https://git.example.invalid/owner/repo.git',
-      branch: 'main',
-      deviceId: 'phone-a',
-      token: FAKE_TOKEN,
-      authorName: '手机 A',
-      authorEmail: 'phone-a@localhost',
-      message: 'phone-a: 提交日程'
-    });
-    assert.equal(error.code, 'E_HTTP');
-    assert.match(error.message, /404/);
-    assert.equal(error.message.includes(FAKE_TOKEN), false);
-    assert.ok(httpRequests.length >= 1);
-
-    // 本地确实产生了一次提交，且只包含本设备目录
-    const headMessage = runGit(['-C', repoRoot, 'log', '-1', '--pretty=%s'], work).trim();
-    assert.equal(headMessage, 'phone-a: 提交日程');
-    const changedFiles = runGit(['-C', repoRoot, 'show', '--name-only', '--pretty=format:', 'HEAD'], work)
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    assert.deepEqual(changedFiles, ['devices/phone-a/schedules/2026-11-14.jsonl']);
-    const porcelain = runGit(['-C', repoRoot, 'status', '--porcelain'], work);
-    assert.match(porcelain, /devices\/pc-a\/schedules\/2026-11-13\.jsonl/, '其它设备的改动必须仍是未提交状态');
-    assert.doesNotMatch(porcelain, /devices\/phone-a\//, '本设备目录已提交，不应残留改动');
-  });
-});
-
-// ------------------------------------------------------------------ 4b. fetch / pull 失败转中文
-
-describe('fetch / pull 的远端错误处理', () => {
-  test('pull 遇 404 报 E_HTTP，HEAD 保持不变（不丢本地提交）', async () => {
-    const work = makeTempDir('dsh-git-pull404-');
-    const repoRoot = toPosix(join(work, 'git-repo'));
-    mkdirSync(repoRoot, { recursive: true });
-    runGit(['init', '-b', 'main', repoRoot], work);
-    mkdirSync(join(repoRoot, 'devices/phone-a/schedules'), { recursive: true });
-    writeFileSync(join(repoRoot, 'devices/phone-a/schedules/2026-11-14.jsonl'), '{"id":"a"}\n', 'utf8');
-    runGit(['-C', repoRoot, ...GIT_IDENTITY, 'add', '-A'], work);
-    runGit(['-C', repoRoot, ...GIT_IDENTITY, 'commit', '-m', '本地提交'], work);
-    runGit(['-C', repoRoot, 'remote', 'add', 'origin', 'https://git.example.invalid/owner/repo.git'], work);
-    const headBefore = runGit(['-C', repoRoot, 'rev-parse', 'HEAD'], work).trim();
-
-    const { host, httpRequests } = createFakeHost(repoRoot, (id, options) => ({
-      statusCode: 404,
-      statusMessage: 'Not Found',
-      headers: {},
-      bodyBase64: '',
-      url: options.url
-    }));
-    const bridge = loadBridge(host);
-
-    const error = await expectFail(bridge, host, 'pull', {
-      repoUrl: 'https://git.example.invalid/owner/repo.git',
-      branch: 'main',
-      deviceId: 'phone-a',
-      token: FAKE_TOKEN
-    });
-    assert.equal(error.code, 'E_HTTP');
-    assert.match(error.message, /404/);
-    assert.ok(httpRequests.length >= 1);
-    assert.equal(runGit(['-C', repoRoot, 'rev-parse', 'HEAD'], work).trim(), headBefore);
-    assert.equal(readFileSync(join(repoRoot, 'devices/phone-a/schedules/2026-11-14.jsonl'), 'utf8'), '{"id":"a"}\n');
-
-    const fetchError = await expectFail(bridge, host, 'fetch', {
-      repoUrl: 'https://git.example.invalid/owner/repo.git',
-      branch: 'main',
-      token: FAKE_TOKEN
-    });
-    assert.equal(fetchError.code, 'E_HTTP');
-  });
-});
-
-// ------------------------------------------------------------------ 5. index.html / node --check
 
 describe('rawfile 静态契约', () => {
-  test('index.html 按顺序加载三个脚本（isomorphic-git → jszip → git-bridge）并暴露 DshGitBridge', () => {
+  test('index.html 按顺序加载三个脚本（isomorphic-git → jszip → git-bridge）并暴露 ScheduleGitBridge', () => {
     const html = readFileSync(HTML_PATH, 'utf8');
     const matches = [...html.matchAll(/<script[^>]*\ssrc=["']([^"']+)["']/g)];
     const scripts = matches.map((match) => match[1]);
@@ -741,8 +593,8 @@ describe('rawfile 静态契约', () => {
       '脚本顺序固定：isomorphic-git → jszip（附件按天 zip）→ git-bridge'
     );
     assert.ok(matches[0].index < matches[1].index && matches[1].index < matches[2].index, '三个脚本必须先 git 后 jszip 再 bridge');
-    assert.match(html, /DshGitBridge\.call/, 'index.html 必须引用 window.DshGitBridge');
-    assert.match(html, /__dshGitBridgeReady/, 'index.html 应提供就绪自检标志');
+    assert.match(html, /ScheduleGitBridge\.call/, 'index.html 必须引用 window.ScheduleGitBridge');
+    assert.match(html, /__scheduleGitBridgeReady/, 'index.html 应提供就绪自检标志');
     for (const script of scripts) {
       assert.ok(existsSync(join(GIT_DIR, script)), `index.html 引用的脚本不存在：${script}`);
     }
@@ -761,7 +613,7 @@ describe('桥内部工具', () => {
   const ALL_BYTES = Uint8Array.from({ length: 256 }, (_, index) => index);
 
   test('base64 编解码零依赖且可逆', () => {
-    const work = makeTempDir('dsh-git-b64-');
+    const work = makeTempDir('schedule-git-b64-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host } = createFakeHost(repoRoot, () => {
       throw new Error('不应发起 HTTP 请求');
@@ -781,7 +633,7 @@ describe('桥内部工具', () => {
   });
 
   test('utf8 编解码与 Node Buffer 一致（含中文与 emoji）', () => {
-    const work = makeTempDir('dsh-git-utf8-');
+    const work = makeTempDir('schedule-git-utf8-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host } = createFakeHost(repoRoot, () => {
       throw new Error('不应发起 HTTP 请求');
@@ -789,7 +641,7 @@ describe('桥内部工具', () => {
     const bridge = loadBridge(host);
     const { utf8Encode, utf8Decode } = bridge.internals;
 
-    for (const text of ['', 'hello', 'DSH-Dots', '周会 09:30 🚀', '混合 mixed 中文 \n\t']) {
+    for (const text of ['', 'hello', '日程', '周会 09:30 🚀', '混合 mixed 中文 \n\t']) {
       const encoded = utf8Encode(text);
       assert.deepEqual(Buffer.from(encoded), Buffer.from(text, 'utf8'));
       assert.equal(utf8Decode(encoded), text);
@@ -797,7 +649,7 @@ describe('桥内部工具', () => {
   });
 
   test('HTTP 请求体收集：支持 Uint8Array / 字符串 / 异步迭代器（push 的 packfile 路径）', async () => {
-    const work = makeTempDir('dsh-git-body-');
+    const work = makeTempDir('schedule-git-body-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host } = createFakeHost(repoRoot, () => {
       throw new Error('不应发起 HTTP 请求');
@@ -825,7 +677,7 @@ describe('桥内部工具', () => {
   });
 
   test('HTTP 响应体流：asyncIterator 只产出一块 Uint8Array 并正常结束', async () => {
-    const work = makeTempDir('dsh-git-stream-');
+    const work = makeTempDir('schedule-git-stream-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host } = createFakeHost(repoRoot, () => {
       throw new Error('不应发起 HTTP 请求');
@@ -847,7 +699,7 @@ describe('桥内部工具', () => {
   });
 
   test('JSONL 按行求并集：保留远端行、追加本地独有行、完全相同的行去重', () => {
-    const work = makeTempDir('dsh-git-union-');
+    const work = makeTempDir('schedule-git-union-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host } = createFakeHost(repoRoot, () => {
       throw new Error('不应发起 HTTP 请求');
@@ -866,7 +718,7 @@ describe('桥内部工具', () => {
   });
 
   test('clone 前的本地设备文件快照 + clone 后补回（缺失写回、jsonl 求并集、附件保留远端）', async () => {
-    const work = makeTempDir('dsh-git-restore-');
+    const work = makeTempDir('schedule-git-restore-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     const { host, calls } = createFakeHost(repoRoot, () => {
       throw new Error('不应发起 HTTP 请求');
@@ -906,82 +758,5 @@ describe('桥内部工具', () => {
     assert.ok(secondReport.restored.includes('devices/phone-a/schedules/2026-11-14.jsonl'));
     assert.equal(readFileSync(localDay, 'utf8'), '{"id":"local-only"}\n{"id":"both"}\n');
     assert.ok(calls.some(([name]) => name === 'writeFileBase64'));
-  });
-});
-
-// ------------------------------------------------------------------ 8. 设备登记表提交（commitPaths）
-//
-// 设备编号自动分配要往 `devices/registry.jsonl` 追加一行（与本机目录同级，不在
-// `devices/<deviceId>/` 内），所以桥开了一个**白名单**提交通道：只允许这一个文件。
-// 越权路径必须在**发请求前**被拒，否则「本机只写自己目录」的数据边界就破了。
-
-describe('设备登记表提交（commitPaths）：白名单 + 只动 registry.jsonl', () => {
-  test('supportedOps 暴露 commitPaths；白名单只有 devices/registry.jsonl', () => {
-    const repoRoot = toPosix(join(makeTempDir('dsh-git-cp0-'), 'git-repo'));
-    const { host } = createFakeHost(repoRoot, () => {
-      throw new Error('本用例不应发起 HTTP 请求');
-    });
-    const bridge = loadBridge(host);
-    assert.ok(bridge.supportedOps.includes('commitPaths'), '桥必须支持 commitPaths');
-    assert.deepEqual(bridge.internals.commitPathWhitelist, ['devices/registry.jsonl'], '白名单只放行登记表');
-    assert.equal(typeof bridge.internals.commitPaths, 'function', 'internals 里要能直接调到实现');
-  });
-
-  test('越权路径（别人的设备目录 / 仓库根文件 / 上级目录）一律 E_GIT 且不发请求', async () => {
-    const repoRoot = toPosix(join(makeTempDir('dsh-git-cp1-'), 'git-repo'));
-    mkdirSync(repoRoot, { recursive: true });
-    runGit(['init', '-b', 'main'], repoRoot);
-    const { host, httpRequests } = createFakeHost(repoRoot, () => {
-      throw new Error('越权路径不该发请求');
-    });
-    const bridge = loadBridge(host);
-    const badPaths = [
-      'devices/device-1/schedules/2026-11-18.jsonl',
-      'README.md',
-      '../escape.txt',
-      'devices/registry.jsonl,devices/device-2/x.jsonl'
-    ];
-    for (const paths of badPaths) {
-      const error = await expectFail(bridge, host, 'commitPaths', {
-        repoUrl: 'https://git.example.invalid/o/r.git',
-        branch: 'main',
-        paths
-      });
-      assert.equal(error.code, 'E_GIT', `路径 ${paths} 必须被拒`);
-      assert.match(error.message, /只允许提交/);
-    }
-    assert.equal(httpRequests.length, 0, '越权必须在联网前被拦住');
-  });
-
-  test('文件不存在 → E_FS（宁可不提交，也不提交半套）', async () => {
-    const repoRoot = toPosix(join(makeTempDir('dsh-git-cp2-'), 'git-repo'));
-    mkdirSync(repoRoot, { recursive: true });
-    runGit(['init', '-b', 'main'], repoRoot);
-    const { host } = createFakeHost(repoRoot, () => {
-      throw new Error('文件缺失不该发请求');
-    });
-    const bridge = loadBridge(host);
-    const error = await expectFail(bridge, host, 'commitPaths', {
-      repoUrl: 'https://git.example.invalid/o/r.git',
-      branch: 'main',
-      paths: 'devices/registry.jsonl'
-    });
-    assert.equal(error.code, 'E_FS');
-    assert.match(error.message, /待提交的文件不存在/);
-  });
-
-  test('未初始化仓库 → 中文 E_GIT（先拉取再登记，不给半成品提交）', async () => {
-    const repoRoot = toPosix(join(makeTempDir('dsh-git-cp3-'), 'git-repo'));
-    const { host } = createFakeHost(repoRoot, () => {
-      throw new Error('未初始化不该发请求');
-    });
-    const bridge = loadBridge(host);
-    const error = await expectFail(bridge, host, 'commitPaths', {
-      repoUrl: 'https://git.example.invalid/o/r.git',
-      branch: 'main',
-      paths: 'devices/registry.jsonl'
-    });
-    assert.equal(error.code, 'E_GIT');
-    assert.match(error.message, /尚未初始化/);
   });
 });

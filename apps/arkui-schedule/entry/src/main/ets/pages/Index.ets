@@ -13,7 +13,7 @@
  * 契约：BRIEF §3.5、`docs/CONTRACT.md` §3.4：
  * - 勾选完成 = `appendRecord` 追加一条同 id 新记录（ts=nowIso()），绝不改写历史行；
  * - 「AI 汇总」读当天 `ai_processed:false` 的记录，允许逐条取消勾选（结果面板里可「重选」）；
- * - 同步配置（仓库 / token / 含其他设备）在设置页；Git 操作由 app 自动完成，首页无手动同步按钮；
+ * - 同步配置（仓库 / token）在设置页；Git 操作由 app 自动完成，首页无手动同步按钮；
  * - 日历提醒功能已按用户要求删除（UI 侧调用点与文案已移除）。
  *
  * 布局：断点由 `PageLayout` 统一计算（`onAreaChange` + 方向），本页只做一处粗粒度分支
@@ -44,7 +44,6 @@ import { common } from '@kit.AbilityKit';
 import { loadingText, toastMsFor } from '../common/copy';
 import { localDateKey, nextTsSameDate, nowIso } from '../common/date';
 import { APP_VERSION } from '../common/version';
-import type { ChatKind } from '../model/chatList';
 import { applyAiResult, buildAiPayload } from '../model/aiPayload';
 import type { AiPayload, ScheduleRecord } from '../model/types';
 import { cloneRecord } from '../model/types';
@@ -556,22 +555,10 @@ struct Index {
     });
   }
 
-  /** 进设置页：仓库 / token / 含其他设备等配置在那里；Git 操作本页与设置页都不手动触发。 */
+  /** 进设置页：仓库 / token等配置在那里；Git 操作本页与设置页都不手动触发。 */
   private openSettings(): void {
     router.pushUrl({ url: 'pages/Settings' }).catch((error: Error) => {
       promptAction.showToast({ message: `打开设置页失败：${describeError(error)}` });
-    });
-  }
-
-  /**
-   * 首页「对话」双格条 → 共享会话列表页，按格子预选 `kind` 段（默认左侧 = cloud）。
-   * 只传一个字符串参数：列表本来就读同一份 `chats/index.jsonl`，不需要第二套页面或 store。
-   * 返回由 PageLayout 的返回按钮走 `router.back()`，自然回到首页。
-   */
-  private openChats(kind: ChatKind): void {
-    const params: Record<string, string> = { 'kind': kind };
-    router.pushUrl({ url: 'pages/Chats', params: params }).catch((error: Error) => {
-      promptAction.showToast({ message: `打开会话列表失败：${describeError(error)}` });
     });
   }
 
@@ -1266,51 +1253,6 @@ struct Index {
   }
 
   /**
-   * 「对话」双格条（`docs/CLOUD-CHAT-AND-DOTS.md` §2 的推荐落位）：
-   * 常驻在首页列表区底部、「新建」主操作**之上**（原快捷记录行的位置，该行已删除），
-   * 两个次要样式格子各占一半；不新增主操作、不动页头、不新增第三个 tab。
-   * 左格进纯云端对话段，右格进 dots 对话段；紧凑屏与宽屏左栏各渲染一次，横屏右栏不重复。
-   */
-  @Builder
-  ChatEntries() {
-    Row({ space: SPACING.sm }) {
-      Column() {
-        ActionButton({
-          label: '纯云端对话',
-          actionEnabled: true,
-          disabledReason: '',
-          busy: false,
-          variant: 'secondary',
-          block: true,
-          onTap: (): void => {
-            this.openChats('cloud');
-          },
-          onBlockedTap: null
-        })
-      }
-      .layoutWeight(1)
-
-      Column() {
-        ActionButton({
-          label: '与 dots 对话',
-          actionEnabled: true,
-          disabledReason: '',
-          busy: false,
-          variant: 'secondary',
-          block: true,
-          onTap: (): void => {
-            this.openChats('dots');
-          },
-          onBlockedTap: null
-        })
-      }
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
-  }
-
-  /**
    * 「今日汇总」块：今日日程列表的第一项。
    *
    * 五态（同一时刻只显示一态，互斥）：
@@ -1774,7 +1716,7 @@ struct Index {
     })
   }
 
-  /** 紧凑屏：日期条 → 模式 → 搜索/筛选 → 今日汇总块（列表第一项）→ 列表 → 撤销条 → 对话双格条 → 新建。 */
+  /** 紧凑屏：日期条 → 模式 → 搜索/筛选 → 今日汇总块（列表第一项）→ 列表 → 撤销条 → 新建。 */
   @Builder
   CompactBody() {
     Column({ space: SPACING.md }) {
@@ -1811,8 +1753,6 @@ struct Index {
       .width('100%')
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
-      // 原快捷记录行已删除：对话双格条落在同一位置（列表区底部、唯一主操作之上）
-      this.ChatEntries()
       this.PrimaryAction()
     }
     .width('100%')
@@ -1821,7 +1761,7 @@ struct Index {
 
   /**
    * 宽屏/横屏：左右主从。
-   * 左栏（`masterPaneWidth` 360–420vp）= 日期条 + 模式 + 搜索/筛选 + 汇总块 + 列表 + 撤销条 + 对话双格条 + 新建；
+   * 左栏（`masterPaneWidth` 360–420vp）= 日期条 + 模式 + 搜索/筛选 + 汇总块 + 列表 + 撤销条 + 新建；
    * 右栏 = 详情 / 编辑 / 空态（点行切右栏内容，点「新建」右栏直接变表单）。
    */
   @Builder
@@ -1852,8 +1792,6 @@ struct Index {
         .width('100%')
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
-        // 横屏右栏不重复：双格条只在左栏渲染一次（在加权列表区之外，不争余量）
-        this.ChatEntries()
         this.SidebarAction()
       }
       .width(masterPaneWidth(this.contentWidth))

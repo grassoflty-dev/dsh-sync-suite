@@ -144,8 +144,8 @@ test('R3 static: retry + post-create + pull-refresh all bind deterministically b
     'fallback Index: the manual retry literal must not reappear');
 
   // 确定性取桥：v2 runner 先认 App 级 syncController 实例，设置页自建服务不能抢走。
-  assert.match(runner, /const canonical: GitSyncService \| null = syncController\.readyService\(\)/);
-  assert.match(runner, /return canonical !== null \? canonical : GitSyncService\.active\(\)/);
+  assert.match(runner, /return syncController\.readyService\(\)/);
+  assert.doesNotMatch(runner, /GitSyncService\.active\(\)/);
   assert.match(controller, /readyService\(\): GitSyncService \| null \{/);
   // 真正的「不能绑定」仍返回 typed 结果，绝不静默成功、不返回 null。
   assert.match(src('services/syncProtocolStore.ets'), /outcomeToResult\(unavailableOutcome\(outbox\)\)/);
@@ -193,10 +193,8 @@ test('R5 static: capability methods stay with ZERO UI call sites; silent init + 
     return source.slice(start, end);
   };
   // 能力保留 + 零 UI 调用点：方法体仍在（支持 / 排障可复用），渲染树里没有按钮 / 点击入口。
-  assert.match(page, /private retryFromStatus\(\): void/);
+  assert.doesNotMatch(page, /retryFromStatus|runAction|this\.sync\.pull\(/);
   assert.match(page, /private async testConnection\(\): Promise<void>/);
-  assert.match(page, /private async runAction\(action: string\): Promise<void>/);
-  assert.match(page, /this\.runAction\(this\.lastSyncAction\)/, '方法体之间的复用保留');
   assert.match(section, /Text\(this\.syncMessage\)/, '唯一状态行仍渲染');
   assert.doesNotMatch(section, /onRetryStatus/);
   assert.doesNotMatch(section, /onRetry: \(\): void =>/);
@@ -205,16 +203,11 @@ test('R5 static: capability methods stay with ZERO UI call sites; silent init + 
   assert.doesNotMatch(page, /onClick\(\(\) => \{\s*this\.(runAction|testConnection|retryFromStatus)\(/);
   // 三条出口都先静默 init：测试连接显式调用；查看状态/重试经 status/pull → 门面 ensureRepoInitialised。
   assert.match(bodyOf(page, 'private async testConnection()'), /this\.sync\.ensureRepoInitialised\(\)/);
-  for (const op of ['pull', 'push', 'status']) {
+  for (const op of ['status']) {
     const at = service.indexOf(`this.callBridge('${op}'`);
     assert.ok(at > 0, `门面 ${op} 必须走桥`);
   }
-  assert.ok(service.indexOf('async ensureRepoInitialised()') < service.indexOf('this.callBridge(\'pull\''),
-    '静默前置在 pull 之前定义并统一调用');
-  // 失败文案只有第三态 + 可重试后缀；旧「先拉取 / 首次克隆」死结绝迹。
-  // mod-status-honesty-regression：失败文案不再由页面插值，页面只把 typed 原因交给权威 store，
-  // 文案由 model/syncStatusLine.ts 唯一渲染（「上次失败 · HH:MM」，永不回落旧 lastSyncAt）。
-  assert.match(page, /syncStatusStore\.setFailed\(reason\)/, '失败必须落进权威最新尝试');
+  assert.match(src('pages/Home.ets'), /syncStatusStore\.setFailed\(reason\)/);
   assert.match(page, /syncStatusLineOf\(\{/, '状态行委托唯一渲染器');
   assert.doesNotMatch(page, /clockOf\(this\.lastSyncAt\)/, '页面不得再拿旧成功时刻拼文案');
   assert.doesNotMatch(page, /syncMessage\s*=\s*`❌/,

@@ -23,7 +23,7 @@ export const E_REPO_VISIBILITY_UNKNOWN: string = 'E_REPO_VISIBILITY_UNKNOWN';
 export const E_REPO_BAD_RESPONSE: string = 'E_REPO_BAD_RESPONSE';
 
 /** 唯一规则行：同步仓库字段下方的常驻说明。 */
-export const REPO_PRIVATE_RULE_TEXT: string = '仓库必须是私有仓库（日程、聊天与远程控制配置会提交到这里）';
+export const REPO_PRIVATE_RULE_TEXT: string = '仓库必须是私有仓库（日程和附件会提交到这里）';
 
 /** 推送被拒后的两条**独立**状态文案（时间由调用方拼在括号里）。 */
 export const REPO_PUBLIC_STATUS_TEXT: string = '仓库已变为公开，已停止上传';
@@ -31,7 +31,7 @@ export const REPO_UNKNOWN_STATUS_TEXT: string = '无法确认仓库可见性，�
 
 /** typed 码 → 逐字中文文案（成功是空串：没有拒绝就没有理由）。 */
 export const REPO_VISIBILITY_MESSAGES: Record<string, string> = {
-  E_REPO_PUBLIC: '仓库是公开的：日程与远程控制配置不允许提交到公开仓库。请把仓库改成私有后重试',
+  E_REPO_PUBLIC: '仓库是公开的：日程和附件不允许提交到公开仓库。请把仓库改成私有后重试',
   E_REPO_AUTH: '令牌无权读取该仓库：请确认令牌有效且具备仓库读权限',
   E_REPO_NOT_FOUND: '仓库不存在：请检查地址（owner/repo）后重试',
   E_REPO_HOST_UNSUPPORTED: '不支持自动校验该仓库的可见性。请改用 Gitee 或 GitHub 的私有仓库；本应用不会把无法校验的仓库当作私有',

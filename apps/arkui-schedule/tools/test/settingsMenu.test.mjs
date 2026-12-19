@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
-import { readApiPage, readExportPage, readSettingsFile, readSettingsPage, readSyncPage, readSyncSection } from './settingsSources.mjs';
+import { readApiPage, readExportPage, readSettingsFile, readSyncPage, readSyncSection } from './settingsSources.mjs';
 
 // tsc 产物里的相对 import 不带扩展名（settingsMenu → syncStatusLine / syncStatusPersist）。
 registerHooks({
@@ -111,7 +111,6 @@ test('M-07 同步子页渲染真实正文：两个字段 + 诚实状态行 + 失
     assert.doesNotMatch(page, new RegExp(`Text\\('${action}'\\)`), `不得有「${action}」按钮`);
     assert.doesNotMatch(page, new RegExp(`label:\\s*'${action}'`), `不得有「${action}」控件`);
   }
-  assert.match(page, /private async runAction\(action: string\)/, '能力方法保留给支持排障');
   assert.equal(/SettingsHost\(\{/.test(page), false, '同步子页不得再是复用宿主的薄壳');
 
   // 正文（presentational body 保持在 SyncSection，锚点不搬走）。
@@ -181,7 +180,7 @@ test('M-08 数据子页渲染真实正文：三个 chip + 两个日期字段 + �
 // 都不可能清空导出相关设置（API 子页现已是 pages/SettingsApi 真页面）。
 test('M-09 patch 安全：剩余页面保存不触碰导出/导入状态（store patch + 双键只在导出页写）', () => {
   const store = readSettingsFile('services/settingsStore.ets');
-  const host = readSettingsPage();
+  const host = readSyncPage() + readApiPage();
   const page = readExportPage();
   const patchBody = store.slice(store.indexOf('async save(patch: SettingsPatch'), store.indexOf('async saveSyncState('));
   const settingsShape = store.slice(store.indexOf('export interface ScheduleSettings'), store.indexOf('export interface SyncStatePatch'));
@@ -194,7 +193,6 @@ test('M-09 patch 安全：剩余页面保存不触碰导出/导入状态（store
   for (const [name, shape] of [['ScheduleSettings', settingsShape], ['SettingsPatch', patchShape]]) {
     assert.equal(/lastExportAt|lastImportAt|exportImport/.test(shape), false, `${name} 不得含导出/导入状态键`);
   }
-  assert.match(host, /const settings = await settingsStore\.load\(\);/, '宿主保存前仍读全量设置对象');
   assert.match(host, /const patch: SettingsPatch = \{/, '宿主走 patch，不是整表替换');
   assert.equal(/LAST_EXPORT_AT_KEY|LAST_IMPORT_AT_KEY/.test(host), false, '宿主保存不写导出时刻');
   assert.equal(/settingsStore\.save\(/.test(page), false, '导出页不写配置对象，只写 AppStorage 时刻');
@@ -203,11 +201,10 @@ test('M-09 patch 安全：剩余页面保存不触碰导出/导入状态（store
 });
 
 // mod-settings-api-page：AI 配置落到真页面后，剩余页面的保存必须仍是 patch —— 不能把已存的
-// AI 源 / 模型 / Key / 接口地址清空。store 层（缺省键沿用 current）+ 页面层（两页 patch 无 AI 键）
+// AI 源 / 模型 / Key / 接口地址清空。store 层（缺省键沿用 current）+ 页面层（同步页 patch 无 AI 键）
 // 双向钉住，唯一写 AI 键的地方是 pages/SettingsApi。
-test('M-10 patch 安全：剩余页面保存不触碰 AI 字段（store 缺省保留 + 两页 patch 无 AI 键）', () => {
+test('M-10 patch 安全：剩余页面保存不触碰 AI 字段（store 缺省保留 + 同步页 patch 无 AI 键）', () => {
   const store = readSettingsFile('services/settingsStore.ets');
-  const host = readSettingsPage();
   const sync = readSyncPage();
   const api = readApiPage();
   const patchBody = store.slice(store.indexOf('async save(patch: SettingsPatch'), store.indexOf('async saveSyncState('));
@@ -230,7 +227,7 @@ test('M-10 patch 安全：剩余页面保存不触碰 AI 字段（store 缺省�
 
   // 页面层：同步真页面与历史宿主的 patch 里都不能出现 AI 键；API 真页面才是唯一 AI 写入者。
   const patchOf = (src) => src.slice(src.indexOf('const patch: SettingsPatch = {'), src.indexOf('settingsStore.save(patch'));
-  for (const [name, src] of [['SettingsHost', host], ['SettingsSync', sync]]) {
+  for (const [name, src] of [['SettingsSync', sync]]) {
     const patch = patchOf(src);
     assert.ok(patch.length > 0, `${name} 必须能定位到 SettingsPatch 对象`);
     for (const key of ['aiKey', 'aiProviderId', 'aiModel', 'aiBaseURL']) {

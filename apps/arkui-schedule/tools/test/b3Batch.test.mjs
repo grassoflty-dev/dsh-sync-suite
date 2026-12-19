@@ -1,18 +1,6 @@
-// B3 批回归断言：路径 1「保存返回首页 = 一次性标记 + 局部刷新」+ D1-P2「DSH 地址失焦即归一」。
-//
-// 断言风格沿用 b2Batch.test.mjs：ArkTS（.ets）依赖 @kit.ArkUI 等运行时，Node 里跑不起来，
-// 但「读后即清的先后顺序」「保存分支不许跑全量」「令牌绝不进输入框」「失焦只归一不落盘」
-// 这些都是纯文本可判定的事实，用测试钉死能挡住「标记写晚了一步」「归一顺手把 token 拼进去」
-// 「失焦直接跳页」这类回归。
-//
-// 本文件只新增断言，不改任何既有源码/测试；断言按契约写，实现偏离就红，不放宽。
-// 前置：先构建纯逻辑层
-//   node node_modules/typescript/bin/tsc -p apps/arkui-schedule/tools/tsconfig.json
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
-import { readSettingsPage, readSettingsRoot } from './settingsSources.mjs';
-import { countRows, rowBindingRe } from './helpers/settingsRowBinding.mjs';
 
 // 纯逻辑：homeRefresh.ts 零 SDK import，编译产物可直接 import（无运行时相对依赖）。
 const { SAVED_MARKER_KEY, encodeSavedMarker, decodeSavedMarker, containsRecordVersion } =
@@ -23,7 +11,6 @@ const ETS = new URL('../../entry/src/main/ets/', import.meta.url);
 const INDEX = readFileSync(new URL('pages/panes/SchedulePane.ets', ETS), 'utf8');
 const EDITOR = readFileSync(new URL('components/RecordEditorView.ets', ETS), 'utf8');
 const EDIT = readFileSync(new URL('pages/Edit.ets', ETS), 'utf8');
-const SETTINGS = readSettingsPage();
 
 /** 从 `signature` 起按大括号配平截取方法 / Builder 体（含签名自身，避免相邻方法互相污染）。 */
 function bodyFrom(source, signature) {
@@ -138,9 +125,6 @@ const RECONCILE = bodyFrom(INDEX, 'private reconcileSavedRow(saved: SavedMarker)
 const EDITOR_SAVE = bodyFrom(EDITOR, 'private save(): void {');
 const MARKER_OF = bodyFrom(EDITOR, 'private savedMarkerOf(record: ScheduleRecord): SavedMarker {');
 const EDIT_VIEW = braceBlockFrom(EDIT, 'RecordEditorView({');
-// mod-settings-remote-dedupe（old→new）：normalizeRemoteOnBlur / RemoteSection 装配已随远程组删除。
-// 旧锚点不再可取；C 段断言整体 retarget 到「字段确实删除 + 入口唯一 + 迁移幂等」，
-// 避免留下取不到锚点的死断言（那会让测试永久红而不是守约）。
 
 const FULL_MARKER = {
   id: 'r1',
@@ -280,52 +264,6 @@ describe('B3 路径 1：保存返回首页走局部刷新的源码级契约', ()
     assert.match(EDIT_VIEW, /autoFocusTitle: true/, 'Edit.ets 必须打开标题自动聚焦');
     assert.equal(EDIT.includes('showToast'), false, 'Edit.ets 必须保持薄壳，不得自己弹 toast');
   });
-});
-
-// ---------------------------------------------------------------------------
-// C. mod-settings-remote-dedupe：设置页远程组已删除，归一/配置收敛到实例页
-// ---------------------------------------------------------------------------
-describe('B3 C（retarget）：远程组删除后，地址归一仍在实例页、设置页无重复字段', () => {
-  test('B3-12（old→new）normalizeRemoteOnBlur 与 RemoteSection 一并删除；归一是实例页的职责', () => {
-    for (const gone of [
-      /normalizeRemoteOnBlur/, /parseRemoteInput/, /lastBlurNormalizeText/,
-      /onBlurRemoteUrl/, /onChangeRemoteUrl/, /savedRemoteToken/
-    ]) {
-      assert.equal(gone.test(SETTINGS), false, `设置页残留已删远程归一逻辑：${gone}`);
-    }
-  });
-
-  test('B3-13（old→new）RemoteSection.ets 文件删除，设置页不再导入/装配它', () => {
-    assert.equal(SETTINGS.includes("from '../components/settings/RemoteSection'"), false, '不该再导入 RemoteSection');
-    assert.equal(/RemoteSection\(\{/.test(SETTINGS), false, '不该再装配 RemoteSection');
-  });
-
-  test('B3-14（old→new，收紧）入口唯一：根页「远程实例」行指向 pages/Instances，旧 ChatEntryRow 已删', () => {
-    // mod-settings-instances-entry-dedupe：旧断言钉「RemoteGroup 里恰好一行 ChatEntryRow」，
-    // 现改为正向钉住唯一的新入口（四行菜单根页）+ 旧 builder/handler 绝迹，不是放宽。
-    const root = readSettingsRoot();
-    assert.equal((root.match(/'pages\/Instances'/g) ?? []).length, 1, '设置树唯一 Instances 路由在根页');
-    assert.match(root, /const ROUTE_INSTANCES: string = 'pages\/Instances'/, '根页路由常量');
-    assert.match(root, rowBindingRe('远程实例', 'instanceSummary', 'ROUTE_INSTANCES'), '四行菜单的「远程实例」行');
-    assert.equal(/ChatEntryRow\(|openInstances\(|RemoteGroup\(/.test(SETTINGS), false, '旧入口 builder / handler / 组已删');
-    // 归一规则本身仍在 model 层，由实例面板 submitForm 复用（不是删掉校验）。
-    // mod-shell-instances-pane（old→new）：锚点 pages/Instances.ets → pages/panes/InstancesPane.ets。
-    assert.match(
-      readFileSync(new URL('pages/panes/InstancesPane.ets', ETS), 'utf8'),
-      /normalizeRemoteUrl\(this\.formUrl\.trim\(\)\)/,
-      '实例面板保存仍走同一条归一规则'
-    );
-  });
-
-  test('B3-15（old→new）旧值不丢：实例面板 bootstrap 把 remoteUrl / lastOk / mode / token 全量播种', () => {
-    // mod-shell-instances-pane（old→new）：锚点 pages/Instances.ets → pages/panes/InstancesPane.ets。
-    const page = readFileSync(new URL('pages/panes/InstancesPane.ets', ETS), 'utf8');
-    for (const field of ['remoteUrl', 'remoteLastOk', 'remoteMode', 'remoteToken']) {
-      assert.match(page, new RegExp(`${field}: settings\\.${field}`), `播种必须带上旧 ${field}`);
-    }
-  });
-
-  // mod-home-drop-quick：快捷记录的独立写入路径已删除，SAVED_MARKER_KEY 只属于编辑页返回。
   test('B3-17（mod-home-drop-quick）首页无快捷记录写入路径；唯一新建入口 onNewTap 仍在', () => {
     for (const dead of ['QuickRecordBar', 'QuickRecordRow', 'quickBusy', 'submitQuickRecord', '快速记一条', '回车保存']) {
       assert.equal(INDEX.includes(dead), false, `SchedulePane.ets 不应再出现快捷记录痕迹：${dead}`);

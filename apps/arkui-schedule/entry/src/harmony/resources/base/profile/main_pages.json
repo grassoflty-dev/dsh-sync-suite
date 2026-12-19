@@ -1,6 +1,6 @@
 {
   "src": [
-    "pages/Index",
+    "pages/Home",
     "pages/Edit",
     "pages/Detail",
     "pages/Settings",
@@ -8,12 +8,6 @@
     "pages/SettingsExportImport",
     "pages/SettingsApi",
     "pages/Handwriting",
-    "pages/LocalHost",
-    "pages/LocalProvider",
-    "pages/RemoteControl",
-    "pages/Instances",
-    "pages/Chats",
-    "pages/ChatDetail",
-    "pages/Home"
+    "pages/Index"
   ]
 }

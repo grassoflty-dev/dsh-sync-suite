@@ -6,15 +6,12 @@
 // 真机缺陷（docs/VERIFICATION.md §15.22 追记 I，2026-11-26 19:18 冷启动）：
 //   ① 设置页「同步仓库」永久停在「读取中…」，同进程 hilog 有 8 条
 //      `C04500/…/webview: FindObject: Unknown object: objectId = 10737418`（代理未注册就被调用）；
-//   ② 同一次启动「远程实例」显示「0 个实例」，实际存在 2 个（读失败被渲染成空）。
 //   再冷启动一次两者都恢复 ⇒ 是竞态，不是永久损坏。
 //
 // 本文件钉住的契约：
 //   A. 就绪只认页面回传的信号（令牌 + 页面加载时刻 + 页面身份），刷新后旧页面信号一律作废；
 //   B. 有界等待：waiting 必须有出口（failed + typed 码 + 中文下一步），ready 不会被超时打回；
 //   C. 行状态只有 loading / value / failed 三态，失败态一定带 typed 码 + 重试；
-//   D. 「读不到」与「空」是两件事：读失败绝不产出「0 个实例」，空态只在读成功且 0 条时出现；
-//   E. 接线形状：GitSyncService / gitRunner / git-bridge.js / Settings.ets / InstancesPane.ets。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -48,10 +45,8 @@ const {
   E_BRIDGE_NOT_READY,
   E_BRIDGE_CALL_TIMEOUT,
   E_SETTINGS_READ_FAILED,
-  E_INSTANCES_READ_FAILED,
   LOADING_TEXT,
   RETRY_HINT,
-  EMPTY_INSTANCES_TEXT,
   secondsOf,
   bridgeNotReadyText,
   bridgeCallTimeoutText,
@@ -67,10 +62,6 @@ const {
   rowLoading,
   rowValue,
   rowFailed,
-  instancesReadOf,
-  instancesRow,
-  instancesCountLine,
-  instancesMayShowEmpty
 } = await import('../.build/model/bridgeReadiness.js');
 
 // mod-app-settings-summary-resolve：重试序号 / 「重试也没读到」的文案 / 终态判定（纯模型）。
@@ -277,95 +268,6 @@ test('V-06 三态穷举：phase 只可能是 loading / value / failed，canRetry
 });
 
 // ---------------------------------------------------------------------------
-// C. 实例表：「读不到」与「空」是两件事
-// ---------------------------------------------------------------------------
-
-test('I-01 ok 码 ⇒ 读到；条数原样保留', () => {
-  const read = instancesReadOf(2, 'ok', '');
-  assert.equal(read.ok, true);
-  assert.equal(read.count, 2);
-});
-
-test('I-02 E_ENVELOPE_EMPTY 是「确实还没有实例」，不是读失败', () => {
-  const read = instancesReadOf(0, 'E_ENVELOPE_EMPTY', '还没有保存过实例');
-  assert.equal(read.ok, true);
-  assert.equal(read.count, 0);
-});
-
-test('I-03 坏信封 / 存储不可用 ⇒ 读不到（ok=false，问题码保留）', () => {
-  for (const problem of ['E_ENVELOPE_JSON', 'E_ENVELOPE_VERSION', 'E_STORAGE_UNAVAILABLE']) {
-    const read = instancesReadOf(0, problem, '信封坏了');
-    assert.equal(read.ok, false, `${problem} 必须判成读不到`);
-    assert.equal(read.problem, problem);
-  }
-});
-
-test('I-04 负数 / 非数字条数按 0 处理（不给 UI 负实例数）', () => {
-  assert.equal(instancesReadOf(-3, 'ok', '').count, 0);
-  assert.equal(instancesReadOf(2.9, 'ok', '').count, 2);
-});
-
-test('I-05 读到 2 条 ⇒ 「2 个实例」，不可重试', () => {
-  const row = instancesRow(instancesReadOf(2, 'ok', ''), '');
-  assert.equal(row.phase, 'value');
-  assert.equal(row.text, '2 个实例');
-  assert.equal(row.canRetry, false);
-});
-
-test('I-06 读到 0 条 ⇒ 「0 个实例」（这是唯一允许出现 0 的路径）', () => {
-  const row = instancesRow(instancesReadOf(0, 'ok', ''), '');
-  assert.equal(row.text, EMPTY_INSTANCES_TEXT);
-  assert.equal(row.phase, 'value');
-});
-
-test('I-07 读不到 ⇒ 说读不到 + 原因 + typed 码 + 重试，绝不是「0 个实例」', () => {
-  const row = instancesRow(instancesReadOf(0, 'E_ENVELOPE_JSON', '实例表 JSON 损坏，已回落空表'), '');
-  assert.equal(row.phase, 'failed');
-  assert.equal(row.canRetry, true);
-  assert.equal(row.code, E_INSTANCES_READ_FAILED);
-  assert.equal(row.text.includes(EMPTY_INSTANCES_TEXT), false, '读不到绝不能渲染成 0 个实例');
-  assert.match(row.text, /实例表 JSON 损坏/);
-  assert.match(row.text, /E_INSTANCES_READ_FAILED/);
-  assert.ok(row.text.includes(RETRY_HINT));
-});
-
-test('I-08 读不到且没有中文原因时给兜底句（不留空）', () => {
-  const row = instancesRow(instancesReadOf(0, 'E_STORAGE_UNAVAILABLE', ''), '');
-  assert.match(row.text, /本地实例表读不出来/);
-});
-
-test('I-09 计数行：读成功给「共 N 个实例」，读不到给「读不到实例表：…」', () => {
-  assert.equal(instancesCountLine(instancesReadOf(3, 'ok', '')), '共 3 个实例');
-  assert.equal(instancesCountLine(instancesReadOf(0, 'ok', '')), '共 0 个实例');
-  const failed = instancesCountLine(instancesReadOf(0, 'E_ENVELOPE_ITEM', '实例表中有损坏的记录'));
-  assert.notEqual(failed.includes('共 0 个实例'), true);
-  assert.match(failed, /读不到实例表：实例表中有损坏的记录（E_INSTANCES_READ_FAILED）/);
-});
-
-test('I-10 空态只在读成功且确实 0 条时允许渲染（读失败不显示「还没有实例」）', () => {
-  assert.equal(instancesMayShowEmpty(instancesReadOf(0, 'ok', '')), true);
-  assert.equal(instancesMayShowEmpty(instancesReadOf(0, 'E_ENVELOPE_EMPTY', '')), true);
-  assert.equal(instancesMayShowEmpty(instancesReadOf(2, 'ok', '')), false);
-  assert.equal(instancesMayShowEmpty(instancesReadOf(0, 'E_ENVELOPE_JSON', '')), false);
-});
-
-test('I-11 不变量：「0 个实例」只在读成功且 0 条时出现（穷举问题码 × 条数）', () => {
-  const problems = ['ok', 'E_ENVELOPE_EMPTY', 'E_ENVELOPE_JSON', 'E_ENVELOPE_SHAPE',
-    'E_ENVELOPE_VERSION', 'E_ENVELOPE_ITEM', 'E_STORAGE_UNAVAILABLE'];
-  for (const problem of problems) {
-    for (const count of [0, 1, 2, 7]) {
-      const read = instancesReadOf(count, problem, 'synthetic');
-      const row = instancesRow(read, '');
-      const claimsZero = row.text === EMPTY_INSTANCES_TEXT;
-      assert.equal(claimsZero, read.ok && read.count === 0, `${problem}/${count} 违反「读不到≠空」`);
-      const line = instancesCountLine(read);
-      assert.equal(line.includes('共 0 个实例'), read.ok && read.count === 0, `${problem}/${count} 计数行撒谎`);
-      assert.equal(instancesMayShowEmpty(read), read.ok && read.count === 0);
-    }
-  }
-});
-
-// ---------------------------------------------------------------------------
 // D. 接线形状：纯模型之外只有薄适配
 // ---------------------------------------------------------------------------
 
@@ -436,7 +338,7 @@ test('W-06 git-bridge.js：既有护栏与 E_BRIDGE 边界不动（只加握手�
   const source = readFileSync(BRIDGE_PATH, 'utf8');
   assert.match(source, /var E_BRIDGE = 'E_BRIDGE';/);
   assert.match(source, /bridgeErrorCode: E_BRIDGE,/);
-  assert.match(source, /'宿主代理 dshGitHost 未注册：请在 Web 页面 onPageEnd 后调用 GitSyncService\.registerProxy\(\)'/,
+  assert.match(source, /'宿主代理 scheduleGitHost 未注册：请在 Web 页面 onPageEnd 后调用 GitSyncService\.registerProxy\(\)'/,
     '未注册时的中文原因原样保留');
   assert.match(source, /function call\(requestJson\) \{/);
   assert.match(source, /emitResult\(id, toBridgeFailure\(error\)\)/, '异常仍以 typed 事件回传');
@@ -446,18 +348,18 @@ test('W-06 git-bridge.js：既有护栏与 E_BRIDGE 边界不动（只加握手�
 test('W-07 git-bridge.js 运行时：未注册 / 抛 FindObject 都只算「还没就绪」，不抛给调用方', () => {
   const source = readFileSync(BRIDGE_PATH, 'utf8');
   vm.runInThisContext(source, { filename: BRIDGE_PATH });
-  const bridge = globalThis.DshGitBridge;
+  const bridge = globalThis.ScheduleGitBridge;
   assert.ok(bridge && typeof bridge.announceReady === 'function');
   const inner = bridge.internals;
   assert.equal(typeof inner.hostReadyOf, 'function');
 
-  delete globalThis.dshGitHost;
+  delete globalThis.scheduleGitHost;
   assert.doesNotThrow(() => bridge.announceReady());
   assert.equal(inner.hostReadyOf(), false);
   assert.equal(bridge.isHostReady(), false);
 
   // 模拟真机 FindObject：调用代理本身抛错 ⇒ 仍然只是「没就绪」
-  globalThis.dshGitHost = {
+  globalThis.scheduleGitHost = {
     onBridgeReady() { throw new Error('FindObject: Unknown object: objectId = 10737418'); }
   };
   assert.doesNotThrow(() => bridge.announceReady());
@@ -467,7 +369,7 @@ test('W-07 git-bridge.js 运行时：未注册 / 抛 FindObject 都只算「还�
 test('W-08 git-bridge.js 运行时：令牌往返（空 token → 宿主递令牌 → 采纳后重发 → 才就绪）', () => {
   const source = readFileSync(BRIDGE_PATH, 'utf8');
   const context = { seen: [], replies: [] };
-  globalThis.dshGitHost = {
+  globalThis.scheduleGitHost = {
     onBridgeReady(json) {
       const signal = JSON.parse(json);
       context.seen.push(signal);
@@ -479,7 +381,7 @@ test('W-08 git-bridge.js 运行时：令牌往返（空 token → 宿主递令�
       return JSON.stringify(reply);
     }
   };
-  const bridge = globalThis.DshGitBridge;
+  const bridge = globalThis.ScheduleGitBridge;
   bridge.announceReady();
   assert.equal(bridge.internals.hostReadyOf(), false, '还没对上账，不许就绪');
   bridge.announceReady(); // 采纳令牌后的重发（Node 无 document，重试靠宿主唤醒）
@@ -488,7 +390,7 @@ test('W-08 git-bridge.js 运行时：令牌往返（空 token → 宿主递令�
   assert.equal(context.seen[0].pageAtMs, loopbackPageAt(bridge), '必须报页面加载时刻（不是回传时刻）');
   assert.equal(bridge.internals.hostReadyOf(), true, '真的调通了才算就绪');
   assert.equal(bridge.isHostReady(), true);
-  delete globalThis.dshGitHost;
+  delete globalThis.scheduleGitHost;
 });
 
 /** 页面加载时刻的单一来源（握手信号里的 pageAtMs 必须逐字来自它）。 */
@@ -496,30 +398,23 @@ function loopbackPageAt(bridge) {
   return bridge.internals.pageLoadedAtOf();
 }
 
-test('W-09 Settings.ets：四行是 4 次 MenuSummaryRow（真组件绑定），删除入口不在根页', () => {
+test('W-09 Settings.ets：三行是 3 次 MenuSummaryRow（真组件绑定），删除入口不在根页', () => {
   const page = docker('pages/Settings.ets');
-  assert.equal(countRows(page), 4, '四行菜单不许变成别的形状');
+  assert.equal(countRows(page), 3, '三行菜单不许变成别的形状');
   for (const [title, summary, route] of [
     ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
-    ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
     ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
     ['模型', 'apiSummary', 'ROUTE_API']
   ]) {
     assert.match(page, rowBindingRe(title, summary, route));
   }
-  // 第五行「删除实例」已随 mod-app-instance-delete-in-row 删除：删除在 InstancesPane 的每一行上
-  // （行尾「删除」→ bindSheet 两步）。根页不得回潮这一行或它的路由常量。
-  assert.equal(/title: '删除实例'|ROUTE_INSTANCE_DELETE/.test(page), false,
-    '根页不得再有「删除实例」行或 ROUTE_INSTANCE_DELETE');
   assert.match(page, /syncRowSummary\(\s*settings\.lastSyncAt, settings\.lastSyncError, syncStatusStore\.latestAttempt\(\)\s*\)/);
-  assert.match(page, /instanceStore\.list\(\)\.length/);
   assert.match(page, /router\.pushUrl\(\{ url: route \}\)/);
 });
 
-test('W-10 Settings.ets：读取有界 + 失败态 typed + 重试，实例行不再写死「0 个实例」', () => {
+test('W-10 Settings.ets：读取有界 + 失败态 typed + 重试', () => {
   const page = docker('pages/Settings.ets');
   assert.match(page, /@State repoSummary: string = '读取中…'/);
-  assert.equal(page.includes("'0 个实例'"), false, '本次缺陷就是这句占位：读不到被渲染成 0');
   assert.match(page, /readSettingsWithinBudget\(context, ROW_READ_BUDGET_MS\)/, '读取必须有预算');
   assert.match(page, /setTimeout\(\(\): void => \{\s*finish\(\{ ok: false, settings: null,/, '超时必须收敛成失败态');
   assert.match(page, /rowLoading\(\)/, '重试先回「读取中…」');
@@ -527,7 +422,6 @@ test('W-10 Settings.ets：读取有界 + 失败态 typed + 重试，实例行不
   // 再进 rowFailed —— 断言仍然钉住「typed 码 + 原因 + 附注」三件套，另加「重试文案」这一层。
   assert.match(page, /const reason: string = retryReasonOf\(this\.retryAttempt, read\.reason\)/);
   assert.match(page, /rowFailed\(E_SETTINGS_READ_FAILED, reason, note\)/);
-  assert.match(page, /instancesRow\(read2, note\)/);
   assert.match(page, /private async retryRows\(\): Promise<void> \{/);
   // mod-app-settings-summary-resolve（old→new，等价）：点击出口仍只有 push(route) 一个，
   // 但重试分支改成早返回（`!isRetryable` → 直接 pushUrl；否则 → retryRows），
@@ -538,22 +432,11 @@ test('W-10 Settings.ets：读取有界 + 失败态 typed + 重试，实例行不
   assert.match(page, /this\.engineNote\(\)/, '重试会重新判一次内核就绪');
 });
 
-test('W-11 InstancesPane.ets：计数行与空态都走纯模型（读失败不显示「共 0 个实例」/「还没有实例」）', () => {
-  const pane = docker('pages/panes/InstancesPane.ets');
-  assert.match(pane, /Text\(this\.countLine\(\)\)/);
-  assert.match(pane, /private countLine\(\): string \{\s*return instancesCountLine\(this\.readOf\(\)\);/);
-  assert.match(pane, /instancesReadOf\(this\.views\.length, this\.problem, problemText\(this\.problem\)\)/);
-  assert.equal(pane.includes('共 ${this.views.length} 个实例'), false, '旧的无条件计数必须绝迹');
-  assert.match(pane, /\} else if \(this\.mayShowEmpty\(\)\) \{\s*this\.EmptyView\(\)/,
-    '空态必须由「读成功且 0 条」门控');
-  assert.match(pane, /private mayShowEmpty\(\): boolean \{\s*return instancesMayShowEmpty\(this\.readOf\(\)\);/);
-});
-
 test('W-12 无 any / 无结构性赋值：新模型只导出具名接口，.ets 侧不出现 as any', () => {
   const model = readEts(join('main', 'ets', 'model', 'bridgeReadiness.ts'));
   assert.equal(/\bany\b/.test(stripComments(model)), false, '纯模型不得出现 any');
   for (const rel of ['services/GitSyncService.ets', 'services/gitRunner.ets',
-    'pages/Settings.ets', 'pages/panes/InstancesPane.ets']) {
+    'pages/Settings.ets']) {
     assert.equal(/as any|as unknown/.test(docker(rel)), false, `${rel} 不得用 any / unknown 断言`);
   }
 });
@@ -602,9 +485,6 @@ test('W-16 终态不变量：三态模型的每个出口都离开「读取中…
     rowValue('已同步 · 21:36', ''),
     rowValue('—', '同步内核未就绪（页面加载完会自行恢复）'),
     rowFailed(E_SETTINGS_READ_FAILED, '读取超时（超过 4 秒）', ''),
-    instancesRow(instancesReadOf(2, 'ok', 'ok'), ''),
-    instancesRow(instancesReadOf(0, 'E_ENVELOPE_EMPTY', '还没有实例'), ''),
-    instancesRow(instancesReadOf(0, 'E_STORAGE_UNAVAILABLE', '本地实例表读不出来'), '')
   ];
   for (const view of exits) {
     assert.equal(isTerminalRowText(view.text), true, `出口文案必须是终态：${view.text}`);

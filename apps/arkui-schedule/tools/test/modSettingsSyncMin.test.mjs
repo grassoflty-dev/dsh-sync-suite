@@ -8,10 +8,10 @@
 // 已 retarget 到这里的「已删除 + 静默默认值」口径，不是简单删除。
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { readSettingsFile, readSettingsPage, readSettingsSources, readSyncPage } from './settingsSources.mjs';
+import { readSettingsFile, readSettingsSources, readSyncPage } from './settingsSources.mjs';
 
 // mod-settings-root（old→new）：业务实现从 pages/Settings.ets 搬到组件宿主，断言不变。
-const PAGE = readSettingsPage();
+const PAGE = readSyncPage();
 // mod-settings-sync-page（new）：真正的同步页面自带三态文案与失败出口，三态断言锚这里。
 const SYNC_PAGE = readSyncPage();
 const SYNC = readSettingsFile('components/settings/SyncSection.ets');
@@ -72,14 +72,12 @@ describe('mod-settings-sync-min：同步组只留仓库地址 + 访问令牌', (
     assert.match(SYNC, /label: '改用 HTTPS 令牌'/, '保留显式切换出口（不清空存量 authMode）');
   });
 
-  test('诚实状态行 + 只读错误态保留；手动重试出口已删（能力方法留作排障）', () => {
+  test('诚实状态行 + 只读错误态保留；手动重试出口已删', () => {
     const form = buildBody(SYNC);
     assert.match(form, /Text\(this\.syncMessage\)/, '诚实状态行必须存在');
     assert.match(form, /ErrorState\(\{/, '错误态三段式必须保留');
     assert.match(form, /onRetry: null/, '错误态不再挂手动重试');
     assert.doesNotMatch(form, /this\.runAction\(/);
-    assert.match(SYNC_PAGE, /private retryFromStatus\(\): void/, '能力方法保留给支持');
-    assert.match(SYNC_PAGE, /canRetrySync\(this\.lastSyncAction, this\.syncBusy\)/, '可重试判定仍在方法体内');
     // R8（old→new，不是放宽）：旧句「下一次自动同步会自行重试」无真实定时器支撑；
     // 新句由纯模型给出，名字必须点出回首页 / 切前台这两个真实触发器。
     assert.match(SYNC, /SYNC_ERROR_NEXT_RETRY: string = TEXT_RETRY_NEXT/, '下一步文案来自唯一纯模型常量');
@@ -108,13 +106,12 @@ describe('mod-settings-sync-min：同步组只留仓库地址 + 访问令牌', (
     }
   });
 
-  test('静默固定默认值：用户名按地址推断 / 设备编号由仓库分配 / 作者名默认「我」', () => {
+  test('静默固定默认值：用户名按地址推断 / 设备使用本机标识 / 作者名默认「我」', () => {
     assert.match(PAGE, /httpsUsernameFor\(this\.gitPlatform, this\.repoUrl, ''\)/, '用户名按仓库地址推断');
     assert.match(PAGE, /branch: DEFAULT_BRANCH/, '分支固定 main');
     assert.match(SYNC, /const SYNC_CAPTION: string = '平台按地址自动识别 · 分支固定 main'/);
     const store = readSettingsFile('services/settingsStore.ets');
     assert.match(store, /DEFAULT_DEVICE_ID: string = 'phone-a'/, '设备标识默认来自既有身份');
-    assert.match(store, /deviceIdAuto: boolean/, '设备编号自动分配状态仍在 store（旧值可读）');
   });
 
   test('存量值不丢：settingsStore 仍读写 gitUsername / deviceId / author / authMode', () => {

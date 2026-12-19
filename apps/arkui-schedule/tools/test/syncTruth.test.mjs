@@ -144,15 +144,11 @@ test('F5 落盘信封携带绝对时刻；旧三标量形状仍可解码', () =>
 
 // ------------------------------------------------------------- 3. R4 关于组
 
-test('F6 关于组不再渲染旧字段拼出的同步成败声明，版本/平台行仍在', () => {
-  const about = readEts('components/settings/AboutSection.ets');
-  const host = readEts('components/settings/SettingsHost.ets');
+test('F6 设置页显示版本且不拼接旧同步状态', () => {
+  const about = readEts('pages/Settings.ets');
+  assert.match(about, /关于 · v\$\{APP_VERSION\}/);
   assert.doesNotMatch(about, /describeLastSyncOutcome\(/);
   assert.doesNotMatch(about, /describeLastSync\(/);
-  assert.match(about, /Text\('版本 v' \+ APP_VERSION\)/, '删行后仍有版本行，不留空组头');
-  assert.match(about, /this\.HintLine\(this\.platformLine\)/, '平台信息行保留');
-  assert.doesNotMatch(host, /AboutSection\(\{[\s\S]{0,200}lastSyncError:/);
-  // 纯函数仍在（其它调用点可用），但关于组不再用它说话。
   assert.match(readEts('model/syncError.ts'), /export function describeLastSyncOutcome\(/);
 });
 
@@ -163,7 +159,6 @@ const OWNED_ETS = [
   'pages/Index.ets',
   'pages/panes/SchedulePane.ets',
   'components/settings/SyncSection.ets',
-  'components/settings/AboutSection.ets',
   'services/syncStatusStore.ets',
   'model/syncStatusPersist.ts',
   'model/syncStatusLine.ts',

@@ -92,7 +92,6 @@ describe('新建后即时可见：shell 的 show → reload → re-derive 链路
     assert.ok(callAt >= 0, 'Home 必须装配 SchedulePane');
     const call = HOME.slice(callAt, HOME.indexOf('})', callAt) + 2);
     assert.match(call, /showTick: this\.scheduleShowTick/, 'SchedulePane 必须收到 show tick');
-    assert.match(call, /active: this\.section === SHELL_SECTION_SCHEDULE/, '保活 prop 不变');
   });
 
   test('HLR-03 面板用 @Watch 接住 show 信号并复用原 onPageShow（不另造刷新逻辑）', () => {

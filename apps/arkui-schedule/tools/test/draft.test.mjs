@@ -415,7 +415,7 @@ describe('草稿：2MB 上限', () => {
 describe('草稿：落盘（真实文件往返，验证文件名安全）', () => {
   let dir = '';
   before(() => {
-    dir = mkdtempSync(join(tmpdir(), 'dsh-draft-'));
+    dir = mkdtempSync(join(tmpdir(), 'schedule-draft-'));
   });
   after(() => {
     rmSync(dir, { recursive: true, force: true });

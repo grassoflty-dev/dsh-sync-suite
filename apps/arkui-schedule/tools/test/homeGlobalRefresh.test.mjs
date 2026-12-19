@@ -35,7 +35,6 @@ const { GlobalRefreshCoordinator, GLOBAL_REFRESH_ACTION } =
 
 const HOME = stripComments(readEts('main/ets/pages/Home.ets'))
 const SCHEDULE = stripComments(readEts('main/ets/pages/panes/SchedulePane.ets'))
-const LOCAL_DSH = stripComments(readEts('main/ets/pages/panes/LocalDshPane.ets'))
 const MODEL = stripComments(readEts('main/ets/model/homeGlobalRefresh.ts'))
 const WRITER = stripComments(readEts('main/ets/services/recordWriter.ets'))
 
@@ -81,8 +80,6 @@ function makeHooks(log, options = {}) {
     },
     markSyncing: () => { log.push('syncing') },
     reloadSchedule: () => { log.push('schedule') },
-    reloadDots: () => { log.push('dots') },
-    reloadCloudChat: () => { log.push('cloudChat') },
     commitStatus: (result) => { log.push('status'); commits.push(result) },
     reportFailure: (reason) => { log.push('failure'); failures.push(reason) }
   }
@@ -103,17 +100,17 @@ test('HGR-01 一次下拉 ⇒ 唯一周期入口恰好调用一次（spy call co
   assert.equal(coordinator.isRefreshing(), false, '结束后必须放闸')
 })
 
-test('HGR-02 四个读回按固定顺序：周期 → 日程 → dots → 云端 → 状态存储（最后）', async () => {
+test('HGR-02 日程与状态读回按固定顺序：周期 → 日程 → 状态存储（最后）', async () => {
   const log = []
   const probe = makeHooks(log)
   await new GlobalRefreshCoordinator().runOnce(probe.hooks)
-  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'dots', 'cloudChat', 'status'])
+  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'status'])
   // 顺序现在钉在 execute() 的 finally（成功 / 抛错共用同一段读回）：防止有人把读回挪回 catch 或提前 return。
   const execute = memberBody(MODEL, 'execute')
   const finallyAt = execute.indexOf('finally {')
   assert.ok(finallyAt > 0, 'execute 必须有 finally 读回块')
   const finallyBody = execute.slice(finallyAt)
-  const pinned = ['reloadSchedule', 'reloadDots', 'reloadCloudChat', 'commitStatus']
+  const pinned = ['reloadSchedule', 'commitStatus']
   let previous = -1
   for (const key of pinned) {
     const at = finallyBody.indexOf(key)
@@ -141,7 +138,7 @@ test('HGR-03 两次并发下拉：周期一次、读回一次，第二个 caller
   assert.equal(b.leader, false, '第二个是跟随者')
   assert.equal(b.cycleInvoked, false)
   assert.equal(b.ok, true, '跟随者也拿到已完成的结果（不是静默跳过）')
-  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'dots', 'cloudChat', 'status'])
+  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'status'])
 })
 
 test('HGR-04 失败结果 ⇒ 单一 typed 失败落点：commitStatus 一次、零 toast、零 pane 级错误副本', async () => {
@@ -198,13 +195,8 @@ test('HGR-07 外壳 owns 唯一 Refresh 容器，包住整个外壳（竖屏 / �
   const build = memberBody(HOME, 'build')
   assert.match(build, /^\s*Refresh\(\{ refreshing: \$\$this\.globalRefreshing \}\)/,
     'Refresh 是 build() 最外层容器')
-  assert.match(build, /\.onRefreshing\(\(\) => \{/, '外壳接住下拉手势')
+  assert.match(build, /\.onRefreshing\(\(\) =>\s*\{/, '外壳接住下拉手势')
   assert.match(build, /this\.onGlobalPull\(\)/, '下拉只转交协调器')
-  // 两种朝向都还在同一个 Refresh 里（宽屏常驻轨 + compact 抽屉本体 + 内容 Stack）
-  assert.match(build, /if \(!this\.isCompact\(\)\) \{[\s\S]*?ShellRail\(\{/, '横屏 / 宽屏常驻轨在 Refresh 内')
-  assert.match(build, /if \(this\.isCompact\(\)\) \{[\s\S]*?ShellRail\(\{/, 'compact 抽屉轨在 Refresh 内')
-  assert.equal((build.match(/Stack\(\{ alignContent: Alignment\.TopStart \}\)/g) ?? []).length, 2,
-    'root 覆盖层 Stack + 内容面板 Stack 仍在唯一 Refresh 内')
   // 外壳的下拉路径零 toast：typed 失败只由状态行渲染
   const pull = memberBody(HOME, 'onGlobalPull')
   assert.doesNotMatch(pull, /promptAction|showToast|失败：/, '外壳下拉路径不得弹第二处失败提示')
@@ -212,34 +204,28 @@ test('HGR-07 外壳 owns 唯一 Refresh 容器，包住整个外壳（竖屏 / �
   assert.doesNotMatch(onRefreshing, /promptAction|showToast/, '转圈复位路径零 toast')
 })
 
-test('HGR-08 四个读回钩子在 Home 登记，tick 传给保活面板；布局纪律不变', () => {
+test('HGR-08 日程与状态读回钩子在 Home 登记，tick 传给保活面板；布局纪律不变', () => {
   const appear = memberBody(HOME, 'aboutToAppear')
   assert.match(appear, /globalRefreshCoordinator\.configure\(\{/, 'Home 登记完整钩子')
-  const order = ['runCycle', 'markSyncing', 'reloadSchedule', 'reloadDots', 'reloadCloudChat', 'commitStatus']
+  const order = ['runCycle', 'markSyncing', 'reloadSchedule', 'commitStatus']
   let previous = -1
   for (const key of order) {
     const at = appear.indexOf(`${key}:`)
     assert.ok(at > previous, `Home 钩子 ${key} 顺序错乱 / 缺失`)
     previous = at
   }
-  assert.match(HOME, /LocalDshPane\(\{[\s\S]{0,260}globalRefreshTick: this\.localDshRefreshTick/)
   assert.match(HOME, /SchedulePane\(\{[\s\S]{0,300}globalRefreshTick: this\.scheduleRefreshTick/)
   assert.match(HOME, /SchedulePane\(\{[\s\S]{0,320}statusRefreshTick: this\.statusRefreshTick/)
-  // 唯一 flex 切分不变：Refresh 包在外层，不新增 layoutWeight / 固定高度 Column
-  assert.equal((HOME.match(/layoutWeight\(1\)/g) ?? []).length, 1, '仍只有一处结构性 flex 切分')
 })
 
-test('HGR-09 两个保活面板（合并后的本地 DSH + 日程）暴露 tick 读回钩子；只读盘、零第二周期、零 toast', () => {
-  for (const [name, source] of [['LocalDshPane', LOCAL_DSH], ['SchedulePane', SCHEDULE]]) {
+test('HGR-09 日程面板暴露 tick 读回钩子；只读盘、零第二周期、零 toast', () => {
+  for (const [name, source] of [['SchedulePane', SCHEDULE]]) {
     assert.match(source, new RegExp(`@Prop @Watch\\('onGlobalRefreshTick'\\) globalRefreshTick: number = 0;`),
       `${name} 必须暴露全局读回 tick`)
     const watcher = memberBody(source, 'onGlobalRefreshTick')
     assert.match(watcher, /this\.reload\(\)/, `${name} 的读回只重读本面板数据源`)
     assert.doesNotMatch(watcher, /runConfiguredCycle|syncController|pullNow|promptAction|showToast/,
       `${name} 读回不得重跑周期或弹 toast`)
-    assert.match(source, /@Prop active: boolean = true;/, `${name} 保活 prop 不变`)
-    assert.match(source, /\.visibility\(this\.active \? Visibility\.Visible : Visibility\.Hidden\)/,
-      `${name} 仍用 Hidden 保活`)
     assert.equal((source.match(/aboutToAppear\(/g) ?? []).length, 1, `${name} 仍只有一个 aboutToAppear`)
   }
   assert.match(SCHEDULE, /@Prop @Watch\('onStatusRefreshTick'\) statusRefreshTick: number = 0;/)
@@ -274,7 +260,7 @@ test('HGR-10 失败只有一个渲染面：状态行；下拉路径零 toast、�
 
 // ---------------------------------------------------------------- P1-D 两处 gap 的回归守卫
 
-test('HGR-11 抛错也走 finally 的四个读回：schedule → dots → cloudChat → 状态面，失败只落一次', async () => {
+test('HGR-11 抛错也走 finally 的日程与状态读回：schedule → 状态面，失败只落一次', async () => {
   const log = []
   const reason = 'E_IO: 网络不可达'
   const probe = makeHooks(log, { throwError: new Error(reason) })
@@ -282,9 +268,9 @@ test('HGR-11 抛错也走 finally 的四个读回：schedule → dots → cloudC
   const out = await coordinator.runOnce(probe.hooks)
 
   assert.equal(probe.cycleCountOf(), 1)
-  // 第四个（状态）步骤在抛错路径由 reportFailure 独占：commitStatus 不被调用（HGR-05 仍成立）。
-  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'dots', 'cloudChat', 'failure'])
-  for (const hook of ['schedule', 'dots', 'cloudChat', 'failure']) {
+  // 第二个（状态）步骤在抛错路径由 reportFailure 独占：commitStatus 不被调用（HGR-05 仍成立）。
+  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'failure'])
+  for (const hook of ['schedule', 'failure']) {
     assert.equal(log.filter((item) => item === hook).length, 1, `${hook} 必须恰好一次`)
   }
   assert.equal(probe.failures.length, 1, 'typed 失败只记一次')
@@ -295,19 +281,19 @@ test('HGR-11 抛错也走 finally 的四个读回：schedule → dots → cloudC
   assert.equal(coordinator.isRefreshing(), false)
   assert.doesNotMatch(MODEL, /showToast|promptAction/, '抛错路径同样零 toast')
 
-  // 负向守卫：catch 不得 return / 不得自己读回，四个读回只能出现在 finally 里。
+  // 负向守卫：catch 不得 return / 不得自己读回，日程与状态读回只能出现在 finally 里。
   const execute = memberBody(MODEL, 'execute')
   const tryAt = execute.indexOf('try {')
   const catchAt = execute.indexOf('} catch (error) {')
   const finallyAt = execute.indexOf('} finally {')
   assert.ok(tryAt >= 0 && catchAt > tryAt && finallyAt > catchAt, 'try/catch/finally 必须连成一段')
   const catchBody = execute.slice(catchAt, finallyAt)
-  assert.doesNotMatch(catchBody, /\breturn\b/, 'catch 里的 return 会绕过 finally 的四个读回')
+  assert.doesNotMatch(catchBody, /\breturn\b/, 'catch 里的 return 会绕过 finally 的日程与状态读回')
   assert.doesNotMatch(catchBody,
-    /reloadSchedule|reloadDots|reloadCloudChat|commitStatus|reportFailure/,
+    /reloadSchedule|commitStatus|reportFailure/,
     'catch 不得自行读回 / 写状态（唯一落点在 finally 的最后一步）')
   const finallyBody = execute.slice(finallyAt)
-  for (const key of ['reloadSchedule', 'reloadDots', 'reloadCloudChat']) {
+  for (const key of ['reloadSchedule']) {
     assert.equal((finallyBody.match(new RegExp(`hooks\\.${key}\\(`, 'g')) ?? []).length, 1,
       `${key} 只能在 finally 调用一次`)
   }
@@ -316,7 +302,7 @@ test('HGR-11 抛错也走 finally 的四个读回：schedule → dots → cloudC
     'reportFailure 只能有隐私码兜底与普通失败两个互斥调用点')
 })
 
-test('HGR-12 自动同步 + 面板下拉共用单闸：一次周期 / 一次提交 / 四个读回一次，跟随者拿到完成结果', async () => {
+test('HGR-12 自动同步 + 面板下拉共用单闸：一次周期 / 一次提交 / 日程与状态读回一次，跟随者拿到完成结果', async () => {
   const log = []
   let release
   const gate = new Promise((resolve) => { release = resolve })
@@ -335,7 +321,7 @@ test('HGR-12 自动同步 + 面板下拉共用单闸：一次周期 / 一次提�
   const [autoOut, pullOut] = await Promise.all([auto, pull])
   assert.equal(probe.cycleCountOf(), 1, '自动同步 + 下拉只能调用一次 runConfiguredCycle')
   assert.equal(probe.commits.length, 1, '因此只有一次 commitStatus / 一次仓库提交')
-  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'dots', 'cloudChat', 'status'])
+  assert.deepEqual(log, ['syncing', 'cycle', 'schedule', 'status'])
   assert.equal(autoOut.leader, true)
   assert.equal(pullOut.leader, false)
   assert.equal(pullOut.cycleInvoked, false)
@@ -365,8 +351,6 @@ test('HGR-13 一个失败周期一条状态：已仓库阻塞优先，隐私码�
     runCycle: async () => { cycles++; log.push('cycle'); throw new Error('E_IO: 网络不可达') },
     markSyncing: () => { log.push('syncing'); status.writes.push('syncing'); status.text = '同步中…' },
     reloadSchedule: () => { log.push('schedule') },
-    reloadDots: () => { log.push('dots') },
-    reloadCloudChat: () => { log.push('cloudChat') },
     commitStatus: () => { log.push('status'); status.writes.push('status') },
     reportFailure: (reason) => { log.push('failure'); status.writes.push('failure'); status.text = `失败：${reason}` },
     isRepoBlocked: () => { log.push('blockCheck'); return true },
@@ -374,8 +358,8 @@ test('HGR-13 一个失败周期一条状态：已仓库阻塞优先，隐私码�
   }
   const out = await new GlobalRefreshCoordinator().runOnce(blockedHooks)
   assert.equal(cycles, 1)
-  // 四个读回仍在；连「同步中…」都被跳过，状态面一次都没写 ⇒ 隐私文案原样保留。
-  assert.deepEqual(log.filter((item) => item !== 'blockCheck'), ['cycle', 'schedule', 'dots', 'cloudChat'])
+  // 日程与状态读回仍在；连「同步中…」都被跳过，状态面一次都没写 ⇒ 隐私文案原样保留。
+  assert.deepEqual(log.filter((item) => item !== 'blockCheck'), ['cycle', 'schedule'])
   assert.deepEqual(status.writes, [], '失败不得覆盖仓库阻塞态')
   assert.equal(status.text, PRIVACY_TEXT, '只有一个状态字符串，且是隐私那一条')
   assert.equal(out.ok, false)
@@ -387,15 +371,13 @@ test('HGR-13 一个失败周期一条状态：已仓库阻塞优先，隐私码�
   await new GlobalRefreshCoordinator().runOnce({
     runCycle: async () => { throw new Error('E_REPO_PUBLIC: 仓库是公开的') },
     reloadSchedule: () => { privacyLog.push('schedule') },
-    reloadDots: () => { privacyLog.push('dots') },
-    reloadCloudChat: () => { privacyLog.push('cloudChat') },
     isRepoBlocked: () => false,
     reportRepoBlocked: (code) => { privacyWrites.push(code); privacyText = '仓库已变为公开，已停止上传（最近尝试 12:35）' },
     reportFailure: (reason) => { privacyWrites.push(`generic:${reason}`) }
   })
   assert.deepEqual(privacyWrites, ['E_REPO_PUBLIC'], '隐私码只落一次隐私路径')
   assert.match(privacyText, /已停止上传/)
-  assert.deepEqual(privacyLog, ['schedule', 'dots', 'cloudChat'], '四个读回不受影响')
+  assert.deepEqual(privacyLog, ['schedule'], '日程与状态读回不受影响')
 
   // 反向：无隐私态的普通抛错仍走通用 typed 失败恰好一次（HGR-11 继续成立）。
   const plainLog = []
@@ -516,109 +498,4 @@ test('HGR-14 存储层守卫：早退失败不覆盖阻塞与戳，隐私码刷�
   const HOME_SRC = stripComments(readEts('main/ets/pages/Home.ets'))
   assert.match(memberBody(HOME_SRC, 'aboutToAppear'), /syncStatusStore\.setFailed\(reason\)/,
     '确有绕过 fromCycle 的直接调用点 ⇒ 守卫必须在 setFailed')
-})
-
-// ---------------------------------------------------------------- mod-app-chat-pane-readback：
-// 冷却窗口内返回首页，两个 chat 面板必须无条件重读本地索引（HGR-15）。
-// 同一个探测器既打真实 Home.ets，也打红探针——避免写出「真实树绿、红探针也绿」的空跑守卫（§13.8）。
-
-/**
- * 判定「回到 Home 后是否无条件重读两个 chat 面板」的唯一探测器。
- * 吃一份源码（真实文件或 fixture），先剥注释、切出 onPageShow 方法体，
- * 再按 bump 是否位于方法体顶层（花括号深度 0）且排在首个 await 之前判定。
- */
-function detectShowChatReadback(source) {
-  const code = stripComments(source)
-  const body = memberBody(code, 'onPageShow')
-  const bumps = [
-    { key: 'localDshRefreshTick', statement: 'this.localDshRefreshTick = this.localDshRefreshTick + 1;' }
-  ]
-  const findings = bumps.map(({ key, statement }) => {
-    const at = body.indexOf(statement)
-    if (at < 0) {
-      return { key, present: false, topLevel: false }
-    }
-    // 深度 > 0 ⇒ bump 被塞进 if / 分支；首个 await 之后 ⇒ 不是无条件顶层语句。
-    let depth = 0
-    for (let i = 0; i < at; i++) {
-      if (body[i] === '{') depth++
-      else if (body[i] === '}') depth--
-    }
-    const afterAwait = /\bawait\b/.test(body.slice(0, at))
-    return { key, present: true, topLevel: depth === 0 && !afterAwait }
-  })
-  const hasForegroundCall = body.includes('void this.maybeForegroundSync();')
-  const hasTimer = /setInterval|setTimeout|requestAnimationFrame/.test(body)
-  return {
-    findings,
-    hasForegroundCall,
-    hasTimer,
-    ok: findings.every((finding) => finding.present && finding.topLevel) &&
-      hasForegroundCall && !hasTimer
-  }
-}
-
-test('HGR-15 冷却窗口内返回首页仍重读合并后的同步会话面板（规则守卫：真实树 + 红探针同探测器）', async () => {
-  // 三条件在同一处构造：周期已完成 + 冷却中 + 返回；断言表达的是规则，不是字面量化石。
-  // (a) 周期已完成：数据已在磁盘。mod-app-refresh-v2-path 之后，Chats 页下拉也走同一个单飞协调器
-  //     （不再是绕过协调器的 v1 pullNow），所以那条路径周期内的读回钩子会推进 tick；
-  //     但下拉可能发生在首页不可见时、或返回首页时前台周期仍被 5 分钟冷却挡住 ⇒ 返回首页必须
-  //     无条件再推进一次 tick，面板才必然重读。旧断言钉的是「Chats 走 pullNow」这一**已不成立**的事实，
-  //     现改为钉住新事实（同强度：两条精确匹配，一条都不删）。
-  const CHATS = stripComments(readEts('main/ets/pages/Chats.ets'))
-  assert.match(CHATS, /pullAndReload\(\): Promise<void>/)
-  assert.match(CHATS, /globalRefreshCoordinator\.runOnce\(\{/,
-    'Chats 页下拉必须经单飞协调器（与自动周期同一条路径）')
-  assert.doesNotMatch(CHATS, /syncController\s*\.\s*(pullNow|pullOnStartup)\s*\(/,
-    'Chats 页不得再跑 v1 pull（绕过协调器）')
-  const appear = memberBody(HOME, 'aboutToAppear')
-  assert.match(appear,
-    /reloadDots: \(\)(:\s*void)? => \{[\s\S]{0,200}localDshRefreshTick = this\.localDshRefreshTick \+ 1;/,
-    '协调器的 dots 读回钩子推进合并后的 localDsh tick')
-  assert.match(appear,
-    /reloadCloudChat: \(\)(:\s*void)? => \{[\s\S]{0,200}localDshRefreshTick = this\.localDshRefreshTick \+ 1;/,
-    '协调器的云端读回钩子同样推进合并后的 localDsh tick（一张列表覆盖 chat + dots）')
-
-  // (b) 冷却中：用真实常量 / 真函数证明 shouldRunForegroundTrigger 在 5 分钟内返回 false。
-  //     syncTriggerPolicy.ts:14 定义 FOREGROUND_MIN_AGE_MS，:35-50 用 age >= 它作判据。
-  const { FOREGROUND_MIN_AGE_MS, shouldRunForegroundTrigger } =
-    await import('../.build/model/syncTriggerPolicy.js')
-  const POLICY = stripComments(readEts('main/ets/model/syncTriggerPolicy.ts'))
-  assert.match(POLICY, /FOREGROUND_MIN_AGE_MS: number = 5 \* 60 \* 1000/)
-  assert.match(POLICY, /export function shouldRunForegroundTrigger\(/)
-  assert.match(POLICY, /const age: number = input\.nowMs - input\.lastAttemptMs;/)
-  assert.match(POLICY, /return age >= FOREGROUND_MIN_AGE_MS;/)
-  const nowMs = 1_800_000_000
-  const lastAttemptMs = nowMs - (FOREGROUND_MIN_AGE_MS - 1000)
-  assert.equal(shouldRunForegroundTrigger({
-    configured: true, inFlight: false, nowMs, lastAttemptMs
-  }), false, '冷却中：Date.now() - lastAttemptAt() < FOREGROUND_MIN_AGE_MS ⇒ 前台周期为零')
-  assert.match(memberBody(HOME, 'maybeForegroundSync'),
-    /shouldRunForegroundTrigger\(\{[\s\S]{0,240}lastAttemptMs: globalRefreshCoordinator\.lastAttemptAt\(\)/)
-
-  // (c) 返回：Home.onPageShow() 执行——即使 (a) 已落地、(b) 挡住了前台周期，面板也必须重读。
-  const real = detectShowChatReadback(HOME)
-  assert.equal(real.findings.find((item) => item.key === 'localDshRefreshTick')?.topLevel, true,
-    '返回首页必须无条件顶层推进 localDshRefreshTick（重读合并后的同步会话本地索引）')
-  assert.equal(real.hasForegroundCall, true, 'void this.maybeForegroundSync(); 必须保留')
-  assert.equal(real.hasTimer, false, 'onPageShow 不得引入定时器 / 轮询')
-
-  // 红探针：把 localDsh bump 塞进冷却 if 分支——同一个探测器必须拒绝它（否则守卫是空跑）。
-  const RED_PROBE = `
-struct RedProbe {
-  onPageShow(): void {
-    this.scheduleShowTick = this.scheduleShowTick + 1;
-    this.instancesShowTick = this.instancesShowTick + 1;
-    if (this.inForegroundCooldown()) {
-      this.localDshRefreshTick = this.localDshRefreshTick + 1;
-    }
-    void this.maybeForegroundSync();
-  }
-}`
-  const red = detectShowChatReadback(RED_PROBE)
-  assert.equal(red.findings[0].topLevel, false, '红探针：冷却 if 分支里的 localDsh bump 不是顶层')
-  assert.equal(red.ok, false, '红探针必须被拒绝：分支内重读在冷却期内不会发生')
-
-  // 保活面板仍不得自己拿 onPageShow（paneLayout / shellLayout / uiTokens 三条守卫的事实）。
-  assert.equal(/onPageShow\s*\(/.test(LOCAL_DSH), false, 'LocalDshPane 不得新增 onPageShow')
 })

@@ -2,31 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "DSH-Dots主模块：手写识别、日程管理与跨设备同步"
+      "value": "日程主模块：手写识别、日程管理与跨设备同步"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "DSH-Dots入口"
+      "value": "日程入口"
     },
     {
       "name": "EntryAbility_label",
-      "value": "DSH-Dots"
-    },
-    {
-      "name": "prepare_app_terminate",
-      "value": "退出前先停止内置 Node 运行时"
-    },
-    {
-      "name": "inherit_parent_permission",
-      "value": "内置 Node 运行时需要与宿主一致的执行权限"
-    },
-    {
-      "name": "ignore_library_validation",
-      "value": "加载随包分发的 Node 运行时原生库"
-    },
-    {
-      "name": "exempt_anonymous_executable_memory",
-      "value": "内置 Node 运行时申请匿名可执行内存"
+      "value": "日程"
     }
   ]
 }

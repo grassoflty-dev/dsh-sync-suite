@@ -257,7 +257,7 @@ const PLACEHOLDER_DETAILS: readonly string[] = Object.freeze([
  * 空态有出路：真按钮，或没有可点的东西时给一句事实：返回问题说明（**空串 = 合规**）。
  *
  * - `showAction !== false`（默认）：标题像空态且 `actionLabel` 为空时返回问题——既能抓住
- *   「暂无日程」这种死界面，也不会把「还没有云端会话」（含「没有」）漏掉；空按钮文案永远有
+ *   「暂无日程」这种死界面，也不会把「还没有日程」（含「没有」）漏掉；空按钮文案永远有
  *   `EmptyState` 的「刷新」兜底，不会被当作「不要按钮」。
  * - `showAction === false`：必须给出非空且不在 `PLACEHOLDER_DETAILS` 里的 `detail` 才合规；
  *   此时没有任何可点的东西，出路只能靠那句事实。

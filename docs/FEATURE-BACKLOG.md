@@ -1,3 +1,5 @@
+> 历史归档。旧版功能、开发流程与配置说明已停用，现行说明见 [项目首页](../README.md)。
+
 # 功能候选（按性价比排序）
 
 > 调研范围：`apps/arkui-schedule`（HarmonyOS + Android / ArkUI-X）、`docs/ROADMAP.md`、`docs/DATA-CONTRACT.md`、

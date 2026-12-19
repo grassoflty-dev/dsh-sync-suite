@@ -54,14 +54,6 @@ import type { ScheduleSettings } from './settingsStore';
 // union 无需改写」的本机改动纳入提交集合（否则它们永远留在工作区，状态行永久「待上传」）。
 import { GitSyncService } from './GitSyncService';
 import { syncController } from './syncController';
-// b40 / mod-chat-declaration-durability（独立评审 R1 / R13）：声明的待恢复记录必须在**周期开跑之前**
-// 与工作副本对齐 —— 恢复 / 剪除发生在本轮读脏路径之前，结果才会随**这一轮**的 commit/push 出发。
-// 依赖方向是单向的：本模块 → declarationJournalStore（它不 import 任何服务或桥，也不 import 本模块）。
-import { declarationJournalStore } from './declarationJournalStore';
-// b52 / mod-app-chat-composer：消息的待恢复记录同样必须在周期开跑之前对齐（恢复 / 出队随这一轮提交出发）。
-// 本模块与 chatPromptStore 互为依赖；两边都只在**函数体内**取对方的值（初始化期互不读取），
-// 因此不会在模块装载阶段被求值。
-import { chatPromptStore } from './chatPromptStore';
 
 /** git 命令执行器：接收参数数组，返回 stdout；非 0 退出由 runner 抛错。 */
 export type GitRunner = (args: string[]) => Promise<string>;
@@ -156,6 +148,9 @@ export class SyncProtocolStore {
       token: settings.token,
       authMode: settings.authMode
     };
+
+    syncController.configureForCycle(settings);
+
     return input;
   };
 
@@ -302,11 +297,6 @@ export class SyncProtocolStore {
    * 不伪造成功、也不静默停在「同步中…」。
    */
   async runConfiguredCycle(ctx?: SyncCycleContext): Promise<CycleResult | null> {
-    // b40 / mod-chat-declaration-durability（R1 / R13）：先把「声明待恢复记录」与本机工作副本对齐，
-    // 再跑周期。声明文件的恢复 / 剪除必须发生在本轮「读脏路径 → add → commit」之前，否则这一轮提交
-    // 带不上它，刚被 reset 掉的声明要再等一个周期。**失败绝不阻断周期**（声明是加法事实，时间线照常同步）。
-    await this.reconcileDeclarationJournal();
-    await this.reconcilePromptJournals();
     if (this.runner === null || this.filesDir.length === 0 || !this.isEnabled()) {
       // 绝不静默返回 null（旧实现让三态行永远停在「同步中…」）：返回 typed 结果，状态行进失败态、
       // 文案带中文下一步，且可点「重试同步」。
@@ -342,7 +332,7 @@ export class SyncProtocolStore {
     }
     // 推送前置：60 s 去重 + sticky。被挡时返回 typed CycleResult（ok=false，绝无「已同步」），
     // 记录已在本地写好、意图仍在 outbox；只有下一次自然周期 / 保存 / 测试连接才会重试。
-    const guard = await repoVisibilityChecker.guardPush();
+    const guard = await repoVisibilityChecker.guardPush(repoConfig);
     if (!guard.allowed) {
       const parked: OutboxEntry[] = this.filesDir.length === 0 ? [] : this.readOutbox();
       const blocked: CycleResult = {
@@ -358,47 +348,6 @@ export class SyncProtocolStore {
       return await this.runCycle(ctx);
     }
     return await this.runWiredCycle();
-  }
-
-  /**
-   * 周期入口的声明待恢复记录对齐（b40 durable，唯一调用点在 `runConfiguredCycle` 第一句）。
-   *
-   * 三条纪律：
-   * 1. **永不抛**：`declarationJournalStore.reconcile` 自己就不抛，这里再兜一层 —— 声明恢复失败
-   *    绝不能被 `runWiredCycle` 的 catch 收成 `E_SYNC_UNAVAILABLE` / 任何同步失败；
-   * 2. **不新增用户可见文案**：结果（restored / pruned / typed 原因）留在 `lastReconcile()` 里，
-   *    本批不加 UI、不改状态行；
-   * 3. **零 git 调用**：实现只读 `chats/<id>/meta.json` 是否在、只写仓库外的记录与
-   *    `chat-declarations/<tab-id>.json`，不碰任何 git op。
-   */
-  private async reconcileDeclarationJournal(): Promise<void> {
-    try {
-      await declarationJournalStore.reconcile(this.filesDir);
-    } catch (error) {
-      // 兜底：记录层的任何意外都只是「这一轮没恢复」，不是同步失败。
-    }
-  }
-
-  /**
-   * 周期入口的消息待恢复记录对齐（b52，唯一调用点在 `runConfiguredCycle` 第一句之后）。
-   *
-   * 三条纪律（与 `reconcileDeclarationJournal` 同形）：
-   * 1. **永不抛**：`chatPromptStore.reconcile` 自己就不抛，这里再兜一层 —— 消息恢复 / 出队失败
-   *    绝不能被 `runWiredCycle` 的 catch 收成 `E_SYNC_UNAVAILABLE` / 任何同步失败；
-   * 2. **不新增用户可见文案**：结果留在 store 的返回值里（restored / pruned / typed 原因），
-   *    本批没有任何页面渲染它，也不改状态行；
-   * 3. **不阻断 / 不中止周期，但出队的证明不是免费的**：恢复只写本机工作副本（本地、零远端读）；
-   *    出队的证据是 `origin/main` 上那份字节，每条记录一次 `readBlob`，耗时受 runner 自己的预算约束
-   *    （桥没就绪时它最多等 `READY_TIMEOUT_MS`，N 条记录最坏是 N 份这样的预算）。桥不可用时
-   *    `chatPromptStore` 连 reader 都不建：这一轮一次远端读都不发、一条记录都不剪（fail-safe）。
-   *    即使全部失败，这一轮的时间线同步也照常跑完。
-   */
-  private async reconcilePromptJournals(): Promise<void> {
-    try {
-      await chatPromptStore.reconcile();
-    } catch (error) {
-      // 兜底：这一轮没对齐，不是同步失败
-    }
   }
 
   /** 桥未就绪（超时后抛 E_SYNC_UNAVAILABLE）收敛成 typed CycleResult，统一走三态 + 重试入口。 */
@@ -467,17 +416,14 @@ export class SyncProtocolStore {
   /**
    * 工作副本脏路径（mod-app-pending-upload-diagnosis）：周期用它算出「本机真正该提交的路径」。
    *
-   * 口径与 `services/gitRunner.ets` 的 `resolveService` 一致：优先 `syncController` 绑定的启动链服务，
-   * 只有它尚未就绪时才退回落 `GitSyncService.active()`——设置页会 new 第二个实例并抢走 active，
-   * 盯着错误实例会拿到「桥没就绪」而白等。
-   *
    * 只读：`v2DirtyPaths` 走桥的 `status`（fetchRemote=false），不 fetch、不写盘、不触发同步。
    * 任何失败都返回空数组（= 退回「只提交 union 改写路径」的旧行为）：少传不谎报，
    * 剩余改动仍会被状态行如实计入「本地改动 N 处」。
    */
-  private async dirtyPathsOf(): Promise<string[]> {
-    const canonical: GitSyncService | null = syncController.readyService();
-    const service: GitSyncService | null = canonical !== null ? canonical : GitSyncService.active();
+  private async dirtyPathsOf(): Promise<string[]>
+  {
+    const service: GitSyncService | null = syncController.readyService();
+
     if (service === null) {
       return [];
     }

@@ -2,14 +2,11 @@
   "modelVersion": "26.0.0",
   "name": "arkui-schedule",
   "version": "1.0.0",
-  "description": "ArkUI-X 跨平台DSH-Dots（HarmonyOS + Android）",
+  "description": "ArkUI-X 跨平台日程（HarmonyOS + Android）",
   "main": "",
   "author": "itwill",
   "license": "Apache-2.0",
-  "dependencies": {
-    "@fellow99/node-bridge": "^0.2.0",
-    "@fellow99/node-runtime": "26.13.0"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@ohos/hypium": "1.0.25"
   }

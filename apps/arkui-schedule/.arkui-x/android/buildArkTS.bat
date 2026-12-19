@@ -11,7 +11,7 @@ if "%isAceBuildFlag%" == "true" goto :eof
 set scriptBuildFlag=true
 if "%scriptBuildFlag%" == "false" goto :eof
 
-set project_path=C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite\apps\arkui-schedule
+set "project_path=%~dp0..\.."
 set ohpm_path=D:\A-DevEco\DevEco Studio\tools\ohpm\bin\ohpm
 set arkuiXSdkPath=C:\Users\GWL\AppData\Local\ArkUI-X\Sdk\26.0.0\arkui-x
 

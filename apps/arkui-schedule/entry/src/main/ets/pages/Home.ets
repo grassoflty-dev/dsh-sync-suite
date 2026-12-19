@@ -1,39 +1,3 @@
-/**
- * 外壳主页（mod-shell-rail / S2 + mod-shell-schedule-pane / S3）：左侧导航条 + 右侧内容区。
- *
- * ## 布局（唯一一层 flex 分割）
- * `Row { ShellRail(...), Stack (panes).layoutWeight(1) }` —— 整页只有这一处
- * 用 `layoutWeight` 做横向切分；内容区是一个 **Stack**（不是固定高度 Column），
- * 三个分段面板叠放其中，各自内部用自己的 `Scroll` 承载滚动。没有嵌套的
- * 固定高度 Column 去包住内容区，也没有 PageLayout 那种「固定页头 + 内容」
- * 的外壳（那会多出一层 flex）。内容区自身 `.height('100%')` 撑满，滚动归面板。
- *
- * ## 分段保活（keep-alive）
- * 三个**外部组件**在 Stack 里全部实例化，从不写 `if/else` 条件渲染；
- * 非当前分段通过 `active` prop → 面板自己的
- * `.visibility(active ? Visibility.Visible : Visibility.Hidden)` 隐藏
- * （Hidden 仍留在组件树上，不卸载）。因此每个面板自己的 @State、滚动位置、选中态
- * 在切换分段后仍然存在。b69 起 `DotsPane` 与 `CloudChatPane` 合并为 `LocalDshPane`
- * （本机 DSH：宿主入口 + 只读同步会话列表 + 在电脑上新建会话），分段 4 → 3。
- *
- * ## 断点 / 抽屉
- * 与 `Index.ets` / `PageLayout.ets` 同一套机制：根容器 `onAreaChange` 拿宽高，
- * `resolveBreakpoint(width, isLandscapeSize(width, height))` 算断点并存入 @State；
- * 页面只按 `breakpoint === 'compact'` 分支（横屏按全局规则至少 medium）。
- * compact 下导航条从 Row 里撤出，改为 root Stack 上的抽屉；分段页头（S3 抽壳后由
- * 各面板自己拥有）不再负责开抽屉，compact 时由 root Stack 的 ☰ 悬浮入口打开，
- * 点分段或点蒙层关闭；抽屉里的 ShellRail 用 `Visibility.None` 挂起（不占布局）。
- *
- * ## 返回
- * `onBackPress()`：当前不在 localDsh 时先回 localDsh 并吃掉本次返回（true）；
- * 已在 localDsh 则放行（false），由系统退出。
- *
- * ## 深链
- * `aboutToAppear()` 读 `router.getParams()` 的可选 `section` / `id`。
- * `section` 只认 S1 的三个合法 id（`localDsh / schedule / instances`），
- * 其余（含旧的 `dots` / `cloudChat`）回落 localDsh；`id` 原样传给每个面板组件。
- */
-import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { webview } from '@kit.ArkWeb';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -57,98 +21,16 @@ import { bindBridgeRunner } from '../services/gitRunner';
 import { syncProtocolStore } from '../services/syncProtocolStore';
 import type { CycleResult } from '../services/syncProtocolStore';
 import { syncStatusStore } from '../services/syncStatusStore';
-import {
-  DIVIDER,
-  FONT,
-  SPACING,
-  TOUCH_MIN,
-  isLandscapeSize,
-  resolveBreakpoint
-} from '../common/uiTokens';
-import { ShellRail } from '../components/shell/ShellRail';
-import type { ShellSection } from '../components/shell/ShellRail';
-import {
-  SHELL_SECTION_INSTANCES,
-  SHELL_SECTION_LOCAL_DSH,
-  SHELL_SECTION_SCHEDULE
-} from '../components/shell/ShellRail';
-import { LocalDshPane } from './panes/LocalDshPane';
 import { SchedulePane } from './panes/SchedulePane';
-import { InstancesPane } from './panes/InstancesPane';
-import { kickEmbeddedPrepare } from '../common/platformFeatures';
 
-// ---------------------------------------------------------------- 外壳页面
-
-/** 隐藏桥宿主的 1vp 尺寸：具名常量，避免把布局高度写死在源码里（U-S9 纪律）。 */
 const BRIDGE_HOST_SIZE: number = 1;
-
-/**
- * 内嵌本机 DSH 准备的后台启动延迟（毫秒，b64 P1c）。
- *
- * 为什么要延迟：`aboutToAppear` 只代表「页面即将上树」，此刻同步跑载荷准备会把首帧挤在
- * 目录创建/线程投递后面。本常量让外壳先画完首帧并进入可交互状态，再由平台钩子把准备甩到后台。
- * 它**不是**节流/轮询：每次 Home 创建只排一次，幂等由准备服务保证（已在跑/已就绪只重放快照）。
- */
-const EMBEDDED_PREPARE_KICK_MS: number = 800;
-
-/** 路由 `section` 参数的严格归一：未知值（含旧的 dots / cloudChat）一律回落 localDsh（id 真值来自 S1）。 */
-function parseSection(value: string | undefined): ShellSection {
-  if (
-    value === SHELL_SECTION_LOCAL_DSH ||
-    value === SHELL_SECTION_SCHEDULE ||
-    value === SHELL_SECTION_INSTANCES
-  ) {
-    return value as ShellSection;
-  }
-  return SHELL_SECTION_LOCAL_DSH;
-}
 
 @Entry
 @Component
 struct Home {
-  /** 当前分段（默认 localDsh；真值来自 S1 的 ShellSection）。 */
-  @State section: ShellSection = SHELL_SECTION_LOCAL_DSH;
-  /** 深链携带的 id，原样传给每个面板组件。 */
-  @State deepLinkId: string = '';
-  /** 断点（与 Index 一致：onAreaChange + resolveBreakpoint）。 */
-  @State breakpoint: string = 'compact';
-  /** 内容区宽度（vp），预留给 S3 的双栏 body。 */
-  @State contentWidth: number = 0;
-  /** compact 抽屉是否展开。 */
-  @State drawerOpen: boolean = false;
-  /**
-   * 日程面板的「页面重新显示」信号（单调递增；每次 onPageShow +1）。
-   *
-   * Home 是 @Entry 页，只有它拿得到 onPageShow 生命周期；日程面板是保活的外部 @Component，
-   * 自己的 onPageShow 永远不会被框架调用。新建记录后从编辑页返回时，必须由这里把 show 信号
-   * 转给面板，面板在 @Watch 里消费一次性保存标记并重读列表——否则列表要等用户切一下 tab 才刷新。
-   */
   @State scheduleShowTick: number = 0;
-
-  /**
-   * 远程实例面板的「页面重新显示」信号（单调递增；每次 onPageShow +1）。
-   * InstancesPane 保活拿不到自己的 onPageShow；在设置子页删掉实例后返回首页，必须由这里
-   * 把 show 信号转给面板，面板在 @Watch 里重读 instanceStore——否则会留着旧行与旧令牌。
-   */
-  @State instancesShowTick: number = 0;
-
-  /**
-   * 首页全局下拉刷新（mod-home-global-refresh / P1-D）：一次手势 = 一个周期 + 四个读回。
-   *
-   * `globalRefreshing` 只驱动外壳 Refresh 的转圈；真正的单飞闸 + 在飞 Promise 共享在
-   * `globalRefreshCoordinator`（纯模型，Node 可测）。三个 tick 是外壳通知保活面板「重读磁盘」
-   * 的唯一通道（与 `scheduleShowTick` 同款：面板是外部 @Component，拿不到自己的 onPageShow）。
-   * 状态行仍由 `SchedulePane.SyncStatusRow()` 唯一渲染——`statusRefreshTick` 只让它在周期结果
-   * 落进 syncStatusStore **之后**再读一次，保证状态与三个列表看到的是同一次周期。
-   */
   @State globalRefreshing: boolean = false;
   @State scheduleRefreshTick: number = 0;
-  /**
-   * b69：`dots` 与同步会话合并为一张同步会话列表（`LocalDshPane`），两个旧读回 tick
-   * 合并为一个 `localDshRefreshTick`；周期的两个既有钩子（reloadDots / reloadCloudChat）
-   * 都推进这同一个 tick，列表一次重读即覆盖两类会话。
-   */
-  @State localDshRefreshTick: number = 0;
   @State statusRefreshTick: number = 0;
 
   // ---------------------------------------------------------------- 静默触发（mod-sync-silence-phase-b）
@@ -168,8 +50,6 @@ struct Home {
       console.info(line);
     });
 
-    // 只登记一次完整的四读回钩子：日程 / dots / 同步会话 / 状态存储（最后写）。
-    // 日程面板自己的下拉只传覆盖项（它自己的 reload + 状态 @State），dots / cloud 读回继承这里。
     globalRefreshCoordinator.configure({
       runCycle: async (): Promise<RefreshCycleResult | null> => {
         bindBridgeRunner(getContext(this) as common.UIAbilityContext);
@@ -180,13 +60,6 @@ struct Home {
       },
       reloadSchedule: (): void => {
         this.scheduleRefreshTick = this.scheduleRefreshTick + 1;
-      },
-      reloadDots: (): void => {
-        // b69：dots + 同步会话已合并为一张同步会话列表，两个既有读回钩子都推进同一个 tick。
-        this.localDshRefreshTick = this.localDshRefreshTick + 1;
-      },
-      reloadCloudChat: (): void => {
-        this.localDshRefreshTick = this.localDshRefreshTick + 1;
       },
       commitStatus: (cycle: RefreshCycleResult | null): void => {
         // 状态存储最后写；typed 失败原因原样落进 syncStatusStore，只有一个渲染点。
@@ -238,46 +111,11 @@ struct Home {
     // 网络恢复静默触发：订阅默认网络的 transport 变化，2 s debounce 合并突发；
     // 权限 / 后台限制导致订阅不可用时只降级到前台触发，绝不假装已经监听成功。
     this.subscribeNetworkRegain();
-
-    // b64 P1c：外壳可交互之后，再把本机 DSH 的载荷准备甩到后台（见 scheduleEmbeddedPrepare）。
-    // 这条调用**只能**留在这里：应用启动关键路径（EntryAbility onCreate / loadContent）绝不碰载荷。
-    this.scheduleEmbeddedPrepare();
-
-    try {
-      const params = router.getParams() as Record<string, string>;
-      if (params !== undefined && params !== null) {
-        this.section = parseSection(params['section']);
-        const id: string | undefined = params['id'];
-        if (id !== undefined) {
-          this.deepLinkId = id;
-        }
-      }
-    } catch (error) {
-      // 没有参数 / 参数类型不对都走默认值，不让外壳初始化失败
-      this.section = SHELL_SECTION_LOCAL_DSH;
-      this.deepLinkId = '';
-    }
   }
 
-  /**
-   * 页面重新显示：把一次性 show 信号转给日程面板（由它的 @Watch 消费保存标记 → 重读列表），
-   * 并让两个保活 chat 面板无条件重读本地会话索引。
-   *
-   * 为什么 chat tick 必须在这里推进：同步可以从 Chats 页的下拉直接发起
-   * （pullAndReload → v2 周期，mod-app-refresh-v2-path 起与自动周期共用单飞协调器），
-   * 但若页级下拉发生在首页不在前台时，协调器的 reloadDots / reloadCloudChat 钩子写的是当时的面板状态；
-   * 而回到首页时前台周期还可能被 5 分钟冷却挡住。所以无论冷却与否，这里都无条件推进两个 chat tick——
-   * 面板只在自己的 @Watch 里做本地索引重读：不跑网络、不跑第二个周期、不建定时器、不弹 toast。
-   * 日程 / 实例 tick 沿用原语义；单一事实来源仍是各面板自己的 reload()。
-   */
+  /** 返回首页后通知日程面板重读列表。 */
   onPageShow(): void {
     this.scheduleShowTick = this.scheduleShowTick + 1;
-    // 删实例后返回首页：保活的实例面板靠这个 tick 重读，不显示已删行。
-    this.instancesShowTick = this.instancesShowTick + 1;
-    // mod-app-chat-pane-readback / mod-app-refresh-v2-path：Chats 页下拉现在跑 v2 周期并与本页共用
-    // 单飞协调器，但首页不在前台时钩子写的是当时的状态，回到首页仍必须无条件重读同步会话索引。
-    // 只推进 tick（面板 @Watch 里纯本地重读），不跑网络 / 不跑第二个周期 / 不建定时器 / 不弹 toast。
-    this.localDshRefreshTick = this.localDshRefreshTick + 1;
     // 冷启动请求只在进程第一次生效；这里再调也不会多跑一个周期（无定时器 / 无轮询）。
     homeStartupSync.request();
     // 前台恢复（mod-sync-silence-phase-b）：选 Home.onPageShow 而不是 EntryAbility.onForeground——
@@ -421,25 +259,6 @@ struct Home {
   }
 
   /**
-   * 内嵌本机 DSH 的准备排程（b64 P1c）：首帧之后一跳定时器 → 平台钩子 → 后台准备。
-   *
-   * 三段纪律：
-   * 1. 不 await、不参与布局：准备再慢也挡不住外壳（进度由本机宿主页自己显示）；
-   * 2. Android 侧钩子是空操作（`common/platformFeatures` 的共享实现），行为与改动前一致；
-   * 3. 幂等交给准备服务：重复进入 Home 只排一次真实准备，`node::Start` 之后不重跑。
-   */
-  private scheduleEmbeddedPrepare(): void {
-    const context: common.UIAbilityContext | null = this.abilityContext;
-    if (context === null) {
-      return;
-    }
-    // 只排程、不执行：定时器回调跑在首帧之后，载荷工作从此不再出现在启动关键路径上。
-    setTimeout((): void => {
-      kickEmbeddedPrepare(context);
-    }, EMBEDDED_PREPARE_KICK_MS);
-  }
-
-  /**
    * 隐藏桥就绪：沿用 `pages/Index.ets` 的 proven 顺序——GitBridgeHost 先交出控制器，
    * `syncController.ensureStarted()` 把内核建好，再消费一次性启动请求。
    *
@@ -466,205 +285,53 @@ struct Home {
     homeStartupSync.onBridgeFail(BRIDGE_NOT_READY_REASON);
   }
 
-  /**
-   * 首页外壳唯一的下拉处理：把整次刷新交给单飞协调器。
-   *
-   * 不在这里直接调周期、不弹 toast：周期入口、四读回顺序、失败单一落点全在纯层
-   * `globalRefreshCoordinator`。与日程面板自己的下拉共享同一把闸与同一份在飞 Promise，
-   * 两个手势同时到达时只跑一个周期、四个读回只发生一次；跟随者也 await 到完成结果。
-   */
+  /** 首页和列表下拉共用同一个同步周期。 */
   private async onGlobalPull(): Promise<void> {
     // 外壳下拉的触发名交给协调器；日程面板自己的下拉仍用 Phase A 的 runCycle 内日志，
     // 两条路径各自恰好一行，不重复定义（S5 守卫钉住面板那一行）。
     await globalRefreshCoordinator.runOnce(undefined, 'pull');
   }
 
-  /**
-   * 返回键：不在 localDsh 时先回 localDsh 并吃掉本次返回；已在 localDsh 则放行退出。
-   * 抽屉开着时先收抽屉，同样吃掉本次返回。
-   */
-  onBackPress(): boolean {
-    if (this.drawerOpen) {
-      this.drawerOpen = false;
-      return true;
-    }
-    if (this.section !== SHELL_SECTION_LOCAL_DSH) {
-      this.section = SHELL_SECTION_LOCAL_DSH;
-      return true;
-    }
-    return false;
-  }
-
-  /** Area 的 width/height 静态类型是 Length，显式换算（与 PageLayout.toVp 同口径）。 */
-  private toVp(value: Length): number {
-    if (typeof value === 'number') {
-      return Number.isFinite(value) && value > 0 ? value : 0;
-    }
-    if (typeof value === 'string') {
-      const parsed: number = Number(value);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-    }
-    return 0;
-  }
-
-  /** 面积变化 → 断点；横屏按 uiTokens 规则至少 medium。 */
-  private applyArea(area: Area): void {
-    const width: number = this.toVp(area.width);
-    const height: number = this.toVp(area.height);
-    if (width <= 0 || height <= 0) {
-      return;
-    }
-    if (this.contentWidth !== width) {
-      this.contentWidth = width;
-    }
-    const next: string = resolveBreakpoint(width, isLandscapeSize(width, height));
-    if (next !== this.breakpoint) {
-      this.breakpoint = next;
-      // 切到宽屏时抽屉必须收起，否则会留下一个遮住内容的幽灵抽屉
-      if (next !== 'compact') {
-        this.drawerOpen = false;
-      }
-    }
-  }
-
-  private isCompact(): boolean {
-    return this.breakpoint === 'compact';
-  }
-
-  /** 选段：统一入口——切分段并关闭抽屉（抽屉里点项 / 面板页头点项都走这里）。 */
-  private selectSection(section: ShellSection): void {
-    this.section = section;
-    this.drawerOpen = false;
-  }
-
-  /** 导航条底部齿轮 → 设置页。 */
-  private openSettings(): void {
-    router
-      .pushUrl({ url: 'pages/Settings' })
-      .catch(() => {
-        promptAction.showToast({ message: '暂时无法打开设置' });
-      });
-  }
-
-  build() {
-    // 首页全局下拉刷新（mod-home-global-refresh）：唯一一层 Refresh 包住整个外壳，
-    // 竖屏 Row+rail / 横屏 Row+rail / compact 抽屉三种形态共用同一个手势入口；
-    // 面板自己的 Scroll / List 不受影响（Refresh 包的是外壳，不是再包一层内容 Column）。
-    Refresh({ refreshing: $$this.globalRefreshing }) {
-    // root Stack 只放覆盖层（抽屉蒙层 / 抽屉条 / compact 的 ☰）；flex 切分只有下面这一个 Row。
-    Stack({ alignContent: Alignment.TopStart }) {
-      Row() {
-        // 宽屏：导航条是 Row 的第一个 flex 子项；compact 时不渲染（改走抽屉）。
-        if (!this.isCompact()) {
-          ShellRail({
-            section: this.section,
-            onSelect: (next: ShellSection): void => {
-              this.selectSection(next);
-            },
-            onOpenSettings: (): void => {
-              this.openSettings();
-            },
-            compact: false
-          })
-        }
-        // 内容区：唯一的 layoutWeight(1)；三个面板叠放，全部常驻，
-        // 只有 active 的那个可见，滚动由各面板自己的 Scroll 承担。
-        Stack({ alignContent: Alignment.TopStart }) {
-          LocalDshPane({
-            deepLinkId: this.deepLinkId,
-            active: this.section === SHELL_SECTION_LOCAL_DSH,
-            globalRefreshTick: this.localDshRefreshTick
-          })
-          SchedulePane({
-            deepLinkId: this.deepLinkId,
-            active: this.section === SHELL_SECTION_SCHEDULE,
-            showTick: this.scheduleShowTick,
-            globalRefreshTick: this.scheduleRefreshTick,
-            statusRefreshTick: this.statusRefreshTick
-          })
-          InstancesPane({
-            deepLinkId: this.deepLinkId,
-            active: this.section === SHELL_SECTION_INSTANCES,
-            showTick: this.instancesShowTick
-          })
-        }
-        .width('100%')
-        .height('100%')
-        .layoutWeight(1)
+  build()
+  {
+    Refresh({ refreshing: $$this.globalRefreshing })
+    {
+      Stack({ alignContent: Alignment.TopStart })
+      {
+        SchedulePane({
+          showTick: this.scheduleShowTick,
+          globalRefreshTick: this.scheduleRefreshTick,
+          statusRefreshTick: this.statusRefreshTick
+        })
+        GitBridgeHost({
+          onReady: (controller: webview.WebviewController) =>
+          {
+            this.onBridgeReady(controller);
+          },
+          onFail: (message: string) =>
+          {
+            this.onBridgeFail(message);
+          }
+        })
+          .width(BRIDGE_HOST_SIZE)
+          .height(BRIDGE_HOST_SIZE)
+          .opacity(0)
+          .position({ x: 0, y: 0 })
+          .hitTestBehavior(HitTestMode.None)
       }
       .width('100%')
       .height('100%')
-
-      // compact 抽屉蒙层：点蒙层关闭（不是 Column，是无固定高度的覆盖 Stack）。
-      if (this.isCompact() && this.drawerOpen) {
-        Stack()
-          .width('100%')
-          .height('100%')
-          .backgroundColor($r('app.color.scrim'))
-          .onClick(() => {
-            this.drawerOpen = false;
-          })
-      }
-      // compact 分段入口：页头抽成面板自己的组件后，开抽屉的 ☰ 上提到 root Stack，
-      // 三个分段都能用它；抽屉展开时隐藏，避免与蒙层重叠。
-      if (this.isCompact() && !this.drawerOpen) {
-        Text('☰')
-          .fontSize(FONT.title)
-          .fontColor($r('app.color.text_primary'))
-          .width(TOUCH_MIN)
-          .height(TOUCH_MIN)
-          .textAlign(TextAlign.Center)
-          .padding({ left: SPACING.sm, right: SPACING.sm })
-          .border({ width: { bottom: DIVIDER }, color: $r('app.color.divider') })
-          .onClick(() => {
-            this.drawerOpen = true;
-          })
-      }
-      // compact 抽屉本体：挂在 root Stack 上与蒙层同级；Visibility.None 不占布局，
-      // 组件保持在树上（选中态不会因开合抽屉丢失）。
-      if (this.isCompact()) {
-        ShellRail({
-          section: this.section,
-          onSelect: (next: ShellSection): void => {
-            this.selectSection(next);
-          },
-          onOpenSettings: (): void => {
-            this.openSettings();
-          },
-          compact: true
-        })
-          .visibility(this.drawerOpen ? Visibility.Visible : Visibility.None)
-      }
-      // 同步/附件 zip 的隐藏桥（与 proven `pages/Index.ets` 同一份 GitBridgeHost + ensureStarted）：
-      // 1×1、全透明、不参与交互；就绪回调先建内核，再放行上面登记的冷启动请求。
-      GitBridgeHost({
-        onReady: (controller: webview.WebviewController) => {
-          this.onBridgeReady(controller);
-        },
-        onFail: (message: string) => {
-          this.onBridgeFail(message);
-        }
-      })
-        .width(BRIDGE_HOST_SIZE)
-        .height(BRIDGE_HOST_SIZE)
-        .opacity(0)
-        .position({ x: 0, y: 0 })
-        .hitTestBehavior(HitTestMode.None)
     }
-    .width('100%')
-    .height('100%')
-    .onAreaChange((_oldValue: Area, newValue: Area) => {
-      this.applyArea(newValue);
-    })
-    }
-    .onRefreshing(() => {
+    .onRefreshing(() =>
+    {
       this.globalRefreshing = true;
-      // 成功 / 失败 / 下游意外 reject 都复位转圈；typed 失败只由状态行渲染，这里不弹 toast。
       this.onGlobalPull()
-        .then(() => {
+        .then(() =>
+        {
           this.globalRefreshing = false;
         })
-        .catch(() => {
+        .catch(() =>
+        {
           this.globalRefreshing = false;
         });
     })

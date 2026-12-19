@@ -56,7 +56,7 @@ function memberBody(source, name) {
 }
 
 // 形状占位，不是任何真实凭据（沿用 configuredState.test.mjs 的口径）。
-const REPO = 'https://gitee.example/dsh-dots-test.git'
+const REPO = 'https://gitee.example/schedule-test.git'
 const TOKEN = 'x'.repeat(32)
 const CONFIGURED = { repoUrl: REPO, token: TOKEN, authMode: 'https' }
 const UNCONFIGURED = { repoUrl: '', token: '' }
@@ -197,7 +197,7 @@ test('HSS-03 冷启动 + 隐私阻断 ⇒ 周期可进但零 push，状态是「
   assert.equal(rig.state.lastResult.message.includes('已同步'), false, '绝不伪造成功')
   assert.deepEqual(rig.state.failures, [], '隐私态由既有门禁落点呈现，不走通用失败第二条')
   // 生产门禁仍在 syncProtocolStore（只读核对，不修改 sibling lane 文件）。
-  assert.match(CYCLE_STORE, /repoVisibilityChecker\.guardPush\(\)/)
+  assert.match(CYCLE_STORE, /repoVisibilityChecker\.guardPush\(repoConfig\)/)
   assert.match(CYCLE_STORE, /if \(!guard\.allowed\)/)
 })
 
@@ -260,9 +260,9 @@ test('HSS-06 Home 拥有 proven pages/Index 桥接线：GitBridgeHost + ensureSt
   }
   const build = memberBody(HOME, 'build')
   assert.match(build, /GitBridgeHost\(\{/, '桥宿主必须挂在真入口页的渲染树里')
-  assert.match(build, /onReady: \(controller: webview\.WebviewController\) => \{/)
+  assert.match(build, /onReady: \(controller: webview\.WebviewController\) =>\s*\{/)
   assert.match(build, /this\.onBridgeReady\(controller\)/)
-  assert.match(build, /onFail: \(message: string\) => \{/)
+  assert.match(build, /onFail: \(message: string\) =>\s*\{/)
   assert.match(build, /this\.onBridgeFail\(message\)/)
   // 与 Index 相同的不可见 1×1 挂法：不占布局、不参与交互。
   assert.match(build, /\.width\(BRIDGE_HOST_SIZE\)[\s\S]{0,120}\.height\(BRIDGE_HOST_SIZE\)[\s\S]{0,120}\.opacity\(0\)/)

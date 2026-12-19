@@ -7,7 +7,7 @@
  *
  * 分支恒为 main、force 恒为 false、唯一的 reset 是 resetHard（本地分支指回 origin/main）。
  * addPaths 只缓冲路径，commit 时一次性经白名单提交（桥侧拒绝任何非 timeline/** 路径）。
- * mod-app-git-commit-atomic：缓冲是单例可变状态，两个写口（hideChat / syncCycle）必须把
+ * mod-app-git-commit-atomic：缓冲是单例可变状态，同步周期必须把
  * add → commit → push 整段包进本实例的 withWriteLock（model/gitCommitLock 提供的闸）；
  * 本类不自行在 addPaths/commit 里加锁，避免把「闸」和「缓冲排空」拆成两份互不知情的状态。
  *
@@ -34,20 +34,15 @@ const READY_POLL_MS: number = 50;
 
 export class BridgeGitRunner implements GitPort {
   private pendingPaths: string[] = [];
-  /** mod-app-git-commit-atomic：本 runner 唯一的 git 写闸；hideChat 与 syncCycle 共用它。 */
+  /** mod-app-git-commit-atomic：本 runner 唯一的 git 写闸。 */
   private readonly writeLock: GitCommitLock = new GitCommitLock();
 
-  /**
-   * 确定性取桥：优先 App 级 `syncController` 绑定的那个服务（启动链唯一真值），
-   * 只有它尚未就绪时才退回 `GitSyncService.active()` 这个「最后创建的实例」。
-   *
-   * 为什么不能只用 active()：设置页 `SettingsSync` 会 new 第二个 GitSyncService，
-   * 顺手把 activeService 抢走。用户「设置 → 同步仓库 → 返回 → 重试同步」时，
-   * 旧实现会盯住那个可能永远 onPageEnd 不到的设置页实例，10s 后误报 E_SYNC_UNAVAILABLE。
-   */
-  private resolveService(): GitSyncService | null {
-    const canonical: GitSyncService | null = syncController.readyService();
-    return canonical !== null ? canonical : GitSyncService.active();
+
+  /** 只取经过本轮仓库校验的首页服务，避免使用设置页尚未保存的地址。 */
+  private resolveService(): GitSyncService | null
+  {
+
+    return syncController.readyService();
   }
 
   /**
@@ -114,20 +109,6 @@ export class BridgeGitRunner implements GitPort {
 
   async showMain(path: string): Promise<string> {
     const args: Record<string, string> = { 'ref': 'origin/main', 'path': path };
-    return (await (await this.requireService()).v2Git('readBlob', args)).value;
-  }
-
-  /**
-   * mod-app-hide-commit-reconcile：读**本地 HEAD** 的某个路径原文（只读，零 git 写）。
-   *
-   * 与 showMain 共用桥侧同一个 `readBlob` op，只是 ref 传 'HEAD'：桥的 v2OidOf 会把 HEAD
-   * 解析成提交 sha，再 git.readBlob({ oid, filepath })。不新增桥 op、不改协议、不碰插件。
-   * 隐藏行在写盘之后拿闸之前可能已被同步周期提交；本方法让 hideChat 在闸内分辨
-   * 「已提交」与「没提交」。HEAD 没有该文件 / 没有提交时桥返回空串或抛错，调用方按
-   * 「未提交」处理（窄捕获），绝不让假失败冒到页面。
-   */
-  async showHead(path: string): Promise<string> {
-    const args: Record<string, string> = { 'ref': 'HEAD', 'path': path };
     return (await (await this.requireService()).v2Git('readBlob', args)).value;
   }
 
@@ -261,7 +242,7 @@ export class BridgeGitRunner implements GitPort {
 
   /**
    * 只缓冲：真正的 git add + commit 在 commit() 里一次完成（syncCycle 的调用顺序固定）。
-   * 调用方必须已持有本实例的 withWriteLock（hideChat / syncCycle 两个写口都遵守），
+   * 调用方必须已持有本实例的 withWriteLock，
    * 否则两个 await 之间另一个写口的 addPaths 会覆盖本缓冲，导致提交错文件却返回成功。
    */
   async addPaths(paths: string[]): Promise<void> {

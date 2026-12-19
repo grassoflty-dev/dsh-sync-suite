@@ -1,9 +1,5 @@
 // 空态旁路词法探针（WS-09 风格：范围 / 形状 / 绕法 / 边界先写清楚，改规则前先读完这一段）。
 //
-// 【为什么会有这个文件】37c81f9 采纳了空态 doctrine：`pages/Chats.ets` 已走 `EmptyState`，
-// 但两个 chat 面板绕过了 `components/state/EmptyState.ets` 与 `emptyStateIssue()` 契约：
-// `DotsPane` / `CloudChatPane` 直接硬编码 `Text('还没有 …')` + `ActionButton({label:'刷新'})`。
-// 设备验证抓到 dots 面板在空态露出同步形状的「刷新」按钮，违反产品规则「不要有同步或者导出按钮」。
 // 本探针让「同一文件里渲染空态标题 + 出现任何动作」在静态测试里变红；`@Builder` 只是同文件里的一段
 // 代码，因此自动被覆盖，不需要为它写第二套规则。
 //
@@ -19,9 +15,6 @@
 //
 // 【刻意不在这里管】（不是放宽，是不同契约 / 不同状态）：
 //   - `components/**` 是契约本身的实现（`EmptyState` 内部就有 `ActionButton`），不在扫描范围；
-//   - no-match / 筛选族「没有匹配…」「没有符合筛选条件…」是另一种状态，不是空态：见 `docs/UI-DESIGN.md:428`
-//     （「没有匹配… / 没有符合筛选条件…」）、`docs/CHAT-APP.md:79`（§3.3 无匹配，title 行）与
-//     `pages/Chats.ets` 的 `NoMatch`（pages/Chats.ets:531）；本探针只做 marker **前缀**匹配，这些句子不会被误判为空态标题；
 //   - 弱提示（例如「今天还没有日程」）不以 marker 开头，属于提示而非空态标题，不命中；
 //   - 任何经 helper 函数间接渲染的标题（`Text(titleOf(...))` / `Text(this.title())`）追不到，
 //     本探针故意不管，不要靠加正则去「覆盖」它。
@@ -31,7 +24,7 @@
 //     这是已知的洞；要补它就得先定义「什么算 CTA」，而那会把普通可点行也算成按钮、凭空添一堆假阳性。
 //     想放宽这条规则的人先读完这里。
 //   - 规则 1 的 marker 集合刻意只有三个前缀（还没有 / 暂无 / 空列表）。新写的空态若用了别的措辞，
-//     例如 `Text('当前没有云端会话')`，或者标题是资源 backed 的，例如 `Text($r('app.string.empty_cloud'))`，
+//     例如 `Text('当前没有日程')`，或者标题是资源 backed 的，例如 `Text($r('app.string.empty_schedule'))`，
 //     两者对规则 1 都隐形：前者不以任何 marker 开头，后者连字符串字面量都取不到。这是已知的洞，
 //     不要以为这里已经覆盖；放宽 marker 集合又会把普通提示和筛选族标题一并拖进来，所以刻意不补。
 //
@@ -53,7 +46,7 @@
 //      a. 字符串字面量，或本文件 `const|let NAME[: string] = '<字面量>';` 的 NAME 引用；
 //      b. **deny 集**：解析出的文案含 刷新 / 同步 / 导出 / 重新加载 / 重试 → 违规；
 //      c. **allow 集**：解析出的文案不含上述任何词即通过——真实出路文案包括
-//         添加实例 / 去设置 / 去设置添加实例 / 生成汇总 / 全选 / 清空 / 返回 / 返回列表 等。
+//         新建日程 / 去设置 / 去设置新建日程 / 生成汇总 / 全选 / 清空 / 返回 / 返回列表 等。
 //         这里是「合法文案举例」，实现按 deny 集判定，不按逐字白名单判定；
 //      d. **无法解析**（标识符不在本文件定义，或是扫描器读不出字面量的表达式）→ 违规，
 //         文案固定为「无法解析的 actionLabel：要么写 showAction: false，要么给一个本文件可解析的文案」，
@@ -139,7 +132,7 @@ export function findEmptyStateBypass(rawSource, relPath = '(fixture)') {
 export const SYNC_SHAPED_ACTIONS = ['刷新', '同步', '导出', '重新加载', '重试'];
 
 /** allow 集举例：真实出路文案；实现按 deny 集 + 可解析性判定，不做逐字白名单。 */
-export const ALLOWED_ACTION_EXAMPLES = ['添加实例', '去设置', '生成汇总', '全选', '清空', '返回'];
+export const ALLOWED_ACTION_EXAMPLES = ['新建日程', '去设置', '生成汇总', '全选', '清空', '返回'];
 
 /** 无法解析的 actionLabel 的固定判词（ED-09 逐字钉住）。 */
 export const UNRESOLVABLE_ACTION_MESSAGE = '无法解析的 actionLabel：要么写 showAction: false，要么给一个本文件可解析的文案';

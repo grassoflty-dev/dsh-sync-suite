@@ -11,7 +11,7 @@ if [ "$scriptBuildFlag" = "false" ]; then
   exit 0
 fi
 
-project_path="C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite\apps\arkui-schedule"
+project_path="$(cd "$(dirname "$0")/../.." && pwd)"
 ohpm_path="D:\A-DevEco\DevEco Studio\tools\ohpm\bin\ohpm"
 arkuiXSdkPath="C:\Users\GWL\AppData\Local\ArkUI-X\Sdk\26.0.0\arkui-x"
 

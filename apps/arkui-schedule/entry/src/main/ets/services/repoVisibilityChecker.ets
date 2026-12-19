@@ -8,9 +8,8 @@
  * - 推送路径带 60 s 去重 + sticky；保存 / 测试连接走 force 实时校验。
  */
 import { http } from '@kit.NetworkKit';
-import { settingsStore } from './settingsStore';
 import { syncStatusStore } from './syncStatusStore';
-import type { ScheduleSettings } from './settingsStore';
+import type { RepoConfigInput } from '../model/repoConfigured';
 import { REPO_VISIBILITY_OK, E_REPO_VISIBILITY_UNKNOWN, decideRepoVisibility } from '../model/repoVisibility';
 import type { RepoVisibilityDecision } from '../model/repoVisibility';
 import {
@@ -36,6 +35,7 @@ export interface RepoPushGuardResult {
 class RepoVisibilityChecker {
   /** 进程内门禁状态：不落盘，重启后第一次推送重新实时查。 */
   private state: RepoVisibilityGateState = initialRepoVisibilityGate();
+  private checkedRepo: string = '';
 
   /** 唯一网络出口：把 @kit.NetworkKit 的响应折成纯模型四元组；异常一律 status=0。 */
   private async transport(
@@ -85,29 +85,23 @@ class RepoVisibilityChecker {
    * 推送前置：未阻塞时按 60 s 窗口复用；阻塞态强制实时复核（mod-sync-silence-phase-b），
    * 让下一次自动周期在仓库恢复私有后立即解挡。任何非私有判定依旧 sticky 阻断。
    */
-  async guardPush(): Promise<RepoPushGuardResult> {
-    let settings: ScheduleSettings;
-    try {
-      settings = await settingsStore.load();
-    } catch (error) {
-      void error;
-      // 读不到配置 ⇒ 无法确认私有 ⇒ 失败关闭（绝不假定私有）。
-      const blocked: RepoVisibilityDecision = decideRepoVisibility({
-        host: '', status: 0, contentType: '', body: ''
-      });
-      this.state = applyRepoVisibilityDecision(this.state, blocked, Date.now());
-      return { allowed: false, decision: blocked };
-    }
+  async guardPush(settings: RepoConfigInput): Promise<RepoPushGuardResult>
+  {
     const target: RepoVisibilityTarget | null = repoTargetFromUrl(settings.repoUrl);
-    if (target === null) {
-      // 没配置可用仓库地址时不会推（本地记录照常写）；这里不制造拒绝文案。
-      return { allowed: true, decision: cachedRepoVisibilityDecision(this.state) };
+    let decision: RepoVisibilityDecision;
+
+    if (target === null)
+    {
+      decision = decideRepoVisibility({ host: '', status: 0, contentType: '', body: '' });
+      this.state = applyRepoVisibilityDecision(this.state, decision, Date.now());
+      this.checkedRepo = '';
     }
-    // 阻塞态 = 强制实时复核；非阻塞仍走 60 s 去重。纯模型 shouldRunRepoVisibilityCheck 也有同一道判断，
-    // 两处并存是刻意的：ETS 入参点名意图，纯模型对其它调用点同样成立。
-    const decision: RepoVisibilityDecision = await this.runCheck(target, settings.token, this.state.blocked);
-    const result: RepoPushGuardResult = { allowed: decision.ok, decision: decision };
-    return result;
+    else
+    {
+      decision = await this.runCheck(target, settings.token, this.state.blocked);
+    }
+
+    return { allowed: decision.ok, decision: decision };
   }
 
   /** 实际发一次校验（force / 窗口到期），或复用上次判定。 */
@@ -117,7 +111,11 @@ class RepoVisibilityChecker {
     force: boolean
   ): Promise<RepoVisibilityDecision> {
     const now: number = Date.now();
-    if (!shouldRunRepoVisibilityCheck(this.state, now, force)) {
+    const repo: string = [target.host, target.owner, target.repo].join('/');
+
+    if (repo === this.checkedRepo && !shouldRunRepoVisibilityCheck(this.state, now, force))
+    {
+
       return cachedRepoVisibilityDecision(this.state);
     }
     const decision: RepoVisibilityDecision = await fetchRepoVisibility(
@@ -125,6 +123,7 @@ class RepoVisibilityChecker {
       (url: string, headers: Record<string, string>, timeoutMs: number): Promise<RepoVisibilityTransportResponse> =>
         this.transport(url, headers, timeoutMs)
     );
+    this.checkedRepo = repo;
     this.state = applyRepoVisibilityDecision(this.state, decision, Date.now());
     if (decision.ok) {
       // 新证据推翻旧阻塞：只有校验器知道「刚刚实时复核通过」，状态机归 store 清。

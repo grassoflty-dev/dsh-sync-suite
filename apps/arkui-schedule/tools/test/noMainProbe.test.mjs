@@ -62,11 +62,11 @@ function fakeHost(repoRoot) {
 
 /** 每次加载得到独立桥会话；把 global.git 换成可计数的假 git 驱动决策层。 */
 function loadBridge(host, fakeGit) {
-  globalThis.dshGitHost = host;
-  delete globalThis.DshGitBridge;
+  globalThis.scheduleGitHost = host;
+  delete globalThis.ScheduleGitBridge;
   const realGit = globalThis.git;
   vm.runInThisContext(BRIDGE_SRC, { filename: BRIDGE_PATH });
-  const bridge = globalThis.DshGitBridge;
+  const bridge = globalThis.ScheduleGitBridge;
   assert.ok(bridge && bridge.internals, '桥必须暴露 internals 供决策层单测');
   globalThis.git = fakeGit;
   return { bridge, restore: () => { globalThis.git = realGit; } };
@@ -106,7 +106,7 @@ const ARGS = {
 };
 
 function freshRepo(quarantineDirs = []) {
-  const work = mkdtempSync(join(tmpdir(), 'dsh-p0a-probe-'));
+  const work = mkdtempSync(join(tmpdir(), 'schedule-probe-'));
   tempDirs.push(work);
   const root = join(work, 'git-repo');
   mkdirSync(root, { recursive: true });
@@ -439,8 +439,8 @@ test('S1 源码形状：空分支没有 git.clone；探测失败不 fallthrough�
   const probeBranch = opClone.slice(probeAt, cloneAt);
   assert.match(probeBranch, /git\.init\(/, '空远端分支走 init');
   assert.doesNotMatch(probeBranch, /quarantineBrokenRepo/, '首跑决策不建隔离目录');
-  assert.equal((BRIDGE_SRC.match(/await opClone\(args, true\);/g) || []).length, 2,
-    '两处上游已决策调用必须显式跳过二次探测');
+  assert.equal((BRIDGE_SRC.match(/await opClone\(args, true\);/g) || []).length, 1,
+    '上游已决策调用必须显式跳过二次探测');
   // 已撤回的 adopt 通道不得复活：本模块任何文件的**可执行源码**都不许创建 / 删除引用或强制改写。
   for (const [name, src] of [
     ['bridge-opClone-decision', stripComments(probeBranch)],
@@ -451,7 +451,6 @@ test('S1 源码形状：空分支没有 git.clone；探测失败不 fallthrough�
     ['page-SettingsSync', stripComments(PAGE_SRC)],
     ['service-GitSyncService', stripComments(SERVICE_SRC)]
   ]) {
-    // 精确指向已撤回的「以远端分支建 main」通道；`adoptRepoFingerprint` 是无关的既有设备身份 API。
     for (const banned of [
       /adopt(Branch|Main|Remote|AsMain|MainFrom)/i, /createMainFrom/, /创建 main/,
       /createRef\s*\(/, /branch\s+-D/, /--force/, /\brebase\b/, /git\.push\s+--force/

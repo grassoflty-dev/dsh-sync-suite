@@ -463,13 +463,5 @@ test('P16 完成周期只写盘；重启读回时间戳，「已同步 · HH:MM�
   const render = bodyOf('snapshot(): SyncStatusView') + bodyOf('private liveView(): SyncStatusView');
   assert.doesNotMatch(render, /commit\(|commitStatus\(|\.write\(|storage\.set/, '渲染路径零写入');
   assert.doesNotMatch(CODE, /刚刚/, 'live 成功文案不得有相对时间兜底');
-  // 只有 pull 成功分支允许写 lastSyncAt；纯 status 查询不得刷成功时刻。
-  const action = (() => {
-    const at = PAGE_SRC.indexOf('private async runAction(');
-    assert.ok(at > 0, '找不到 runAction');
-    const [start, end] = matchBrace(PAGE_SRC, PAGE_SRC.indexOf('{', at));
-    return PAGE_SRC.slice(start, end);
-  })();
-  assert.match(action, /if \(op === 'pull'\) \{\s*this\.lastSyncAt = nowIso\(\);/,
-    '只有真实 pull 周期能推进成功时刻');
+  assert.doesNotMatch(PAGE_SRC, /this\.lastSyncAt\s*=\s*nowIso\(/);
 });

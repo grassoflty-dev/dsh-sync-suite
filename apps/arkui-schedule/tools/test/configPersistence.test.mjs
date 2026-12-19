@@ -335,12 +335,10 @@ describe('PERSISTENCE.md 两条不变量（源码扫描守卫）', () => {
     }
   });
 
-  test('I02 绝不把配置只存进 git 仓库：四个配置 store 各有 preferences / PersistentStorage 落点', () => {
+  test('I02 绝不把配置只存进 git 仓库：日程和同步配置 store 各有 preferences / PersistentStorage 落点', () => {
     const stores = [
       ['settingsStore', 'services\\settingsStore.ets', /preferences\.getPreferences\s*\(/, /['"]schedule_settings['"]/],
       ['syncController', 'services\\syncController.ets', /preferences\.getPreferences\s*\(/, /['"]git_sync_extras['"]/],
-      ['instanceStore', 'services\\instanceStore.ets', /PersistentStorage\.persistProp\s*</, /['"]instances\.json['"]/],
-      ['instanceGrantStore', 'services\\instanceGrantStore.ets', /PersistentStorage\.persistProp\s*</, /['"]instance-grants\.json['"]/]
     ];
     for (const [label, rel, home, key] of stores) {
       const item = sources.find((entry) => entry.file.endsWith(rel));
@@ -364,8 +362,6 @@ describe('configStore.ets 接缝守卫（只做 IO，判定全在纯层）', () 
     for (const rel of [
       'services\\settingsStore.ets',
       'services\\syncController.ets',
-      'services\\instanceStore.ets',
-      'services\\instanceGrantStore.ets'
     ]) {
       assert.doesNotMatch(source, new RegExp(rel.replace(/\\/g, '\\\\')), `本轮不得接线进 ${rel}`);
     }
@@ -386,7 +382,6 @@ const ALL_SRC = collectFiles(MAIN, ['.ets', '.ts', '.js']).map((file) => ({
   source: readFileSync(file, 'utf8')
 }));
 
-/** 与 settingsStorePairing.test.mjs 同一口径：截到下一个方法 / 顶层注释。 */
 function methodBody(source, signature) {
   const start = source.indexOf(signature);
   assert.ok(start >= 0, `找不到方法：${signature}`);
@@ -424,20 +419,19 @@ function keyConstants(source) {
 }
 
 describe('接线规格：两个真 spec（只登记真实存在的事实）', () => {
-  test('W01 settingsStore 真规格：当前名 + 空旧名链 + 40 个整表键，aiModelsCache 排除', () => {
+  test('W01 settingsStore 真规格：当前名 + 空旧名链 + 27 个整表键，aiModelsCache 排除', () => {
     assert.match(SETTINGS_SPEC, /name:\s*PREFERENCES_NAME/, '当前名取常量，不重写字面量');
     assert.match(SETTINGS_ETS, /const PREFERENCES_NAME: string = 'schedule_settings';/);
     assert.match(SETTINGS_SPEC, /legacyNames:\s*\[\s*\]/, '仓库从未改过此名：旧名链为空，绝不臆造');
     const keys = keyConstants(SETTINGS_ETS);
     const listed = [...SETTINGS_SPEC.matchAll(/KEY_[A-Z0-9_]+/g)].map((m) => m[0]);
-    // 整表键一个不漏（复用 settingsStorePairing 的「每个 KEY 都成对」清单口径）。
     for (const constant of keys.keys()) {
       if (constant === 'KEY_AI_MODELS_CACHE') {
         continue;
       }
       assert.ok(listed.includes(constant), `真规格漏登记 ${constant}（${keys.get(constant)}）`);
     }
-    assert.equal(listed.length, 40, '整表恰好 40 个旧扁平键');
+    assert.equal(listed.length, 27, '整表恰好 27 个旧扁平键');
     assert.equal(listed.includes('KEY_AI_MODELS_CACHE'), false, '模型缓存键不得进信封规格');
   });
 
@@ -561,7 +555,7 @@ describe('aiModelsCache 独立：不进信封，旧路径照常读', () => {
     for (const constant of [...SETTINGS_SPEC.matchAll(/KEY_[A-Z0-9_]+/g)].map((m) => m[0])) {
       values[constant] = 'x';
     }
-    assert.equal(Object.keys(values).length, 40);
+    assert.equal(Object.keys(values).length, 27);
     assert.equal(decodingValues(encodeEnvelope(values)).aiModelsCache, undefined);
   });
 });
@@ -589,7 +583,6 @@ describe('拒绝态与行为保持：字节不动、旧路径可读、patch 语�
   });
 
   test('W09 patch 语义与字段集合保持：未传字段沿用 current，整表键仍成对', () => {
-    // 复用 settingsStorePairing 的成对口径：每个整表键仍在 save()/saveSyncState() 里 put。
     for (const [constant] of keyConstants(SETTINGS_ETS)) {
       if (constant === 'KEY_AI_MODELS_CACHE') {
         continue;
@@ -600,7 +593,7 @@ describe('拒绝态与行为保持：字节不动、旧路径可读、patch 语�
       );
     }
     // 「没传就不改」的判别式逐项保留（挑代表性的字符串 / 数字 / 布尔 / 同步态字段）。
-    for (const field of ['deviceId', 'deviceFingerprint', 'deviceUuid', 'token', 'aiKey', 'author', 'remoteUrl', 'remoteToken', 'remoteLastOk']) {
+    for (const field of ['deviceId', 'token', 'aiKey', 'author']) {
       assert.match(
         SETTINGS_SAVE,
         new RegExp(`patch\\.${field}\\s*===\\s*undefined\\s*\\?\\s*current\\.${field}`),
@@ -610,12 +603,10 @@ describe('拒绝态与行为保持：字节不动、旧路径可读、patch 语�
     assert.match(SETTINGS_SAVE, /aiTemperature === undefined \? current\.aiTemperature/, '数字参数同样沿用');
     assert.match(SETTINGS_SAVE, /penOnlyInput === undefined \? current\.penOnlyInput/, '布尔参数同样沿用');
     assert.match(SETTINGS_SYNC_SAVE, /patch\.lastSyncAt === undefined \? current\.lastSyncAt/, '同步态单独路径不变');
-    // 两个公开接口形状不缩水（字段只增不减；这里一对一比对现行数量）。
     const patchBlock = between(SETTINGS_ETS, 'export interface SettingsPatch', '\n}');
     const settingsBlock = between(SETTINGS_ETS, 'export interface ScheduleSettings', '\n}');
-    // 字段名含数字（remoteIpv6Address），正则必须允许 0-9，否则会假报少一个字段。
-    assert.equal([...patchBlock.matchAll(/^\s{2}[a-zA-Z][a-zA-Z0-9]*\??:/gm)].length, 37, 'SettingsPatch 37 字段不变');
-    assert.equal([...settingsBlock.matchAll(/^\s{2}[a-zA-Z][a-zA-Z0-9]*:/gm)].length, 40, 'ScheduleSettings 40 字段不变');
+    assert.equal([...patchBlock.matchAll(/^\s{2}[a-zA-Z][a-zA-Z0-9]*\??:/gm)].length, 24, 'SettingsPatch 24 字段不变');
+    assert.equal([...settingsBlock.matchAll(/^\s{2}[a-zA-Z][a-zA-Z0-9]*:/gm)].length, 27, 'ScheduleSettings 27 字段不变');
   });
 
   test('W10 防御路径：适配层抛错也照常 init / 读老值，needsRewrite 不成写环', () => {

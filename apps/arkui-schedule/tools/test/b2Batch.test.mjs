@@ -218,20 +218,11 @@ describe('B2 面板 ExportImportPanel.ets：快捷 chip 的源码级契约', () 
 // 设置页：仅紧凑屏的组锚点——真滚到目标组（pageScroller.scrollTo），未测量时 toast 说明原因。
 // ---------------------------------------------------------------------------
 // mod-settings-root（old → new，不比原来弱）：
-// 旧 B2-18..B2-25 钉的是「长滚动页面内 5 个组锚点 → pageScroller.scrollTo 真跳转」。
-// 该页面结构已由批准的设计整体替换成四行菜单 + 四个真实路由子页；实现文本连同旧 builder
-// 原样保留在 components/settings/SettingsHost.ets，由 settingsSources.readSettingsPage() 换锚点后
-// 逐字保留、没有删断言。这里把「页内滚动跳转」的契约改成「行级路由跳转」：
-// 旧：5 个 chip + scrollTo(offset) + 未测量 toast；
-// 新：恰好 4 行 + 每行一次 push(ROUTE_*) + 每行的摘要来自持久化状态 + 页脚版本。
 // 新契约更强：路由是真实可返回的导航（不是页内 offset），且摘要不能写死。
-// 「删除实例」行与 pages/SettingsInstances 随 mod-app-instance-delete-in-row 删除：删除在
-// 「远程实例」列表的每一行上（行尾「删除」→ bindSheet 两步），根页不再有第五行。
-describe('B2 设置根页 Settings.ets（四行菜单）：行级路由跳转的源码级契约', () => {
-  test('B2-18 四个路由常量指向真实子页，没有指回根页，删除子页路由必须不存在', () => {
+describe('B2 设置根页 Settings.ets（三行菜单）：行级路由跳转的源码级契约', () => {
+  test('B2-18 三个路由常量指向真实子页，没有指回根页，删除子页路由必须不存在', () => {
     for (const [name, route] of [
       ['ROUTE_SYNC', 'pages/SettingsSync'],
-      ['ROUTE_INSTANCES', 'pages/Instances'],
       ['ROUTE_DATA', 'pages/SettingsExportImport'],
       ['ROUTE_API', 'pages/SettingsApi']
     ]) {
@@ -243,26 +234,24 @@ describe('B2 设置根页 Settings.ets（四行菜单）：行级路由跳转的
     assert.equal(PAGE.includes('ROUTE_INSTANCE_DELETE'), false, '契约丢了：ROUTE_INSTANCE_DELETE 必须不存在');
   });
 
-  test('B2-19 四行按 同步仓库 / 远程实例 / 数据导入导出 / 模型 顺序，且恰好 4 次 MenuSummaryRow', () => {
+  test('B2-19 三行按 同步仓库 / 数据导入导出 / 模型 顺序，且恰好 3 次 MenuSummaryRow', () => {
     // mod-app-settings-summary-resolve（old→new，收紧）：行的形状从按值 @Builder `this.MenuRow('标题', …)`
     // 换成真组件 `MenuSummaryRow({ title: '标题', … })`（@Builder 按值参数不随 @State 重建，
-    // 那正是真机「永远停在读取中…」的根因）。顺序断言本身不删：四行的相对顺序仍逐字钉住。
+    // 那正是真机「永远停在读取中…」的根因）。顺序断言本身不删：三行的相对顺序仍逐字钉住。
     assertOrdered(ROOT_BUILD, [
       "title: '同步仓库'",
-      "title: '远程实例'",
       "title: '数据导入导出'",
       "title: '模型'"
     ], 'Settings.build()');
     // 第五行「删除实例」已删：它不得作为第 5 个 title 出现在 build() 里。
     assert.equal(ROOT_BUILD.includes("title: '删除实例'"), false, '契约丢了：删除实例行必须绝迹');
     const rows = countRows(PAGE);
-    assert.equal(rows, 4, `契约丢了：根页恰好四行，实际 ${rows}`);
+    assert.equal(rows, 3, `契约丢了：根页恰好三行，实际 ${rows}`);
   });
 
   test('B2-20 每行都接自己的摘要状态并真的 push 对应路由', () => {
     for (const [title, summary, route] of [
       ['同步仓库', 'repoSummary', 'ROUTE_SYNC'],
-      ['远程实例', 'instanceSummary', 'ROUTE_INSTANCES'],
       ['数据导入导出', 'dataSummary', 'ROUTE_DATA'],
       ['模型', 'apiSummary', 'ROUTE_API']
     ]) {
@@ -288,7 +277,7 @@ describe('B2 设置根页 Settings.ets（四行菜单）：行级路由跳转的
     assert.equal(/\.minHeight\(/.test(row), false,
       'Row 不得回退到 ArkTS 不存在的 .minHeight(（须用 constraintSize({ minHeight })）');
     assert.equal(row.includes('.enabled(false)'), false, '行不得静默禁用');
-    assert.match(ROOT_BUILD, /Scroll\(\)/, '四行必须放在自己的 Scroll 里');
+    assert.match(ROOT_BUILD, /Scroll\(\)/, '三行必须放在自己的 Scroll 里');
   });
 
   test('B2-22 摘要来自持久化状态，不是写死的假状态', () => {
@@ -296,7 +285,6 @@ describe('B2 设置根页 Settings.ets（四行菜单）：行级路由跳转的
     // mod-status-honesty-regression：摘要必须带权威最新尝试，lastSyncAt 只作比较证据。
     assert.match(PAGE, /syncRowSummary\(\s*settings\.lastSyncAt, settings\.lastSyncError, syncStatusStore\.latestAttempt\(\)\s*\)/,
       '同步摘要来源必须是权威最新尝试');
-    assert.match(PAGE, /instanceStore\.list\(\)\.length/, '实例计数来源');
     assert.match(PAGE, /dataRowSummary\(/, '数据行摘要来源');
     assert.match(PAGE, /apiRowSummary\(/, 'API 行摘要来源');
   });

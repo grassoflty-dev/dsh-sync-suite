@@ -737,7 +737,7 @@ test('42 static: new files never write devices/**', () => {
     assert.doesNotMatch(code, /devices\//, rel);
   }
   const gitRunner = src('services/gitRunner.ets');
-  assert.match(gitRunner, /GitSyncService\.active\(\)/);
+  assert.match(gitRunner, /syncController\.readyService\(\)/);
   assert.match(gitRunner, /v2Git\('push'/);
   assert.match(gitRunner, /v2Git\('resetHard'/);
 });
@@ -1066,21 +1066,17 @@ test('65 static: every repo-needing bridge op funnels through ensureRepoInitiali
     join(APP, 'entry', 'src', 'main', 'resources', 'rawfile', 'git', 'git-bridge.js'), 'utf8');
   assert.match(bridge, /async function ensureRepoInitialised\(args\) \{/,
     '桥必须有唯一的静默初始化前置函数');
-  // opFetch / opPull / opPush / opCommitPaths / opStatus / opLog / opCurrentBranch /
-  // opResolveRef / opV2Git —— 每个需要工作副本的 op 都在触碰 git 之前调用它。
   const calls = bridge.match(/await ensureRepoInitialised\(args\);/g) || [];
-  assert.equal(calls.length, 9, `九个 repo op 都必须调用静默前置，实际 ${calls.length}`);
+  assert.equal(calls.length, 6, `六个 repo op 都必须调用静默前置，实际 ${calls.length}`);
   // 缺仓库：复用 opClone 的备份/并集/隔离；空远端走本地 init 交给 E_REMOTE_EMPTY，绝不覆盖历史。
-  // mod-p0a-no-main-probe（equal-or-stricter）：上游两处已决策调用必须显式跳过二次探测；
   // 唯一允许无条件调用的是 OP_HANDLERS.clone 自己在 opClone 内完成的 probe-before-clone。
   assert.match(bridge, /return await opClone\(args, true\);/);
   assert.equal((bridge.match(/await opClone\(args\)/g) || []).length, 0,
     '不得留下任何未标记 skipProbe 的上游 opClone 调用');
   assert.match(bridge, /emptyRemote: true/);
   assert.match(bridge, /remoteHasNoRefs/);
-  // 四个旧死结只作为内部不变量保留，且有中文注释声明「非用户提示 / 不可达」。
   const invariants = bridge.match(/内部不变量（\*\*非用户提示\*\*）/g) || [];
-  assert.equal(invariants.length, 4, '四处死结必须带内部不变量注释，且正常流程不可达');
+  assert.equal(invariants.length, 2, '两处死结必须带内部不变量注释，且正常流程不可达');
   assert.match(bridge, /本机仓库尚未初始化：请先执行「拉取」（首次会自动克隆）/);
   assert.match(bridge, /本机仓库尚未初始化：请先拉取克隆仓库/);
   // v2 空仓库 bootstrap 语义不能被静默初始化绕过：listDays 对缺失 origin/main 返回空列表。
@@ -1089,7 +1085,7 @@ test('65 static: every repo-needing bridge op funnels through ensureRepoInitiali
   const service = src('services/GitSyncService.ets');
   assert.match(service, /'autoInit': 'true'/);
   assert.match(service, /async ensureRepoInitialised\(\): Promise<GitSyncResult>/);
-  for (const op of ['pull', 'push', 'status']) {
+  for (const op of ['v2Git', 'status']) {
     assert.match(service, new RegExp(`const init: GitSyncResult = await this\\.ensureRepoInitialised\\(\\);`));
     assert.ok(service.includes(`this.callBridge('${op}'`), `门面 ${op} 仍走桥`);
   }
@@ -1109,9 +1105,6 @@ test('66 static: 查看状态 / 测试连接 auto-initialise first, then report 
     '测试连接必须先静默初始化，不能要求先手动拉取');
   assert.match(testConnection, /this\.sync\.status\(true\)/,
     '测试连接后再取真实远端状态（可达 / 领先 / 落后 / 一致）');
-  const runAction = bodyOf(page, 'private async runAction(action: string)');
-  assert.match(runAction, /this\.sync\.status\(true\)/, '查看状态走带 probe 的 bridge status');
-  assert.match(runAction, /result\.diagnostics/, '真实仓库事实只落诊断区');
   // 桥的 status 在 fetchRemote 时先 fetch 再算 ahead/behind，不用过期的本地引用。
   const bridge = readFileSync(
     join(APP, 'entry', 'src', 'main', 'resources', 'rawfile', 'git', 'git-bridge.js'), 'utf8');
@@ -1140,10 +1133,7 @@ test('67 static (review M1/m1): one status source, no fabricated success, diagno
   const save = page.slice(saveStart, saveEnd);
   assert.doesNotMatch(save, /lastSyncAt\s*=/, 'save must never fabricate a sync time');
   assert.doesNotMatch(save, /lastSyncError\s*=/);
-  // 只有 pull 成功分支能推进 lastSyncAt；status 查询不可以。
-  const actionAt = page.indexOf('private async runAction(');
-  const [actionStart, actionEnd] = matchBrace(page, page.indexOf('{', actionAt));
-  assert.match(page.slice(actionStart, actionEnd), /if \(op === 'pull'\) \{\s*this\.lastSyncAt = nowIso\(\);/);
+  assert.doesNotMatch(page, /this\.lastSyncAt\s*=\s*nowIso\(/);
   // 诊断区只读：可执行文案不渲染；状态行也不再可点重试（mod-sync-silence-phase-b）。
   assert.doesNotMatch(section, /statusReadiness/);
   assert.doesNotMatch(section, /describePushReadiness/);
@@ -1294,27 +1284,22 @@ test('b61-3 ahead-push-timeout-not-landed: typed E_NOT_SYNCED failure, HEAD inta
   assert.equal(fake.pushCount, 2, '每周期恢复推送至多一次');
 });
 
-test('b61-4 ahead+dirty upload-exception: recovery push precedes any commit; dirty path committed later in the same cycle', async () => {
+test('b61-4 ahead+dirty summary: recovery push precedes any commit; dirty path committed later in the same cycle', async () => {
   const fake = strandedFake();
   const strandedHead = fake.head;
   landingPush(fake);
-  // FakeGit.addPaths 的 timeline/** 断言早于上传例外三路径；本例只改记录口径，路径原样落 added。
-  fake.addPaths = async (paths) => {
-    fake.trace.push('add');
-    fake.added.push(paths.slice());
-  };
-  const promptPath = 'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json';
+  const summaryPath = `timeline/${DAY}/summary.json`;
   const result = await runCyclePure(
     fake, [DAY], readDayOf(fake), [], NOW, writeOf(fake), undefined,
-    async () => [promptPath]);
+    async () => [summaryPath]);
   assert.equal(result.ok, true);
   assert.equal(result.code, 'ok');
   const firstPushAt = fake.trace.indexOf('push');
   const firstCommitAt = fake.trace.indexOf('commit');
   assert.ok(firstPushAt >= 0 && firstCommitAt > firstPushAt,
     `恢复推送必须在任何新提交之前：${fake.trace.join('→')}`);
-  assert.equal(fake.commitCount, 1, '脏例外路径在本周期后段被正常提交（既有语义：同周期落盘）');
-  assert.ok(fake.added.flat().includes(promptPath), '脏路径进入本周期提交集合，未被丢弃');
+  assert.equal(fake.commitCount, 1, '摘要文件在本周期后段被正常提交（既有语义：同周期落盘）');
+  assert.ok(fake.added.flat().includes(summaryPath), '脏路径进入本周期提交集合，未被丢弃');
   assert.notEqual(fake.head, strandedHead, '新提交叠在搁浅提交之上');
   assert.equal(fake.origin, fake.head, '尾段推送把新提交一并送达');
   assert.equal(fake.pushCount, 2, '恢复推送一次 + 新提交推送一次');

@@ -5,9 +5,8 @@
  * 自己的 `Scroller` 与唯一主操作「保存」；AI 正文由 `components/settings/AiSection.ets`
  * 承接（presentational body，逐字复用，不在本页内联它的渲染）。
  *
- * 状态与业务方法归本页所有（不再走 `SettingsHost` 的 `section='api'` 分支）：
  * - 保存只写本页拥有的 AI 字段（aiKey / aiProviderId / aiModel / aiBaseURL 与多源 fallback
- *   三键），是 `settingsStore.save()` 的 patch —— 同步 / 主题 / 远程等键保持原值，互不覆盖；
+ *   三键），是 `settingsStore.save()` 的 patch —— 同步 / 主题等键保持原值，互不覆盖；
  * - 校验仍走 `checkSettingsFields`，与拆分前逐字一致；非本页字段传静默兜底值（仓库地址留空
  *   即跳过地址 / token 校验），本页只有自定义源接口地址一处可能报错，不会有幽灵红字；
  * - 服务 / 模型两个预设下拉的弹层在本页；接口地址只在「自定义」源显示；Key 走密码框；
@@ -22,8 +21,6 @@ import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { nowIso } from '../common/date';
 import { toastMsFor } from '../common/copy';
-import { getFeatures } from '../common/features';
-import { embeddedProviderPageRoute, embeddedProviderRowSummary } from '../common/platformFeatures';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { normalizeDeviceId, settingsStore } from '../services/settingsStore';
 import type { ScheduleSettings, SettingsPatch } from '../services/settingsStore';
@@ -64,7 +61,6 @@ import {
 import type { FallbackDiagnostic, FallbackSource, FallbackSourcePatch } from '../model/aiFallback';
 import { PageLayout } from '../components/PageLayout';
 import { AiSection } from '../components/settings/AiSection';
-import { MenuSummaryRow } from '../components/settings/MenuSummaryRow';
 
 /** 底部弹层的单行高度。 */
 const SHEET_ROW: number = 48;
@@ -119,8 +115,6 @@ struct SettingsApi {
   @State firstIssueText: string = '';
   /** 当前打开的弹层（服务 / 模型）。 */
   @State panel: string = PANEL_NONE;
-  /** 本机 DSH 模型行摘要（`已配置` / `未配置`；加载中为空串）。 */
-  @State providerSummary: string = '';
 
   /**
    * 校验用的静默值（无输入控件，不参与渲染）：
@@ -134,45 +128,10 @@ struct SettingsApi {
 
   aboutToAppear(): void {
     this.bootstrap();
-    this.refreshProviderStatus();
-  }
-
-  onPageShow(): void {
-    this.refreshProviderStatus();
   }
 
   aboutToDisappear(): void {
     this.disposed = true;
-  }
-
-  /** 本机 DSH 模型行摘要：只在鸿蒙（路由非空）时读专用偏好，读失败保持空串。 */
-  private async refreshProviderStatus(): Promise<void> {
-    if (embeddedProviderPageRoute().length === 0) {
-      return;
-    }
-    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    try {
-      const summary: string = await embeddedProviderRowSummary(context);
-      if (this.disposed) {
-        return;
-      }
-      this.providerSummary = summary;
-    } catch (error) {
-      if (!this.disposed) {
-        this.providerSummary = '';
-      }
-    }
-  }
-
-  /** 打开本机 DSH 模型设置页（路由经平台钩子；共享层为空串，不可达）。 */
-  private openEmbeddedProvider(): void {
-    const route: string = embeddedProviderPageRoute();
-    if (route.length === 0) {
-      return;
-    }
-    router.pushUrl({ url: route }).catch(() => {
-      // 路由失败保持在本页；不做假反馈。
-    });
   }
 
   /** 读盘一次铺到表单；读失败给确定文案，不编造「已就绪」。 */
@@ -464,7 +423,6 @@ struct SettingsApi {
     }
     const context = getContext(this) as common.UIAbilityContext;
     try {
-      // 字段作用域：本页只写 AI 字段；同步 / 主题 / 远程等键不传 = `save()` 保持原值。
       const patch: SettingsPatch = {
         aiKey: this.aiKey,
         aiProviderId: this.aiProviderId,
@@ -813,17 +771,6 @@ struct SettingsApi {
           Scroll(this.pageScroller) {
             Column({ space: SPACING.xl }) {
               this.IssuesBanner()
-              // b65：本机 DSH 模型配置入口（鸿蒙专属；Android 共享层路由为空串，不渲染）。
-              if (getFeatures().embeddedHost && embeddedProviderPageRoute().length > 0) {
-                MenuSummaryRow({
-                  title: '本机 DSH 模型',
-                  summary: this.providerSummary,
-                  retryable: false,
-                  onTap: (): void => {
-                    this.openEmbeddedProvider();
-                  }
-                })
-              }
               AiSection({
                 aiKey: this.aiKey,
                 aiProviderId: this.aiProviderId,

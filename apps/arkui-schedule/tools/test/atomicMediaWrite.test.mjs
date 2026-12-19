@@ -26,7 +26,6 @@ import { matchBrace, stripComments } from './helpers/etsSource.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** `apps/arkui-schedule`。 */
 const APP = join(HERE, '..', '..');
-/** 仓库根 `dsh-sync-suite`（`git show` 的 cwd）。 */
 const REPO = join(APP, '..', '..');
 const STORE_REL = 'apps/arkui-schedule/entry/src/main/ets/services/attachmentStore.ets';
 const STORE_PATH = join(REPO, STORE_REL);

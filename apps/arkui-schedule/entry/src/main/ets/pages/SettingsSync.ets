@@ -5,7 +5,6 @@
  * 自己的 `Scroll` 与唯一主操作「保存」；仓库地址 + 访问令牌的正文由
  * `components/settings/SyncSection.ets` 承接（presentational body，逐字复用）。
  *
- * 状态与业务方法归本页所有（不再走 `SettingsHost` 的 `section='sync'` 分支）：
  * - 保存只写本页拥有的同步字段（repoUrl / token 与静默派生的 authMode / gitUsername /
  *   gitPlatform），是 `settingsStore.save()` 的 patch —— 其它设置键保持原值，互不覆盖；
  * - 校验仍走 `checkSettingsFields`，与拆分前逐字一致（仓库地址可空、token 留空沿用已存值）；
@@ -25,14 +24,13 @@ import { toastMsFor } from '../common/copy';
 import {
   DIVIDER,
   FONT,
-  HOME_INCLUDE_OTHER_KEY,
   LINE_HEIGHT,
   RADIUS,
   SPACING,
   TOUCH_MIN
 } from '../common/uiTokens';
 import { normalizeDeviceId, settingsStore } from '../services/settingsStore';
-import type { ScheduleSettings, SettingsPatch, SyncStatePatch } from '../services/settingsStore';
+import type { ScheduleSettings, SettingsPatch } from '../services/settingsStore';
 import { describeError } from '../services/scheduleStore';
 import { GitSyncService } from '../services/GitSyncService';
 import type { GitSyncConfig, GitSyncResult } from '../services/GitSyncService';
@@ -57,14 +55,7 @@ import {
   normalizePlatform
 } from '../model/settingsForm';
 import type { SettingsFieldIssue } from '../model/settingsForm';
-import {
-  DEFAULT_BRANCH,
-  canRetrySync,
-  classifySyncError,
-  normalizeSyncAction,
-  syncActionLabel
-} from '../model/syncError';
-import type { SyncErrorInfo } from '../model/syncError';
+import { DEFAULT_BRANCH, normalizeSyncAction } from '../model/syncError';
 import { CUSTOM_PROVIDER_ID } from '../model/aiProvider';
 import {
   GITEE_PLATFORM,
@@ -85,7 +76,6 @@ import { repoConfigStateOf } from '../model/repoConfigured';
 import { isRepoBlockedStatus } from '../model/homeGlobalRefresh';
 import type { GitSyncExtras } from '../services/syncController';
 import { PageLayout } from '../components/PageLayout';
-import { describeIdentityConflict } from '../model/deviceIdentity';
 import { SyncSection } from '../components/settings/SyncSection';
 import { FieldLabel as FieldLabelBit, HintLine as HintLineBit } from '../components/settings/SettingsBits';
 
@@ -135,9 +125,6 @@ struct SettingsSync {
   @State saveHint: string = '';
   @State issuesSummary: string = '';
   @State firstIssueText: string = '';
-  @State identityWarning: string = '';
-  @State attachmentWarning: string = '';
-  @State includeOtherDevices: boolean = false;
   @State connectionText: string = '';
   @State connectionBusy: boolean = false;
   /** 唯一「更多」弹层的开关（空串 = 关闭）。 */
@@ -178,7 +165,6 @@ struct SettingsSync {
       this.ensureUsernameResolved();
       this.configure();
       this.refreshStatus(true);
-      this.refreshIdentityWarning();
     } catch (error) {
       if (this.disposed) {
         return;
@@ -204,9 +190,6 @@ struct SettingsSync {
     this.lastSyncAt = settings.lastSyncAt;
     this.lastSyncError = settings.lastSyncError;
     this.lastSyncAction = normalizeSyncAction(settings.lastSyncAction);
-    const storedFilter: boolean | undefined = AppStorage.get<boolean>(HOME_INCLUDE_OTHER_KEY);
-    this.includeOtherDevices = storedFilter === true;
-    // 只读铺状态；状态文案由 honestStatus() 现算，加载配置不是一次同步。
   }
 
   /** 平台扩展设置（分支恒为 main）；旧 platformTouched 锁定标记一律退役、按地址重新推断。 */
@@ -322,7 +305,6 @@ struct SettingsSync {
     }
     const context = getContext(this) as common.UIAbilityContext;
     try {
-      // 字段作用域：本页只写同步字段；AI / 主题 / 远程等键不传 = `save()` 保持原值。
       const patch: SettingsPatch = {
         repoUrl: repoEmpty ? '' : repoCheck.url,
         token: effectiveToken(this.token, this.savedToken),
@@ -386,7 +368,7 @@ struct SettingsSync {
 
   private async probeRepo(url: string): Promise<number> {
     const request = http.createHttp();
-    const headers: Record<string, string> = { 'User-Agent': 'dsh-arkui-schedule' };
+    const headers: Record<string, string> = { 'User-Agent': 'arkui-schedule' };
     if (this.token.trim().length > 0) {
       headers['Authorization'] = `Basic ${this.basicAuthHeader()}`;
     }
@@ -510,7 +492,6 @@ struct SettingsSync {
     }
     // 状态行完全由 honestStatus() 现算；Web 就绪不产生任何同步结果。
     this.refreshStatus(true);
-    this.refreshIdentityWarning();
   }
 
   /** 刷新本地同步状态（分支 / ahead / behind / 冲突 / 本地改动）。 */
@@ -541,47 +522,6 @@ struct SettingsSync {
     }
   }
 
-  /** 复查设备身份（只读工作副本指纹，不联网）。 */
-  private async refreshIdentityWarning(): Promise<void> {
-    if (this.disposed || !this.ready) {
-      return;
-    }
-    try {
-      const text: string = await this.sync.identityWarning();
-      if (!this.disposed) {
-        this.identityWarning = text;
-      }
-    } catch (error) {
-      // 读不到就保留上次的结论，不误清常驻警告
-    }
-  }
-
-  /** 把同步结果的身份 / 附件标记铺到常驻状态（成功与失败都过一遍）。 */
-  private applySyncFlags(result: GitSyncResult): void {
-    const claimedId: string = result.deviceId === undefined ? '' : result.deviceId.trim();
-    if (claimedId.length > 0) {
-      this.deviceId = claimedId;
-      this.configure();
-    }
-    if (result.identityConflict === true) {
-      const warning: string = result.identityWarning === undefined ? '' : result.identityWarning.trim();
-      this.identityWarning = warning.length > 0 ? warning : describeIdentityConflict(normalizeDeviceId(this.deviceId));
-    } else {
-      this.refreshIdentityWarning();
-    }
-    if (result.attachmentsBlocked !== undefined && result.attachmentsBlocked > 0) {
-      const count: string = result.attachmentsBlocked.toString();
-      const reason: string = result.attachmentWarning === undefined ? '' : result.attachmentWarning.trim();
-      this.attachmentWarning = reason.length > 0
-        ? `已暂停推送 ${count} 个附件：${reason}`
-        : `已暂停推送 ${count} 个附件（远端可能已被别的设备改过）`;
-    } else {
-      this.attachmentWarning = '';
-    }
-  }
-
-  /** 状态行只有 honestStatus() 一个来源；「能不能推」类可执行文案已随 m1 移出诊断区。 */
-
   /**
    * 用户可见状态行只有三态（mod-sync-silent-autoinit）：
    * `同步中…` / `已同步 · HH:MM` / `失败：<原因>（可重试）`。
@@ -607,135 +547,6 @@ struct SettingsSync {
       blockAt: view.lastAt
     });
   }
-
-  /** 失败时点状态行即重放上次动作（不可重放则点不动、不假重试）。 */
-  private retryFromStatus(): void {
-    if (this.syncBusy || this.lastSyncError.length === 0) {
-      return;
-    }
-    if (canRetrySync(this.lastSyncAction, this.syncBusy)) {
-      this.runAction(this.lastSyncAction);
-    }
-  }
-
-  /** 把「上次同步」三项回写 preferences。 */
-  private async persistSyncState(): Promise<void> {
-    if (!this.ready) {
-      return;
-    }
-    const patch: SyncStatePatch = {
-      lastSyncAt: this.lastSyncAt,
-      lastSyncError: this.lastSyncError,
-      lastSyncAction: this.lastSyncAction
-    };
-    const context = getContext(this) as common.UIAbilityContext;
-    try {
-      await settingsStore.saveSyncState(patch, context);
-    } catch (error) {
-      // 失败不影响已经完成的同步动作
-    }
-  }
-
-  /**
-   * 失败结果折成第三态 `失败：<原因>（可重试）` + 持久化；原因保留 typed 原文，不静默吞。
-   * 失败后 `lastSyncAction` 不动，状态行点击与「更多 → 重试」都仍在（零步恢复）。
-   */
-  private async applySyncFailure(code: string, message: string): Promise<void> {
-    const info: SyncErrorInfo = classifySyncError(code, message);
-    // 只写 typed 原因；文案由唯一渲染器从 syncStatusStore 现算，页面不持有状态字符串。
-    const reason: string = `${info.title}：${info.detail}`;
-    this.lastSyncError = reason;
-    syncStatusStore.setFailed(reason);
-    await this.persistSyncState();
-  }
-
-  /** 配置 / 环境类提示走 toast 或 saveHint，绝不写进同步状态行（不是同步结果）。 */
-  private notice(message: string): void {
-    promptAction.showToast({ message: message, duration: toastMsFor(false) });
-  }
-
-  /** 同步动作入口：只有 status / pull（重试用），没有推送 / 立即同步按钮。 */
-  private async runAction(action: string): Promise<void> {
-    if (action === 'cancel-wait') {
-      this.syncBusy = false;
-      this.notice('已停止等待：后台可能仍在执行，结果会自动显示在同步状态行');
-      return;
-    }
-    if (!this.webReady) {
-      this.notice('同步内核尚未就绪，请稍候再试（隐藏 Web 环境仍在加载）');
-      return;
-    }
-    const repoCheck: RepoUrlCheck = validateRepoUrl(this.repoUrl);
-    this.repoUrlError = repoCheck.ok ? '' : repoCheck.error;
-    if (!repoCheck.ok) {
-      this.notice(`请先修正仓库地址：${repoCheck.error}`);
-      return;
-    }
-    if (repoCheck.scheme !== 'https' && repoCheck.scheme !== 'http') {
-      this.notice(`${SSH_UNSUPPORTED_SHORT}：请把仓库地址改成 https:// 并点「改用 HTTPS 令牌」`);
-      return;
-    }
-    const authBlocker: string = this.authBlocker();
-    if (authBlocker.length > 0) {
-      this.notice(`失败：${authBlocker}（可重试）`);
-      return;
-    }
-    const op: string = normalizeSyncAction(action);
-    if (op.length === 0) {
-      this.notice('未知的同步动作：只支持拉取 / 查看状态');
-      return;
-    }
-    const label: string = syncActionLabel(op);
-    // 忙碌态由 syncBusy 驱动 honestStatus() 输出「同步中…」，不再写字符串。
-    this.syncBusy = true;
-    this.lastSyncAction = op;
-    let succeeded: boolean = false;
-    try {
-      this.configure();
-      let result: GitSyncResult;
-      if (op === 'pull') {
-        result = await this.sync.pull();
-      } else {
-        result = await this.sync.status(true);
-      }
-      if (this.disposed) {
-        return;
-      }
-      this.applySyncFlags(result);
-      if (!result.ok) {
-        const code: string = result.code === undefined ? '' : result.code;
-        await this.applySyncFailure(code, result.message);
-        return;
-      }
-      // 事实只进诊断区；成功时刻只在**真正跑过同步（pull）**后写，
-      // 纯 status 查询不是一次同步，不得把「已同步 · HH:MM」刷新成现在。
-      if (result.diagnostics !== undefined && result.diagnostics.length > 0) {
-        this.statusLine = result.diagnostics;
-      }
-      this.lastSyncError = '';
-      if (op === 'pull') {
-        this.lastSyncAt = nowIso();
-        // 真实拉取成功才推进权威最新尝试；纯 status 查询绝不写成功。
-        syncStatusStore.setSynced(new Date());
-      }
-      succeeded = true;
-      await this.persistSyncState();
-    } catch (error) {
-      if (this.disposed) {
-        return;
-      }
-      await this.applySyncFailure('', `${label}失败：${describeError(error)}`);
-    } finally {
-      if (!this.disposed) {
-        this.syncBusy = false;
-      }
-    }
-    if (succeeded) {
-      await this.refreshStatus(true);
-    }
-  }
-
-  // ------------------------------------------------------------------ 共用构件 / 装配
 
   @Builder
   FieldLabel(text: string) {
@@ -779,7 +590,7 @@ struct SettingsSync {
   /**
    * 唯一的「更多」帮助弹层（mod-sync-silence-phase-b）：同步已全部由事件静默触发，
    * 这里只保留仓库地址 / 平台 / token 的只读帮助文案，不再承载任何手动同步控制。
-   * `testConnection()` / `retryFromStatus()` / `runAction()` 仍留在代码里供支持排障，
+   * `testConnection()` 仍留在代码里供支持排障，
    * 但本页没有任何 UI 调用点（与 Phase A 的 `retrySync()` 同一模式）。
    */
   @Builder
@@ -866,8 +677,6 @@ struct SettingsSync {
                 token: this.token,
                 tokenError: this.tokenError,
                 deviceId: this.deviceId,
-                identityWarning: this.identityWarning,
-                attachmentWarning: this.attachmentWarning,
                 // 唯一状态来源：honestStatus() 现算的三态/中性文案，直接喂给正文区的状态行。
                 syncMessage: this.honestStatus(),
                 syncBusy: this.syncBusy,
@@ -877,7 +686,6 @@ struct SettingsSync {
                 lastSyncAction: this.lastSyncAction,
                 saveHint: this.saveHint,
                 issuesSummary: this.issuesSummary,
-                includeOtherDevices: this.includeOtherDevices,
                 authBlocker: (): string => this.authBlocker(),
                 onChangeRepoUrl: (value: string): void => {
                   this.repoUrl = value;
@@ -887,12 +695,6 @@ struct SettingsSync {
                   this.token = value;
                   this.tokenError = '';
                 },
-                onToggleIncludeOtherDevices: (isOn: boolean): void => {
-                  this.includeOtherDevices = isOn;
-                  AppStorage.setOrCreate<boolean>(HOME_INCLUDE_OTHER_KEY, isOn);
-                },
-                // mod-sync-silence-phase-b：同步动作 / 状态行重试的 UI 接线已移除；
-                // runAction() / retryFromStatus() 只剩方法体，供支持排障时复用。
                 onOpenSyncMore: (): void => {
                   this.panel = 'more';
                 },

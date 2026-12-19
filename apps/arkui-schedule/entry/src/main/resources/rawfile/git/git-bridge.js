@@ -1,5 +1,5 @@
 /*!
- * DSH ArkUI-X Git 同步桥（git-bridge.js）
+ * ArkUI-X Git 同步桥（git-bridge.js）
  * ============================================================================
  * 运行位置：ArkUI-X `Web` 组件加载的 rawfile 页面（与 isomorphic-git.js 同目录）。
  * 职责：把 isomorphic-git 的 `fs` / `http` 插件接到 ArkTS 侧（GitSyncService.ets）的
@@ -7,19 +7,19 @@
  *
  * 加载顺序（index.html 内固定）：
  *   1) <script src="isomorphic-git.js">   -> 暴露全局 `git`（isomorphic-git 1.25.3 UMD）
- *   2) <script src="git-bridge.js">       -> 暴露 window.DshGitBridge
+ *   2) <script src="git-bridge.js">       -> 暴露 window.ScheduleGitBridge
  *
  * 协议（ArkTS 与 JS 两侧严格一致）：
- *   请求：window.DshGitBridge.call(requestJson)
+ *   请求：window.ScheduleGitBridge.call(requestJson)
  *         requestJson = JSON.stringify({ id, op, args })
- *         op ∈ init | clone | fetch | pull | push | status | log | currentBranch | resolveRef
+ *         op ∈ init | clone | fetch | v2Git | status | log | currentBranch | resolveRef
  *         call 只负责发起，**不返回值**；结果只通过宿主代理回传。
- *   结果：window.dshGitHost.onEvent(JSON.stringify({ id, ok: true,  data }))
- *         window.dshGitHost.onEvent(JSON.stringify({ id, ok: false, error: { code, message } }))
+ *   结果：window.scheduleGitHost.onEvent(JSON.stringify({ id, ok: true,  data }))
+ *         window.scheduleGitHost.onEvent(JSON.stringify({ id, ok: false, error: { code, message } }))
  *         code ∈ E_GIT | E_HTTP | E_AUTH | E_FS
  *
  *   就绪握手（mod-app-git-bridge-ready，**先握手上限、再发请求**）：
- *         页面 → dshGitHost.onBridgeReady(JSON.stringify({ token, pageId, pageAtMs }))
+ *         页面 → scheduleGitHost.onBridgeReady(JSON.stringify({ token, pageId, pageAtMs }))
  *         宿主 → 返回 JSON.stringify({ accept, token })
  *         `token` 由宿主每次武装握手时新发；页面首次回传空串，宿主把当前令牌递回，页面采纳后重发。
  *         只有「代理真的被调通一次」才算就绪——`onPageEnd` / 定时器都不算（真机冷启动里
@@ -27,26 +27,23 @@
  *         刷新会换掉页面与令牌，所以旧页面的信号永远落不到当前这一代（不存在 stale ready）。
  *
  * 文件系统代理（**同步**方法，桥内包成 Promise 以满足 isomorphic-git 的 fs.promises 语义）：
- *   dshGitHost.readFileBase64(path) -> string     不存在返回 ''（桥内先 fileExists 判定再抛 ENOENT）
- *   dshGitHost.writeFileBase64(path, base64) -> boolean
- *   dshGitHost.fileExists(path) -> boolean
- *   dshGitHost.mkdirp(path) -> boolean
- *   dshGitHost.readdir(path) -> string(JSON string[])
- *   dshGitHost.stat(path) -> string(JSON {mode,size,mtimeMs,type})   type ∈ file|dir|symlink
- *   dshGitHost.unlink(path) -> boolean
- *   dshGitHost.rename(oldPath, newPath) -> boolean
- *   dshGitHost.getRepoRoot() -> string  绝对路径（filesDir + '/git-repo'）
+ *   scheduleGitHost.readFileBase64(path) -> string     不存在返回 ''（桥内先 fileExists 判定再抛 ENOENT）
+ *   scheduleGitHost.writeFileBase64(path, base64) -> boolean
+ *   scheduleGitHost.fileExists(path) -> boolean
+ *   scheduleGitHost.mkdirp(path) -> boolean
+ *   scheduleGitHost.readdir(path) -> string(JSON string[])
+ *   scheduleGitHost.stat(path) -> string(JSON {mode,size,mtimeMs,type})   type ∈ file|dir|symlink
+ *   scheduleGitHost.unlink(path) -> boolean
+ *   scheduleGitHost.rename(oldPath, newPath) -> boolean
+ *   scheduleGitHost.getRepoRoot() -> string  绝对路径（filesDir + '/git-repo'）
  *
  * HTTP 代理（**异步**）：
- *   桥内 http.request(opts) 调用 dshGitHost.httpRequest(id, optionsJson) 发起请求；
+ *   桥内 http.request(opts) 调用 scheduleGitHost.httpRequest(id, optionsJson) 发起请求；
  *   ArkTS 完成请求后执行
- *     controller.runJavaScript("window.DshGitBridge.onHttpResult(" + json + ")")
+ *     controller.runJavaScript("window.ScheduleGitBridge.onHttpResult(" + json + ")")
  *   回传 { id, statusCode, statusMessage, headers, bodyBase64, url }（失败时可为 { id, error }）。
  *   桥内返回 { url, method, headers, statusCode, statusMessage, body: asyncIterator<Uint8Array> }。
  *
- * 同步范围约束：
- *   push 只 git.add + git.commit 路径限定 `devices/<deviceId>/`；
- *   fetch / pull 只读取其它设备目录，**从不 merge**（`pull` 固定 fastForwardOnly）。
  *
  * 分支（A2）：
  *   - 分支名来自 args.branch（默认 main），**从不 force 推送**（`pushPlan().force === false`）；
@@ -85,9 +82,6 @@
     'init',
     'clone',
     'fetch',
-    'pull',
-    'push',
-    'commitPaths',
     'status',
     'log',
     'currentBranch',
@@ -99,15 +93,7 @@
     'zipWrite'
   ];
 
-  var DEVICE_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-  /**
-   * `commitPaths` 允许提交的共享文件白名单（设备登记表）。
-   *
-   * 与 `push` 的「只能写 `devices/<deviceId>/`」互补：登记表在 `devices/` 下，
-   * 它必须能被所有设备追加写入，所以单列一份白名单（仍然拒绝任意路径）。
-   */
-  var COMMIT_PATH_WHITELIST = ['devices/registry.jsonl'];
   var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   var B64_LOOKUP = (function () {
     var table = Object.create(null);
@@ -436,12 +422,12 @@
   // ---------------------------------------------------------------- 宿主代理
 
   function getHost() {
-    var host = global.dshGitHost;
+    var host = global.scheduleGitHost;
     if (!host || typeof host !== 'object') {
       noteHostLost();
       throw bridgeError(
         'E_FS',
-        '宿主代理 dshGitHost 未注册：请在 Web 页面 onPageEnd 后调用 GitSyncService.registerProxy()'
+        '宿主代理 scheduleGitHost 未注册：请在 Web 页面 onPageEnd 后调用 GitSyncService.registerProxy()'
       );
     }
     return host;
@@ -473,7 +459,7 @@
   /**
    * 「桥已就绪」的唯一判据：宿主的 onBridgeReady **真的被调通了一次**。
    *
-   * 为什么不是 `window.__dshGitBridgeReady`：那个标志只说明本页脚本加载完了，不说明 ArkTS 侧
+   * 为什么不是 `window.__scheduleGitBridgeReady`：那个标志只说明本页脚本加载完了，不说明 ArkTS 侧
    * 的 registerJavaScriptProxy 已经生效。真机冷启动里 onPageEnd 之后代理仍未注册，UI 的第一句
    * 调用就撞在空对象上（`FindObject Unknown object: objectId = 10737418`），页面于是永久停在
    * 「读取中…」。唯一能证明「代理解得通」的动作就是真的调一次：调得通 = 就绪，抛异常 = 再等。
@@ -512,7 +498,7 @@
     if (hostReady) {
       return;
     }
-    var host = global.dshGitHost;
+    var host = global.scheduleGitHost;
     if (!host || typeof host !== 'object' || typeof host.onBridgeReady !== 'function') {
       scheduleAnnounce();
       return;
@@ -646,7 +632,7 @@
 
   function authorOf(config) {
     return {
-      name: (config && config.authorName) || 'DSH-Dots',
+      name: (config && config.authorName) || '日程',
       email: (config && config.authorEmail) || 'schedule@localhost'
     };
   }
@@ -761,707 +747,17 @@
     }
   }
 
-  /**
-   * args.protect（JSON 字符串）→ 受保护路径数组（b39 / D-1，P2-1 收紧）。
-   *
-   * 语义：调用方声明「这些路径本机有未提交改动（脏 / 待上传），快进后的工作副本同步**不得**
-   * 覆盖它们」——它们的归属是这一轮的 union / 提交，不是远端那份。
-   *
-   * 只认本轮真的**重新推导或提交**的路径，这是白名单而不是「所有脏路径」（评审 P2-1）：
-   * - `timeline/**`：union 会重算这些字节，提交集合也来自它们；
-   * - `chat-declarations/tab-<16 位小写十六进制>.json`：平板自己的声明文件
-   *   （mod-chat-declaration），本层唯一另一个写口，提交集合也总是带上它；
-   * - `chat-prompts/tab-<16 位小写十六进制>/tp-<16 位小写十六进制>.json`：平板自己写的
-   *   「一条待投递消息」（mod-app-chat-prompt-model），同一个理由 —— 这个文件由**本机**写入、
-   *   而且是**同一轮**提交集合里的路径，所以快进后的工作副本对齐不得用远端那份（远端还没有它）
-   *   覆盖它，否则用户刚打的那句话会被静默删掉。
-   * 其余（`chats/index.jsonl`、`devices/**`、仓库根文件……）**不保护**：它们没有 union，
-   * 「保护」等于让下一轮提交把电脑导出的旧字节再推上去。`chats/index.jsonl` 尤其如此。
-   *
-   * 解析口径与 `pathsFromJson` 相同，之后再挡越界：含 `..`、反斜杠、以 `/` 开头、盘符开头的
-   * 一律丢弃（这类字符串绝不交给 checkout）。
-   */
-  // ---------------------------------------------------------------- b68 对端会话发布（chat-sessions/<own>/<sid>）
-  //
-  // 平板内嵌宿主把投影暂存到 `<filesDir>/dsh-home/peer-export/<sid>/{session.jsonl,staged.json}`；
-  // 本桥所属 App 的同步周期通过 v2Git op `peerPublish` 把它排水到共享仓库的**本机命名空间**：
-  //   `<repo>/chat-sessions/<config.deviceId>/<sessionId>/{meta.json,session.jsonl}`
-  // 并只在这条记录已进 HEAD（调用点=本轮 push 成功之后）时，由 `peerPublishCleanup` 删除暂存文件。
-  //
-  // 与 ArkTS `model/peerPublish.ts` 同口径（两处谓词/规范 meta/原因码由 `peerPublish.test.mjs` 对拍）：
-  //  - `config.deviceId` 必须合法（^[a-z0-9][a-z0-9-]{0,31}$），否则零写入；
-  //  - `sessionId` 必须匹配导出器安全 id（^[A-Za-z0-9._-]{1,200}$，非 `.`/`..`）且不含 `.tmp-`/`.bak-`；
-  //  - 只接受 `meta.json` / `session.jsonl` 两个文件名；绝不写别的命名空间、`chats/**`、时间线等；
-  //  - `staged.json` 精确键集合（无 ownerDeviceId/ownerHost/deviceId/lease），`agentPreset` 只认 chat/dots；
-  //  - 同一 sessionId 已在 `chats/<id>` 或别的设备命名空间存在 → 冲突、不写、暂存保留；
-  //  - 目标字节相同 → 幂等不重写；目标缺 meta / 内容更新 → 先写 session 再写 meta（tmp+rename）。
+  function isTimelineFile(path)
+  {
 
-  var PEER_SESSIONS_DIR = 'chat-sessions';
-  var PEER_OWNER_HOST = 'tablet-embedded';
-  var PEER_STAGED_FILE = 'staged.json';
-  var PEER_META_FILE = 'meta.json';
-  var PEER_SESSION_FILE = 'session.jsonl';
-  var PEER_EXPORT_DIR = 'peer-export';
-  var PEER_MAX_SESSION_BYTES = 4 * 1024 * 1024;
-  var PEER_SESSION_FILE_RE = /^(meta\.json|session\.jsonl)$/;
-  var PEER_STAGED_REQUIRED_KEYS = [
-    'schemaVersion', 'sessionId', 'agentPreset', 'title', 'createdAt',
-    'updatedAt', 'messageCount', 'sha256', 'workspaceName', 'redactions'
-  ];
-  var PEER_TMP_SEQ = 0;
-
-  /** 设备标识白名单（与 ArkTS `isSafePeerDeviceId` 同口径）。 */
-  function isSafePeerDeviceId(value) {
-    return typeof value === 'string' && DEVICE_ID_RE.test(value);
+    return typeof path === 'string' && path.startsWith('timeline/') &&
+      !path.includes('..') && !/[\\:\0]/.test(path) && !/(^|\/)\.?($|\/)/.test(path);
   }
 
-  /** 会话 id（与插件 `isSafePeerSessionId` / ArkTS 同口径）：安全 id 且不是 `.`/`..`。 */
-  function isSafePeerSessionId(value) {
-    if (typeof value !== 'string' || value.length === 0 || value.length > 200) {
-      return false;
-    }
-    if (value === '.' || value === '..') {
-      return false;
-    }
-    return /^[A-Za-z0-9._-]+$/.test(value);
-  }
+  function protectPathsFromJson(raw)
+  {
 
-  /** 临时/备份残留标记（`.tmp-` / `.bak-` 或 `.tmp` / `.bak` 结尾）。 */
-  function hasPeerTempMarker(value) {
-    if (typeof value !== 'string') {
-      return false;
-    }
-    return value.indexOf('.tmp-') >= 0 || value.indexOf('.bak-') >= 0 ||
-      value.slice(-4) === '.tmp' || value.slice(-4) === '.bak';
-  }
-
-  /** 可发布会话 id：安全 id 且不含残留标记。 */
-  function isPublishablePeerSessionId(value) {
-    return isSafePeerSessionId(value) && !hasPeerTempMarker(value);
-  }
-
-  /**
-   * 是否为本机可上传/提交/保护的对端会话文件路径（原始字面量，与 ArkTS `isOwnPeerSessionPath` 同口径）：
-   * 恰好 `chat-sessions/<ownerDeviceId>/<sessionId>/(meta.json|session.jsonl)`。
-   */
-  function isOwnPeerSessionPath(path, ownerDeviceId) {
-    if (!isSafePeerDeviceId(ownerDeviceId)) {
-      return false;
-    }
-    if (typeof path !== 'string' || path.length === 0) {
-      return false;
-    }
-    if (path.indexOf('..') >= 0 || path.indexOf('\\') >= 0 || path.charAt(0) === '/' ||
-      /^[A-Za-z]:/.test(path)) {
-      return false;
-    }
-    var parts = path.split('/');
-    if (parts.length !== 4 || parts[0] !== PEER_SESSIONS_DIR) {
-      return false;
-    }
-    if (parts[1] !== ownerDeviceId) {
-      return false;
-    }
-    if (!isPublishablePeerSessionId(parts[2])) {
-      return false;
-    }
-    if (!PEER_SESSION_FILE_RE.test(parts[3]) || hasPeerTempMarker(parts[3])) {
-      return false;
-    }
-    return true;
-  }
-
-  // SHA-256（与 model/sha256.ts 同一算法；桥里没有 node:crypto）——只用于校验暂存投影的
-  // `sha256` 与清理时的字节一致性。纯函数，单测与 Node crypto 对拍。
-  var PEER_SHA256_K = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
-  ];
-  var PEER_SHA256_INIT = [
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-  ];
-
-  function peerRotr(value, bits) {
-    return (value >>> bits) | (value << (32 - bits));
-  }
-
-  /** 字节流 SHA-256 → 64 位小写十六进制。 */
-  function peerSha256Hex(bytes) {
-    var length = bytes.length;
-    var padded = (((length + 9 + 63) >> 6) << 6) >>> 0;
-    var buffer = new Uint8Array(padded);
-    buffer.set(bytes, 0);
-    buffer[length] = 0x80;
-    var bitLength = length * 8;
-    var hi = Math.floor(bitLength / 0x100000000) >>> 0;
-    var lo = bitLength >>> 0;
-    buffer[padded - 8] = (hi >>> 24) & 0xff;
-    buffer[padded - 7] = (hi >>> 16) & 0xff;
-    buffer[padded - 6] = (hi >>> 8) & 0xff;
-    buffer[padded - 5] = hi & 0xff;
-    buffer[padded - 4] = (lo >>> 24) & 0xff;
-    buffer[padded - 3] = (lo >>> 16) & 0xff;
-    buffer[padded - 2] = (lo >>> 8) & 0xff;
-    buffer[padded - 1] = lo & 0xff;
-    var h = PEER_SHA256_INIT.slice();
-    var w = new Uint32Array(64);
-    var i;
-    for (var offset = 0; offset < padded; offset += 64) {
-      for (i = 0; i < 16; i++) {
-        var p = offset + i * 4;
-        w[i] = ((buffer[p] << 24) | (buffer[p + 1] << 16) | (buffer[p + 2] << 8) | buffer[p + 3]) >>> 0;
-      }
-      for (i = 16; i < 64; i++) {
-        var w15 = w[i - 15];
-        var w2 = w[i - 2];
-        var s0 = (peerRotr(w15, 7) ^ peerRotr(w15, 18) ^ (w15 >>> 3)) >>> 0;
-        var s1 = (peerRotr(w2, 17) ^ peerRotr(w2, 19) ^ (w2 >>> 10)) >>> 0;
-        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-      }
-      var a = h[0];
-      var b = h[1];
-      var c = h[2];
-      var d = h[3];
-      var e = h[4];
-      var f = h[5];
-      var g = h[6];
-      var hh = h[7];
-      for (i = 0; i < 64; i++) {
-        var t1 = (hh + ((peerRotr(e, 6) ^ peerRotr(e, 11) ^ peerRotr(e, 25)) >>> 0) +
-          (((e & f) ^ (~e & g)) >>> 0) + PEER_SHA256_K[i] + w[i]) >>> 0;
-        var t2 = (((peerRotr(a, 2) ^ peerRotr(a, 13) ^ peerRotr(a, 22)) >>> 0) +
-          (((a & b) ^ (a & c) ^ (b & c)) >>> 0)) >>> 0;
-        hh = g;
-        g = f;
-        f = e;
-        e = (d + t1) >>> 0;
-        d = c;
-        c = b;
-        b = a;
-        a = (t1 + t2) >>> 0;
-      }
-      h[0] = (h[0] + a) >>> 0;
-      h[1] = (h[1] + b) >>> 0;
-      h[2] = (h[2] + c) >>> 0;
-      h[3] = (h[3] + d) >>> 0;
-      h[4] = (h[4] + e) >>> 0;
-      h[5] = (h[5] + f) >>> 0;
-      h[6] = (h[6] + g) >>> 0;
-      h[7] = (h[7] + hh) >>> 0;
-    }
-    var hex = '0123456789abcdef';
-    var out = '';
-    for (i = 0; i < 8; i++) {
-      for (var shift = 28; shift >= 0; shift -= 4) {
-        out += hex.charAt((h[i] >>> shift) & 0x0f);
-      }
-    }
-    return out;
-  }
-
-  function peerIsNonNegativeInteger(value) {
-    return typeof value === 'number' && Math.floor(value) === value && value >= 0;
-  }
-
-  /**
-   * 严格解析暂存 `staged.json` 文本（与 ArkTS `parsePeerStagedText` 同口径同原因码）。
-   * 返回 `{ ok:true, staged }` 或 `{ ok:false, reason }`（静态码，绝不带出内容/路径）。
-   */
-  function parsePeerStagedForBridge(text, expectedSessionId) {
-    if (!isSafePeerSessionId(expectedSessionId)) {
-      return { ok: false, reason: 'bad-session-id' };
-    }
-    if (typeof text !== 'string') {
-      return { ok: false, reason: 'bad-json' };
-    }
-    var record;
-    try {
-      record = JSON.parse(text);
-    } catch (error) {
-      return { ok: false, reason: 'bad-json' };
-    }
-    if (record === null || typeof record !== 'object' || Array.isArray(record)) {
-      return { ok: false, reason: 'not-object' };
-    }
-    var keys = Object.keys(record);
-    var i;
-    for (i = 0; i < keys.length; i++) {
-      if (PEER_STAGED_REQUIRED_KEYS.indexOf(keys[i]) < 0 && keys[i] !== 'model') {
-        return { ok: false, reason: 'extra-key' };
-      }
-    }
-    for (i = 0; i < PEER_STAGED_REQUIRED_KEYS.length; i++) {
-      if (!Object.prototype.hasOwnProperty.call(record, PEER_STAGED_REQUIRED_KEYS[i])) {
-        return { ok: false, reason: 'missing-key' };
-      }
-    }
-    if (record.schemaVersion !== 1) {
-      return { ok: false, reason: 'bad-schema-version' };
-    }
-    if (typeof record.sessionId !== 'string' || !isSafePeerSessionId(record.sessionId)) {
-      return { ok: false, reason: 'bad-session-id' };
-    }
-    if (record.sessionId !== expectedSessionId) {
-      return { ok: false, reason: 'bad-session-id-mismatch' };
-    }
-    if (record.agentPreset !== 'chat' && record.agentPreset !== 'dots') {
-      return { ok: false, reason: 'bad-preset' };
-    }
-    if (typeof record.title !== 'string') {
-      return { ok: false, reason: 'bad-title' };
-    }
-    if (typeof record.createdAt !== 'string') {
-      return { ok: false, reason: 'bad-created-at' };
-    }
-    if (typeof record.updatedAt !== 'string') {
-      return { ok: false, reason: 'bad-updated-at' };
-    }
-    if (!peerIsNonNegativeInteger(record.messageCount)) {
-      return { ok: false, reason: 'bad-message-count' };
-    }
-    if (typeof record.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(record.sha256)) {
-      return { ok: false, reason: 'bad-sha256' };
-    }
-    if (typeof record.workspaceName !== 'string') {
-      return { ok: false, reason: 'bad-workspace-name' };
-    }
-    if (!peerIsNonNegativeInteger(record.redactions)) {
-      return { ok: false, reason: 'bad-redactions' };
-    }
-    if (Object.prototype.hasOwnProperty.call(record, 'model') && typeof record.model !== 'string') {
-      return { ok: false, reason: 'bad-model' };
-    }
-    var staged = {
-      schemaVersion: 1,
-      sessionId: record.sessionId,
-      agentPreset: record.agentPreset,
-      title: record.title,
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-      messageCount: record.messageCount,
-      sha256: record.sha256,
-      workspaceName: record.workspaceName,
-      redactions: record.redactions
-    };
-    if (typeof record.model === 'string') {
-      staged.model = record.model;
-    }
-    return { ok: true, staged: staged };
-  }
-
-  /** 规范最终 `meta.json` 文本：键序固定、紧凑 JSON + 单 LF、owner 由 App 盖章。 */
-  function peerMetaTextOf(staged, ownerDeviceId) {
-    var meta = {
-      schemaVersion: 1,
-      sessionId: staged.sessionId,
-      ownerDeviceId: ownerDeviceId,
-      ownerHost: PEER_OWNER_HOST,
-      agentPreset: staged.agentPreset,
-      title: staged.title,
-      createdAt: staged.createdAt,
-      updatedAt: staged.updatedAt,
-      messageCount: staged.messageCount,
-      sha256: staged.sha256,
-      workspaceName: staged.workspaceName,
-      redactions: staged.redactions
-    };
-    if (typeof staged.model === 'string') {
-      meta.model = staged.model;
-    }
-    return JSON.stringify(meta) + '\n';
-  }
-
-  /** 校验暂存 `session.jsonl` 原始字节：非空、LF 结尾、sha256、首行 header id。返回静态原因或 ''。 */
-  function peerSessionFailureOf(bytes, staged) {
-    if (bytes.length === 0) {
-      return 'empty-transcript';
-    }
-    if (bytes[bytes.length - 1] !== 0x0a) {
-      return 'missing-final-lf';
-    }
-    if (peerSha256Hex(bytes) !== staged.sha256) {
-      return 'hash-mismatch';
-    }
-    var text = '';
-    try {
-      text = utf8Decode(bytes);
-    } catch (error) {
-      return 'bad-header';
-    }
-    var newline = text.indexOf('\n');
-    var firstLine = newline >= 0 ? text.slice(0, newline) : text;
-    var header;
-    try {
-      header = JSON.parse(firstLine);
-    } catch (error) {
-      return 'bad-header';
-    }
-    if (header === null || typeof header !== 'object' || Array.isArray(header) ||
-      header.type !== 'session' || header.id !== staged.sessionId) {
-      return 'bad-header';
-    }
-    return '';
-  }
-
-  function peerHostExists(path) {
-    try {
-      return hostCall('fileExists', [path]) === true;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  /** 读宿主文件为 base64 文本；不存在/读失败返回 null（空文件返回 ''）。 */
-  function peerHostReadBase64(path) {
-    if (!peerHostExists(path)) {
-      return null;
-    }
-    try {
-      var raw = hostCall('readFileBase64', [path]);
-      return typeof raw === 'string' ? raw : null;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  function peerHostListNames(dir) {
-    try {
-      return parseNames(hostCall('readdir', [dir]));
-    } catch (error) {
-      return null;
-    }
-  }
-
-  function peerHostStat(path) {
-    if (!peerHostExists(path)) {
-      return null;
-    }
-    try {
-      return parseHostFsPayload(hostCall('stat', [path]));
-    } catch (error) {
-      return null;
-    }
-  }
-
-  /** 暂存根：`<filesDir>/dsh-home/peer-export`（工作副本恒为 `<filesDir>/git-repo`）。 */
-  function peerStagingRootOf(repoRoot) {
-    return pathJoin(pathJoin(pathDirname(repoRoot), 'dsh-home'), PEER_EXPORT_DIR);
-  }
-
-  function peerEmptySummary() {
-    return { published: [], unchanged: [], conflicts: [], invalid: [], incomplete: [] };
-  }
-
-  /** 同 id 冲突：`chats/<id>` 或 `chat-sessions/<其它设备>/<id>` 已存在（目录）→ 静态原因。 */
-  function peerConflictFor(root, sessionId, ownerDeviceId) {
-    var chatStat = peerHostStat(pathJoin(pathJoin(root, 'chats'), sessionId));
-    if (chatStat !== null && chatStat.type === 'dir') {
-      return 'chats-session-exists';
-    }
-    var sessionsRoot = pathJoin(root, PEER_SESSIONS_DIR);
-    var names = peerHostListNames(sessionsRoot);
-    if (names === null) {
-      return null;
-    }
-    for (var i = 0; i < names.length; i++) {
-      if (names[i] === ownerDeviceId) {
-        continue;
-      }
-      var other = peerHostStat(pathJoin(pathJoin(sessionsRoot, names[i]), sessionId));
-      if (other !== null && other.type === 'dir') {
-        return 'other-device-session-exists';
-      }
-    }
-    return null;
-  }
-
-  /** 原子写一个目标文件（同目录 tmp + rename；失败清 tmp，绝不留临时文件在目标目录）。 */
-  function peerWriteAtomic(targetPath, encodedBase64) {
-    var parent = pathDirname(targetPath);
-    hostCall('mkdirp', [parent]);
-    var tmp = targetPath + '.tmp-peer-' + Date.now().toString(36) + '-' + (++PEER_TMP_SEQ);
-    try {
-      var written = hostCall('writeFileBase64', [tmp, encodedBase64]);
-      if (written !== true) {
-        throw bridgeError('E_FS', '对端会话写盘失败');
-      }
-      if (hostCall('rename', [tmp, targetPath]) !== true) {
-        throw bridgeError('E_FS', '对端会话重命名失败');
-      }
-    } catch (error) {
-      try {
-        if (peerHostExists(tmp)) {
-          hostCall('unlink', [tmp]);
-        }
-      } catch (ignored) {
-        // 清理 tmp 失败不掩盖原始失败
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * 排水一轮暂存：只写 `<repo>/chat-sessions/<deviceId>/<sessionId>/{session.jsonl,meta.json}`。
-   * 逐记录失败只进 summary（静态原因），本函数不抛；绝不删除暂存（清理由 peerPublishCleanup 做）。
-   */
-  function peerPublishOf(root, deviceId) {
-    var summary = peerEmptySummary();
-    var stagingRoot = peerStagingRootOf(root);
-    var names = peerHostListNames(stagingRoot);
-    if (names === null) {
-      return summary;
-    }
-    names.sort();
-    for (var i = 0; i < names.length; i++) {
-      var name = names[i];
-      var entry = pathJoin(stagingRoot, name);
-      var entryStat = peerHostStat(entry);
-      if (entryStat === null || entryStat.type !== 'dir') {
-        continue;
-      }
-      // 目录名会进路径：先过安全 id（且拒绝临时残留标记），不安全的一律不碰、不回报名字。
-      if (!isPublishablePeerSessionId(name)) {
-        summary.invalid.push({
-          sessionId: isSafePeerSessionId(name) ? name : '',
-          reason: 'unsafe-session-id'
-        });
-        continue;
-      }
-      var stagedPath = pathJoin(entry, PEER_STAGED_FILE);
-      var sessionPath = pathJoin(entry, PEER_SESSION_FILE);
-      var stagedEncoded = peerHostReadBase64(stagedPath);
-      var sessionEncoded = peerHostReadBase64(sessionPath);
-      if (stagedEncoded === null || sessionEncoded === null) {
-        summary.incomplete.push(name);
-        continue;
-      }
-      var stagedText = '';
-      var sessionBytes;
-      try {
-        stagedText = utf8Decode(base64ToBytes(stagedEncoded));
-        sessionBytes = base64ToBytes(sessionEncoded);
-      } catch (error) {
-        summary.invalid.push({ sessionId: name, reason: 'bad-staged-json' });
-        continue;
-      }
-      var parsed = parsePeerStagedForBridge(stagedText, name);
-      if (!parsed.ok) {
-        summary.invalid.push({ sessionId: name, reason: parsed.reason });
-        continue;
-      }
-      var staged = parsed.staged;
-      if (sessionBytes.length > PEER_MAX_SESSION_BYTES) {
-        summary.invalid.push({ sessionId: name, reason: 'session-too-large' });
-        continue;
-      }
-      var sessionFailure = peerSessionFailureOf(sessionBytes, staged);
-      if (sessionFailure !== '') {
-        summary.invalid.push({ sessionId: name, reason: sessionFailure });
-        continue;
-      }
-      // 冲突检查先于任何写入：绝不写同 id 已在 PC chats/ 或别的设备命名空间里的会话。
-      var conflict = peerConflictFor(root, name, deviceId);
-      if (conflict !== null) {
-        summary.conflicts.push({ sessionId: name, reason: conflict });
-        continue;
-      }
-      var targetDir = pathJoin(pathJoin(pathJoin(root, PEER_SESSIONS_DIR), deviceId), name);
-      var targetStat = peerHostStat(targetDir);
-      if (targetStat !== null && targetStat.type !== 'dir') {
-        summary.invalid.push({ sessionId: name, reason: 'target-not-directory' });
-        continue;
-      }
-      var targetMetaPath = pathJoin(targetDir, PEER_META_FILE);
-      var targetSessionPath = pathJoin(targetDir, PEER_SESSION_FILE);
-      var existingSession = peerHostReadBase64(targetSessionPath);
-      var existingMeta = peerHostReadBase64(targetMetaPath);
-      var metaText = peerMetaTextOf(staged, deviceId);
-      var metaEncoded = bytesToBase64(utf8Encode(metaText));
-      var needsSession = existingSession !== sessionEncoded;
-      var needsMeta = existingMeta !== metaEncoded;
-      if (!needsSession && !needsMeta) {
-        summary.unchanged.push(name);
-        continue;
-      }
-      try {
-        // 先写 session，再写 meta：崩溃在两者之间只会留下「无 meta 的残缺目标」，
-        // 下一轮（或下次发布）按需要补齐/重写，不会把半份记录当成已发布（meta 是提交/读取锚点）。
-        if (needsSession) {
-          peerWriteAtomic(targetSessionPath, sessionEncoded);
-        }
-        if (needsMeta) {
-          peerWriteAtomic(targetMetaPath, metaEncoded);
-        }
-      } catch (error) {
-        summary.invalid.push({ sessionId: name, reason: 'write-failed' });
-        continue;
-      }
-      summary.published.push(name);
-    }
-    return summary;
-  }
-
-  /** 读 HEAD 中某路径的 blob 字节（base64）；缺文件/读失败返回 null。 */
-  async function peerHeadBlobBase64(git, root, headOid, filepath) {
-    try {
-      var blob = await git.readBlob({
-        fs: session.fs, dir: root, oid: headOid, filepath: filepath
-      });
-      return bytesToBase64(blob.blob);
-    } catch (error) {
-      return null;
-    }
-  }
-
-  /**
-   * 清理暂存（只在调用点=本轮 push 成功之后由 `.ets` 调用）：
-   * 仅当目标两文件在工作树的字节与暂存推出的规范字节完全一致、且都已进当前 HEAD 提交树时，
-   * 才删除该暂存目录的两个文件（宿主无 rmdir，空目录保留无害，缺文件目录按不完整忽略）。
-   * 其余（未发布 / 字节不一致 / 未提交 / 非法 / 已推送失败）一律保留，等下一周期重试。
-   */
-  async function peerPublishCleanupOf(git, root, deviceId) {
-    var summary = { removed: [], kept: [] };
-    var stagingRoot = peerStagingRootOf(root);
-    var names = peerHostListNames(stagingRoot);
-    if (names === null) {
-      return summary;
-    }
-    names.sort();
-    var headOid = '';
-    try {
-      headOid = await v2OidOf(git, 'HEAD');
-    } catch (error) {
-      headOid = '';
-    }
-    for (var i = 0; i < names.length; i++) {
-      var name = names[i];
-      if (!isPublishablePeerSessionId(name)) {
-        continue;
-      }
-      var entry = pathJoin(stagingRoot, name);
-      var entryStat = peerHostStat(entry);
-      if (entryStat === null || entryStat.type !== 'dir') {
-        continue;
-      }
-      var stagedPath = pathJoin(entry, PEER_STAGED_FILE);
-      var sessionPath = pathJoin(entry, PEER_SESSION_FILE);
-      var stagedEncoded = peerHostReadBase64(stagedPath);
-      var sessionEncoded = peerHostReadBase64(sessionPath);
-      if (stagedEncoded === null || sessionEncoded === null) {
-        continue; // 不完整暂存：由下一次发布/清理按不完整处理
-      }
-      var staged = null;
-      var sessionBytes = null;
-      try {
-        var parsed = parsePeerStagedForBridge(utf8Decode(base64ToBytes(stagedEncoded)), name);
-        if (!parsed.ok) {
-          summary.kept.push({ sessionId: name, reason: 'invalid' });
-          continue;
-        }
-        staged = parsed.staged;
-        sessionBytes = base64ToBytes(sessionEncoded);
-      } catch (error) {
-        summary.kept.push({ sessionId: name, reason: 'invalid' });
-        continue;
-      }
-      if (sessionBytes.length > PEER_MAX_SESSION_BYTES || peerSessionFailureOf(sessionBytes, staged) !== '') {
-        summary.kept.push({ sessionId: name, reason: 'invalid' });
-        continue;
-      }
-      var targetDir = pathJoin(pathJoin(pathJoin(root, PEER_SESSIONS_DIR), deviceId), name);
-      var targetMetaPath = pathJoin(targetDir, PEER_META_FILE);
-      var targetSessionPath = pathJoin(targetDir, PEER_SESSION_FILE);
-      var targetSession = peerHostReadBase64(targetSessionPath);
-      var targetMeta = peerHostReadBase64(targetMetaPath);
-      if (targetSession === null || targetMeta === null) {
-        summary.kept.push({ sessionId: name, reason: 'not-published' });
-        continue;
-      }
-      var metaEncoded = bytesToBase64(utf8Encode(peerMetaTextOf(staged, deviceId)));
-      if (targetSession !== sessionEncoded || targetMeta !== metaEncoded) {
-        summary.kept.push({ sessionId: name, reason: 'bytes-differ' });
-        continue;
-      }
-      if (headOid.length === 0) {
-        summary.kept.push({ sessionId: name, reason: 'not-committed' });
-        continue;
-      }
-      var sessionRel = PEER_SESSIONS_DIR + '/' + deviceId + '/' + name + '/' + PEER_SESSION_FILE;
-      var metaRel = PEER_SESSIONS_DIR + '/' + deviceId + '/' + name + '/' + PEER_META_FILE;
-      var headSession = await peerHeadBlobBase64(git, root, headOid, sessionRel);
-      var headMeta = await peerHeadBlobBase64(git, root, headOid, metaRel);
-      if (headSession !== sessionEncoded || headMeta !== metaEncoded) {
-        summary.kept.push({ sessionId: name, reason: 'not-committed' });
-        continue;
-      }
-      try {
-        // 删除暂存两文件（先 session 再 staged）；任一失败都保留报告并等下一轮重试。
-        var removedSession = hostCall('unlink', [sessionPath]);
-        var removedStaged = hostCall('unlink', [stagedPath]);
-        if (removedSession === false || removedStaged === false) {
-          summary.kept.push({ sessionId: name, reason: 'cleanup-failed' });
-          continue;
-        }
-      } catch (error) {
-        summary.kept.push({ sessionId: name, reason: 'cleanup-failed' });
-        continue;
-      }
-      summary.removed.push(name);
-    }
-    return summary;
-  }
-
-  /**
-   * args.protect（JSON 字符串）→ 受保护路径数组（b39 / D-1，P2-1 收紧）。
-   *
-   * 语义：调用方声明「这些路径本机有未提交改动（脏 / 待上传），快进后的工作副本同步**不得**
-   * 覆盖它们」——它们的归属是这一轮的 union / 提交，不是远端那份。
-   *
-   * 只认本轮真的**重新推导或提交**的路径，这是白名单而不是「所有脏路径」（评审 P2-1）：
-   * - `timeline/**`：union 会重算这些字节，提交集合也来自它们；
-   * - `chat-declarations/tab-<16 位小写十六进制>.json`：平板自己的声明文件
-   *   （mod-chat-declaration），本层唯一另一个写口，提交集合也总是带上它；
-   * - `chat-prompts/tab-<16 位小写十六进制>/tp-<16 位小写十六进制>.json`：平板自己写的
-   *   「一条待投递消息」（mod-app-chat-prompt-model），同一个理由 —— 这个文件由**本机**写入、
-   *   而且是**同一轮**提交集合里的路径，所以快进后的工作副本对齐不得用远端那份（远端还没有它）
-   *   覆盖它，否则用户刚打的那句话会被静默删掉。
-   * - b68：`chat-sessions/<本机 deviceId>/<sessionId>/{meta.json,session.jsonl}`：本机从内嵌宿主
-   *   暂存排水出来的对端会话投影，同样由本机写入、同一轮提交集合带上它；快进/对齐不得用远端
-   *   旧版（或缺失）覆盖它。**只认 config.deviceId 对应命名空间的这两个文件**，别的设备命名空间
-   *   一律不保护（旧命名空间只读）。
-   * 其余（`chats/index.jsonl`、`devices/**`、仓库根文件……）**不保护**：它们没有 union，
-   * 「保护」等于让下一轮提交把电脑导出的旧字节再推上去。`chats/index.jsonl` 尤其如此。
-   *
-   * 解析口径与 `pathsFromJson` 相同，之后再挡越界：含 `..`、反斜杠、以 `/` 开头、盘符开头的
-   * 一律丢弃（这类字符串绝不交给 checkout）。
-   */
-  function protectPathsFromJson(raw, deviceId) {
-    var list = pathsFromJson(raw);
-    var out = [];
-    for (var i = 0; i < list.length; i++) {
-      var p = typeof list[i] === 'string' ? list[i] : '';
-      if (p.length === 0 || p.indexOf('..') >= 0 || p.indexOf('\\') >= 0 || p.charAt(0) === '/') {
-        continue;
-      }
-      if (/^[A-Za-z]:/.test(p)) {
-        continue;
-      }
-      var isTimeline = p.indexOf('timeline/') === 0;
-      var isChatDeclaration = /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(p);
-      var isChatPrompt = /^chat-prompts\/tab-[0-9a-f]{16}\/tp-[0-9a-f]{16}\.json$/.test(p);
-      var isPeerSession = isOwnPeerSessionPath(p, deviceId);
-      if (!isTimeline && !isChatDeclaration && !isChatPrompt && !isPeerSession) {
-        continue;
-      }
-      out.push(p);
-    }
-    return out;
+    return pathsFromJson(raw).filter(isTimelineFile);
   }
 
   /**
@@ -1665,7 +961,7 @@
    *
    * 顺序：已在目标分支 → 什么都不做；本地有该分支 → checkout；本地没有但远端有 →
    * `writeRef refs/heads/<branch>` 指向远端 oid 再 checkout；都没有（空仓库）→
-   * 返回 `from: 'empty'`，等提交后再由 `opPush` 补写引用。
+   * 返回 `from: 'empty'`，等提交后再由 `addCommit` 补写引用。
    */
   async function ensureOnBranch(git, branch) {
     var name = branch;
@@ -2208,7 +1504,7 @@
    * HTTPS 认证：token 作为密码，用户名由 **ArkTS 侧传下来的 config.username** 决定。
    *
    * Gitee 的用户名必须=登录名（写死 x-access-token 必然 401），GitHub 才是 x-access-token。
-   * 兜底规则在 model/gitAuth.ts 的 esolveGitUsername()，这里只消费，不再硬编码。
+   * 用户名由 model/gitAuth.ts 的 resolveGitUsername() 提供。
    * SSH 不支持。
    */
   function makeOnAuth(config) {
@@ -2240,24 +1536,62 @@
     return url;
   }
 
-  async function ensureRemote(git, config) {
+  function repositoryKey(url)
+  {
+    var parts = /^https:\/\/([^\/?#@]+)\/([^\/?#]+)\/([^\/?#]+)\/?$/i.exec(url);
+
+    if (!parts)
+    {
+
+      return '';
+    }
+
+    return parts[1].toLowerCase() + '/' + parts[2] + '/' + parts[3].replace(/\.git$/, '');
+  }
+
+  /** 已初始化的工作副本只允许访问最初绑定的仓库。 */
+  async function checkOrigin(git, config, args)
+  {
+    var origin;
+    var expected;
+
+    if (!args || args.autoInit !== 'true')
+    {
+
+      return;
+    }
+    expected = repositoryKey(requireRepoUrl(config));
+    origin = await git.getConfig({ fs: session.fs, dir: session.repoRoot, path: 'remote.origin.url' });
+    if (!expected || expected !== repositoryKey(origin))
+    {
+      throw bridgeError('E_REPO_MISMATCH', '同步已停止，本机日程绑定的是其他仓库。请恢复原仓库地址后重试。');
+    }
+  }
+
+  async function ensureRemote(git, config)
+  {
     var url = requireRepoUrl(config);
     var existing;
-    try {
+
+    try
+    {
       existing = await git.getConfig({ fs: session.fs, dir: session.repoRoot, path: 'remote.origin.url' });
-    } catch (error) {
+    }
+    catch (error)
+    {
       existing = undefined;
     }
-    if (existing === url) {
-      return url;
+    if (existing)
+    {
+      if (existing !== url && (!repositoryKey(url) || repositoryKey(existing) !== repositoryKey(url)))
+      {
+        throw bridgeError('E_REPO_MISMATCH', '不能更改本机日程已绑定的仓库，请恢复原仓库地址。');
+      }
+
+      return existing;
     }
-    await git.addRemote({
-      fs: session.fs,
-      dir: session.repoRoot,
-      remote: 'origin',
-      url: url,
-      force: true
-    });
+    await git.addRemote({ fs: session.fs, dir: session.repoRoot, remote: 'origin', url: url, force: false });
+
     return url;
   }
 
@@ -2397,7 +1731,7 @@
    * 走的唯一 clone 入口）。mod-p0a-no-main-probe 起，**App 路径（args.autoInit === 'true'）在
    * 任何 git.clone 之前必须过 probeRemoteRefs**：空远端直接本地 init 返回首跑态，
    * 非空无 main 给 typed 文案，探测失败给 typed 未定；只有确认有 main 才 clone。
-   * `skipProbe` 只由已在本函数上游做过同一决策的 `ensureRepoInitialised` / `opPull` 传入，
+   * `skipProbe` 只由已在本函数上游做过同一决策的 `ensureRepoInitialised` 传入，
    * 避免二次探测。直接调桥且不带 autoInit 的单测保持旧 clone 语义（它们是传输/隔离测试，不测首跑）。
    */
   async function opClone(args, skipProbe) {
@@ -2405,7 +1739,10 @@
     var root = ensureRepo();
     var git = gitApi();
     var branch = config.branch || 'main';
-    if (repoInitialized()) {
+    if (repoInitialized())
+    {
+      await checkOrigin(git, config, args);
+
       return {
         cloned: false,
         alreadyInitialized: true,
@@ -2631,7 +1968,10 @@
     var config = applyConfig(args);
     var root = ensureRepo();
     var git = gitApi();
-    if (repoInitialized()) {
+    if (repoInitialized())
+    {
+      await checkOrigin(git, config, args);
+
       return {
         cloned: false, alreadyInitialized: true, repoRoot: root,
         branch: await currentBranchOf(git), head: await resolveHead(git)
@@ -2696,373 +2036,12 @@
     };
   }
 
-  async function opPull(args) {
-    var config = applyConfig(args);
-    // 静默前置：App 侧带 autoInit 时这里已完成 clone/init；下面的 opClone 分支只服务
-    // 「直接调桥」的内部不变量路径（单测仍钉住旧 E_GIT 文案），正常用户流程走不到。
-    await ensureRepoInitialised(args);
-    var root = ensureRepo();
-    var git = gitApi();
-    if (!repoInitialized()) {
-      var cloned = await opClone(args, true);
-      return {
-        cloned: true,
-        branch: cloned.branch,
-        head: cloned.head,
-        previousHead: null,
-        fastForward: false,
-        alreadyUpToDate: false,
-        url: cloned.url,
-        localPreserved: cloned.localPreserved
-      };
-    }
-    await ensureRemote(git, config);
-    var branch = config.branch || 'main';
-    // 分支可配：HEAD 不在目标分支时先切过去（本地没有就按远端/HEAD 建），否则 pull 会更新错分支
-    await ensureOnBranch(git, branch);
-    var before = await resolveHead(git);
-    // fastForwardOnly：本应用永不 merge；分叉时 isomorphic-git 抛 FastForwardError，由 normalizeError 转中文
-    var result = await git.pull({
-      fs: session.fs,
-      http: session.http,
-      dir: root,
-      ref: branch,
-      singleBranch: true,
-      fastForwardOnly: true,
-      author: authorOf(config),
-      onAuth: makeOnAuth(config)
-    });
-    var after = await resolveHead(git);
-    return {
-      cloned: false,
-      branch: branch,
-      head: after,
-      previousHead: before,
-      fastForward: !!(result && result.fastForward),
-      alreadyUpToDate: before !== null && before === after,
-      oid: result && result.oid ? String(result.oid) : after
-    };
-  }
-
   function isNothingToCommit(error) {
     var name = String((error && (error.code || error.name)) || '');
     if (/NothingToCommit/.test(name)) {
       return true;
     }
     return /nothing to commit/i.test(String(error && error.message ? error.message : ''));
-  }
-
-  async function opPush(args) {
-    var config = applyConfig(args);
-    await ensureRepoInitialised(args);
-    var root = ensureRepo();
-    var git = gitApi();
-    if (!repoInitialized()) {
-      // 内部不变量（**非用户提示**）：ensureRepoInitialised 已静默初始化，正常流程不可达。
-      throw bridgeError('E_GIT', '本机仓库尚未初始化：请先执行「拉取」完成克隆');
-    }
-    var branch = config.branch || 'main';
-    var deviceId = config.deviceId;
-    if (typeof deviceId !== 'string' || DEVICE_ID_RE.test(deviceId) !== true) {
-      throw bridgeError('E_GIT', '设备标识（deviceId）不合法：需匹配 ^[a-z0-9][a-z0-9-]{0,31}$');
-    }
-    await ensureRemote(git, config);
-
-    // 分支可配（A2）：HEAD 不在目标分支时先切过去（本地没有就按远端/HEAD 建），
-    // 否则 commit 会落到别的分支上，push ref 也就推错了。
-    var branchSwitch = { switched: false, createdLocalBranch: false, current: null, from: 'current' };
-    try {
-      branchSwitch = await ensureOnBranch(git, branch);
-    } catch (error) {
-      throw normalizeError(error);
-    }
-
-    // 提交前尽力快进拉取，降低推送被拒的概率（失败只记录，不影响后面的提交）
-    var prePull = { performed: false, fastForward: false, alreadyUpToDate: false, message: '' };
-    try {
-      var beforePull = await resolveHead(git);
-      await git.pull({
-        fs: session.fs,
-        http: session.http,
-        dir: root,
-        ref: branch,
-        singleBranch: true,
-        fastForwardOnly: true,
-        author: authorOf(config),
-        onAuth: makeOnAuth(config)
-      });
-      var afterPull = await resolveHead(git);
-      prePull.performed = true;
-      prePull.fastForward = beforePull !== afterPull;
-      prePull.alreadyUpToDate = beforePull === afterPull;
-    } catch (error) {
-      prePull.message = sanitizeMessage(error && error.message !== undefined ? error.message : error);
-    }
-
-    var deviceDir = pathJoin(root, 'devices/' + deviceId);
-    if (hostCall('fileExists', [deviceDir]) !== true) {
-      throw bridgeError('E_FS', '本设备目录不存在：devices/' + deviceId + '（请先保存一条日程）');
-    }
-    var files = asArray(listDeviceFiles(deviceId));
-    for (var i = 0; i < files.length; i++) {
-      await git.add({ fs: session.fs, dir: root, filepath: files[i] });
-    }
-
-    var commit = null;
-    var commitMessage =
-      typeof args.message === 'string' && args.message.trim().length > 0
-        ? sanitizeMessage(args.message.trim())
-        : '日程同步 ' + new Date().toISOString();
-    try {
-      commit = await git.commit({
-        fs: session.fs,
-        dir: root,
-        message: commitMessage,
-        author: authorOf(config)
-      });
-    } catch (error) {
-      if (!isNothingToCommit(error)) {
-        throw error;
-      }
-      commit = null;
-    }
-
-    // 首次推送：本地分支引用可能还不存在（空仓库 / 刚换的新分支名）→ 提交后补写一次，
-    // 让 `git.push({ref: branch})` 有东西可推，远端据此自动创建同名分支。
-    var commitOid =
-      commit === undefined || commit === null ? await resolveHead(git) : String(commit);
-    var branchCreatedLocal = branchSwitch.createdLocalBranch === true;
-    if (commitOid !== null && commitOid !== undefined && commitOid.length > 0) {
-      var branchOidBefore = await refOid(git, 'refs/heads/' + branch);
-      if (branchOidBefore === null) {
-        await git.writeRef({
-          fs: session.fs,
-          dir: root,
-          ref: 'refs/heads/' + branch,
-          value: commitOid,
-          force: true
-        });
-        branchCreatedLocal = true;
-      }
-    }
-
-    // 远端此前有没有这个分支：决定「自动创建分支」的提示（以本地缓存的远端跟踪引用为准）
-    var remoteBranchExisted = (await refOid(git, 'refs/remotes/origin/' + branch)) !== null;
-
-    // force 恒为 false（`pushPlan` 是纯函数，单测直接断言）：本应用永不覆盖远端历史
-    var plan = pushPlan(branch);
-    var pushResult = await git.push({
-      fs: session.fs,
-      http: session.http,
-      dir: root,
-      remote: plan.remote,
-      ref: plan.ref,
-      force: plan.force,
-      onAuth: makeOnAuth(config)
-    });
-    return {
-      branch: branch,
-      deviceId: deviceId,
-      files: files.length,
-      commit: commit === undefined || commit === null ? null : String(commit),
-      pushed: !(pushResult && pushResult.ok === false),
-      refspec: plan.refspec,
-      force: plan.force,
-      branchCreated: !remoteBranchExisted,
-      branchCreatedLocal: branchCreatedLocal,
-      branchSwitch: branchSwitch,
-      prePull: prePull,
-      message: commit === null ? '没有新的改动可提交' : '已提交并推送'
-    };
-  }
-
-  /**
-   * 回滚「`commitPaths` 刚创建的那个提交」（push 被拒时用）。
-   *
-   * 只把分支引用退回提交前的 HEAD，并把调用方给的原文写回文件（`args.previous`），
-   * 让工作区/索引与远端保持一致 —— 否则抢占重试的下一步 `pull`（fast-forward only）
-   * 会因为本地多一个远端没有的提交而直接失败，重试永远不可能成功。
-   *
-   * 尽力而为：任何一步失败都不抛出（原始错误更重要），残留由调用方的重试与用户可见错误兜住。
-   */
-  async function rollbackRegistryCommit(git, root, branch, beforeHead, paths, args) {
-    if (beforeHead === null || beforeHead === undefined || String(beforeHead).length === 0) {
-      return;
-    }
-    try {
-      await git.writeRef({
-        fs: session.fs,
-        dir: root,
-        ref: 'refs/heads/' + branch,
-        value: String(beforeHead),
-        force: true
-      });
-    } catch (error) {
-      return;
-    }
-    if (typeof args.previous === 'string') {
-      try {
-        var target = pathJoin(root, paths[0]);
-        await session.fs.writeFile(target, utf8Encode(args.previous));
-        await git.add({ fs: session.fs, dir: root, filepath: paths[0] });
-      } catch (error) {
-        // 原文写回失败：下次 pull 可能因工作区不同步而报冲突，但错误信息仍指向真实原因
-      }
-    }
-  }
-
-  /**
-   * 共享文件提交（**只允许 `devices/registry.jsonl`**）：设备编号登记用。
-   *
-   * 为什么不复用 `push`：`push` 的范围被钉在 `devices/<deviceId>/`（不能写别人的目录），
-   * 而登记表在 `devices/` 下、与本机目录同级；首次接入时本机目录还可能不存在
-   * （用户还没存过日程）。这里用一份**显式白名单**保证它同样不能写任意路径：
-   * 除了 `devices/registry.jsonl`，任何 path 都会被拒。
-   *
-   * 语义与 `push` 一致：永不 force；提交前尽力快进拉取（降低被拒概率，失败不影响提交）；
-   * push 被拒时把桥的错误抛出去（E_GIT「推送被拒绝」），由 ArkTS 侧重拉 + 重算 + 重试。
-   */
-  async function opCommitPaths(args) {
-    var config = applyConfig(args);
-    await ensureRepoInitialised(args);
-    var root = ensureRepo();
-    var git = gitApi();
-    if (!repoInitialized()) {
-      // 内部不变量（**非用户提示**）：ensureRepoInitialised 已静默初始化，正常流程不可达。
-      throw bridgeError('E_GIT', '本机仓库尚未初始化：请先执行「拉取」完成克隆');
-    }
-    var branch = config.branch || 'main';
-    var rawPaths = typeof args.paths === 'string' ? args.paths : '';
-    var requested = rawPaths.split(/[,\n]/);
-    var paths = [];
-    for (var p = 0; p < requested.length; p++) {
-      var candidate = normalizePath(requested[p].trim().replace(/^\.?\//, ''));
-      if (candidate.length === 0) {
-        continue;
-      }
-      if (COMMIT_PATH_WHITELIST.indexOf(candidate) < 0) {
-        throw bridgeError('E_GIT', '只允许提交 ' + COMMIT_PATH_WHITELIST.join('/') + '（拒绝：' + candidate + '）');
-      }
-      if (paths.indexOf(candidate) < 0) {
-        paths.push(candidate);
-      }
-    }
-    if (paths.length === 0) {
-      throw bridgeError('E_GIT', 'commitPaths 需要 paths 参数（允许的路径：' + COMMIT_PATH_WHITELIST.join('/') + '）');
-    }
-    for (var q = 0; q < paths.length; q++) {
-      if (hostCall('fileExists', [pathJoin(root, paths[q])]) !== true) {
-        throw bridgeError('E_FS', '待提交的文件不存在：' + paths[q]);
-      }
-    }
-    await ensureRemote(git, config);
-
-    var branchSwitch = { switched: false, createdLocalBranch: false, current: null, from: 'current' };
-    try {
-      branchSwitch = await ensureOnBranch(git, branch);
-    } catch (error) {
-      throw normalizeError(error);
-    }
-
-    // 提交前尽力快进拉取（与 push 同样的降级策略：失败只记录，不影响后面的提交）
-    var prePull = { performed: false, fastForward: false, alreadyUpToDate: false, message: '' };
-    if (args.prePull !== 'false') {
-      try {
-        var beforePull = await resolveHead(git);
-        await git.pull({
-          fs: session.fs,
-          http: session.http,
-          dir: root,
-          ref: branch,
-          singleBranch: true,
-          fastForwardOnly: true,
-          author: authorOf(config),
-          onAuth: makeOnAuth(config)
-        });
-        var afterPull = await resolveHead(git);
-        prePull.performed = true;
-        prePull.fastForward = beforePull !== afterPull;
-        prePull.alreadyUpToDate = beforePull === afterPull;
-      } catch (error) {
-        prePull.message = sanitizeMessage(error && error.message !== undefined ? error.message : error);
-      }
-    }
-
-    for (var a = 0; a < paths.length; a++) {
-      await git.add({ fs: session.fs, dir: root, filepath: paths[a] });
-    }
-
-    var commitMessage =
-      typeof args.message === 'string' && args.message.trim().length > 0
-        ? sanitizeMessage(args.message.trim())
-        : '登记设备编号 ' + new Date().toISOString();
-    // 记录提交前的 HEAD：push 被拒时要把这个「只为登记表创建的提交」回滚掉，
-    // 否则本地多出一个远端没有的提交，下一次 pull 就无法快进（分叉）。
-    var beforeHead = await resolveHead(git);
-    var commit = null;
-    try {
-      commit = await git.commit({
-        fs: session.fs,
-        dir: root,
-        message: commitMessage,
-        author: authorOf(config)
-      });
-    } catch (error) {
-      if (!isNothingToCommit(error)) {
-        throw error;
-      }
-      commit = null;
-    }
-
-    var commitOid =
-      commit === undefined || commit === null ? await resolveHead(git) : String(commit);
-    var branchCreatedLocal = branchSwitch.createdLocalBranch === true;
-    if (commitOid !== null && commitOid !== undefined && commitOid.length > 0) {
-      var branchOidBefore = await refOid(git, 'refs/heads/' + branch);
-      if (branchOidBefore === null) {
-        await git.writeRef({
-          fs: session.fs,
-          dir: root,
-          ref: 'refs/heads/' + branch,
-          value: commitOid,
-          force: true
-        });
-        branchCreatedLocal = true;
-      }
-    }
-    var remoteBranchExisted = (await refOid(git, 'refs/remotes/origin/' + branch)) !== null;
-    var plan = pushPlan(branch);
-    var pushResult = null;
-    try {
-      pushResult = await git.push({
-        fs: session.fs,
-        http: session.http,
-        dir: root,
-        remote: plan.remote,
-        ref: plan.ref,
-        force: plan.force,
-        onAuth: makeOnAuth(config)
-      });
-    } catch (error) {
-      await rollbackRegistryCommit(git, root, branch, beforeHead, paths, args);
-      throw normalizeError(error);
-    }
-    if (pushResult && pushResult.ok === false) {
-      await rollbackRegistryCommit(git, root, branch, beforeHead, paths, args);
-      throw bridgeError('E_GIT', '推送被拒绝：远端已有新提交。请先执行「拉取」，本应用不会强制覆盖远端');
-    }
-    return {
-      branch: branch,
-      paths: paths,
-      commit: commit === undefined || commit === null ? null : String(commit),
-      pushed: !(pushResult && pushResult.ok === false),
-      refspec: plan.refspec,
-      force: plan.force,
-      branchCreated: !remoteBranchExisted,
-      branchCreatedLocal: branchCreatedLocal,
-      branchSwitch: branchSwitch,
-      prePull: prePull
-    };
   }
 
   async function opStatus(args) {
@@ -3219,14 +2198,11 @@
   // 硬约束（与契约 §9 一致）：分支恒为 main；force 恒为 false；只有一个 resetHard，
   // 且它只把本地分支指回 origin/main（远端文件一个都不删、历史不改写）。
   // args.op ∈ fetch | resolveRef | currentBranch | readBlob | mergeBase |
-  //           fastForward | alignWorktree | peerPublish | peerPublishCleanup | addCommit |
+  //           fastForward | alignWorktree | addCommit |
   //           push | resetHard | listDays | remoteLayout | listLocalTimeline |
   //           readLocalTimelineSchema
   //           （首跑引导：远端引用探测 / 本地初始树枚举 / §11 schema 标记读取）
   //           （b39：alignWorktree = 只补「index 落后于 HEAD」的路径，不动 ref、不 merge）
-  //           （b68：peerPublish = 排水平板暂存到本机 chat-sessions 命名空间；
-  //            peerPublishCleanup = 已提交（push 成功后）才删暂存文件）
-
   /** 把一个 oid/ref 解析成 sha；已经是 40 位十六进制时直接返回。 */
   async function v2OidOf(git, ref) {
     if (/^[0-9a-f]{40}$/.test(ref)) {
@@ -3454,7 +2430,6 @@
       // b39 / D-1（**主修**）：isomorphic-git 1.25.3 的 `merge --ff-only` 只写分支引用，
       // index 与工作树仍是旧树。下一次 `git.commit` 是用 **index** 造树的，父提交却是新 HEAD
       // —— 于是快进带进来的文件会在平板下一轮提交里被**静默删掉**（真机：电脑写的
-      // `<id>.ack.json` 被删；`chats/index.jsonl` 退回旧 blob，桌面导出的会话行消失）。
       // 所以这里必须把 index + 工作树对齐到新 HEAD：
       // 1. 这次快进真的改过的路径（`before..target` 的差集）；
       // 2. 加上**更早遗留的**「index 落后于 HEAD」行（P1-1：设备上已经存在的 backlog，
@@ -3520,67 +2495,16 @@
       out.value = JSON.stringify(repair);
       return out;
     }
-    if (op === 'peerPublish') {
-      // b68 Stage-2：把 `<filesDir>/dsh-home/peer-export/<sid>/` 的暂存投影排水到
-      // `<repo>/chat-sessions/<config.deviceId>/<sid>/{session.jsonl,meta.json}`。
-      // 设备标识非法 → typed 拒绝且零写入（暂存、仓库都不动）。
-      if (!isSafePeerDeviceId(config.deviceId)) {
-        throw bridgeError('E_GIT', '对端会话发布被拒：设备标识不合法（需匹配 ^[a-z0-9][a-z0-9-]{0,31}$）');
-      }
-      out.value = JSON.stringify(peerPublishOf(root, config.deviceId));
-      return out;
-    }
-    if (op === 'peerPublishCleanup') {
-      // 只在调用点=本轮 push 成功之后调用；内部仍要求目标字节一致且进入当前 HEAD 才删暂存。
-      if (!isSafePeerDeviceId(config.deviceId)) {
-        throw bridgeError('E_GIT', '对端会话清理被拒：设备标识不合法（需匹配 ^[a-z0-9][a-z0-9-]{0,31}$）');
-      }
-      out.value = JSON.stringify(await peerPublishCleanupOf(git, root, config.deviceId));
-      return out;
-    }
-    if (op === 'addCommit') {
+    if (op === 'addCommit')
+    {
       var paths = pathsFromJson(args.paths);
-      // 只接受 timeline/** 或**三个窄例外**：字面量恰好 chats/index.jsonl（mod-app-chat-hide，
-      // docs/CHAT-DELETE-DESIGN.md §5），chat-declarations/tab-<16 位小写十六进制>.json
-      // （mod-chat-declaration：平板新建云端会话写下的声明文件，一条声明 = 一个文件 = 一个写者，
-      // 见 docs/CHAT-DECLARATION.md §3），以及
-      // chat-prompts/tab-<16 位小写十六进制>/tp-<16 位小写十六进制>.json
-      // （mod-app-chat-prompt-model：平板写下的一条待投递消息，一条消息 = 一个文件 = 一个写者，
-      // 见 docs/CHAT-SEND-PATH.md §2；平板是唯一写者，所以它必须能进这一轮的提交）。
-      // 旧的请求/回执协议已随模块删除，这里**不再**接受它，
-      // 也不接受任何目录前缀（平板只写这三种路径，其余一律是越界）。
-      // chats/<id>/**、chat-declarations/ 与 chat-prompts/ 下的残留（.tmp-/.bak-）、devices/**、
-      // 仓库外路径、归一化同形路径与 .. 穿越一律被拒（契约：devices/ 零写入、载荷不可写、
-      // 声明与消息都是一写者一文件）。
-      for (var i = 0; i < paths.length; i++) {
-        var isHideIndex = paths[i] === 'chats/index.jsonl';
-        var isTimeline = typeof paths[i] === 'string' && paths[i].indexOf('timeline/') === 0 &&
-          paths[i].indexOf('..') < 0;
-        var isChatDeclaration = typeof paths[i] === 'string' &&
-          /^chat-declarations\/tab-[0-9a-f]{16}\.json$/.test(paths[i]);
-        var isChatPrompt = typeof paths[i] === 'string' &&
-          /^chat-prompts\/tab-[0-9a-f]{16}\/tp-[0-9a-f]{16}\.json$/.test(paths[i]);
-        // b68：恰好本机 deviceId 命名空间下的 chat-sessions/<own>/<sid>/(meta.json|session.jsonl)
-        // （原始字面量谓词：跨设备、额外文件、tmp/bak、..、反斜杠、绝对路径与其它命名空间一律拒绝）。
-        var isPeerSession = typeof paths[i] === 'string' &&
-          isOwnPeerSessionPath(paths[i], config.deviceId);
-        if (!isHideIndex && !isTimeline && !isChatDeclaration && !isChatPrompt && !isPeerSession) {
+      for (var i = 0; i < paths.length; i++)
+      {
+        if (!isTimelineFile(paths[i]))
+        {
           throw bridgeError('E_GIT', 'v2 提交路径越界：' + String(paths[i]));
         }
       }
-      // 这一轮要 stage 的集合 **就是** 上面校验通过的入参路径本身：内容与顺序都不扩张。
-      // 这里不提供「顺手把其它脏路径也 stage 进来」的兜底 —— 哪些路径属于这一轮由调用方
-      // （上传范围）决定，桥只按名单执行；多 stage 一个路径就等于把不属于本轮改动绑进提交。
-      //
-      // stage **之前**先读一次 statusMatrix（一份快照；staging 之后还会再读一次，用来判断这一轮
-      // 是否真的 stage 出了相对 HEAD 的改动，见下），理由有两个：
-      //  1) 真机上存在**只活在 index 里的幽灵路径**：HEAD 已经删过它、工作区也没有它，但
-      //     index 仍跟踪它（行形状 `[path, 0, 0, 3]`，例
-      //     chat-declarations/tab-2ebaed4487652e01.json）。上传范围把它当上传例外留在 stage
-      //     集合里，旧代码对它直接 `git.add` → isomorphic-git 抛 NotFoundError → 分类器把它
-      //     误说成「远端仓库为空，或分支/引用不存在」，周期在 commit 之前就死掉，这一轮的
-      //     记录永远推不上去。快照让每个路径先分清「该 add」还是「该以删除入 index」，
-      //     不必逐路径重复扫描全树。
       var stageMatrix = await git.statusMatrix({ fs: session.fs, dir: root });
       var stageRows = asArray(stageMatrix);
       var rowByPath = Object.create(null);
@@ -3611,19 +2535,6 @@
         }
         try {
           if (stageAsRemoval) {
-            // 为什么是「把删除写进 index」而不是「把这个路径从名单里丢掉」：`git.commit` 用
-            // **index** 造树，陈旧 entry 留在 index 里就会把 HEAD（也许还有远端）已经删掉的
-            // 声明**复活**进这一轮的树；把删除写进 index 之后，index 才与 HEAD、工作区三者
-            // 一致，树里既没有幽灵也没有复活。
-            //
-            // 数据安全不变式（三条同时成立才会走到这里，缺一条都不行）：
-            //  1) 该路径已通过上面的白名单校验（只有四种形状）—— `git.remove` 的作用域因此
-            //     被钉死在 timeline/**、chats/index.jsonl、chat-declarations/tab-*.json、
-            //     chat-prompts/tab-*/tp-*.json 之内，绝不可能是别的路径；
-            //  2) `workdir === 0`，即工作区里**本来就没有**这个文件 —— 没有文件可删，remove
-            //     只重写 index，所以它**永远不会删掉用户数据**；
-            //  3) 只传精确字面 `filepath`，不带 recursive / force / glob，不可能波及同目录
-            //     的其它路径。
             await git.remove({ fs: session.fs, dir: root, filepath: stagePath });
           } else {
             await git.add({ fs: session.fs, dir: root, filepath: stagePath });
@@ -3663,6 +2574,10 @@
           continue; // 坏行跳过（沿用同一口径）
         }
         if (!((afterRow[1] === 1 && afterRow[3] === 1) || (afterRow[1] === 0 && afterRow[3] === 0))) {
+          if (paths.indexOf(afterRow[0]) < 0)
+          {
+            throw bridgeError('E_GIT', '存在本次日程同步以外的暂存修改，请先处理');
+          }
           hasStaged = true;
         }
       }
@@ -3953,9 +2868,6 @@
     init: opInit,
     clone: opClone,
     fetch: opFetch,
-    pull: opPull,
-    push: opPush,
-    commitPaths: opCommitPaths,
     status: opStatus,
     log: opLog,
     currentBranch: opCurrentBranch,
@@ -3986,7 +2898,7 @@
   }
 
   /**
-   * 发起一次操作。**没有返回值**：结果只通过 dshGitHost.onEvent 回传。
+   * 发起一次操作。**没有返回值**：结果只通过 scheduleGitHost.onEvent 回传。
    * 操作串行执行（Promise 链），避免并发写 .git/index 互相破坏。
    */
   function call(requestJson) {
@@ -4061,10 +2973,6 @@
     snapshotDeviceFiles: snapshotDeviceFiles,
     restoreDeviceFiles: restoreDeviceFiles,
     listDeviceFiles: listDeviceFiles,
-    // 设备登记表（`devices/registry.jsonl`）：白名单提交 + 推送，供 Node 单测直接调
-    commitPaths: opCommitPaths,
-    commitPathWhitelist: COMMIT_PATH_WHITELIST.slice(),
-    // 附件 zip（Node 单测直接调，不需要 WebView）：写/列/读 三个 op 的实现
     zipUpsert: opZipUpsert,
     zipList: opZipList,
     zipRead: opZipRead,
@@ -4080,16 +2988,6 @@
     daysFromListFiles: daysFromListFiles,
     pathsFromJson: pathsFromJson,
     protectPathsFromJson: protectPathsFromJson,
-    // b68：对端会话发布契约纯函数（与 ArkTS model/peerPublish.ts 对拍）
-    isSafePeerDeviceId: isSafePeerDeviceId,
-    isSafePeerSessionId: isSafePeerSessionId,
-    isPublishablePeerSessionId: isPublishablePeerSessionId,
-    isOwnPeerSessionPath: isOwnPeerSessionPath,
-    hasPeerTempMarker: hasPeerTempMarker,
-    peerSha256Hex: peerSha256Hex,
-    parsePeerStagedForBridge: parsePeerStagedForBridge,
-    peerMetaTextOf: peerMetaTextOf,
-    peerSessionFailureOf: peerSessionFailureOf,
     commitsToReports: commitsToReports,
     sanitizeStack: sanitizeStack,
     toBridgeFailure: toBridgeFailure,
@@ -4114,7 +3012,7 @@
     }
   };
 
-  var DshGitBridge = {
+  var ScheduleGitBridge = {
     version: BRIDGE_VERSION,
     protocolVersion: PROTOCOL_VERSION,
     supportedOps: SUPPORTED_OPS.slice(),
@@ -4129,7 +3027,7 @@
     },
     /**
      * 宿主代理是否**被证明**可调用：真的调通过一次 onBridgeReady。
-     * （旧实现只判断 `dshGitHost` 对象存在——那正是「对象在、代理还没注册」的误判来源。）
+     * （旧实现只判断 `scheduleGitHost` 对象存在——那正是「对象在、代理还没注册」的误判来源。）
      */
     isHostReady: function () {
       return hostReady === true;
@@ -4137,9 +3035,9 @@
     internals: internals
   };
 
-  global.DshGitBridge = DshGitBridge;
+  global.ScheduleGitBridge = ScheduleGitBridge;
   if (typeof module === 'object' && module && module.exports) {
-    module.exports = DshGitBridge;
+    module.exports = ScheduleGitBridge;
   } else if (canScheduleAnnounce) {
     // 只在真实页面里自启握手：Node（vm / require）不会留下后台计时器
     announceReady();

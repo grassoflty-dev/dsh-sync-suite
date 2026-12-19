@@ -71,10 +71,6 @@ const {
   timelineDayOfPath,
   daysInStageSet
 } = await import('../.build/model/syncUploadScope.js');
-// mod-chat-declaration：声明文件的判据（上传范围层复用同一个实现，这里对照两边同口径）。
-const { isChatDeclarationUploadPath } = await import('../.build/model/chatDeclaration.js');
-// mod-app-chat-prompt-model（b49）：第三个窄例外（平板待投递消息文件）的判据，同样对照两边同口径。
-const { isChatPromptUploadPath: isPromptUploadPath } = await import('../.build/model/chatPrompt.js');
 const { describeChangedCount, describeSyncStatus } = await import('../.build/model/syncError.js');
 
 const DAY = '2026-11-20';
@@ -367,43 +363,18 @@ test('PUD-05 stagePathsForCycle：可上传口径 / days 范围 / 去重 / union
   assert.deepEqual(stagePathsForCycle([], [], [DAY]), []);
 });
 
-// mod-chat-declaration（b40）+ mod-app-chat-prompt-model（b49）：第二、第三个窄例外
-// （平板声明文件、平板待投递消息）与 timeline 口径互不影响；两者与隐藏行同一条「总是随周期走」
-// 的通道，否则本机永远推不上去、电脑永远看不到声明 / 消息。
-// 旧的请求/回执协议（`chat-requests/**`）已随模块删除，任何别名都不再可上传。
-test('PUD-05A 声明文件与消息文件同样可上传且随周期走；旧协议路径与归一化别名照拒', () => {
-  const DECL = 'chat-declarations/tab-0123456789abcdef.json';
-  const BAK = `${DECL}.bak`;
-  const PROMPT = 'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json';
-  const PROMPT_BAK = `${PROMPT}.bak`;
-  assert.equal(isUploadableTimelinePath(DECL), true);
-  assert.equal(isChatDeclarationUploadPath(DECL), true);
-  // b49：第三个窄例外（一条消息 = 一个文件 = 一个写者）。
-  assert.equal(isUploadableTimelinePath(PROMPT), true);
-  assert.equal(isPromptUploadPath(PROMPT), true);
-  assert.equal(isUploadableTimelinePath('chat-requests/cr-0123456789abcdef.json'), false,
-    '旧请求文件已不可上传（协议删除）');
-  assert.equal(isUploadableTimelinePath('chat-requests/cr-0123456789abcdef.ack.json'), false,
-    '旧回执文件从未由平板提交，现在也不存在');
-  assert.equal(isUploadableTimelinePath('chat-declarations/'), false);
-  assert.equal(isUploadableTimelinePath('chat-declarations//tab-0123456789abcdef.json'), false,
-    '归一化别名不算（与 chats//index.jsonl 同口径）');
-  assert.equal(isUploadableTimelinePath(BAK), false, '原子替换残留照拒');
-  assert.equal(isUploadableTimelinePath('chat-prompts/'), false, '消息目录本身不可上传');
-  assert.equal(isUploadableTimelinePath('chat-prompts//tab-0123456789abcdef/tp-0123456789abcdef.json'),
-    false, '消息路径的归一化别名同样不算');
-  assert.equal(isUploadableTimelinePath(PROMPT_BAK), false, '消息文件的原子替换残留照拒');
-  assert.equal(timelineDayOfPath(DECL), null, '声明文件不属于任何日');
-  assert.equal(timelineDayOfPath(PROMPT), null, '消息文件不属于任何日');
+test('PUD-05A 时间线之外的文件不进入合并和上传范围', () =>
+{
+  const paths = [
+    'chats/index.jsonl',
+    'chat-declarations/tab-0123456789abcdef.json',
+    'chat-prompts/tab-0123456789abcdef/tp-0123456789abcdef.json',
+    'chat-sessions/tablet/session1/meta.json',
+    'config/nonsecret.json'
+  ];
 
-  const split = partitionDirtyPaths([DECL, BAK, PROMPT, PROMPT_BAK, `timeline/${DAY}/records.json`]);
-  assert.deepEqual(split.uploadable, [DECL, PROMPT, `timeline/${DAY}/records.json`]);
-  assert.deepEqual(split.notUploadable, [BAK, PROMPT_BAK]);
-
-  const staged = stagePathsForCycle([], [DECL, BAK, PROMPT, PROMPT_BAK, 'timeline/2026-01-01/records.json'], []);
-  assert.deepEqual(staged, [DECL, PROMPT],
-    '声明与消息都不因 days 为空 / 范围外而被漏提交；残留不进集合');
-  assert.equal(daysInStageSet(staged), 0, '不改变 [v2] sync <n> days 的日数');
+  assert.deepEqual(partitionDirtyPaths(paths).notUploadable, paths);
+  assert.deepEqual(stagePathsForCycle(paths, paths, [DAY]), []);
 });
 
 test('PUD-06 拿不到实测脏路径时行为与旧代码一致（不制造提交、不谎报）', async () => {
@@ -485,11 +456,11 @@ function createFakeHost(repoRoot) {
 }
 
 function loadBridge(host) {
-  globalThis.dshGitHost = host;
-  delete globalThis.DshGitBridge;
+  globalThis.scheduleGitHost = host;
+  delete globalThis.ScheduleGitBridge;
   vm.runInThisContext(readFileSync(BRIDGE_PATH, 'utf8'), { filename: BRIDGE_PATH });
-  assert.equal(typeof globalThis.DshGitBridge, 'object', 'git-bridge.js 应暴露 globalThis.DshGitBridge');
-  return globalThis.DshGitBridge;
+  assert.equal(typeof globalThis.ScheduleGitBridge, 'object', 'git-bridge.js 应暴露 globalThis.ScheduleGitBridge');
+  return globalThis.ScheduleGitBridge;
 }
 
 let requestSeq = 0;
@@ -516,7 +487,7 @@ test('PUD-07 真 git + 真 .gitignore：忽略项不抬高 changedCount；不提
   const nodeRequire = createRequire(import.meta.url);
   nodeRequire(ISO_PATH); // UMD 把 isomorphic-git 挂到 globalThis.git（与 index.html 顺序一致）
 
-  const work = makeTempDir('dsh-pud-');
+  const work = makeTempDir('schedule-pud-');
   const repoRoot = join(work, 'git-repo').replace(/\\/g, '/');
   mkdirSync(join(repoRoot, 'timeline/2026-11-19'), { recursive: true });
   const git = (args) => runGit(args, repoRoot);

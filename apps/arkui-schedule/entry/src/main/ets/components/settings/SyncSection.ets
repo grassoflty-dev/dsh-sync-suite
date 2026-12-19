@@ -9,9 +9,8 @@
  * 契约（改动前先读 `docs/UI-DESIGN.md`；mod-settings-sync-min：高级折叠区整条删除）：
  * - 主表单只有「仓库地址 / 访问令牌」两个控件，地址下固定一行说明
  *   「平台按地址自动识别 · 分支固定 main」；平台随地址推断、分支恒为 main，无选择控件；
- * - Git 用户名 / 设备标识 / 作者名不再有输入控件：用户名按地址推断、编号由仓库自动分配、
+ * - Git 用户名 / 设备标识 / 作者名不再有输入控件：用户名按地址推断、设备标识使用本机配置、
  *   作者名默认「我」，全部由软件静默安排；旧值仍可读于 settingsStore，只是不再上屏；
- * - 设备标识重复是**常驻** warning（不是 toast），附件被暂停推送同样常驻一行；
  * - Git 操作全部由 app 自动完成（冷启动 / 保存 / 下拉 / 前台恢复 / 网络恢复静默触发），
  *   本组件**没有**任何手动同步按钮；组头**唯一**的「更多」只留仓库地址帮助文案
  *   （弹层在页面，见 `pages/SettingsSync.ets`，mod-sync-silence-phase-b）；
@@ -63,12 +62,7 @@ const SYNC_ERROR_NEXT_FIX: string = `先按上面的原因修正；${TEXT_RETRY_
 /** 仓库地址下的固定说明：平台随地址推断、分支固定 main（本页没有平台/分支选择控件）。 */
 const SYNC_CAPTION: string = '平台按地址自动识别 · 分支固定 main';
 
-/**
- * mod-repo-privacy-gate：同步仓库字段下方的唯一规则行。
- * 日程 `timeline/**`、聊天 `chats/**`、远程控制配置 `remote/**` 共用这一个仓库，
- * 所以必须是私有仓库；具体拒绝文案由 typed 模型给出，不在这里另编第二套。
- */
-const REPO_PRIVATE_RULE: string = '仓库必须是私有仓库（日程、聊天与远程控制配置会提交到这里）';
+const REPO_PRIVATE_RULE: string = '仓库必须是私有仓库（日程和附件会提交到这里）';
 
 /** 已保存的认证方式是 SSH 时的只读提示（同一行还有一个显式切换按钮，不自动迁移）。 */
 const SSH_STORED_WARNING: string = '当前保存的是 SSH 方式；本页只提供 HTTPS + 令牌，建议改成 HTTPS 地址后保存';
@@ -89,15 +83,11 @@ export struct SyncSection {
   // ---------------------------------------------------------------- 静默派生的设备标识
   /**
    * 设备标识**只进可复制的诊断文本**（版本/设备/错误码/时间四要素），不是配置字段、不上屏为输入框。
-   * 值来自页面已归一的设备标识（仓库自动分配或存量值），mod-settings-sync-min 后「高级」折叠区整条删除。
+   * 值来自页面已归一的设备标识（本机配置），mod-settings-sync-min 后「高级」折叠区整条删除。
    */
   @Prop deviceId: string = '';
 
   // ---------------------------------------------------------------- 常驻状态
-  /** 设备标识重复的常驻警告（空串 = 正常）。 */
-  @Prop identityWarning: string = '';
-  /** 本次推送被暂停的附件说明（空串 = 没有暂停）。 */
-  @Prop attachmentWarning: string = '';
   @Prop syncMessage: string = '';
   @Prop syncBusy: boolean = false;
   @Prop webReady: boolean = false;
@@ -108,8 +98,6 @@ export struct SyncSection {
   @Prop saveHint: string = '';
   /** 保存校验的问题汇总：只用于决定 `saveHint` 用红字还是灰字。 */
   @Prop issuesSummary: string = '';
-  /** 首页是否展示其他设备的只读记录。 */
-  @Prop includeOtherDevices: boolean = false;
 
   // ---------------------------------------------------------------- 页面只读派生（函数 props）
   /** 当前认证方式的阻塞原因（空串 = 可同步）。 */
@@ -118,10 +106,6 @@ export struct SyncSection {
   // ---------------------------------------------------------------- 回调（页面改状态）
   onChangeRepoUrl: (value: string) => void = () => {};
   onChangeToken: (value: string) => void = () => {};
-  /** 首页过滤开关（页面同时写 AppStorage）。 */
-  onToggleIncludeOtherDevices: (isOn: boolean) => void = () => {};
-  // mod-sync-silence-phase-b：runAction / onRetryStatus 两个回调已移除——
-  // 同步由事件静默触发，状态行与错误态都不再提供可点的手动同步出口。
   /** 打开唯一的「更多」帮助弹层（组头「更多」与空态动作都走这里）。 */
   onOpenSyncMore: () => void = () => {};
   /** SSH 警告行的显式出口：页面切 authMode + toast；本组件不改状态、不自动保存。 */
@@ -263,7 +247,6 @@ export struct SyncSection {
         // 固定说明：平台按地址推断、分支固定 main（没有平台/分支选择控件）
         this.HintLine(SYNC_CAPTION)
       }
-      // 常驻规则行：日程 / 聊天 / 远程控制配置共用同一仓库，只接受私有仓库。
       this.HintLine(REPO_PRIVATE_RULE)
 
       this.FieldLabel('访问令牌（仅存本机）')
@@ -315,43 +298,6 @@ export struct SyncSection {
       }
 
       // ---- 主表单到此结束：只有「仓库地址 / 访问令牌」两个控件 ----
-      // mod-settings-sync-min：原折叠区（用户名 / 设备标识 / 作者名）整条删除，
-      // 三者改由软件静默派生（用户名按地址推断、编号自动分配、作者名默认「我」），旧值仍留在 store。
-
-      // 设备标识重复：**常驻**警告（不是 toast）。两台设备同一个 id 时，附件 zip 互相覆盖、
-      // 历史混在一起，而且旧校验根本挡不住——所以这里必须一直红着，直到用户改成唯一值。
-      if (this.identityWarning.length > 0) {
-        Column({ space: SPACING.xs }) {
-          Text('⚠️ 设备标识重复：数据会互相覆盖')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.warning'))
-            .width('100%')
-            .textAlign(TextAlign.Start)
-          Text(this.identityWarning)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.warning'))
-            .width('100%')
-            .textAlign(TextAlign.Start)
-        }
-        .width('100%')
-        .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
-        .backgroundColor($r('app.color.brand_soft'))
-        .alignItems(HorizontalAlign.Start)
-      }
-
-      // 附件被暂停推送（其它文件照常推）：一行 warning 说明，提醒先处理再重试
-      if (this.attachmentWarning.length > 0) {
-        Text(this.attachmentWarning)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.warning'))
-          .width('100%')
-          .textAlign(TextAlign.Start)
-      }
-
       // ---- 加载态（`docs/STATE-UI.md` §5）：忙时在状态行上方给进度 ----
       // mod-sync-silence-phase-b：取消等待也是手动同步控制，已移除；后台周期自行 settle。
       if (this.syncBusy) {
@@ -413,24 +359,6 @@ export struct SyncSection {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
       }
-
-      // 从首页搬来的过滤开关：首页列表是否同时展示其他设备的只读记录
-      Row({ space: SPACING.sm }) {
-        Text('首页含其他设备')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .layoutWeight(1)
-          .textAlign(TextAlign.Start)
-        Toggle({ type: ToggleType.Switch, isOn: this.includeOtherDevices })
-          .selectedColor($r('app.color.brand'))
-          .onChange((isOn: boolean) => {
-            this.onToggleIncludeOtherDevices(isOn);
-          })
-      }
-      .width('100%')
-      .height(TOUCH_MIN + SPACING.sm)
-      .alignItems(VerticalAlign.Center)
 
       // 写入统一走日程目录；状态行只展示同步结果，不表达任何模式。
       // 错误态（`docs/STATE-UI.md` §4.3）：发生了什么 / 为什么 / 下一步 + 可复制诊断；

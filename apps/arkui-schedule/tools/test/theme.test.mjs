@@ -29,7 +29,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
-import { readAboutSection, readSettingsSources } from './settingsSources.mjs';
 import {
   COLOR_BUDGET,
   PINNED_HEX_VALUES,
@@ -658,18 +657,14 @@ describe('大字号：×1.0 与 ×1.5 下两条代表性页面行都不溢出', 
 
   test('两条代表性页面的源码里确实写了 maxLines + 省略号', () => {
     const row = readFileSync(join(ETS_ROOT, 'main', 'ets', 'components', 'RecordRow.ets'), 'utf8');
+    const settings = join(ETS_ROOT, 'main', 'ets', 'components', 'settings');
+    const menu = readFileSync(join(settings, 'MenuSummaryRow.ets'), 'utf8');
+
+    assert.match(menu, /\.maxLines\(1\)/);
+    assert.match(menu, /TextOverflow\.Ellipsis/);
     assert.match(row, /\.maxLines\(2\)/, 'Index 列表行标题必须 maxLines(2)');
     assert.match(row, /TextOverflow\.Ellipsis/, 'Index 列表行标题必须省略号收尾');
 
-    // 因 A2 拆分移动：`ThemeRow()` 随「关于」组搬到 components/settings/AboutSection.ets，
-    // 锚点从「Settings.ets 里 ThemeRow 到 AboutGroup 之间」改成「AboutSection.ets 里的 ThemeRow」；
-    // 断言（maxLines(1) + 省略号 + 只守 minWidth）不变。
-    const settings = readAboutSection();
-    const themeRow = settings.slice(settings.indexOf('ThemeRow() {'), settings.indexOf('build() {'));
-    assert.ok(themeRow.length > 0, 'Settings 必须渲染 ThemeRow（深色模式行）');
-    assert.match(themeRow, /\.maxLines\(1\)/, '表单行标签必须 maxLines(1)');
-    assert.match(themeRow, /TextOverflow\.Ellipsis/, '表单行标签必须省略号收尾');
-    assert.match(themeRow, /constraintSize\(\{ minWidth: THEME_CHIP_MIN_WIDTH \}\)/, '三态片只守下限宽，不写死宽');
   });
 
   test('字形与行高同档放大（避免大字号压字）', () => {
@@ -684,10 +679,6 @@ describe('大字号：×1.0 与 ×1.5 下两条代表性页面行都不溢出', 
 describe('接线：三态设置真的落到存储与 ColorMode', () => {
   const ENTRY = readFileSync(join(ETS_ROOT, 'main', 'ets', 'entryability', 'EntryAbility.ets'), 'utf8');
   const STORE = readFileSync(join(ETS_ROOT, 'main', 'ets', 'services', 'settingsStore.ets'), 'utf8');
-  // 因 A2 拆分移动：`themeMode` 仍是页面的 @State（切换逻辑在页面 saveThemeMode），
-  // 而三态片（THEME_MODE_ORDER 的顺序）渲染在 components/settings/AboutSection.ets；
-  // 锚点改成页面 + 五个 section 的合并源码，断言（setColorMode/落盘/回退/顺序来自 theme.ts）不变。
-  const SETTINGS = readSettingsSources();
   const APPLY = readFileSync(join(ETS_ROOT, 'main', 'ets', 'common', 'themeApply.ets'), 'utf8');
 
   test('EntryAbility 启动时按持久化值设置 ColorMode', () => {
@@ -709,13 +700,6 @@ describe('接线：三态设置真的落到存储与 ColorMode', () => {
     assert.match(STORE, /prefs\.get\(KEY_THEME_MODE/, 'load() 必须读取 themeMode');
     assert.match(STORE, /prefs\.put\(KEY_THEME_MODE/, 'save() 必须写入 themeMode');
     assert.match(STORE, /themeMode: normalizeThemeMode\(themeMode\)/, '读到的值必须归一后再返回');
-  });
-
-  test('设置页：三态片点击即生效（setColorMode + 落盘），失败回退', () => {
-    assert.match(SETTINGS, /applyThemeMode\(context, next\);/, '切换必须立刻调用 setColorMode');
-    assert.match(SETTINGS, /const patch: SettingsPatch = \{ themeMode: next \};/, '切换必须落盘');
-    assert.match(SETTINGS, /this\.themeMode = previous;/, '落盘失败要回退界面');
-    assert.match(SETTINGS, /THEME_MODE_ORDER/, '三态顺序必须来自 theme.ts，不许页面另写数组');
   });
 
   test('页面不许把资源名当普通字符串传（必须写在 $r() 里）', () => {

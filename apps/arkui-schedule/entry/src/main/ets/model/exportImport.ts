@@ -1137,7 +1137,8 @@ export function importBlockedTip(state: ExportImportState): string {
 /** v2 bundle 的 schema 标记值（只认 2；其余按 E_SCHEMA_UNKNOWN 拒绝）。 */
 export const V2_BUNDLE_SCHEMA_VERSION: number = 2;
 /** v2 bundle 的 kind 标记（避免把别的 JSON 误当成时间线备份）。 */
-export const V2_BUNDLE_KIND: string = 'dsh-schedule-v2';
+export const V2_BUNDLE_KIND: string = 'schedule-v2';
+const LEGACY_V2_BUNDLE_KIND: string = 'dsh-schedule-v2';
 
 // ---------------------------------------------------------------- bundle 版本与账本（mod-drop-v1）
 //
@@ -1427,7 +1428,9 @@ export function parseV2Manifest(text: string): V2ManifestResult {
     );
   }
   const bundleVersion: number = V2_BUNDLE_VERSION;
-  if (doc.kind !== V2_BUNDLE_KIND) {
+  if (doc.kind !== V2_BUNDLE_KIND && doc.kind !== LEGACY_V2_BUNDLE_KIND)
+  {
+
     return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, `v2 备份 kind 不是 ${V2_BUNDLE_KIND}`);
   }
   const rangeRaw = doc.range;

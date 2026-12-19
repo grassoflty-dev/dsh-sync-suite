@@ -307,10 +307,8 @@ describe('设置页接线（源码级）：无平台/认证选择器，平台仍
     // 真正的推断入口（不是删断言、也不是放宽成「全文出现」），其余平台文案复用断言保持不变。
     for (const call of [
       /repoUrlPlaceholderFor\(this\.gitPlatform, this\.authMode\)/,
-      /repoUrlExamplesFor\(this\.gitPlatform, this\.authMode\)/,
       /httpsUsernameFor\(this\.gitPlatform, this\.repoUrl, ''\)/,
       /tokenPlaceholderFor\(this\.gitPlatform\)/,
-      /authHintFor\(this\.gitPlatform, this\.authMode\)/
     ]) {
       assert.match(PAGE, call, `页面没有复用：${call}`);
     }
@@ -328,10 +326,8 @@ describe('设置页接线（源码级）：无平台/认证选择器，平台仍
       '已保存 SSH 要显示只读警告'
     );
     assert.match(PAGE, /describeAuthModeBlocker\(this\.authMode\)/, 'SSH 原因要展示');
-    assert.match(PAGE, /this\.syncMessage = `❌ \$\{authBlocker\}`;/, '同步前拦 SSH 并说明原因');
-    // mod-auto-sync 重定位：手动推送按钮已删，专用禁用判定随之删除；SSH 阻塞仍由
-    // 上面的 describeAuthModeBlocker + authBlocker 断言覆盖（认证守卫并未削弱）。
     assert.equal(/pushBlockedReason\(\)/.test(PAGE), false, '手动推送按钮的专用禁用判定必须删除');
+    assert.match(PAGE, /if \(this\.authBlocker\(\)\.length > 0\)/);
     assert.match(PAGE, /authBlocker\(\)/, '认证阻塞仍由统一 authBlocker 判定');
   });
 });

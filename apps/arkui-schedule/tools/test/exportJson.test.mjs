@@ -46,7 +46,7 @@ const PANEL = readFileSync(
 
 const memFs = new Map();
 function installHost() {
-  globalThis.dshGitHost = {
+  globalThis.scheduleGitHost = {
     fileExists(path) { return memFs.has(path) || [...memFs.keys()].some((k) => k.startsWith(`${path}/`)); },
     readFileBase64(path) {
       const v = memFs.get(path);
@@ -65,7 +65,7 @@ assert.equal(typeof JSZip, 'function');
 globalThis.JSZip = JSZip;
 installHost();
 require(joinPath(bridgeDir, 'git-bridge.js'));
-const zip = globalThis.DshGitBridge.internals;
+const zip = globalThis.ScheduleGitBridge.internals;
 function chunk(bytes) {
   const out = [];
   for (let o = 0; o < bytes.length; o += zip.zipChunkBytes) {
@@ -241,8 +241,8 @@ function freshDir(prefix) { return mkdtempSync(joinPath(tmpdir(), prefix)); }
 
 describe('mod-export-json：bundle 形态与确定性', () => {
   test('manifest 顶层含 mediaArchive，条目按 (date,file)，归档条目为 <date>/<sha16>.jpg', async () => {
-    const repo = freshDir('dsh-json-repo-');
-    const bundle = freshDir('dsh-json-bundle-');
+    const repo = freshDir('schedule-json-repo-');
+    const bundle = freshDir('schedule-json-bundle-');
     const media = buildFixtureRepo(repo);
     const exported = await exportBundle(repo, bundle, media);
     const doc = JSON.parse(exported.manifestText);
@@ -263,10 +263,10 @@ describe('mod-export-json：bundle 形态与确定性', () => {
   });
 
   test('确定性：同数据两次导出，manifest / media.zip / timeline/** 逐字节相同', async () => {
-    const repo = freshDir('dsh-json-repo-');
+    const repo = freshDir('schedule-json-repo-');
     const media = buildFixtureRepo(repo);
-    const a = freshDir('dsh-json-a-');
-    const b = freshDir('dsh-json-b-');
+    const a = freshDir('schedule-json-a-');
+    const b = freshDir('schedule-json-b-');
     await exportBundle(repo, a, media);
     await exportBundle(repo, b, media);
     for (const name of ['manifest.json', 'media.zip']) {
@@ -282,9 +282,9 @@ describe('mod-export-json：bundle 形态与确定性', () => {
   });
 
   test('根因回归：media.zip 的日期目录条目与文件条目使用同一固定 DOS 时间', async () => {
-    const repo = freshDir('dsh-json-repo-');
+    const repo = freshDir('schedule-json-repo-');
     const media = buildFixtureRepo(repo);
-    const bundle = freshDir('dsh-json-bundle-');
+    const bundle = freshDir('schedule-json-bundle-');
     await exportBundle(repo, bundle, media);
     const loaded = await JSZip.loadAsync(readFileSync(joinPath(bundle, 'media.zip')));
     const entries = Object.values(loaded.files);
@@ -305,11 +305,11 @@ describe('mod-export-json：bundle 形态与确定性', () => {
 
 describe('mod-export-json：round-trip 与 typed 拒绝', () => {
   test('两天 fixture → export → 擦空 scratch → import：timeline 逐字节相等、媒体 sha256 相等', async () => {
-    const repo = freshDir('dsh-json-repo-');
+    const repo = freshDir('schedule-json-repo-');
     const media = buildFixtureRepo(repo);
-    const bundle = freshDir('dsh-json-bundle-');
+    const bundle = freshDir('schedule-json-bundle-');
     await exportBundle(repo, bundle, media);
-    const target = freshDir('dsh-json-target-');
+    const target = freshDir('schedule-json-target-');
     const result = await importBundle(bundle, target);
     assert.equal(result.code, '');
     assert.ok(result.writes > 0);
@@ -330,9 +330,9 @@ describe('mod-export-json：round-trip 与 typed 拒绝', () => {
   });
 
   test('篡改 media.zip 条目（整包 sha 同步改）→ E_MEDIA_CORRUPT，零写入', async () => {
-    const repo = freshDir('dsh-json-repo-');
+    const repo = freshDir('schedule-json-repo-');
     const media = buildFixtureRepo(repo);
-    const bundle = freshDir('dsh-json-bundle-');
+    const bundle = freshDir('schedule-json-bundle-');
     const exported = await exportBundle(repo, bundle, media);
     // 重写 zip：第一条改一个字节，但 manifest 里该文件的 sha256 不变；整包 sha 同步回填以隔离逐张校验。
     const entry = M.v2MediaEntryName(DATES[0], media.get(DATES[0]).file);
@@ -347,7 +347,7 @@ describe('mod-export-json：round-trip 与 typed 拒绝', () => {
     doc.mediaArchive.sha256 = sha256Hex(zipBytes);
     doc.mediaArchive.bytes = zipBytes.length;
     writeFileSync(joinPath(bundle, 'manifest.json'), JSON.stringify(doc, null, 2) + '\n');
-    const target = freshDir('dsh-json-target-');
+    const target = freshDir('schedule-json-target-');
     const result = await importBundle(bundle, target);
     assert.equal(result.code, M.V2_REFUSAL_MEDIA_CORRUPT);
     assert.equal(result.writes, 0);
@@ -360,9 +360,9 @@ describe('mod-export-json：round-trip 与 typed 拒绝', () => {
   
 
   test('整包 media.zip sha256 与 manifest 不符（整包级，非逐张）→ E_MEDIA_CORRUPT，零写入', async () => {
-    const repo = freshDir('dsh-json-repo-');
+    const repo = freshDir('schedule-json-repo-');
     const media = buildFixtureRepo(repo);
-    const bundle = freshDir('dsh-json-bundle-');
+    const bundle = freshDir('schedule-json-bundle-');
     const exported = await exportBundle(repo, bundle, media);
     // 篡改归档字节但**不回填** manifest.mediaArchive.sha256/bytes：命中整包校验分支，
     // 与「只改条目、同步回填整包 sha」的逐张用例互补。
@@ -373,7 +373,7 @@ describe('mod-export-json：round-trip 与 typed 拒绝', () => {
     const doc = JSON.parse(exported.manifestText);
     assert.equal(doc.mediaArchive.sha256, sha256Hex(exported.archiveBytes), 'manifest 仍声明原始整包 sha');
     assert.notEqual(sha256Hex(bytes), doc.mediaArchive.sha256, '实际归档 sha 已改变');
-    const target = freshDir('dsh-json-target-');
+    const target = freshDir('schedule-json-target-');
     const result = await importBundle(bundle, target);
     assert.equal(result.code, M.V2_REFUSAL_MEDIA_CORRUPT);
     assert.equal(result.writes, 0);

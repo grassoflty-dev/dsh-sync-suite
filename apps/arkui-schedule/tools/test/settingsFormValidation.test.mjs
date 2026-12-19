@@ -299,7 +299,7 @@ describe('幽灵报错守卫：每个 issue 都必须有可见落点', () => {
     assert.equal(/用户名（HTTPS 认证）/.test(page), false, '不该再有用户名输入控件文案');
     assert.match(
       page,
-      /private ensureGiteeUsernameResolved\(\): void \{[\s\S]{0,320}?httpsUsernameFor\(this\.gitPlatform, this\.repoUrl, ''\)/,
+      /private ensureUsernameResolved\(\): void \{[\s\S]{0,320}?httpsUsernameFor\(this\.gitPlatform, this\.repoUrl, ''\)/,
       '必须按仓库地址静默推断用户名'
     );
     assert.match(page, /gitUsername: this\.gitUsername\.trim\(\)/, '保存时仍写回派生用户名');
@@ -486,18 +486,18 @@ describe('数据边界（mod-settings-sync-min）：主表单只有两个控件�
     assert.equal(/onChangeDeviceId|onChangeAuthor|onChangeGitUsername/.test(syncSection), false, '三个字段的回调不该残留');
   });
 
-  test('静默默认值仍在代码中：自动分配 / 作者名兜底 / 用户名推断，旧值仍可读于 store', () => {
-    assert.match(page, /this\.deviceIdAuto = settings\.deviceIdAuto/, '设备编号来源仍从 store 读出');
+  test('静默默认值仍在代码中：本机标识 / 作者名兜底 / 用户名推断，旧值仍可读于 store', () => {
+    assert.match(page, /this\.deviceId = settings\.deviceId/, '设备编号来源仍从 store 读出');
     assert.match(page, /this\.author = settings\.author\.trim\(\)\.length > 0 \? settings\.author : '我'/, '存量作者名仍可读');
     assert.match(page, /this\.gitUsername = settings\.gitUsername/, '存量用户名仍可读');
     assert.match(page, /httpsUsernameFor\(this\.gitPlatform, this\.repoUrl, ''\)/, '用户名按地址推断');
   });
 
-  test('失败仍有出口：身份冲突常驻警告 + 状态行 + ErrorState 重试（原「展开高级给原因」的替代）', () => {
-    assert.match(mainForm, /this\.identityWarning\.length > 0/, '设备标识冲突仍是常驻警告');
-    assert.match(mainForm, /ErrorState\(\{/, '同步失败仍给三段式 + 重试');
-    assert.match(page, /private async runAction\(action: string\): Promise<void>/, '重试路径入口仍在');
-    assert.match(page, /this\.syncMessage = `❌ \$\{info\.title\}/, '失败仍写入诚实状态行');
+  test('同步失败显示错误说明和同步状态，不提供手动重试', () =>
+  {
+    assert.match(mainForm, /ErrorState\(\{/);
+    assert.match(mainForm, /onRetry: null/);
+    assert.match(page, /syncMessage: this\.honestStatus\(\)/);
   });
 
   test('页面不打印凭据（新增代码也遵守）：无 console/hilog', () => {
@@ -576,4 +576,3 @@ describe('AI 源/模型字段：预设 opencode-go 不被整表校验误拦', ()
     assert.deepEqual(fieldsOf(issues), [FIELD_AI_BASE_URL]);
   });
 });
-

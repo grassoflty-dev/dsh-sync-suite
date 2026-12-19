@@ -6,12 +6,10 @@
  * 正文由 `components/settings/DataSection.ets` → `components/ExportImportPanel.ets`
  * 承接（presentational body，逐字复用，不在本页内联它们的渲染）。
  *
- * 状态与业务方法归本页所有（不再走 `SettingsHost` 的 `section='data'` 分支）：
  * - 导出是只读派生，走 `exportV2Timeline` 产出 repo-shaped bundle（记录 + 媒体 + 账本）；
  * - 导入必须两步（选文件 → 试算 → 显式确认才落盘），同一流程先按完整包 manifest 试算、
  *   不是完整包再回落兼容 JSON；确认时用用户看过的那份计划，不重新解析；
- * - 只写日程文件与 AppStorage 的导出/导入时刻，不碰 `settingsStore` 的配置键，
- *   因此与本页无关的保存（API 子页复用 `SettingsHost.saveSettings`）不会互相覆盖。
+ * - 只写日程文件与 AppStorage 的导出/导入时刻，不碰 `settingsStore` 的配置键。
  */
 import { promptAction, router } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';

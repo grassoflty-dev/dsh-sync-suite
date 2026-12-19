@@ -111,7 +111,7 @@ function createHost(repoRoot) {
     unlink: (p) => { try { rmSync(p); return true; } catch { return false; } },
     rename: (o, n) => { mkdirSync(dirname(n), { recursive: true }); rmSync(n, { force: true }); renameSync(o, n); return true; },
     httpRequest(id) {
-      Promise.resolve().then(() => globalThis.DshGitBridge.onHttpResult(JSON.stringify({
+      Promise.resolve().then(() => globalThis.ScheduleGitBridge.onHttpResult(JSON.stringify({
         id, statusCode: 404, statusMessage: 'Not Found', headers: {}, bodyBase64: ''
       })));
     },
@@ -131,12 +131,12 @@ function createHost(repoRoot) {
   return host;
 }
 function loadBridge(host) {
-  globalThis.dshGitHost = host;
-  delete globalThis.DshGitBridge;
+  globalThis.scheduleGitHost = host;
+  delete globalThis.ScheduleGitBridge;
   globalThis.self = globalThis;
   nodeRequire(ISO_PATH);
   vm.runInThisContext(BRIDGE_SOURCE, { filename: BRIDGE_PATH });
-  return globalThis.DshGitBridge;
+  return globalThis.ScheduleGitBridge;
 }
 
 // ------------------------------------------------------------------ 1. 症状复现 / 修复验证
@@ -211,8 +211,9 @@ describe('E_BRIDGE 边界：原始 JS throw 永不外泄', () => {
       }
     });
     try {
+      g(['remote', 'set-url', 'origin', 'https://invalid.example/test/r.git'], fx.tablet);
       const event = await host.call(bridge, 'v2Git', {
-        op: 'fetch', branch: 'main', repoUrl: 'https://invalid.example/r.git'
+        op: 'fetch', branch: 'main', repoUrl: 'https://invalid.example/test/r.git', autoInit: 'true'
       });
       assert.equal(event.ok, false);
       assert.equal(event.error.code, 'E_BRIDGE');

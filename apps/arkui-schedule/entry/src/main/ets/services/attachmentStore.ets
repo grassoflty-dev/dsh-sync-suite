@@ -513,7 +513,6 @@ export class AttachmentStore {
    * 把这份半截字节**永久提交**，之后所有设备都当它是完整的图（截断图无法自愈）。
    *
    * 采用的既有口径（不另立第二套）：`services/timelineWriteStore.ets` 的 `atomicWriteIn()`
-   * 与 `packages/dsh-dots/src/timeline/write.ts` 的 `atomicReplace()`——同目录 tmp → 覆盖式 rename →
    * 失败时先把正式文件改名备份（**绝不 unlink 正式文件**）再让 tmp 顶上，成功后才删备份。
    * 侧文件中缀 `.tmp-` / `.bak-` 与 `model/syncUploadScope.TEMP_INFIX / BAK_INFIX` 同一字面量，
    * 残留因此被上传口径排除（见文件头部的 TMP_INFIX 注释）。

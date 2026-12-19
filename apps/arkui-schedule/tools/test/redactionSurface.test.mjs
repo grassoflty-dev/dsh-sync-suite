@@ -369,30 +369,13 @@ test('SRC-03 showToast 里出现原始异常 .message / String(error) = 红（�
 
 /** 用户可见错误状态字段：写进去的文本必须来自脱敏点。 */
 const USER_TEXT_PRODUCERS = {
-  'main/ets/components/settings/SettingsHost.ets': 'describeError',
   'main/ets/components/RecordEditorView.ets': 'describeError',
-  // b69：dots 与云端对话两面板合并为 LocalDshPane；它同样只在 reload 的 catch 里接触原始异常并委派 describeError。
-  'main/ets/pages/panes/LocalDshPane.ets': 'describeError',
-  'main/ets/pages/panes/InstancesPane.ets': 'describeError',
   'main/ets/pages/panes/SchedulePane.ets': 'redactSecrets',
   'main/ets/pages/Index.ets': 'redactSecrets',
-  'main/ets/pages/RemoteControl.ets': 'describeError',
   'main/ets/pages/SettingsApi.ets': 'describeError',
   'main/ets/pages/SettingsSync.ets': 'describeError',
   'main/ets/services/GitSyncService.ets': 'redactSecrets',
   'main/ets/services/syncController.ets': 'redactSecrets',
-  // b35（mod-app-chat-create）：两个云端视图新增了 `createReason`（新建请求的 typed 拒绝原因）
-  // 与既有的 `errorText` / `hideHint`。三者都只装纯模型 / 写者的冻结中文句，**不装**原始异常；
-  // 唯一可能接触原始异常的是 reload 的 catch，它本来就委派 describeError（本行即登记这件事）。
-  'main/ets/pages/Chats.ets': 'describeError',
-  // b64 P1c 收口（fix-i）：鸿蒙覆盖层的内嵌宿主页。失败面板的 typed `reason` 与诊断 `detail`
-  // 都先过 redactSecrets 再进 Text —— 宿主 URL 的一次性 token、ready.json / getErrorInfo()
-  // 里的用户路径可能落在错误尾巴里。harmony 路径由 validate-app 按「覆盖层优先、main 兜底」
-  // 解析，与 main/ets/model/syncError.ts 是同一份实现（SRC-01 钉住唯一声明）。
-  'harmony/ets/pages/LocalHost.ets': 'redactSecrets',
-  // b65：本机 DSH 模型设置页。保存/读取失败的 catch 走 describeError，外来应用覆盖文件
-  // （ohos-app-provider.patch.yml）提示是纯模型 static 句，不含原始异常；密钥不经任何错误文案。
-  'harmony/ets/pages/LocalProvider.ets': 'describeError'
 };
 
 /** 评审点名但**不在**上表的两个文件：理由必须写清，否则一律当漏网。 */
@@ -443,27 +426,4 @@ test('SRC-06 状态行构造器自身也不回显原文（describeSyncStatus 的
   const body = source.slice(at, at + 1600);
   assert.ok(body.includes('redactSecrets(view.lastCommitMessage)'),
     '最近提交说明会进状态行，必须过脱敏点');
-});
-
-/**
- * b35（评审 P2-7）：把两个云端视图的登记从「文件里出现过 describeError」变成**字段级**断言。
- *
- * 这两页的 `createReason` 是新建请求的拒绝原因，只可能来自三处：清空、store 返回的 typed 中文
- * （`outcome.reason`，本身由纯模型 / 写者的冻结句子构成）、以及本文件的兜底常量。
- * 任何一处改成 `describeError(error)` 之外的原文（`.message` / `String(error)`）都会让这条红。
- */
-test('SRC-07 新建请求的失败原因只取冻结句：createReason 的三个来源之外没有第四个', () => {
-  for (const rel of ['pages/panes/LocalDshPane.ets', 'pages/Chats.ets']) {
-    const source = readMain(rel);
-    const assignments = source.match(/this\.createReason\s*=\s*[^;]+;/g) ?? [];
-    assert.ok(assignments.length >= 3, `${rel} 必须至少有清空 / 失败 / 兜底三处赋值，实测 ${assignments.length}`);
-    for (const line of assignments) {
-      const ok = line.includes("this.createReason = '';") ||
-        line.includes('this.createReason = outcome.reason;') ||
-        line.includes('this.createReason = WRITE_FAILED;');
-      assert.ok(ok, `${rel} 的 createReason 只允许取 '' / outcome.reason / WRITE_FAILED，实测：${line}`);
-    }
-    assert.equal(/this\.createReason\s*=\s*(?:describeError|String\()/.test(source), false,
-      `${rel} 不得把原始异常文本写进 createReason`);
-  }
 });

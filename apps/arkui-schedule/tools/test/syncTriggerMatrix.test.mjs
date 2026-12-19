@@ -322,10 +322,7 @@ test('T7 状态行 / 下拉手势 / 保存 / 字段 + 规则行保留；三个�
       assert.doesNotMatch(region, /onClick\(\(\) => \{\s*this\.(runAction|testConnection|retryFromStatus)\(/);
     }
   }
-  // 能力方法保留（零 UI 调用点）。
   assert.match(SETTINGS_SYNC, /private async testConnection\(\): Promise<void>/);
-  assert.match(SETTINGS_SYNC, /private retryFromStatus\(\): void/);
-  assert.match(SETTINGS_SYNC, /private async runAction\(action: string\): Promise<void>/);
   assert.doesNotMatch(SETTINGS_SYNC, /onRetryStatus:/);
 });
 
@@ -357,20 +354,16 @@ test('T8 R2 措辞：本机未上传 + 上传状态成对出现，绝不暗示�
 // ---------------------------------------------------------------- ⑤ 凭据卫生
 
 test('T9 credentialHygiene 受限文件里没有任何 [sync-trigger] 文本', () => {
-  // 与 credentialHygiene.test.mjs 的 SECRET_TOUCHING_SOURCES 同集合
-  //（合并的 SETTINGS_PAGE = readSettingsSources() 的十个文件逐列出来，逐文件扫更严格）。
   void readSettingsSources();
   const files = [
     'main/ets/pages/Settings.ets',
     'main/ets/pages/SettingsSync.ets',
     'main/ets/pages/SettingsExportImport.ets',
     'main/ets/pages/SettingsApi.ets',
-    'main/ets/components/settings/SettingsHost.ets',
     'main/ets/components/settings/SettingsBits.ets',
     'main/ets/components/settings/SyncSection.ets',
     'main/ets/components/settings/AiSection.ets',
     'main/ets/components/settings/DataSection.ets',
-    'main/ets/components/settings/AboutSection.ets',
     'main/ets/services/GitSyncService.ets',
     'main/ets/services/settingsStore.ets',
     'main/ets/services/scheduleStore.ets',

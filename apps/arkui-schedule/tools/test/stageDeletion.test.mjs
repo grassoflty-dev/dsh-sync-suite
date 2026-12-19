@@ -1,30 +1,4 @@
 #!/usr/bin/env node
-/**
- * b57 / 幽灵 index 条目：**index 里有、HEAD 与工作树都没有** 的路径，不许再把整个同步周期打死。
- *
- * 真机证据（本轮的复现对象）：平板仓库里 `chat-declarations/tab-2ebaed4487652e01.json`
- * 只在 index 里（`git status --porcelain` = `AD`），HEAD 与工作树都没有这个文件。
- * 上传范围把它留在 v2 的提交集合里（`syncUploadScope.ts:301-304` 的上传例外），
- * 于是 `addCommit` 里对缺失文件调 `git.add` → isomorphic-git 抛 `NotFoundError`
- * → 桥的分类器（`git-bridge.js:414-415`）把它说成「远端仓库为空，或分支/引用不存在」，
- * 周期在 commit/push 之前就死掉，两条本该上传的 timeline 文件也一起上不去。
- *
- * 本文件钉住的契约（行为为主，源码形状只做最少的边界证明）：
- *
- * - T-DEL-1（P0）`AD` 幽灵态下 `addCommit` 必须 typed 成功：两条 timeline 进提交、幽灵路径不在树里、
- *   三个路径的 `status --porcelain` 清零（幽灵**被 staged 删除**，不是被无视），推送到 bare 远端同样成立；
- *   并且提交的改动集合**恰好**是预期的那几条，一条都不许扩大。
- * - T-DEL-2 幽灵那一轮（树没变）与生产口径的空 `paths: []` 都不产出提交：HEAD oid、可达提交数、
- *   对象库里的提交对象数三者一律不变；`statusMatrix` 里幽灵行消失。对照：真有改动时**恰好**提交一次
- *   （守卫不许退化成「永不提交」）。
- * - T-DEL-3 正常路径不变 + 数据安全：**存在**于磁盘的白名单文件一律走 `add`，绝不被 `remove`；
- *   提交后磁盘字节逐字节不变。
- * - T-DEL-4 缺失且未跟踪的路径 ⇒ 诚实 typed 失败：错误文本点名该路径、不许出现「远端仓库为空」，HEAD 不动。
- * - T-DEL-5 上传范围**必须**继续保留这条幽灵路径（纯模块，修复前后都绿：它记录的是范围契约，
- *   丢掉它等于把真实待上传文件也一起丢掉）。
- * - T-DEL-6 源码形状：`addCommit` 块读 `statusMatrix`，`git.remove` 只按单个 `filepath` 调用，
- *   且位置在 workdir 判定之后。
- */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
@@ -92,10 +66,8 @@ const FIXTURE_ROOT = join(REPO_ROOT, '.tmp', 'b57', 'app');
 // `-c` 身份 + 关掉行尾转换：断言里有逐字节比较，不能让 autocrlf 插手。
 const GIT_ID = ['-c', 'user.name=b57', '-c', 'user.email=b57@localhost', '-c', 'core.autocrlf=false'];
 
-/** 真机那条幽灵声明的 id（index-only 路径的字面量）。 */
-const DECL_ID = 'tab-2ebaed4487652e01';
-const DECL_REL = `chat-declarations/${DECL_ID}.json`;
-const DECL_TEXT = `{"id":"${DECL_ID}","title":"幽灵声明","kind":"chat","createdAt":1796296628993}\n`;
+const SUMMARY_REL = 'timeline/2026-12-01/summary.json';
+const SUMMARY_TEXT = `{"date":"2026-12-01","text":"总结"}\n`;
 const SCHEMA_REL = 'timeline/schema.json';
 const SCHEMA_TEXT = '{"schemaVersion":2}\n';
 
@@ -166,7 +138,7 @@ function createHost(repoRoot) {
     unlink: (p) => { try { rmSync(p); return true; } catch { return false; } },
     rename: (o, n) => { mkdirSync(dirname(n), { recursive: true }); rmSync(n, { force: true }); renameSync(o, n); return true; },
     httpRequest(id) {
-      Promise.resolve().then(() => globalThis.DshGitBridge.onHttpResult(JSON.stringify({
+      Promise.resolve().then(() => globalThis.ScheduleGitBridge.onHttpResult(JSON.stringify({
         id, statusCode: 404, statusMessage: 'Not Found', headers: {}, bodyBase64: ''
       })));
     },
@@ -187,12 +159,12 @@ function createHost(repoRoot) {
 }
 
 function loadBridge(host, source = BRIDGE_SOURCE) {
-  globalThis.dshGitHost = host;
-  delete globalThis.DshGitBridge;
+  globalThis.scheduleGitHost = host;
+  delete globalThis.ScheduleGitBridge;
   globalThis.self = globalThis;
   nodeRequire(ISO_PATH);
   vm.runInThisContext(source, { filename: BRIDGE_PATH });
-  return globalThis.DshGitBridge;
+  return globalThis.ScheduleGitBridge;
 }
 
 const CFG = {
@@ -210,10 +182,8 @@ function bridgeOf(repoRoot, source = BRIDGE_SOURCE) {
 /**
  * 幽灵 index 夹具：bare 远端 + tablet。
  *
- * tablet 的历史：① 提交声明文件与 schema.json 并推送；② 提交该声明的删除并推送
+ * tablet 的历史：① 提交摘要文件与 schema.json 并推送；② 提交该摘要的删除并推送
  * ⇒ HEAD 与工作树都不再有它。③ 用 `git update-index --add --cacheinfo` 把 HEAD 那版 blob
- * 重新塞回 index —— 这就是真机上 `AD chat-declarations/<id>.json` 的实况（index 里唯一存在）。
- * 随后在磁盘上写下两条**真实**的日文件（未跟踪），它们本该随本轮上传。
  */
 function makePhantomFixture(options = {}) {
   const withTimeline = options.withTimeline !== false;
@@ -222,24 +192,24 @@ function makePhantomFixture(options = {}) {
   const tablet = join(work, 'tablet');
   g(['init', '-b', 'main', '--bare', remote], work);
   g(['clone', remote, tablet], work);
-  mkdirSync(join(tablet, 'chat-declarations'), { recursive: true });
+  mkdirSync(join(tablet, 'timeline/2026-12-01'), { recursive: true });
   mkdirSync(join(tablet, 'timeline'), { recursive: true });
   writeFileSync(join(tablet, SCHEMA_REL), SCHEMA_TEXT);
-  writeFileSync(join(tablet, DECL_REL), DECL_TEXT);
+  writeFileSync(join(tablet, SUMMARY_REL), SUMMARY_TEXT);
   g(['add', '-A'], tablet);
   g(['commit', '-m', '[v2] sync 0 days'], tablet);
   g(['push', '-u', 'origin', 'main'], tablet);
-  const declBlob = g(['rev-parse', `HEAD:${DECL_REL}`], tablet).trim();
-  g(['rm', '--', DECL_REL], tablet);
+  const declBlob = g(['rev-parse', `HEAD:${SUMMARY_REL}`], tablet).trim();
+  g(['rm', '--', SUMMARY_REL], tablet);
   g(['commit', '-m', '[v2] sync 0 days'], tablet);
   g(['push', 'origin', 'main'], tablet);
-  assert.equal(existsSync(join(tablet, DECL_REL)), false, '夹具：工作树里没有那条声明');
-  assert.equal(g(['ls-tree', '-r', '--name-only', 'HEAD', '--', 'chat-declarations/'], tablet).trim(), '',
-    '夹具：HEAD 里没有那条声明');
+  assert.equal(existsSync(join(tablet, SUMMARY_REL)), false, '夹具：工作树里没有那条摘要');
+  assert.equal(g(['ls-tree', '-r', '--name-only', 'HEAD', '--', 'timeline/2026-12-01/'], tablet).trim(), '',
+    '夹具：HEAD 里没有那条摘要');
   // 幽灵态：只让 index 记住它（mode,blob,path 三段式）。
-  g(['update-index', '--add', '--cacheinfo', `100644,${declBlob},${DECL_REL}`], tablet);
+  g(['update-index', '--add', '--cacheinfo', `100644,${declBlob},${SUMMARY_REL}`], tablet);
   const porcelain = g(['status', '--porcelain'], tablet);
-  assert.match(porcelain, new RegExp(`^AD\\s+${DECL_REL}$`, 'm'),
+  assert.match(porcelain, new RegExp(`^AD\\s+${SUMMARY_REL}$`, 'm'),
     `夹具：index-only 路径必须显示成 AD，实测：\n${porcelain}`);
   // 本轮真正要上传的两条日文件（未跟踪、内容真实）。`withTimeline:false` 时不留它们，
   // 用来复现「这一轮除了幽灵什么都没脏」的生产形状。
@@ -259,10 +229,10 @@ function makeCleanFixture() {
   const tablet = join(work, 'tablet');
   g(['init', '-b', 'main', '--bare', remote], work);
   g(['clone', remote, tablet], work);
-  mkdirSync(join(tablet, 'chat-declarations'), { recursive: true });
+  mkdirSync(join(tablet, 'timeline/2026-12-01'), { recursive: true });
   mkdirSync(join(tablet, 'timeline'), { recursive: true });
   writeFileSync(join(tablet, SCHEMA_REL), SCHEMA_TEXT);
-  writeFileSync(join(tablet, DECL_REL), DECL_TEXT);
+  writeFileSync(join(tablet, SUMMARY_REL), SUMMARY_TEXT);
   g(['add', '-A'], tablet);
   g(['commit', '-m', '[v2] sync 0 days'], tablet);
   g(['push', '-u', 'origin', 'main'], tablet);
@@ -295,7 +265,7 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
 
     const commit = await call('v2Git', {
       op: 'addCommit',
-      paths: JSON.stringify([DECL_REL, DAY7_REL, DAY8_REL]),
+      paths: JSON.stringify([SUMMARY_REL, DAY7_REL, DAY8_REL]),
       message: `[v2] sync 2 days`
     });
     assert.equal(commit.ok, true,
@@ -311,9 +281,9 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
     assert.deepEqual(JSON.parse(g(['show', `HEAD:${DAY7_REL}`], fx.tablet)).map((rec) => rec.id).sort(),
       IDS_1207.slice().sort(), '12-07 必须恰好含那 10 条记录');
     // ② 幽灵路径不在提交树里。
-    assert.equal(tree.includes(DECL_REL), false, `提交树里不许有幽灵路径：${JSON.stringify(tree)}`);
+    assert.equal(tree.includes(SUMMARY_REL), false, `提交树里不许有幽灵路径：${JSON.stringify(tree)}`);
     // ③ 幽灵被 staged 删除（不是被无视）：三个路径的 status 全部清零。
-    const porcelain = g(['status', '--porcelain', '--', DECL_REL, DAY7_REL, DAY8_REL], fx.tablet).trim();
+    const porcelain = g(['status', '--porcelain', '--', SUMMARY_REL, DAY7_REL, DAY8_REL], fx.tablet).trim();
     assert.equal(porcelain, '', `幽灵必须被 staged 删除、日文件必须已提交，实测残留：\n${porcelain}`);
 
     // ④ 改动集合**恰好**是预期的这些，一条都不许扩大。
@@ -325,7 +295,7 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
     for (let i = 0; i < diff.length; i += 2) { pairs.push(`${diff[i]}\t${diff[i + 1]}`); }
     assert.deepEqual(pairs.slice().sort(), [`A\t${DAY7_REL}`, `A\t${DAY8_REL}`].sort(),
       `提交必须恰好包含这两条新增（不得扩大、不得少），实测：${JSON.stringify(pairs)}`);
-    assert.equal(g(['diff', '--name-status', 'HEAD~1', 'HEAD'], fx.tablet).includes(DECL_REL), false,
+    assert.equal(g(['diff', '--name-status', 'HEAD~1', 'HEAD'], fx.tablet).includes(SUMMARY_REL), false,
       '父提交已无幽灵路径 ⇒ 本次提交不得在它上面留下任何改动记录（既非 A 也非 D）');
 
     // ⑤ push 到本地 bare 远端：同样的结论在远端成立。
@@ -334,7 +304,7 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
     assert.equal(remoteFile(fx.remote, `main:${DAY8_REL}`), RECORDS_1208_TEXT, '远端必须拿到 12-08（逐字节）');
     const remoteTree = execFileSync('git', ['--git-dir', fx.remote, 'ls-tree', '-r', '--name-only', 'main'],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).split('\n');
-    assert.equal(remoteTree.includes(DECL_REL), false, '远端分支里也不许出现幽灵路径');
+    assert.equal(remoteTree.includes(SUMMARY_REL), false, '远端分支里也不许出现幽灵路径');
   });
 
   test('T-DEL-2 幽灵那一轮不产出空提交；真有改动时仍然恰好提交一次（守卫不许退化成永不提交）', async () => {
@@ -347,7 +317,7 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
 
     // ① 只提那条幽灵：remove 之后 index 与 HEAD 一致、树没变 ⇒ 不许产出提交。
     const ghostOnly = await call('v2Git', {
-      op: 'addCommit', paths: JSON.stringify([DECL_REL]), message: '[v2] sync 0 days'
+      op: 'addCommit', paths: JSON.stringify([SUMMARY_REL]), message: '[v2] sync 0 days'
     });
     assert.equal(ghostOnly.ok, true, `只有幽灵也必须 typed 成功，实测：${JSON.stringify(ghostOnly.error)}`);
     assert.equal(g(['rev-parse', 'HEAD'], fx.tablet).trim(), headBefore,
@@ -358,10 +328,10 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
     assert.equal(commitObjectCount(fx.tablet), commitsBefore,
       '连一个空的 [v2] sync 0 days 提交对象都不许造出来（对象库里提交对象数必须不变）');
     assert.equal(g(['rev-list', '--count', 'HEAD'], fx.tablet).trim(), '2', '可达提交数不变');
-    const ghostPorcelain = g(['status', '--porcelain', '--', DECL_REL], fx.tablet).trim();
+    const ghostPorcelain = g(['status', '--porcelain', '--', SUMMARY_REL], fx.tablet).trim();
     assert.equal(ghostPorcelain, '', `幽灵必须被 staged 删除（index 已与 HEAD 一致），实测残留：${ghostPorcelain}`);
     const ghostRows = (await globalThis.git.statusMatrix(
-      { fs: nodeRequire('node:fs'), dir: fx.tablet.replace(/\\/g, '/') })).filter((row) => row[0] === DECL_REL);
+      { fs: nodeRequire('node:fs'), dir: fx.tablet.replace(/\\/g, '/') })).filter((row) => row[0] === SUMMARY_REL);
     assert.deepEqual(ghostRows, [], `statusMatrix 不许再有幽灵路径的行，实测：${JSON.stringify(ghostRows)}`);
 
     // ② 生产口径的空集合（`stagePathsForCycle` 什么都没算出来时就是这个形状）。
@@ -409,7 +379,7 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
     assert.equal(g(['status', '--porcelain', '--', NEW_DAY_REL, SCHEMA_REL], fx.tablet).trim(), '',
       '提交后这两个路径必须是干净的');
     // 对照：同一次提交没把别的白名单文件顺手删掉。
-    assert.equal(g(['show', `HEAD:${DECL_REL}`], fx.tablet), DECL_TEXT, '另一条声明不许被这次提交带走');
+    assert.equal(g(['show', `HEAD:${SUMMARY_REL}`], fx.tablet), SUMMARY_TEXT, '另一条摘要不许被这次提交带走');
   });
 
   test('T-DEL-4 磁盘上没有且未跟踪的路径 ⇒ 诚实 typed 失败：点名字面量、不说远端为空、HEAD 不动', async () => {
@@ -434,11 +404,11 @@ describe('b57 / 幽灵 index 条目：addCommit 必须 staged 删除而不是撞
 describe('b57 / 上传范围与源码形状', () => {
   test('T-DEL-5 上传范围必须继续保留幽灵路径（它不是可以丢掉的垃圾，而是待上传的文件）', async () => {
     const scope = await import(pathToFileURL(join(APP_ROOT, 'tools/.build/model/syncUploadScope.js')).href);
-    const staged = scope.stagePathsForCycle([], [DECL_REL], []);
-    assert.ok(staged.includes(DECL_REL),
-      `days 为空也照样随周期走（上传例外），实测：${JSON.stringify(staged)}`);
-    const split = scope.partitionDirtyPaths([DECL_REL, 'devices/tablet-b/open.jsonl']);
-    assert.ok(split.uploadable.includes(DECL_REL), '分区里必须算「可上传」（它确实是一条待上传的声明）');
+    const staged = scope.stagePathsForCycle([], [SUMMARY_REL], ['2026-12-01']);
+    assert.ok(staged.includes(SUMMARY_REL),
+      `覆盖该日期时应当提交，实测：${JSON.stringify(staged)}`);
+    const split = scope.partitionDirtyPaths([SUMMARY_REL, 'devices/tablet-b/open.jsonl']);
+    assert.ok(split.uploadable.includes(SUMMARY_REL), '分区里必须算「可上传」（它确实是一条待上传的摘要）');
     assert.deepEqual(split.notUploadable, ['devices/tablet-b/open.jsonl'], '外机目录照旧不可上传');
   });
 

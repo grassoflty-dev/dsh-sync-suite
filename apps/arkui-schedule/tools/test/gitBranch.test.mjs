@@ -290,11 +290,11 @@ function loadBridge(host) {
     nodeRequire(ISO_PATH);
   }
   assert.equal(typeof globalThis.git, 'object', 'isomorphic-git 没有暴露全局 git');
-  globalThis.dshGitHost = host;
-  delete globalThis.DshGitBridge;
+  globalThis.scheduleGitHost = host;
+  delete globalThis.ScheduleGitBridge;
   vm.runInThisContext(BRIDGE_SOURCE, { filename: BRIDGE_PATH });
-  assert.equal(typeof globalThis.DshGitBridge, 'object');
-  return globalThis.DshGitBridge;
+  assert.equal(typeof globalThis.ScheduleGitBridge, 'object');
+  return globalThis.ScheduleGitBridge;
 }
 
 let requestSeq = 0;
@@ -350,7 +350,7 @@ describe('桥内部：与 ArkTS 侧同一套 ahead/behind 算法', () => {
   const C = 'c'.repeat(40);
 
   test('同一输入下 model 与 bridge 的结果逐字段一致', () => {
-    const work = makeTempDir('dsh-branch-pure-');
+    const work = makeTempDir('schedule-branch-pure-');
     const bridge = loadBridge(createFakeHost(toPosix(join(work, 'git-repo'))));
     const samples = [
       [[A, B], [B]],
@@ -373,7 +373,7 @@ describe('桥内部：与 ArkTS 侧同一套 ahead/behind 算法', () => {
   });
 
   test('countConflicts：只有 HEAD/工作区/暂存区三者互不相同才算冲突', () => {
-    const work = makeTempDir('dsh-branch-conflicts-');
+    const work = makeTempDir('schedule-branch-conflicts-');
     const bridge = loadBridge(createFakeHost(toPosix(join(work, 'git-repo'))));
     const { countConflicts } = bridge.internals;
 
@@ -400,7 +400,7 @@ describe('桥内部：与 ArkTS 侧同一套 ahead/behind 算法', () => {
   });
 
   test('pushPlan：remote=origin、ref 是分支名、**force 恒为 false**', () => {
-    const work = makeTempDir('dsh-branch-plan-');
+    const work = makeTempDir('schedule-branch-plan-');
     const bridge = loadBridge(createFakeHost(toPosix(join(work, 'git-repo'))));
     const { pushPlan } = bridge.internals;
 
@@ -422,35 +422,19 @@ describe('桥内部：与 ArkTS 侧同一套 ahead/behind 算法', () => {
 });
 
 describe('源码级：push 永不 force，首次推送会建本地/远端分支', () => {
-  test('push 调用点用的是 pushPlan 的 force（git.push 里没有 force: true）', () => {
-    assert.match(BRIDGE_SOURCE, /var plan = pushPlan\(branch\);/, 'push 必须先算 pushPlan');
-    assert.match(BRIDGE_SOURCE, /force: plan\.force,/, 'git.push 的 force 必须来自 pushPlan（恒 false）');
-    // force:true 只允许出现在 writeRef / addRemote（建分支、改远端地址），不允许出现在 push
-    const pushBlock = /await git\.push\(\{[\s\S]{0,400}?\n    \}\);/.exec(BRIDGE_SOURCE);
+  test('日程只推送 main 且不强制覆盖', () => {
+    const pushBlock = /await git\.push\(\{[\s\S]{0,400}?\n\s*\}\);/.exec(BRIDGE_SOURCE);
     assert.ok(pushBlock !== null, '找不到 git.push 调用点');
+    assert.match(pushBlock[0], /remote: 'origin', ref: 'main', force: false/);
     assert.equal(/force:\s*true/.test(pushBlock[0]), false, `git.push 里出现 force: true：${pushBlock[0]}`);
     // CONFIG_KEYS 必须放行分支名，否则分支永远只能用 main
     assert.match(BRIDGE_SOURCE, /var CONFIG_KEYS = \[[^\]]*'branch'/, 'CONFIG_KEYS 必须包含 branch');
   });
 
-  test('首次推送：提交后补写 refs/heads/<branch>，并回报 branchCreated', () => {
-    // 提交后若本地分支引用不存在 → writeRef 指向本次提交
-    assert.match(
-      BRIDGE_SOURCE,
-      /await git\.writeRef\(\{[\s\S]{0,200}ref: 'refs\/heads\/' \+ branch,[\s\S]{0,80}value: commitOid/,
-      '首次推送要把 refs/heads/<branch> 指向本次提交'
-    );
-    // 远端此前有没有该分支 → branchCreated（页面据此提示「已在远端创建分支」）
-    assert.match(BRIDGE_SOURCE, /var remoteBranchExisted = \(await refOid\(git, 'refs\/remotes\/origin\/' \+ branch\)\) !== null/);
-    assert.match(BRIDGE_SOURCE, /branchCreated: !remoteBranchExisted/);
-    // 拉取/推送前先把 HEAD 换到目标分支（否则 commit 会落到别的分支）
-    assert.match(BRIDGE_SOURCE, /await ensureOnBranch\(git, branch\);/, 'pull/push 前必须切到目标分支');
-  });
 });
 
 describe('设置页接线（源码级）：分支固定 main、推送按钮、同步状态行', () => {
   // mod-settings-lean：分支输入 / 校验红字已删除，分支恒为 DEFAULT_BRANCH。
-  // 锚点仍是「页面 + 五个 section」的合并源码（页面仍持有 runAction），断言跟着新契约走。
   const PAGE = readSettingsSources();
 
   test('分支固定 main：无输入框/无校验红字，下发给内核与扩展设置都用 DEFAULT_BRANCH', () => {
@@ -494,23 +478,21 @@ describe('设置页接线（源码级）：分支固定 main、推送按钮、�
     assert.match(PAGE, /@State statusLine: string = '';/, '需要 statusLine 状态');
     assert.match(PAGE, /this\.statusLine = result\.message;/, '状态结果要落到界面');
     assert.match(PAGE, /Text\(this\.statusLine\)/, '状态行要渲染');
-    assert.match(PAGE, /await this\.refreshStatus\(true\);/, '动作成功后刷新本地状态');
+    assert.match(PAGE, /this\.refreshStatus\(true\);/, '动作成功后刷新本地状态');
     assert.match(PAGE, /this\.sync\.status\(!localOnly\)/, 'localOnly 时不发连通性探测');
-    assert.match(PAGE, /describePushReadiness\(this\.statusView\(\)\)/, '「能不能推」的说明来自纯函数');
   });
 
-  test('关于组不再渲染旧字段拼出的「上次推送成功」（R4）；版本与平台信息仍可见', () => {
-    const about = readFileSync(resolve(APP_ROOT, 'entry/src/main/ets/components/settings/AboutSection.ets'), 'utf8');
+  test('关于组不再渲染旧字段拼出的「上次推送成功」（R4）；版本仍可见', () => {
+    const about = readFileSync(resolve(APP_ROOT, 'entry/src/main/ets/pages/Settings.ets'), 'utf8');
     assert.doesNotMatch(about, /describeLastSyncOutcome\(/, '旧状态拼串点必须删除');
     assert.doesNotMatch(about, /上次推送成功|上次同步：/, '不再冒充权威同步结果');
-    assert.match(about, /Text\('版本 v' \+ APP_VERSION\)/, '关于组仍有版本行，不是空组头');
-    assert.match(about, /this\.HintLine\(this\.platformLine\)/, '平台信息行保留');
+    assert.match(about, /关于 · v\$\{APP_VERSION\}/, '关于组仍有版本行，不是空组头');
   });
 });
 
 describe('真实仓库：分支切换 + status 的 ahead/behind', () => {
   test('switchBranchTo：本地没有该分支时按 HEAD 建出并 checkout', async () => {
-    const { work, repoRoot, c2 } = makeRepoWithTwoCommits('dsh-branch-switch-');
+    const { work, repoRoot, c2 } = makeRepoWithTwoCommits('schedule-branch-switch-');
     const host = createFakeHost(repoRoot);
     const bridge = loadBridge(host);
     bridge.getInternalFs(); // 建立会话（repoRoot 生效）
@@ -532,7 +514,7 @@ describe('真实仓库：分支切换 + status 的 ahead/behind', () => {
   });
 
   test('status：ahead/behind/conflicts 从真实 refs 与提交历史算出', async () => {
-    const { work, repoRoot, c1, c2 } = makeRepoWithTwoCommits('dsh-branch-status-');
+    const { work, repoRoot, c1, c2 } = makeRepoWithTwoCommits('schedule-branch-status-');
     const host = createFakeHost(repoRoot);
     const bridge = loadBridge(host);
     bridge.getInternalFs();
@@ -587,7 +569,7 @@ describe('真实仓库：分支切换 + status 的 ahead/behind', () => {
   });
 
   test('status：工作区有改动时 changedCount 增加、conflicts 仍为 0（应用不 merge）', async () => {
-    const { repoRoot } = makeRepoWithTwoCommits('dsh-branch-dirty-');
+    const { repoRoot } = makeRepoWithTwoCommits('schedule-branch-dirty-');
     const host = createFakeHost(repoRoot);
     const bridge = loadBridge(host);
     bridge.getInternalFs();
@@ -605,7 +587,7 @@ describe('真实仓库：分支切换 + status 的 ahead/behind', () => {
   });
 
   test('status：分支不存在时 targetBranch 仍回显配置值（页面据此提示「首次推送会创建」）', async () => {
-    const { repoRoot } = makeRepoWithTwoCommits('dsh-branch-missing-');
+    const { repoRoot } = makeRepoWithTwoCommits('schedule-branch-missing-');
     const host = createFakeHost(repoRoot);
     const bridge = loadBridge(host);
     bridge.getInternalFs();
@@ -624,7 +606,7 @@ describe('真实仓库：分支切换 + status 的 ahead/behind', () => {
   });
 
   test('status：仓库还没初始化时也回显 targetBranch（ArkTS 侧据此给出可读提示，不读 null）', async () => {
-    const work = makeTempDir('dsh-branch-uninit-');
+    const work = makeTempDir('schedule-branch-uninit-');
     const repoRoot = toPosix(join(work, 'git-repo'));
     mkdirSync(repoRoot, { recursive: true });
     const host = createFakeHost(repoRoot);

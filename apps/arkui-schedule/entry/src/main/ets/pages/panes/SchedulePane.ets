@@ -1,14 +1,4 @@
 /**
- * 日程面板（mod-shell-schedule-pane / S3）：把原 pages/Index.ets 的日程正文原样迁入外壳分段。
- *
- * 真值来源：pages/Index.ets（保留为 fallback 路由，故意不删）。这里除以下五处外逐字复制：
- *   ① struct Index → export struct SchedulePane，并新增 id / active 两个 @Prop；
- *   ② 相对 import 从 ../ 改为 ../../（文件下沉到 pages/panes/）；
- *   ③ 删掉首页双 chat 格条（ChatEntries / openChats / ChatKind import）——
- *      外壳左侧导航轨已经提供本机 DSH 分段，页内双格条属于重复入口；
- *   ④ 根 Stack 增加 active → Visibility.Hidden 的保活接线（原 Home @Builder 的同一条契约）；
- *   ⑤ 删掉页头「⚙ 设置」动作与 openSettings()（mod-settings-entry-dedupe）：设置出口唯一 =
- *      导航轨页脚齿轮（ShellRail.SettingsRow → Home.openSettings()），错误态的「去设置」也一并移除。
  * 列表区仍由唯一一个 .layoutWeight(1) 的加权兄弟吃掉余量（fix-landscape-list 的横屏修法不回退）。
  * 下拉刷新（mod-fix-pull-refresh → mod-fix-pull-refresh-shared）：先前只在 WideBody 左栏补过
  * Refresh（横屏），竖屏真机实际走的是 CompactBody（内容宽 <840vp → 单列）。现在两栏共用同一个
@@ -25,14 +15,6 @@
  */
 /**
  * 主页：日期条 + 当日全部日程/未完成 两段 + 列表（左勾选 / 中标题+时间 / 右手迹）
- * + 「新建」主操作；页头没有设置动作。
- *
- * ## 页头动作收敛（mod-settings-entry-dedupe）
- * 页头曾经有「⚙ 设置」，与外壳左下角 `ShellRail` 的页脚齿轮重复（用户反馈：日程页右上角与
- * 主页左下角各有一个设置）。现在设置出口唯一 = 导航轨页脚齿轮 → `Home.openSettings()`；
- * 本面板页头只保留标题与副标题，主操作是「新建」。错误态也不再提供「去设置」按钮，
- * 需要改配置时用轨道齿轮。守卫测试：`tools/test/indexHeader.test.mjs`。
- *
  * ## 页头 AI 汇总入口已删除（用户反馈：点了没反应，但图标还占着位置）
  * AI 汇总本来就是**列表第一项**（`SummaryCard`，数据源 `summaryStore.read` / `generate`），
  * 页头再放一个 AI 汇总图标属于同一动作两处入口，且点了没有可见反馈。现在页头不放任何
@@ -42,7 +24,7 @@
  * 契约：BRIEF §3.5、`docs/CONTRACT.md` §3.4：
  * - 勾选完成 = `appendRecord` 追加一条同 id 新记录（ts=nowIso()），绝不改写历史行；
  * - 「AI 汇总」读当天 `ai_processed:false` 的记录，允许逐条取消勾选（结果面板里可「重选」）；
- * - 同步配置（仓库 / token / 含其他设备）在设置页；Git 操作由 app 自动完成，首页无手动同步按钮；
+ * - 同步配置（仓库 / token）在设置页；Git 操作由 app 自动完成，首页无手动同步按钮；
  * - 日历提醒功能已按用户要求删除（UI 侧调用点与文案已移除）。
  *
  * 布局：断点由 `PageLayout` 统一计算（`onAreaChange` + 方向），本页只做一处粗粒度分支
@@ -80,8 +62,6 @@
  *   ④ 网络恢复：present —— Home.subscribeNetworkRegain（Home.ets:322/387，2 s 防抖）；
  *   ⑤ 下拉手势：present —— Home.onGlobalPull（:443）/ Index.onPullRefresh / 本面板 onPullRefresh，
  *      三者共用同一个单飞协调器（model/homeGlobalRefresh.ts），不各起一个周期；
- *   ⑥ 桥就绪启动：present —— Index.onBridgeReady / 本面板 onBridgeReady 都走同一个 v2 周期
- *      （mod-app-refresh-v2-path：v1 `pullOnStartup()` 已从这两处移除）。
  *
  * 可观测性：本面板 onPullRefresh 的 runCycle 回调里有一行
  * `console.info('[sync-trigger] pull')`——协调器只对 leader 执行一次 runCycle，
@@ -122,9 +102,6 @@ import { summaryStore } from '../../services/summaryStore';
 import { settingsStore } from '../../services/settingsStore';
 import { deviceTimeZone, summarize } from '../../services/deepseek';
 import { PageLayout } from '../../components/PageLayout';
-import { GitBridgeHost } from '../../components/GitBridgeHost';
-import { syncController } from '../../services/syncController';
-import { webview } from '@kit.ArkWeb';
 import { RecordDetailView } from '../../components/RecordDetailView';
 import { RecordEditorView } from '../../components/RecordEditorView';
 import { RecordRow } from '../../components/RecordRow';
@@ -187,18 +164,9 @@ type HomeTab = 'today' | 'pending';
 @Component
 export struct SchedulePane {
   /**
-   * 深链 id（Home 的 router 参数）：预留给「按 id 打开指定日程」，当前仅保留对外契约、不消费。
-   */
-  @Prop deepLinkId: string = '';
-  /**
-   * 保活可见性：由 Home 按当前分段传入；根 Stack 据此在 Visible / Hidden 间切换（Hidden 不卸载，
-   * 本组件的 @State、滚动位置与选中态在分段切换后仍然保留）。
-   */
-  @Prop active: boolean = true;
-  /**
    * 页面重新显示信号（由 Home.onPageShow 每次 +1 转发）：@Watch 里消费一次性保存标记并重读列表。
    *
-   * shell 路由下本面板常驻在 Home 的 Stack 里（Visibility.Hidden 保活），框架不会调用它的
+   * shell 路由下本面板常驻在 Home 的 Stack 里，框架不会调用它的
    * onPageShow()；这是「保存返回 → 列表即时刷新」唯一的 show 触发源。只传一个单调递增的
    * 数字，不在外壳里替面板读盘 / 改筛选，单一事实来源仍是面板自己的 reload()。
    */
@@ -326,21 +294,6 @@ export struct SchedulePane {
     this.pendingTombstone = null;
   }
 
-  /** 隐藏桥就绪：走一次与自动周期同一条 v2 周期（不再跑 v1 pull）。 */
-  private onBridgeReady(controller: webview.WebviewController): void {
-    syncController.ensureStarted(controller).then(() => {
-      if (!syncController.isReady()) {
-        // 桥没真正就绪（注册失败等）：不做同步，只记录原因
-        console.info('[sync] bridge not ready, skip startup cycle');
-        return;
-      }
-      // mod-app-refresh-v2-path：这里原先调 v1 `syncController.pullOnStartup()`，只拉设备私有目录、
-      // 不做 union / commit / push，和自动周期是两条通道。现统一走 onPullRefresh() 的 v2 周期；
-      // 单飞协调器保证冷启动配额与下拉 / 回前台不会各起一个周期。
-      this.onPullRefresh();
-    });
-  }
-
   /**
    * 下拉刷新：跑一次 v2 同步周期（fetch → 门禁 → 并集 → 落盘 → commit → push），
    * 把本地待同步意图叠加在最新远端状态上推回去，随后重读列表与汇总。
@@ -351,7 +304,6 @@ export struct SchedulePane {
   private async onPullRefresh(): Promise<void> {
     // 与首页外壳下拉共用**同一把单飞闸 + 同一份在飞 Promise**（mod-home-global-refresh）。
     // 两个手势同时到达时第二个不另起周期也不被静默跳过，而是 await 同一结果；
-    // dots / 云端读回继承 Home.configure() 登记的那份，四个面仍按固定顺序各重读一次。
     await globalRefreshCoordinator.runOnce({
       markSyncing: (): void => {
         syncStatusStore.setSyncing();
@@ -1459,7 +1411,6 @@ export struct SchedulePane {
           onRetry: (): void => {
             this.generateSummary();
           },
-          // 设置出口唯一：导航轨页脚齿轮；错误态不提供第二个「去设置」入口。
           onOpenSettings: null
         })
       } else if (!this.hasSummary() && this.summaryError.length === 0 && !this.aiBusy) {
@@ -1879,7 +1830,7 @@ export struct SchedulePane {
     })
   }
 
-  /** 紧凑屏：日期条 → 模式 → 搜索/筛选 → 今日汇总块（列表第一项）→ 列表 → 撤销条 → 新建（对话入口由外壳导航轨承担）。 */
+  /** 紧凑屏：日期条 → 模式 → 搜索/筛选 → 今日汇总块（列表第一项）→ 列表 → 撤销条 → 新建。 */
   @Builder
   CompactBody() {
     Column({ space: SPACING.md }) {
@@ -1916,7 +1867,7 @@ export struct SchedulePane {
 
   /**
    * 宽屏/横屏：左右主从。
-   * 左栏（`masterPaneWidth` 360–420vp）= 日期条 + 模式 + 搜索/筛选 + 汇总块 + 列表 + 撤销条 + 新建（对话入口由外壳导航轨承担）；
+   * 左栏（`masterPaneWidth` 360–420vp）= 日期条 + 模式 + 搜索/筛选 + 汇总块 + 列表 + 撤销条 + 新建；
    * 右栏 = 详情 / 编辑 / 空态（点行切右栏内容，点「新建」右栏直接变表单）。
    */
   @Builder
@@ -2018,7 +1969,6 @@ export struct SchedulePane {
           onRetry: (): void => {
             this.runAi();
           },
-          // 设置出口唯一：导航轨页脚齿轮；错误态不提供第二个「去设置」入口。
           onOpenSettings: null
         })
       }
@@ -2191,7 +2141,14 @@ export struct SchedulePane {
       PageLayout({
         title: this.pageTitle(),
         subtitle: this.subtitleText(),
-        // 页头无动作：设置出口唯一 = 外壳导航轨页脚齿轮；AI 汇总只在列表第一项的汇总块。
+        headerActionTwo: '⚙ 设置',
+        onHeaderActionTwo: () =>
+        {
+          router.pushUrl({ url: 'pages/Settings' }).catch(() =>
+          {
+            promptAction.showToast({ message: '暂时无法打开设置' });
+          });
+        },
         onBreakpointChange: (breakpoint: string, widthVp: number) => {
           this.breakpoint = breakpoint;
           this.contentWidth = widthVp;
@@ -2224,24 +2181,8 @@ export struct SchedulePane {
       if (this.aiResultVisible) {
         this.AiResultPanel()
       }
-      // 同步/附件 zip 的隐藏桥（1×1、全透明、不参与交互）；就绪后做一次启动 pull
-      GitBridgeHost({
-        onReady: (controller: webview.WebviewController) => {
-          this.onBridgeReady(controller);
-        },
-        onFail: (message: string) => {
-          // 桥加载失败：记住原因（不抛），下拉刷新时会以可读文案返回
-          syncController.markBridgeFailed(message);
-        }
-      })
-        .width(1)
-        .height(1)
-        .opacity(0)
-        .position({ x: 0, y: 0 })
-        .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
     .height('100%')
-    .visibility(this.active ? Visibility.Visible : Visibility.Hidden)
   }
 }

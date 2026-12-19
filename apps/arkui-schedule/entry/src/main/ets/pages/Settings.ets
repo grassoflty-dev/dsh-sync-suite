@@ -1,54 +1,9 @@
-/**
- * 设置根页（mod-settings-root）：**恰好四行菜单**，每行 push 一个真实路由子页。
- *
- * 四行（顺序固定）：同步仓库 / 远程实例 / 数据导入导出 / 模型。
- * 本页**没有**删除实例的入口：删除挪到「远程实例」列表的每一行上（`pages/panes/InstancesPane.ets`，
- * 首页「远程 DSH」分段装配的也是同一个面板）；原先那个独立的删除子页 `pages/SettingsInstances` 已不存在。
- * 本页**不渲染任何 section body**：原长滚动的实现搬到
- * `components/settings/SettingsHost.ets`，由四个子页各自复用同一个 section 组件。
- *
- * 摘要只来自已持久化的真实状态：
- * - 同步仓库 = 仓库主机 + `已同步·HH:MM` / `失败：原因`（settingsStore 的 lastSyncAt / lastSyncError）；
- * - 远程实例 = `N 个实例`（instanceStore.list()）；
- * - 数据导入导出 = 上次导出 / 导入时刻或 `未导出`（AppStorage 中落盘成功后写入的时刻）；
- * - 模型 = `服务 · 模型`（settingsStore 的 aiProviderId / aiModel，走预设表取展示名）。
- *
- * 「关于」原本在长滚动里是一整节（版本 / 平台 / 深色模式 / 隐私弹层）。本模块按设计
- * 只在页脚保留版本号一行；其余内容随实现宿主留存、暂不挂在任何路由上，待后续模块
- * 单独安排落点（不在此处额外加行，也不伪造可点的空入口）。
- *
- * 设置入口仍是外壳 rail 齿轮唯一一处（Home.openSettings → pages/Settings），本页不再
- * 提供第二个设置入口；子页返回走 router.back() → 本页 → 外壳。
- *
- * mod-app-git-bridge-ready（真机冷启动两个缺陷的修法，判定全在 `model/bridgeReadiness.ts`）：
- * - 每一行**只有三种态**：`读取中…`（真的在飞）→ 值 / `读不到：…（typed 码）· 轻点本行重试`。
- *   读取自带预算，所以「读取中…」不可能无限挂着（旧实现 catch 里不写，行就永远停在占位）；
- * - 失败行的点击语义变成**重试本行**（不跳转），重试会清失败态、重新判一次内核就绪并重读；
- * - 「远程实例」行**读不到就说读不到**，绝不渲染 `0 个实例`（真机那次把 2 个实例显示成 0 个）。
- *
- * mod-app-settings-summary-resolve（新构建真机缺陷的修法，21:36 复测）：
- * - **症状**：外层两行永远停在「读取中…」（等 43 秒），typed 失败行一次都不出现，
- *   而同入口的子页健康、hilog 里没有任何 `E_*` 行。**结论**：数据层没坏，是**绑定**坏了。
- * - **根因**：行原先经 `@Builder MenuRow(title: string, summary: string, route: string)` **按值**
- *   传参。ArkUI 的 @Builder 参数是调用那一刻的快照，Text 节点的更新闭包里没有状态读取，
- *   于是 `@State` 改变不会重建那个 Text —— `applyRows()` 写了终态、屏幕仍停在初值。
- *   仓库内同族证据：`docs/VERIFICATION.md` §15.6.1 真机抓过同一形状（`@Builder HintLine(text)`
- *   按值传参不随 `@Prop` 重建），修法是让状态读取发生在节点闭包里。
- * - **修法**：行改成真子组件 `components/settings/MenuSummaryRow.ets`（`@Prop summary` /
- *   `@Prop retryable`），父 → @Prop → 子 Text 才是 ArkUI 跟踪的那条链。三态模型一字未改。
- * - **终态保证**：`bootstrap()` 的每一条出口（成功 / 超时 / 抛错 / 页面已销毁）都落到
- *   `applyRows()` / `settleFailed()`，且赋值段不再调用任何可能抛错的函数；`aboutToAppear`
- *   里的 Promise 一定挂 `.catch`（旧写法没有 void 也没有 catch，异步拒绝是静默的）。
- * - **重试**：`rowsBusy` 防重入；重试也有同一份预算，**重试又超时**时文案变成
- *   「第 N 次仍没读到：…（E_SETTINGS_READ_FAILED）」，不是悄悄退回「读取中…」。
- */
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { APP_VERSION } from '../common/version';
 import { DIVIDER, FONT, LINE_HEIGHT, SPACING } from '../common/uiTokens';
 import { settingsStore } from '../services/settingsStore';
 import type { ScheduleSettings } from '../services/settingsStore';
-import { instanceStore } from '../services/instanceStore';
 import { findProvider, defaultModelOf, modelsOf } from '../model/aiProvider';
 import type { AiModelOption } from '../model/aiProvider';
 import {
@@ -65,19 +20,13 @@ import { repoConfigStateOf, repoRowSummary } from '../model/repoConfigured';
 import { isRepoBlockedStatus } from '../model/homeGlobalRefresh';
 import { syncStatusStore } from '../services/syncStatusStore';
 import { syncController } from '../services/syncController';
-import { problemText } from '../model/instances';
-import type { InstanceProblem } from '../model/instances';
-// mod-app-git-bridge-ready：四行摘要的「读取中 → 值 / 失败」与「读不到 ≠ 空」全在纯模型里判定。
 import {
-  E_INSTANCES_READ_FAILED,
   E_SETTINGS_READ_FAILED,
-  instancesReadOf,
-  instancesRow,
   rowFailed,
   rowLoading,
   rowValue
 } from '../model/bridgeReadiness';
-import type { InstancesRead, RowView } from '../model/bridgeReadiness';
+import type { RowView } from '../model/bridgeReadiness';
 // mod-app-settings-summary-resolve：行的渲染绑定换成真组件；重试文案的「第几次」在纯模型里。
 import { MenuSummaryRow } from '../components/settings/MenuSummaryRow';
 import { nextAttemptOf, retryReasonOf } from '../model/summaryResolve';
@@ -138,9 +87,7 @@ function readSettingsWithinBudget(context: common.UIAbilityContext, budgetMs: nu
   });
 }
 
-/** 四行菜单的目标路由；`pages/Instances` 是既有顶层页，原样复用。 */
 const ROUTE_SYNC: string = 'pages/SettingsSync';
-const ROUTE_INSTANCES: string = 'pages/Instances';
 const ROUTE_DATA: string = 'pages/SettingsExportImport';
 const ROUTE_API: string = 'pages/SettingsApi';
 
@@ -149,13 +96,10 @@ const ROUTE_API: string = 'pages/SettingsApi';
 struct Settings {
   // 读取中给中性占位，绝不先写死「未配置」：prefs 尚未加载时的初值不是配置事实。
   @State repoSummary: string = '读取中…';
-  // 「读不到」绝不能显示成「0 个实例」：初值是「读取中…」，只有真的读到 0 条才报 0。
-  @State instanceSummary: string = '读取中…';
   @State dataSummary: string = '未导出';
   @State apiSummary: string = '未配置 · 未配置';
   /** 本行当前是否处于「读不到」态：是 → 点本行重试（不跳转），并显示行尾「重试」。 */
   @State repoRetryable: boolean = false;
-  @State instancesRetryable: boolean = false;
   /** 重试去抖：正在读时再点多下只算一次。 */
   private rowsBusy: boolean = false;
   /** 已完成的读取次数（0 = 首次；每点一次「重试」+1，成功后归零）。 */
@@ -165,10 +109,10 @@ struct Settings {
   /** 首次 onPageShow 与 aboutToAppear 同帧发生，跳过以免重复读盘；后续返回才重读。 */
   private firstShow: boolean = true;
 
-  aboutToAppear(): void {
-    // 显式挂 .catch：异步拒绝不许静默（旧写法 `this.bootstrap();` 既没有 void 也没有 catch，
-    // 一旦在预算武装之前抛错，两行就永远停在「读取中…」且没有任何 typed 文案上屏）。
-    this.bootstrap().catch((error: Object): void => {
+  aboutToAppear(): void
+  {
+    this.bootstrap().catch((error: Object): void =>
+    {
       this.settleFailed(error);
     });
   }
@@ -178,8 +122,6 @@ struct Settings {
   }
 
   /**
-   * 从任一子页 router.back() 回来时重读摘要：实例数与「读不到」态随子页里的改动即时更新
-   * （例如在「远程实例」列表里删掉一个实例后返回），不要求重启设置页。
    * 首次 show 由 aboutToAppear 已读，跳过一次避免重复读盘。
    */
   onPageShow(): void {
@@ -195,7 +137,7 @@ struct Settings {
   }
 
   /**
-   * 读一次持久化状态铺到四行摘要（**一定有结论**：值、或 typed 失败行）。
+   * 读一次持久化状态铺到三行摘要（**一定有结论**：值、或 typed 失败行）。
    *
    * 三条出口都落终态：读取本身永不 reject（超时 / 抛错都收成 `ok:false`），
    * 读取之外的意外异常由 `readRowsWithinBudget()` 的 try/catch 兜住，
@@ -222,36 +164,27 @@ struct Settings {
     }
   }
 
-  /** 把一次读取结论落到四行：成功给值（可带内核附注），失败给「读不到 + 原因 + 重试」。 */
+  /** 把一次读取结论落到三行：成功给值（可带内核附注），失败给「读不到 + 原因 + 重试」。 */
   private applyRows(read: RowRead): void {
     const note: string = this.engineNote();
     // 重试过的失败换一句话说（typed 码不变）：同一句重复上屏等于没说。
     const reason: string = retryReasonOf(this.retryAttempt, read.reason);
     if (!read.ok || read.settings === null) {
-      // 这次连设置都没读到，实例表根本没被读取：同样只能说「读不到」，不许退化成「0 个实例」。
-      this.writeRows(rowFailed(E_SETTINGS_READ_FAILED, reason, note), this.unreadInstancesView(note));
+      this.writeRows(rowFailed(E_SETTINGS_READ_FAILED, reason, note));
       return;
     }
     const settings: ScheduleSettings = read.settings;
-    this.writeRows(this.repoViewOf(settings, note), this.instancesViewOf(note));
+    this.writeRows(this.repoViewOf(settings, note));
     // 成功即归零：下一轮若再失败，文案从「首次」重新说起。
     this.retryAttempt = 0;
     this.apiSummary = this.apiSummaryOf(settings);
     this.dataSummary = this.dataSummaryOf();
   }
 
-  /**
-   * 两行终态的唯一写入口。
-   *
-   * 赋值段（这个方法体）里**不调用任何可能抛错的函数**：调用方先把两个 `RowView` 算完
-   * （各自的细节读取都在自己的 try/catch 里降级成 typed 失败行），再进来一次性落状态。
-   * 这样「两行一定会离开在飞态」是从代码形状上可判定的，不靠运气。
-   */
-  private writeRows(repoView: RowView, instanceView: RowView): void {
+  private writeRows(repoView: RowView): void
+  {
     this.repoSummary = repoView.text;
     this.repoRetryable = repoView.canRetry;
-    this.instanceSummary = instanceView.text;
-    this.instancesRetryable = instanceView.canRetry;
   }
 
   /** 「同步仓库」行：值来自 settingsStore + syncStatusStore + repoConfigured（与子页同一套事实）。 */
@@ -270,29 +203,7 @@ struct Settings {
     }
   }
 
-  /** 「远程实例」行：「读不到」与「空」是两件事，判定在纯模型 instancesReadOf / instancesRow 里。 */
-  private instancesViewOf(note: string): RowView {
-    try {
-      const count: number = instanceStore.list().length;
-      const problem: InstanceProblem = instanceStore.lastProblem();
-      const read2: InstancesRead = instancesReadOf(count, problem, problemText(problem));
-      return instancesRow(read2, note);
-    } catch (error) {
-      return this.unreadInstancesViewWith(describeReadFailure(error), note);
-    }
-  }
-
-  /** 设置都没读到时的实例行：明确说「这次读取没有完成」，绝不写成 0 条。 */
-  private unreadInstancesView(note: string): RowView {
-    return this.unreadInstancesViewWith('这次读取没有完成（设置也没读到）', note);
-  }
-
-  private unreadInstancesViewWith(reason: string, note: string): RowView {
-    const unread: InstancesRead = instancesReadOf(0, 'E_STORAGE_UNAVAILABLE', reason);
-    return instancesRow(unread, note);
-  }
-
-  /** 「模型」行：源 / 模型展示名；算不出来就保留上一次的值（不把这两行拖回占位）。 */
+  /** 「模型」行：源 / 模型展示名；算不出来就保留上一次的值。 */
   private apiSummaryOf(settings: ScheduleSettings): string {
     try {
       return apiRowSummary(
@@ -318,18 +229,9 @@ struct Settings {
     }
   }
 
-  /**
-   * 兜底终态：**任何**意外拒绝（`bootstrap()` 之外也没想到的路径）都把两行写成 typed 失败行。
-   *
-   * 这一段刻意不调用 `repoViewOf()` / `instancesViewOf()` 之类可能再次抛错的函数，
-   * 只用纯模型拼两句文案：兜底本身不许再有失败模式。
-   */
   private settleFailed(error: Object): void {
     const reason: string = retryReasonOf(this.retryAttempt, describeReadFailure(error));
-    this.writeRows(
-      rowFailed(E_SETTINGS_READ_FAILED, reason, ''),
-      rowFailed(E_INSTANCES_READ_FAILED, reason, '')
-    );
+    this.writeRows(rowFailed(E_SETTINGS_READ_FAILED, reason, ''));
   }
 
   /**
@@ -350,9 +252,7 @@ struct Settings {
     this.retryAttempt = nextAttemptOf(this.retryAttempt);
     const loading: RowView = rowLoading();
     this.repoSummary = loading.text;
-    this.instanceSummary = loading.text;
     this.repoRetryable = false;
-    this.instancesRetryable = false;
     try {
       await this.bootstrap();
     } catch (error) {
@@ -416,9 +316,6 @@ struct Settings {
     if (route === ROUTE_SYNC) {
       return this.repoRetryable;
     }
-    if (route === ROUTE_INSTANCES) {
-      return this.instancesRetryable;
-    }
     return false;
   }
 
@@ -431,27 +328,16 @@ struct Settings {
           router.back();
         }
       }) {
-        Scroll() {
-          Column({ space: SPACING.md }) {
-            // 四行都是真子组件 + @Prop（不是 @Builder 按值传参）：摘要 @State 变化时，
-            // 父 → @Prop → 子 Text 这条链会被 ArkUI 跟踪，行才会真的刷新。
+        Scroll()
+        {
+          Column({ space: SPACING.md })
+          {
             MenuSummaryRow({
               title: '同步仓库',
               summary: this.repoSummary,
               retryable: this.repoRetryable,
               onTap: () => {
                 this.push(ROUTE_SYNC);
-              }
-            })
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
-            MenuSummaryRow({
-              title: '远程实例',
-              summary: this.instanceSummary,
-              retryable: this.instancesRetryable,
-              onTap: () => {
-                this.push(ROUTE_INSTANCES);
               }
             })
             Divider()

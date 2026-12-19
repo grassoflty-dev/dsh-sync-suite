@@ -1,200 +1,69 @@
-# DSH 同步套件（dsh-sync-suite）
+# 日程
 
-两条工程线的交付仓库：
+平板用于编辑日程、手写、OCR 和 AI 汇总。DSH 与 Codex 各有一个可独立安装的插件，支持按日期查看、添加、修改日程和切换完成状态。三端使用同一个**私有日程仓库**的 `main` 分支，代码仓库与日程仓库分开。
 
-| 交付物 | 路径 | 说明 |
-| --- | --- | --- |
-| DSH 配置同步插件 | `packages/dsh-dots/` | 把 DSH profile 配置打成设备快照推到自建 Git 仓库，支持跨设备 fail-closed 恢复 |
-| ArkUI-X DSH-Dots | `apps/arkui-schedule/` | HarmonyOS + Android 同一份 ArkTS；四字段日程、分页手写 + 串行 OCR、AI 汇总、Git 同步 |
+## 接入已有日程
 
-需求基准：[`BRIEF.md`](BRIEF.md)。接口与数据契约：[`docs/DATA-CONTRACT.md`](docs/DATA-CONTRACT.md)；
-架构与安全边界：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)；验收证据：[`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+1. 在平板「日程 → 设置 → 同步仓库」确认私有 Git 仓库。沿用原应用包名和签名覆盖升级，保留原有数据。不要卸载或清空应用数据。
+2. 桌面安装 Git 和 Node.js 22 或更新版。使用系统 Git 凭据管理器完成认证。先在本机确认可读取私有仓库的 `main`，编辑还需要写权限。
+3. 在当前用户主目录新建 `.schedule-git.json`，只填仓库地址。也可以在宿主进程环境中设置 `SCHEDULE_GIT_URL`，该变量优先。地址不要含令牌、用户名密码或查询参数。HTTPS 可与平板共用，桌面还接受 SSH 和本机裸仓库路径。
 
-## 快速开始
+```json
+{
+  "url": "https://github.com/OWNER/PRIVATE-CALENDAR.git"
+}
+```
+
+替换示例地址。平板支持 GitHub 和 Gitee 标准 HTTPS 地址。插件远端写入前通过系统 Git 凭据管理器获取该仓库 HTTPS 凭据，向对应平台的仓库 API 验证其为私有。SSH 用户也需要配置同一仓库的 HTTPS 凭据。无法确认时停止写入。本机裸仓库由用户自行管理访问权限。插件不导入平板密钥或旧宿主配置。Git 会读取仓库对象，宿主模型可以看到工具返回的日程文字，请先确认仓库及宿主服务的隐私设置。手写原图不作为工具结果返回。只有主动使用平板 AI 汇总时才需要配置其模型服务，请核对发送的正文和 OCR 文本。
+
+## 分别安装插件
+
+以下命令从本项目根目录的 PowerShell 运行。两个插件均包含所需的 `lib`，可单独安装。旧版配置同步插件须先从宿主所用配置中停用，避免旧进程继续写入原仓库。
+
+### Codex
 
 ```powershell
-# 依赖（仅开发期 TypeScript，插件运行时零依赖）
-pnpm install
+codex plugin marketplace add (Get-Location).Path
+codex plugin add git-schedule@schedule-local
+codex plugin list
+codex mcp list
+```
 
-# 构建：插件 tsc + 客户端模块拷贝 + 应用纯逻辑编译 + node --check
+重新打开会话，确认 `git-schedule` 插件与 `schedule` 本地 MCP 服务启用。使用独立分发包时先解压 `codex-schedule.tgz`，在包含 `.agents` 的解压目录执行以上命令。
+
+### DSH
+
+使用已有 tools 服务的配置。示例采用 web 配置，在插件管理界面添加本地目录 `packages/dsh-schedule`，或执行以下命令后重启相应宿主。
+
+```powershell
+dsh plugin --profile web add "link:$((Resolve-Path ./packages/dsh-schedule).Path)"
+```
+
+使用独立分发包时链接解压后含 `cordis.patch.yml` 的目录。安装和重启只针对使用此插件的产品宿主。
+
+## 查看和编辑
+
+可以说“查看 2026-12-12 的日程”，确认记录后再说“将这一项标为完成，确认同步到我的私有日程仓库”。工具 `schedule_list` 查询指定日期，`schedule_add` 新增，`schedule_edit` 根据查询返回的 `id` 和 `revision` 修改标题、正文、作者或完成状态。编辑不会移动记录日期，也不替换手写媒体。
+
+每次查询会重新获取远端版本。每次写入需用户授权同步，生成一次普通提交并推送到日程仓库。另一宿主再次查询、平板完成同步后可见。版本冲突或推送未确认时先重新读取并核对，不自动覆盖或重复新增。未联网时桌面插件不会报告写入成功。
+
+## 数据格式和清理
+
+- [时间线格式](docs/DATA-CONTRACT-v2.md) 使用 `timeline/schema.json` 和 `timeline/YYYY-MM-DD/records.json`。已使用 v2 的平板无需迁移。空仓库首次添加时自动创建 v2 标记。非空且无标记时桌面拒绝写入。
+- 若只有旧版 `devices/*/schedules`，先备份并在独立副本运行 `node tools/migrate-v1-to-v2.mjs --repo <副本目录> --dry-run`，核实后用 `--apply` 转换。旧媒体另用 `node tools/migrate-media-v1-to-v2.mjs --help` 查看转换步骤。核对记录、媒体和删除账本，再决定是否发布迁移结果。
+- 旧备份格式仅保留导入兼容。正常同步不清理聊天、配置或其他非日程文件。清理前先停用旧写入方，在干净的专用日程仓库运行 `node tools/retire-chat.mjs <目录>` 查看五个目录的总文件数及当前提交号。仅在核对目标和获得授权后追加 `--stage <完整提交号>`。它只在该工作副本暂存删除，不提交、不推送、不清除历史版本。撤销暂存删除前确认文件无人另行修改。
+- 当前开发与使用说明以本文、[产品范围](BRIEF.md)、[架构](docs/ARCHITECTURE.md) 和 [运行手册](docs/RUNBOOK.md) 为准。其他批次、评审、交接与旧设计文档仅为历史记录。
+
+## 本地构建与测试
+
+```powershell
+pnpm install --frozen-lockfile
 pnpm build
-
-# 测试（Node 24 的 --test 需要 glob，目录形式会报 MODULE_NOT_FOUND）
-node --test "packages/dsh-dots/test/*.test.mjs"
-node --test "apps/arkui-schedule/tools/test/*.test.mjs"
-# 或一次跑全部（217 项）
+pnpm typecheck
 pnpm test
-
-# 应用静态校验
-node apps/arkui-schedule/tools/validate-app.mjs
+pnpm validate
+Set-Location apps/arkui-schedule
+./tools/build-harmony.ps1 -BuildMode release
 ```
 
-## 插件安装（两条路径，由用户/Lead 执行）
-
-> 前置：`packages/dsh-dots/dist/` **必须已在仓库里**（本仓库已提交）。链接安装不会执行构建，
-> 若 `dist/` 缺失，设置页不会出现（`exports["./client"]` 指向空文件）。
-
-**① GUI「Plugins → Add plugin」选本地目录（推荐，链接安装）**
-
-在 DSH Web GUI 的插件管理里添加插件并选择目录：
-
-```
-C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite\packages\dsh-dots
-```
-
-等价 CLI（若你的环境允许）：
-
-```powershell
-dsh plugin --profile web add link:C:\Users\GWL\Desktop\itwillclaude\dsh-sync-suite\packages\dsh-dots
-```
-
-**② 发布到 GitHub 后走安全启动器（npm/GitHub 来源）**
-
-安全启动器只接受 npm 包名或 `github:owner/repo`，**不接受本地目录**：
-
-```powershell
-# 先把本仓库推到 GitHub（含 dist/），然后在 DSH 运行时执行：
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3080/dsh-safe-launch/install-plugin `
-  -ContentType 'application/json' -Body '{"source":"github:<owner>/<repo>"}'
-# 返回 {ok:true,jobId} 后轮询：
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:3080/dsh-safe-launch/job `
-  -ContentType 'application/json' -Body '{"id":"<jobId>"}'
-```
-
-若 `127.0.0.1:3080` 不在线，请先启动 DSH，**不要**绕过安全启动器直接改
-`~\.dsh\profiles\**` 或用 pnpm 操作 profile（跳过金丝雀启动测试）。
-
-安装后在 Web GUI「设置 → 配置同步（Git）」中填写仓库地址、设备标识与 token（HTTPS）。
-安全说明：
-
-- token 只存 `%USERPROFILE%\.dsh\dots\credentials.json`（0600），不进同步载荷；
-- 所有 provider/MCP/patch 载荷在采集阶段脱敏为 `__SECRET__`，恢复时用本地同名值回填；
-- 恢复必须 `confirm:true` + 逐条勾选，写前自动快照（保留 10 份），写后 SHA-256 校验，失败回滚；
-- 永不 force push；非 fast-forward 先 `pull --rebase` 最多重试 2 次。
-
-## 仓库初始化（自建 GitHub/Gitee 私有仓库）
-
-```powershell
-node tools/init-remote-repo.mjs --dir C:\Users\GWL\dsh-sync-repo
-# 按脚本输出把该目录推到你的私有仓库；插件设置里填同一个 repoUrl
-```
-
-## 应用构建（已实测：DevEco Studio 26.0.0.865 + HarmonyOS SDK 26.0.0）
-
-本机已用官方 IDE 工具链真实构建通过（HAP 未签名）：
-
-```powershell
-# 环境（DevEco 装在 D 盘；换路径时改这两个变量即可）
-$env:DEVECO_CLI_STUDIO_PATH = 'D:\A-DevEco\DevEco Studio'
-$env:DEVECO_SDK_HOME = 'D:\A-DevEco\DevEco Studio\sdk'
-
-# 构建（devecocli 来自官方 npm 包 @deveco/deveco-cli）
-cd apps\arkui-schedule
-devecocli build --product default        # => BUILD SUCCESSFUL，产物 entry/build/default/outputs/default/entry-default-unsigned.hap
-
-# 边用电脑边构建（限制 4/12 核 + BelowNormal）
-powershell -File .\tools\build-harmony.ps1 -Cores 4
-```
-
-两种构建模式（同一份 ArkTS 源码，产物不同）：
-
-```powershell
-node tools\set-build-mode.mjs --check          # 当前模式
-node tools\set-build-mode.mjs --mode harmony   # 鸿蒙 HAP：entry = src/main + src/harmony
-node tools\set-build-mode.mjs --mode arkui-x   # 安卓 APK：entry = src/main（无手写/OCR）
-```
-
-**安卓 APK（ArkUI-X，已实测）**：
-
-```powershell
-$sdk = "$env:LOCALAPPDATA\ArkUI-X\Sdk\26.0.0\arkui-x"       # DevEco 插件下载的 ArkUI-X SDK 26.0.0.28
-$env:PATH = "$sdk\toolchains\bin;D:\A-DevEco\DevEco Studio\tools\node;$env:PATH"
-$env:JAVA_HOME = 'D:\jdk17\jdk-17'                           # Gradle 8.4 不能用 DevEco 自带 JDK 25
-$env:ANDROID_HOME = 'D:\android-sdk'
-node tools\set-build-mode.mjs --mode arkui-x
-ace build apk --debug     # => BUILD SUCCESSFUL，产物 .arkui-x/android/app/build/outputs/apk/debug/app-debug.apk
-```
-
-已产出：`dist-android/arkui-schedule-android-debug.apk`（50.84 MB，含 ArkUI-X 运行库，无手写/OCR 代码）。
-详细步骤、踩坑与证据见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) §8（鸿蒙）、§9（安卓）。
-
-**鸿蒙真机安装（已实测：MLR-AL00 / API 26）**：
-
-```powershell
-# 前置：AGC 里已有应用 + 调试证书 + 已登记设备 UDID + 调试 Profile
-# （没有的话 devecocli 会报 DEVICE_MISSING，见 docs/VERIFICATION.md §10.2）
-
-cd apps\arkui-schedule
-
-# 1) 构建（产出未签名 HAP）
-powershell -File tools\build-harmony.ps1 -Cores 4     # => entry\build\default\outputs\default\entry-default-unsigned.hap
-
-# 2) 签名（二选一）
-#    a. 自动签名：devecocli 从 AGC 取材料，写 signingConfigs + %USERPROFILE%\.ohos\config\
-#       产物是 entry-default-signed.hap
-devecocli signature generate --product default --force
-#    b. 离线签名：仓库内 signing/ 材料 + 明文口令，不改 build-profile.json5
-#       （hvigor 只认 DevEco 加密口令，明文会报 00303116，所以走离线脚本）
-#       产物是 entry-default-unsigned-signed.hap
-powershell -File tools\sign-hap.ps1
-
-# 3) 安装（换了签名身份要先 uninstall，否则 install sign info inconsistent）
-hdc -t 6MFBB25C27205131 install -r entry\build\default\outputs\default\entry-default-unsigned-signed.hap
-
-# 4) 启动
-hdc -t 6MFBB25C27205131 shell aa start -a EntryAbility -b com.itwill.schedule
-
-# 5) 看日志（hilog 无 jscrash 即视为启动正常；hdc install 失败时退出码仍为 0，要看输出文本）
-hdc -t 6MFBB25C27205131 shell hilog -r
-hdc -t 6MFBB25C27205131 shell aa start -a EntryAbility -b com.itwill.schedule
-hdc -t 6MFBB25C27205131 shell hilog -x
-```
-
-已产出：`apps/arkui-schedule/dist-harmony/arkui-schedule-harmony-debug-signed.hap`（953,791 B，调试签名，
-只能装到 AGC 已登记 UDID 的 `MLR-AL00`；HAP 与 APK 一样属构建产物，按 `.gitignore` 不入库）。
-
-签名材料在 `apps/arkui-schedule/signing/`，证书/Profile 与设备 UDID 绑定，细节与踩坑见
-[`docs/VERIFICATION.md`](docs/VERIFICATION.md) §10。
-
-**正文手写怎么用（鸿蒙，真机已验）**：
-
-1. 新建/编辑日程 → 正文右上「手写板」进入；
-2. 顶部工具条 9 个位置：`[笔形▾] [粗细▾] [颜色▾] [橡皮] [手动框] [撤销] [重做] [− n/m +] [完成]`，
-   点带 ▾ 的按钮弹出二级面板（笔形 5 种 / 粗细 5 档 / 颜色 5 色）；
-3. 需要"只存原图、不做识别"的内容（图表、公式）→ 点「手动框」，在画布上拖出矩形（可拖动、调大小、删除，一页可多个框）；
-4. 全部页写完后点一次「完成」：系统**先把每页原始截图落盘**到 `attachments/<sha256>.png`，
-   再把框内区域填白、对遮罩图统一 OCR，正文里框的位置插入 `[图表/公式: 查看手迹 · 第N页·区域K]`；
-5. `− n/m +` 是页控制：`−` 删除当前页（两次确认），`+` 在当前页之后插入空白页（上限 10 页）。
-6. 首次进入会弹一次说明（之后不再出现）；识别进度用 toast，不常驻占屏。
-
-细节与真机证据见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) §11–§12。
-
-## 目录
-
-```
-docs/            ARCHITECTURE / DATA-CONTRACT / CONTRACT / VERIFICATION
-packages/dsh-dots/
-  src/           host（TypeScript）+ client.js（ModuleLoader 纯 JS）
-  dist/          构建产物（提交进仓库，安装后无需构建）
-  locale/        en.json / zh.json
-  test/          node --test（真实临时 Git 裸仓库集成测试）
-apps/arkui-schedule/
-  entry/src/main/ets/{pages,components,model,common,services}
-  entry/src/harmony/ets  鸿蒙覆盖层（手写/OCR/提醒）
-  entry/src/android/ets  Android 覆盖层
-  entry/src/main/resources/rawfile/git  isomorphic-git + 文件/HTTP 桥
-  tools/         tsc 类型检查、validate-app.mjs、纯逻辑测试
-tools/           build.mjs / init-remote-repo.mjs
-```
-
-## 测试覆盖（摘要）
-
-- 插件：patch 逐条合并保注释/`!!js`/本地独有、secret 脱敏与回填、`confirm:true` 门禁、SHA 校验失败回滚、
-  插件清单 MERGE-only 不降级、临时裸仓库 + 真实 git 的 push→pull→preview→apply→rollback 全链路。
-- 应用：JSONL 编解码与折叠、SHA-256、AI 载荷构建、分页 0→N 拼接、附件命名、平台门控、JSON5/import/
-  main_pages/Android 门控/`@crossplatform`/rawfile 静态校验。
-
-## 边界
-
-- 不修改 `~/.dsh/profiles/**`、不调用 `plugin_manager`、不对 profile 执行 pnpm —— 插件安装与 GUI 验证由 Lead 执行。
-- 本机无法验证：DevEco 编译、真机 OCR/提醒、AGC 权限、真实 GitHub/Gitee 认证（测试用本地裸仓库）。
+宿主公共逻辑在 `packages/schedule-core`，日期和日程算法直接来自平板源码。修改后运行 `pnpm build` 生成两个独立插件的运行文件。测试使用临时本地仓库，模拟推送并用本地 fetch 校验提交，不访问用户仓库。HarmonyOS 构建需要安装 DevEco Studio。

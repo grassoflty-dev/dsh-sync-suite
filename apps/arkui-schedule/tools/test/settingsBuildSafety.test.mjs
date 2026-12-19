@@ -294,11 +294,11 @@ describe('构建期 fs 安全：行为断言（注入 ENOTDIR / ENOENT / EACCES 
       onEvent: () => {},
       onHttpResult: () => {}
     };
-    globalThis.dshGitHost = host;
-    delete globalThis.DshGitBridge;
+    globalThis.scheduleGitHost = host;
+    delete globalThis.ScheduleGitBridge;
     vm.runInThisContext(readFileSync(BRIDGE_PATH, 'utf8'), { filename: BRIDGE_PATH });
 
-    const fsAdapter = globalThis.DshGitBridge.getInternalFs();
+    const fsAdapter = globalThis.ScheduleGitBridge.getInternalFs();
     const attempt = fsAdapter.readdir('/repo/.git/refs');
     assert.equal(typeof attempt.then, 'function', 'fs.readdir 必须返回 Promise，不能同步抛');
     await assert.rejects(
@@ -309,7 +309,7 @@ describe('构建期 fs 安全：行为断言（注入 ENOTDIR / ENOENT / EACCES 
       },
       '必须是 rejected promise，绝不能 resolve 成 []'
     );
-    delete globalThis.DshGitBridge;
+    delete globalThis.ScheduleGitBridge;
   });
 });
 
@@ -347,8 +347,6 @@ describe('构建期 fs 安全：静态断言（列出检查过的调用点）', 
     assert.ok(mkdirpBody.includes('safeCall<fs.Stat>') && mkdirpBody.includes('safeCall<void>'), 'mkdirp 的 stat 与 mkdir 都要走 typed 层');
     assert.equal(/\btry\s*\{/.test(mkdirpBody), false, 'mkdirp 不再靠散落的 try/catch');
 
-    assert.match(service, /const listed: FsListResult = this\.readdirTyped\(dir\);/,
-      '身份/遗留目录扫描必须走 typed 列举，不能假设目录存在');
   });
 
   test('S-3 逐调用点结构守卫：每个 fs.*Sync 调用都落在 try 块或 typed 包装内（附完整行数清单）', () => {
@@ -359,8 +357,8 @@ describe('构建期 fs 安全：静态断言（列出检查过的调用点）', 
     // 完整清单随测试输出，便于评审核对「逐个调用点」而不是「按方法抽样」。
     console.log(`S-3 调用点清单（${sites.length} 处）：` +
       sites.map((site) => `${site.line}:${site.call}`).join(', '));
-    assert.equal(sites.length, 24,
-      `fs.*Sync 调用点数变化（期望 24，实际 ${sites.length}）——新增/删除都必须同步更新本守卫`);
+    assert.equal(sites.length, 15,
+      `fs.*Sync 调用点数变化（期望 15，实际 ${sites.length}）——新增/删除都必须同步更新本守卫`);
 
     for (const site of sites) {
       assert.ok(site.inTry || site.inWrapper,
@@ -382,7 +380,7 @@ describe('构建期 fs 安全：静态断言（列出检查过的调用点）', 
   test('S-5 masker 注入回归：模板插值内 / 普通语句内的 fs 调用都必须被枚举且判为未守卫', () => {
     const baseline = analyzeFsSites(service);
     assert.equal(baseline.mask.balanced, true);
-    assert.equal(baseline.sites.length, 24, '当前文件的调用点数在插值保真遮蔽下仍是 24');
+    assert.equal(baseline.sites.length, 15, '当前文件的调用点数在插值保真遮蔽下仍是 15');
 
     const lines = service.split('\n');
     const anchor = lines.findIndex((line) => line.includes('宿主代理：文件系统（同步）'));

@@ -297,6 +297,7 @@ describe('parseV2Manifest：schema 标记与字段形状的 fail-closed', () => 
     }
     const valid = buildV2Manifest({ from: '2026-11-19', to: '2026-11-19', exportedAt: '', days: [], media: [] });
     const wrongKind = parseV2Manifest(valid.replace(V2_BUNDLE_KIND, 'other-kind'));
+    assert.equal(parseV2Manifest(valid.replace(V2_BUNDLE_KIND, 'dsh-schedule-v2')).ok, true);
     assert.equal(wrongKind.code, V2_REFUSAL_BUNDLE_CORRUPT);
   });
 

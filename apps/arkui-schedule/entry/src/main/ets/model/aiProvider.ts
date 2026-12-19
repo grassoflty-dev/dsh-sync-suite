@@ -1,7 +1,6 @@
 /**
  * 多 AI 源的预设表与归一逻辑（纯逻辑：零 SDK import，Node 可直接跑）。
  *
- * 参考 DSH 的 LLM 路由：具名 provider + 模型列表 + 凭据引用。用户只选「源 + 模型」，
  * 密钥单独存（`settingsStore.aiKey`），换源不必重填 key，也不必手抄一堆端点字段。
  *
  * 预设源全部是 **OpenAI 兼容的 API Key 模式**（含 codex，走 api.openai.com，不是 ChatGPT 订阅登录）；

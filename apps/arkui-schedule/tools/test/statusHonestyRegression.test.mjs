@@ -206,7 +206,6 @@ test('H8 源码形状：用户可见状态文案只有一个渲染器', () => {
   assert.match(renderer, /legacyLastSyncAt/);
   assert.equal(/\$\{[^}]*legacyLastSyncAt/.test(renderer), false,
     '唯一渲染器也不得把 legacyLastSyncAt 插进文案');
-  // 页面本地失败写入必须同时落权威 store，否则新失败不会驱动状态行。
-  assert.match(page, /syncStatusStore\.setFailed\(reason\)/);
-  assert.match(page, /syncStatusStore\.setSynced\(new Date\(\)\)/);
+  assert.doesNotMatch(page, /syncStatusStore\.set(?:Failed|Synced)\(/);
+  assert.match(readEts('pages/Home.ets'), /syncStatusStore\.fromCycle\(result, new Date\(\)\)/);
 });

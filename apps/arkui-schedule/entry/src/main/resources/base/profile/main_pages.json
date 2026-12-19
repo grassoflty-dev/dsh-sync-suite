@@ -1,16 +1,12 @@
 {
   "src": [
-    "pages/Index",
+    "pages/Home",
     "pages/Edit",
     "pages/Detail",
     "pages/Settings",
     "pages/SettingsSync",
     "pages/SettingsExportImport",
     "pages/SettingsApi",
-    "pages/RemoteControl",
-    "pages/Instances",
-    "pages/Chats",
-    "pages/ChatDetail",
-    "pages/Home"
+    "pages/Index"
   ]
 }
