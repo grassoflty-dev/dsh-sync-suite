@@ -15,6 +15,7 @@ import {
   chatPayloadExists,
   indexEntryOf,
   isPublishablePresetHeader,
+  presetGateAllows,
   isValidChatIndexLine,
   readChatIndex,
   readHiddenChatIds,
@@ -53,6 +54,7 @@ export {
   chatPayloadExists,
   indexEntryOf,
   isPublishablePresetHeader,
+  presetGateAllows,
   isValidChatIndexLine,
   readChatIndex,
   readHiddenChatIds,
@@ -339,7 +341,7 @@ export async function selectAutoExportCandidates(
       const events = await (options.readEvents ?? readSessionEvents)(info.file)
       // 第一道 allow-list：只在会话首行 header 上做 preset 全等，不猜路径/标题。
       // work 会话连 buildChatExport 都不调用；零轮的 chat / dots 会话照常进入门控。
-      if (!isPublishablePresetHeader(events.header)) {
+      if (!presetGateAllows(events.header, events.events)) {
         selection.skippedWork += 1
         continue
       }
@@ -348,7 +350,7 @@ export async function selectAutoExportCandidates(
       const entry = indexEntryOf(options.index, built.id)
       const exists = await chatPayloadExists(options.workDir, built.id)
       // 第二道 allow-list：变更门控在 exportChats.ts 里用同一个谓词再验一次这份 header。
-      const decision = shouldExportChat(built, entry, exists, events.header)
+      const decision = shouldExportChat(built, entry, exists, events.header, events.events)
       if (decision.action === 'skip') {
         selection.skippedUnchanged += 1
         continue

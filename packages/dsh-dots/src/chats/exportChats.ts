@@ -130,6 +130,84 @@ export function isPublishablePresetHeader(header: SessionHeader | null | undefin
   return PUBLISHABLE_PRESET_IDS.includes(preset)
 }
 
+/**
+ * b77 修复：有效 preset（rc.3 语义）。
+ *
+ * rc.3 的 `header.agentPreset` 只是**创建时的默认值**（UI 空白会话一般是 `standard`）；
+ * 用户在新会话预设 chip 上选的 preset 记在后续 `agent-preset/selected` 事件（`data.agentPreset`）。
+ * 宿主在会话开始后拒绝再切换 preset（`agent-preset/locked`），因此最后一条选择就是整个会话的组成。
+ * 扫描顺序与 DSH 投影一致：header 初值 → 逐条 `agent-preset/selected` 覆盖；非字符串 → 视为 null。
+ * 旧实现只看 header，把 UI 建的所有 chat/dots 会话都当成 work 跳过（永不发布）。
+ */
+export function effectivePresetOf(header: SessionHeader | null | undefined, events: unknown): string | null {
+  let effective: unknown = header !== null && header !== undefined && typeof header === 'object'
+    ? (header as { agentPreset?: unknown }).agentPreset
+    : null
+  if (Array.isArray(events)) {
+    for (const raw of events) {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const event = raw as Record<string, unknown>
+      if (event.type !== 'agent-preset/selected') continue
+      const data = event.data
+      const preset = data !== null && typeof data === 'object' && !Array.isArray(data)
+        ? (data as Record<string, unknown>).agentPreset
+        : null
+      effective = typeof preset === 'string' ? preset : null
+    }
+  }
+  return typeof effective === 'string' ? effective : null
+}
+
+/** 有效 preset 的发布白名单判定（与 `isPublishablePresetHeader` 同一张表，不另写成员判断）。 */
+export function isPublishablePreset(preset: string | null | undefined): boolean {
+  return typeof preset === 'string' && PUBLISHABLE_PRESET_IDS.includes(preset)
+}
+
+/** 开始产生会话内容的事件类型：见到其中任一条后，宿主即拒绝再切 preset（agent-preset/locked）。 */
+const COMPOSITION_START_TYPES: readonly string[] = Object.freeze([
+  'turn/start', 'user/message', 'assistant/message', 'assistant/attempt', 'tool/call', 'step/start',
+])
+
+/**
+ * b77：**内容开始前**生效的 preset（header 初值 → 其后的 agent-preset/selected，直到第一条内容/回合事件）。
+ * 无内容事件（零轮会话）时等于最终有效 preset。
+ */
+export function initialPresetOf(header: SessionHeader | null | undefined, events: unknown): string | null {
+  let current: unknown = header !== null && header !== undefined && typeof header === 'object'
+    ? (header as { agentPreset?: unknown }).agentPreset
+    : null
+  if (Array.isArray(events)) {
+    for (const raw of events) {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const event = raw as Record<string, unknown>
+      const type = typeof event.type === 'string' ? event.type : ''
+      if (COMPOSITION_START_TYPES.includes(type)) break
+      if (type !== 'agent-preset/selected') continue
+      const data = event.data
+      const preset = data !== null && typeof data === 'object' && !Array.isArray(data)
+        ? (data as Record<string, unknown>).agentPreset
+        : null
+      current = typeof preset === 'string' ? preset : null
+    }
+  }
+  return typeof current === 'string' ? current : null
+}
+
+/**
+ * b77 发布预设门：**开始时的组成**与**最终有效 preset** 都必须在 `[chat, dots]` 白名单里。
+ *
+ * - 旧门只看 header（冻结 header）：但 rc.3 里 `header.agentPreset` 是创建时默认（standard），
+ *   用户在预设 chip 选的 preset 记在 `agent-preset/selected` 事件 —— 旧门把所有 UI 新建的
+ *   chat/dots 会话误判成 work 永不发布。
+ * - 新门口径：`初始组成`（header 或第一条内容之前的选择）与 `最终有效 preset`（最后一条选择）
+ *   都在白名单内才发布。`standard`（内容前未选）→ 永不发布；`standard` 先有内容再切 chat
+ *   （宿主已锁、理论上不会发生）也不发布；`chat` 切 `dots` 仍可发布（有效 preset 是 dots）。
+ */
+export function presetGateAllows(header: SessionHeader | null | undefined, events: unknown): boolean {
+  if (!isPublishablePreset(initialPresetOf(header, events))) return false
+  return isPublishablePreset(effectivePresetOf(header, events))
+}
+
 /** 会话导出失败（fail-closed）：`code` 机器可读，`message` 只含原因，**不含正文/路径**。 */
 export class ChatExportError extends Error {
   readonly code: ChatExportErrorCode
@@ -572,11 +650,24 @@ export function buildChatExport(
     if (projected === null) continue
     // `session` header 只发布第一条：平板 `sessionPresetOf` 逐行后者覆盖前者，第二个 header
     // 能把 dots 会话改成别的 preset、从列表里消失。重复行整行丢弃（不进 L2 / L3 / 哈希）。
+    // b77：rc.3 的 header.agentPreset 只是创建时默认（standard）；用户选的 preset 记在
+    // agent-preset/selected 事件里。投影的 header 写明**有效 preset**（最后一条选择），
+    // 这样下游 frozen-header 解析（parsePeerTranscript / frozenHeaderPresetOf）与
+    // staged/meta 的 agentPreset 才与真实组成一致；原有 header=chat/dots 的会话字节不变。
+    let toPublish: Record<string, unknown> = projected
     if (projected.type === 'session') {
       if (headerPublished) continue
       headerPublished = true
+      const effectivePreset = effectivePresetOf(session.header, rawEvents)
+      if (typeof effectivePreset === 'string' && !isPublishablePresetHeader(session.header)
+        && effectivePreset !== projected.agentPreset) {
+        // 仅当源 header 不是可发布 preset（rc.3 的默认 standard）但内容前选成了 chat/dots 时，
+        // 把投影 header 的 agentPreset 写成有效 preset。header=chat 再切 dots 的保持原样
+        // （staged.agentPreset 仍是冻结 header 值，展示用有效 preset——既有语义不变）。
+        toPublish = { ...projected, agentPreset: effectivePreset }
+      }
     }
-    const scrubbed = scrubAbsolutePathsDeep(projected)
+    const scrubbed = scrubAbsolutePathsDeep(toPublish)
     redactions += scrubbed.count
     const published = scrubbed.value as SessionEvent
     publishedEvents.push(published)
@@ -703,8 +794,11 @@ export function shouldExportChat(
   indexEntry: ChatIndexEntry | undefined,
   payloadExists: boolean,
   header: SessionHeader | null | undefined,
+  events?: unknown,
 ): ChatExportGateDecision {
-  if (!isPublishablePresetHeader(header)) return { action: 'skip', reason: 'work-session' }
+  // b77：门禁看预设白名单（初始组成 + 最终有效 preset 都在 chat/dots；见 presetGateAllows）。
+  // 不传 events 时退化为只看 header（旧调用方的字节语义不变）。
+  if (!presetGateAllows(header, events)) return { action: 'skip', reason: 'work-session' }
   if (indexEntry === undefined) return { action: 'export', reason: 'new' }
   const recorded = typeof indexEntry.sha256 === 'string' ? indexEntry.sha256 : ''
   if (recorded === '' || recorded !== built.meta.sha256) return { action: 'export', reason: 'sha256-changed' }

@@ -8,11 +8,11 @@
  *     并保证**任何失败都不抛到 RPC 之外**（逐会话记原因，push 失败只降级整体 ok）。
  */
 import path from 'node:path';
-import { AUTO_EXPORT_PHASE_TIMEOUT_MS, CHAT_EXPORT_PER_RUN_CAP, ChatExportError, chatPayloadExists, indexEntryOf, isPublishablePresetHeader, readChatIndex, readHiddenChatIds, sanitizeChatReason, shouldExportChat, uploadChats, } from './exportChats.js';
+import { AUTO_EXPORT_PHASE_TIMEOUT_MS, CHAT_EXPORT_PER_RUN_CAP, ChatExportError, chatPayloadExists, indexEntryOf, presetGateAllows, readChatIndex, readHiddenChatIds, sanitizeChatReason, shouldExportChat, uploadChats, } from './exportChats.js';
 import { buildChatExport } from './exportChats.js';
 import { listLocalSessions, readSessionEvents } from './readSessions.js';
 export * from './types.js';
-export { AUTO_EXPORT_PHASE_TIMEOUT_MS, CHATS_DIR, CHAT_EXPORT_PER_RUN_CAP, CHAT_SCHEMA_VERSION, ChatExportError, INDEX_FILE_NAME, META_JSON_NAME, PUBLISHABLE_PRESET_IDS, REDACTED_PATH, SESSION_JSONL_NAME, buildChatExport, chatPayloadExists, indexEntryOf, isPublishablePresetHeader, isValidChatIndexLine, readChatIndex, readHiddenChatIds, recordedSha256Of, redactSecrets, sanitizeChatReason, scanForLeaks, scrubAbsolutePaths, scrubAbsolutePathsDeep, shouldExportChat, uploadChats, workspaceNameOf, writeChatExportPayloads, } from './exportChats.js';
+export { AUTO_EXPORT_PHASE_TIMEOUT_MS, CHATS_DIR, CHAT_EXPORT_PER_RUN_CAP, CHAT_SCHEMA_VERSION, ChatExportError, INDEX_FILE_NAME, META_JSON_NAME, PUBLISHABLE_PRESET_IDS, REDACTED_PATH, SESSION_JSONL_NAME, buildChatExport, chatPayloadExists, indexEntryOf, isPublishablePresetHeader, presetGateAllows, isValidChatIndexLine, readChatIndex, readHiddenChatIds, recordedSha256Of, redactSecrets, sanitizeChatReason, scanForLeaks, scrubAbsolutePaths, scrubAbsolutePathsDeep, shouldExportChat, uploadChats, workspaceNameOf, writeChatExportPayloads, } from './exportChats.js';
 export { foldChatIndex } from './foldChatIndex.js';
 export { SESSION_FILE_NAME, classifyEvents, countMessages, eventText, firstUserTextOf, frameByteLength, latestTitleOf, listLocalSessions, modelOf, readSessionEvents, resolveSessionsRoot, splitZstdFrames, } from './readSessions.js';
 /** `chatExportAll` 的默认上限：一次推爆远端仓库没有意义（每会话最多几 MB 明文）。 */
@@ -196,7 +196,7 @@ export async function selectAutoExportCandidates(options) {
             const events = await (options.readEvents ?? readSessionEvents)(info.file);
             // 第一道 allow-list：只在会话首行 header 上做 preset 全等，不猜路径/标题。
             // work 会话连 buildChatExport 都不调用；零轮的 chat / dots 会话照常进入门控。
-            if (!isPublishablePresetHeader(events.header)) {
+            if (!presetGateAllows(events.header, events.events)) {
                 selection.skippedWork += 1;
                 continue;
             }
@@ -205,7 +205,7 @@ export async function selectAutoExportCandidates(options) {
             const entry = indexEntryOf(options.index, built.id);
             const exists = await chatPayloadExists(options.workDir, built.id);
             // 第二道 allow-list：变更门控在 exportChats.ts 里用同一个谓词再验一次这份 header。
-            const decision = shouldExportChat(built, entry, exists, events.header);
+            const decision = shouldExportChat(built, entry, exists, events.header, events.events);
             if (decision.action === 'skip') {
                 selection.skippedUnchanged += 1;
                 continue;

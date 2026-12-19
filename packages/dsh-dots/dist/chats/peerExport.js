@@ -23,7 +23,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { dshHome } from '../engine/paths.js';
 import { TABLET_OWNER, PEER_EXPORT_DIR, parseStagedSession } from './peerTabletSessions.js';
-import { buildChatExport, isPublishablePresetHeader } from './exportChats.js';
+import { buildChatExport, presetGateAllows } from './exportChats.js';
 import { frozenHeaderPresetOf, isSafePeerSessionId, parsePeerTranscript } from './peerSessions.js';
 import { listLocalSessions, readSessionEvents } from './readSessions.js';
 /** 内嵌宿主的环境指针：ArkTS 传入 App 的 git 工作树根；PC 宿主没有它。 */
@@ -75,8 +75,10 @@ async function stageOne(info, stagingRoot, now) {
     if (!isPublishableStagedSessionId(info.sessionId))
         return 'skipped';
     const events = await readSessionEvents(info.file);
-    // 冻结 header 门：standard / 未知 / 缺 header 绝不构建、绝不发布。
-    if (!isPublishablePresetHeader(events.header))
+    // b77：有效 preset 门（header 初值 + 最后一条 agent-preset/selected）。
+    // rc.3 里 UI 新建的空白会话 header 是默认 standard，用户选的 preset 只记在选择事件里；
+    // 旧实现只看 header 会把所有 UI 建的 chat/dots 会话误判为 work 跳过。标准会话（无选择）仍拒。
+    if (!presetGateAllows(events.header, events.events))
         return 'skipped';
     // 复用现有导出器（唯一投影 + L1/L2/L3 + 消息计数 + workspaceName/model）；它返回的 chats meta
     // 中 deviceId/lease 等字段只用于 chats 命名空间，本模块只取投影与展示字段、绝不写进 staged。
