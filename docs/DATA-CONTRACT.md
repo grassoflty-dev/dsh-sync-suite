@@ -427,7 +427,7 @@ devices/phone-a/
 - **`meta.json`（最终，应用盖章）**：恰好以下键、按键序、紧凑 JSON + 一个 LF：
   `schemaVersion:1`, `sessionId`, `ownerDeviceId`, `ownerHost:"tablet-embedded"`, `agentPreset`（`chat`|`dots`，冻结 header 值）,
   `title`, `createdAt`, `updatedAt`, `messageCount`, `sha256`, `workspaceName`, `redactions`，可选 `model`（未知时整个省略）。未知 / 多余键 fail-closed。
-  - `ownerDeviceId` 必须等于路径段；`sessionId` 必须等于目录名与首行 header `id`；`agentPreset` 必须等于投影首行冻结 header preset；显示 preset = 有效 preset（header 门 + 后续 `agent-preset/selected` 都保持 `chat` / `dots`）；`standard` / 未知永不发布。
+  - `ownerDeviceId` 必须等于路径段；`sessionId` 必须等于目录名与首行 header `id`；`agentPreset` 必须等于投影首行冻结 header preset；显示 preset = 有效 preset（header 门 + 后续 `agent-preset/selected` 都保持 `chat` / `dots`）；`standard` / 未知永不发布。 （b77 修正：上述「冻结 header」门改为 `presetGateAllows`：初始组成+最终有效 preset 双白名单；投影 header 在源 header 非可发布时归一为有效 preset；见 VERIFICATION §15.56。）
   - `sha256` = `session.jsonl` 字节的 sha256；`messageCount` = 已发布 `user/message` + `assistant/message` 行数；`workspaceName` 仅 basename；**无 `cwd` / 绝对路径 / 凭据**。
   - **`updatedAt` = 源会话文件 mtime 的 ISO 串**（生产路径；注入时钟仅测试）：清理暂存后重新导出字节相同，避免 meta-only 重发布。
 - **`session.jsonl`**：与 `chats/<id>/session.jsonl` **逐字节相同**的既有 `buildChatExport` 投影（单一 allow-list / 来源白名单 / preset 门）。它只是只读视图，**永不导入**任何 `$DSH_HOME/sessions`，原始 `session.v4.jsonl.zstd` 永不进仓库。

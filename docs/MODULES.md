@@ -3483,3 +3483,12 @@ PC 侧加一句「已送达」也不行：它对发送方（平板）不可见�
 - 落盘时 HEAD `10c277d`；b75 **21 条代码 / 测试 / 版本路径**未提交（16 modified + 5 untracked；含 AppScope）；本批 9 份 docs 修改也不在该 21 条内，均未 stage / commit / tag / push；`docs/MODULES.md` 的 5 个模块均待 Lead 提交（hash TBD）。
 - 回滚：按 §7.59.1–§7.59.5 清单删除 / 还原（`dist` 随 `src` 同回滚并重新生成载荷；`.ets` 回滚后重编并重出 HAP；版本号改回 1000031）；文档回滚见 §7.59.5；提交后逆序 `git revert`（文档 → 版本 / 镜像插件 / 应用 A / 应用 B）。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b75/{app,plugin,review,fix,build2,device,payload,payload-inspect}/`（含 `CONFIG-SYNC-MEMO.md`、`app/EVIDENCE.md`、`plugin/EVIDENCE.md`、`review/{REVIEW,DELTA-REVIEW}.md`、`fix/REPORT.md`、`build2/REPORT.md` + `unsigned-hap.txt` / `signed-hap.txt`、`device/REPORT.md`）；**b76 设备续跑：`.tmp/b76/device/REPORT.md`**；构建日志 `apps/arkui-schedule/.build-logs/build-20261218-222059.log`。`项目理解.md` 由 Designer 维护，本批未改。
+
+## 7.60 b77 修复：有效 preset 门（2026-12-19）
+
+- **问题**：b68 的暂存导出以「冻结 header」`isPublishablePresetHeader(events.header)` 为第一道门。rc.3 里 UI 新建会话的 header.agentPreset 是默认 `standard`，用户预设 chip 的选择写在 `agent-preset/selected` 事件里 → 平板 UI 建的 chat/dots 会话全部被拒（真机：scanned 8 / staged 0）。本地问答与表格此前已 PASS（真机 10:20，见 VERIFICATION §15.56）。
+- **改动（`3c45285` [mod-plugin-effective-preset-gate]，7 文件：`packages/dsh-dots/src/chats/{exportChats,index,peerExport}.ts`、对应 `dist/chats/*.js`、`test/peer-effective-preset.test.mjs`）**：新增 `effectivePresetOf` / `initialPresetOf` / `isPublishablePreset` / `presetGateAllows`；`shouldExportChat(…, events?)`；`chats/index.ts` 与 `chats/peerExport.ts` 改用 `presetGateAllows(events.header, events.events)`；`buildChatExport` 仅在源 header 非可发布 preset 时把投影 header 的 agentPreset 归一为有效 preset（`chat→dots` 旧语义/字节不变）。新门 = 初始组成 + 最终有效 preset 双白名单；`standard` 无选择仍永不发布，内容后才切 chat（宿主已锁不可达）仍拒。
+- **测试**：`peer-effective-preset.test.mjs` EP-1…5（5 例）；首版只看最终 preset 时全量 PE-2/PE-4 红（staged 4→5），收窄双门后全绿；plugin suite 1500 tests /1495 pass/0 fail/5 skipped。
+- **构建/装机**：载荷 sha `a7462798…`（99,817,399 B / 19991）；build-20261219-105735.log（CompileArkTS EXECUTED 2m31s，BUILD SUCCESSFUL 5m29s）；signed HAP 152,746,671 B sha256 `8A7B131B…1007D1`；vc 1000033；`d89cac1` [mod-app-version-1000033]。
+- **真机结果**：`dsh-home/peer-export/` 首次出现 7 会话；下拉同步推 `589414c`，只增 `chat-sessions/phone-a/<sid>/{meta.json,session.jsonl}` ×7（14 文件），timeline 21 文件不变；PC 周期内拉到并用 `listPeerSessions` 读到 3 PC + 7 tablet（owner phone-a、preset chat）。端到端 PASS（官方对话）。未验：本地 dots 等。
+- **回滚**：`git revert d89cac1 3c45285` + 重建 dist/载荷/HAP；回滚文档删 §15.56 与本节。

@@ -4955,3 +4955,49 @@ after  20:14:46.705  {"v":1,"kind":"synced","at":"20:14","atMs":1796732086705,"r
 - **状态**：落盘时 HEAD `10c277d`；b75 21 条代码 / 测试 / 版本路径未提交（16 modified + 5 untracked；含 AppScope）；`git diff --cached` 为空；五个模块均待 Lead 提交（hash TBD）；本批文档（9 文件）未 stage / commit / tag / push。
 - **回滚**：按 `docs/MODULES.md` §7.59 的模块清单删除 / 还原（`dist` 必须随 `src` 同回滚并重新生成载荷；`.ets` 回滚后重新编译并重出 HAP；`app.json5` 改回 1000031 才能与已装机 vc1000031 区分）；文档提交前删除 §15.55、§7.59 与 §1 五行，回退各文档 b75 追加；提交后按逆序 `git revert`（文档 → 版本 / 镜像插件 / 应用 A / 应用 B）。
 - **证据指针**（`.tmp` 为 git-ignored）：`.tmp/b75/{app,plugin,review,fix,build2,device,payload,payload-inspect}/`（含 `CONFIG-SYNC-MEMO.md`、`app/EVIDENCE.md`、`plugin/EVIDENCE.md`、`review/{REVIEW,DELTA-REVIEW}.md`、`fix/REPORT.md`、`build2/REPORT.md` + `unsigned-hap.txt` / `signed-hap.txt`、`device/REPORT.md`）；**b76 设备续跑：`.tmp/b76/device/REPORT.md`**；构建日志 `apps/arkui-schedule/.build-logs/build-20261218-222059.log`。`项目理解.md` 由 Designer 维护，本批未改。
+
+### 15.56 b77 修复：UI 新建的 chat/dots 会话被“冻结 header 门”误判为 work（2026-12-19；append-only）
+
+> 编号说明：§15.55 是此前最后一个小节，本节取下一个空号 **§15.56**，不重编、不改写 §15.1–§15.55。本轮由 Lead 直接驱动真机（user 指示「你自己测试，告诉我最终我要怎么做就行」）；当时 Designer 会话因 OpenCode Go 订阅付款授权失效（`PERMISSION_DENIED`）连续中断，飞书式三层协作暂停，以下修复由 Lead 直接完成并自测，未派执行子代理。落盘时代码提交 `3c45285`（mod-plugin-effective-preset-gate）+ `d89cac1`（mod-app-version-1000033）已推送；本文档提交另计。
+
+**A. 用户侧与首次成功的本地问答 / 表格（真机，vc1000032）**
+
+- 用户报「API 密钥已填、测试成功」。Lead 在平板 `设置 → 模型 → 本机 DSH 模型` 点 `从「AI 汇总」重新带入`（回显「已从「AI 汇总」重新带入本机 DSH 模型；退出应用并重新打开后生效。」），`aa force-stop` + `aa start` 重启应用。
+- 新建 `官方对话` 会话，发一条「请用 Markdown 表格列出 3 种水果和它们的颜色，一句话即可」→ **收到真实助手回复**（已完成 用时 3 秒；表头 水果 / 颜色，单元格 苹果 / 红色、香蕉 / 黄色、葡萄 / 紫色；末尾「表中列出了苹果、香蕉和葡萄这三种水果及其对应颜色。」；用量 777 tok）。→ **本地回答 + 表格在宿主 Web UI 的渲染 PASS**。此前多轮 QUOTA / AUTH 均为密钥/订阅问题（非代码）。
+- 但同步没有发布：`chat-sessions/` 未出现、tablet ref 仍 `a39eb3e`。
+
+**B. 根因（真机仪表 + 上游代码）**
+
+- Lead 临时修改 payload 内 dsh-dots dist 打点（用后已恢复原始字节并删调试日志）。`runPeerExportStaging` 返回 `{"scanned":8,"staged":0,"skipped":8,"written":0}`；每条在 `if (!isPublishablePresetHeader(events.header)) return 'skipped'` 处被拒。
+- 读出的会话 header 全部是 `agentPreset:"standard"`；`session-78ced34c-…` 的事件里有 `{"type":"agent-preset/selected","seq":0,"time":…,"data":{"agentPreset":"chat"}}`。
+- 即 **rc.3 的 header.agentPreset 只是创建时的默认值**；用户在新会话预设 chip 上选的 preset 记在后续 `agent-preset/selected` 事件里。
+- 上游语义证据（克隆 `.tmp/b64-probe/…/deepseek-harness`）：`packages/preset/agent-preset-registry/src/index.ts:369` 会话已开始即 `agent-preset/locked`；`packages/api/session-controller/src/agent.ts`（blank 才可切换）；ui-agent-preset `seat-store.ts` 注释「A started session's history was produced under its own composition; the host refuses the swap」。→ **有效 preset（最后一条选择）= 整个会话的组成**。旧「冻结 header 双门」把所有 UI 新建的 chat/dots 会话误判为 work，永不发布。
+
+**C. 修复（`3c45285` [mod-plugin-effective-preset-gate]，7 文件，+342/−17）**
+
+- `exportChats.ts`：新增 `effectivePresetOf()`（header 初值 + 逐条 `agent-preset/selected` 的 `data.agentPreset` 覆盖）、`initialPresetOf()`（到第一条内容/回合事件为止的组成）、`isPublishablePreset()`、`presetGateAllows(header, events)`（**初始组成与最终有效 preset 都在 `[chat,dots]` 白名单才放行**）。`shouldExportChat(…, header, events?)` 可选加 events（不传时退化为只看 header，旧调用的字节语义不变）。
+- `chats/index.ts`（PC 运行时导出门）与 `chats/peerExport.ts`（内嵌暂存门）改用 `presetGateAllows(events.header, events.events)`。
+- `buildChatExport`：**仅当源 header 不是可发布 preset** 而有效 preset 为 chat/dots 时，把投影首行 `session` 的 `agentPreset` 归一为有效 preset（下游 `parsePeerTranscript` / `frozenHeaderPresetOf` / staged meta 依赖它）；`chat→dots` 的旧语义与字节不变（`staged.agentPreset` 仍是冻结 header 值 `chat`，展示用有效 preset `dots`）。
+- 新门口径：`standard` 无选择 → 永不发布；`standard` 先有内容再选 chat（宿主已锁、理论不可达）→ 仍拒（旧保护保留）；`chat→dots` 仍可发布。**「标准会话永不发布」仍成立；新增的只是「header 是默认 standard、但内容之前就选成 chat/dots 的 UI 正常会话」可发布**。
+- 红→绿诚实记录：首版门只看最终有效 preset → 全量 `PE-2`/`PE-4` 失败（13 scanned 的 staged 4→5）；收窄为「初始组成 + 最终有效 preset 双白名单」后，旧夹具期望不变（`standard-to-chat` 含 user 后才 select → 仍拒）→ 全绿。新增 `test/peer-effective-preset.test.mjs`（EP-1…EP-5，5 例）。最终 plugin suite **1500 tests / 1495 pass / 0 fail / 5 skipped**。
+- dist 重建并入同提交；`validate-app` 未影响（未改 app 代码，仅版本号一行）。
+
+**D. 载荷 / 构建 / 签名 / 装机**
+
+- 载荷：`99,816,125 → 99,817,399 B`，19991 members，sha256 `a7462798046d4d2ea08deb036ac7aea3fccedabb983e036cbbb268f516d2f294`（`dsh.version` `a7462798… 19991 353741144 2026-12-19T02:52:15.210Z`）；stage `cordis.patch.yml`/`host.js` 未变。
+- 构建日志 `apps/arkui-schedule/.build-logs/build-20261219-105735.log`：`CompileArkTS` EXECUTED（2 min 31 s 381 ms）、`BUILD SUCCESSFUL in 5 min 29 s 361 ms`、产物验收通过；wrapper 在成功后因残留 daemon 挂起，被 Lead 终止（overlay 已还原 `applied=false / orphans=0`）。
+- `versionCode` 1000032→1000033（`d89cac1` [mod-app-version-1000033]）。签名（v1 legacy，reproduce-only；–AllowLegacyV1Key；attempt1 复现已知 pass.txt 失败，attempt2 用 README 表内口令去反引号后成功，口令未打印）→ **152,746,671 B**，sha256 `8A7B131B3A9AA2B8D1A1CD88381AB8644C5EEBD940C17A320038B98C271007D1`；未写 `dist-harmony`。
+- `hdc install -r` 成功；`bm dump` versionCode 1000033；启动约 25 s 后 `dsh-home/peer-export/` 首次出现 7 个会话（此前多次运行从未产生）。
+- 在 Home 下拉（`uitest uiInput swipe 800 400 800 1200`）触发 pull 周期 → tablet repo ref `a39eb3e`→`589414c`。
+
+**E. 端到端（PC 已同步）**
+
+- 共享仓库 commit `589414c` `[v2] sync 0 days`：只含 `chat-sessions/phone-a/<sid>/{meta.json,session.jsonl}` × 7 会话 = 14 files；`timeline/**` 变更 0（此前 21 文件 manifest `1595d03a…` 不变）；无 chats / chat-prompts / chat-acks 变更。
+- 样本 `session-78ced34c-…`：meta `agentPreset:"chat"`, `messageCount:2`, `model:"ohos-app/deepseek-v4.1-flash"`, `sha256:fc2d79…`；`session.jsonl` 首行 `agentPreset:"chat"`（投影归一），含用户文本与助手回复。
+- PC 侧在自己的周期内 11:13:13 拉到 `589414c`（PC `chat-sessions` 出现）。用插件 `listPeerSessions`（`DSH_DOTS_REPO_ROOT` 指向共享 repo 父目录，只读）读到 **3 条 PC + 7 条 tablet**（owner tablet、ownerDeviceId phone-a、preset chat、messageCount 1–2）。PC 端 UI 页面未另截图（同一读取函数由 b66 真机验过 PC 列表显示；本轮只验数据层）。→ **「平板本地官方对话 → 暂存 → 应用同步发布 → 电脑拉取并可读」端到端 PASS**。
+- 仍未覆盖：本地 **dots** 预设会话的发布（同一门，无设备样本）；`chat_intent` 工具真机路径等此前 unverified 项；PC GUI 打开同步会话页的实际截图。
+
+**F. 回滚 / 证据**
+
+- 回滚：`git revert d89cac1`、`git revert 3c45285`；需重建 dist + 载荷 + HAP 并重装。回滚文档：删本节与 MODULES §7.60。
+- 证据（`.tmp` 为 git-ignored）：`.tmp/lead-verify/`（`debug.log`、`plugin-tests*.txt`、`build-console.out`、`sign*.out`、`ui.mjs`/`do.mjs`/`type.mjs`/`sendpoll.mjs`）；构建日志 `build-20261219-105735.log`。

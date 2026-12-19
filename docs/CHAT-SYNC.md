@@ -568,7 +568,7 @@ b55 把 `deny` 装到**视图求值必然经过**的那一层：chat preset 自�
   `schemaVersion:1`, `sessionId`, `ownerDeviceId`, `ownerHost:"tablet-embedded"`, `agentPreset`（`chat`|`dots`，冻结 header 值）,
   `title`, `createdAt`, `updatedAt`, `messageCount`, `sha256`, `workspaceName`, `redactions`，可选 `model`（未知时整个省略）。
   未知 / 多余键 fail-closed 拒绝。
-- **preset 双门**：`meta.agentPreset` 必须等于投影首行 `session` 的冻结 header preset；页面显示的 `preset` = **有效 preset**（Stage-1 口径：冻结 header 门 + 后续 `agent-preset/selected` 都必须保持 `chat` / `dots`）。`standard` 与未知 preset **永不发布**。
+- **preset 双门**：`meta.agentPreset` 必须等于投影首行 `session` 的冻结 header preset；页面显示的 `preset` = **有效 preset**（Stage-1 口径：冻结 header 门 + 后续 `agent-preset/selected` 都必须保持 `chat` / `dots`）。`standard` 与未知 preset **永不发布**。 （b77 修正 2026-12-19：门改为 `presetGateAllows(header, events)`——「初始组成 + 最终有效 preset」都在 chat/dots；rc.3 的 header.agentPreset 只是创建默认值，UI 新建会话在内容前选的 preset 记在 `agent-preset/selected`，投影 header 此时归一为有效 preset；真正 standard 会话仍永不发布。见 VERIFICATION §15.56。）
 - `sha256` = `session.jsonl` 字节的 sha256；`messageCount` = 已发布的 `user/message` + `assistant/message` 行数；`workspaceName` 只允许 basename；**无 `cwd` / 绝对路径 / 凭据**。
 - **`session.jsonl`**：与 `chats/<id>/session.jsonl` **逐字节相同**的既有 `buildChatExport` 投影（单一 allow-list / 来源白名单 / preset 门，不建第二张表）；由 `exportChats.ts` 里同一个内部投影函数产生。暂存调用 `buildChatExport` 原样，并丢弃它产出的 chats `meta` 中的 `deviceId` / `lease`。
 - **只是视图**：投影永不写进任何 `$DSH_HOME/sessions`，永不交给会话控制器 `open('write')`；原始 `session.v4.jsonl.zstd` 永不进仓库。
