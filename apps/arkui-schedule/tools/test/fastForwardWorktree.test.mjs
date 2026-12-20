@@ -154,6 +154,58 @@ function remoteFile(remote, revPath) {
   });
 }
 
+test('时间线分组事件可独立快进和提交，不能覆盖或删除已有修订', async () =>
+{
+  const fx = makeFixture();
+  const call = bridgeOf(fx.tablet);
+  const folder = 'timeline/groups/' + '1'.repeat(32);
+  const local = folder + '/' + '2'.repeat(32) + '.json';
+  const remote = folder + '/' + '3'.repeat(32) + '.json';
+  const invalid = local + '.tmp-1';
+  const request =
+  {
+    op: 'addCommit', paths: JSON.stringify([local]), message: '[v2] sync 0 days'
+  };
+  let result;
+
+  mkdirSync(join(fx.desktop, folder), { recursive: true });
+  writeFileSync(join(fx.desktop, remote), '{"name":"电脑"}');
+  g(['add', remote], fx.desktop);
+  g(['commit', '-m', '[v2] sync 0 days'], fx.desktop);
+  g(['fetch', fx.desktop, 'main:refs/remotes/origin/main'], fx.tablet);
+  mkdirSync(join(fx.tablet, folder), { recursive: true });
+  writeFileSync(join(fx.tablet, local), '{"name":"平板"}');
+  writeFileSync(join(fx.tablet, invalid), '{}');
+  result = await call('v2Git', { op: 'listLocalTimeline' });
+  assert.ok(JSON.parse(result.data.value).includes(local));
+  assert.ok(!JSON.parse(result.data.value).includes(invalid));
+  result = await call('v2Git', { ...request, paths: JSON.stringify([invalid]) });
+  assert.equal(result.ok, false);
+  result = await call('v2Git',
+  {
+    op: 'fastForward', protect: JSON.stringify([local]), protectFull: 'true'
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(readFileSync(join(fx.tablet, remote), 'utf8'), '{"name":"电脑"}');
+  result = await call('v2Git', request);
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(g(['show', 'HEAD:' + remote], fx.tablet), '{"name":"电脑"}');
+  assert.equal(g(['show', 'HEAD:' + local], fx.tablet), '{"name":"平板"}');
+  result = await call('v2Git', { op: 'resetHard' });
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(g(['branch', '--show-current'], fx.tablet).trim(), 'main');
+  assert.equal(existsSync(join(fx.tablet, local)), false);
+  writeFileSync(join(fx.tablet, local), '{"name":"平板"}');
+  result = await call('v2Git', request);
+  assert.equal(result.ok, true, JSON.stringify(result.error));
+  assert.equal(g(['show', 'HEAD:' + remote], fx.tablet), '{"name":"电脑"}');
+  writeFileSync(join(fx.tablet, local), '{"name":"改写冲突"}');
+  assert.equal((await call('v2Git', request)).ok, false);
+  rmSync(join(fx.tablet, local));
+  assert.equal((await call('v2Git', request)).ok, false);
+  assert.equal(g(['show', 'HEAD:' + local], fx.tablet), '{"name":"平板"}');
+});
+
 describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库）', () => {
   test('FF-01 快进后另一台设备的摘要进工作树/index，平板下一轮提交不再删它', async () => {
     const fx = makeFixture();

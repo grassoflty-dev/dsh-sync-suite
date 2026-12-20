@@ -119,7 +119,7 @@ test('R3 static: retry + post-create + pull-refresh all bind deterministically b
     /syncProtocolStore\.bindAtStartup\(bridgeGitRunner, this\.context\)/);
 
   // 建记录后的 fire-and-forget：不再赌「onCreate 先跑过 / bootstrap 已完成」。
-  const trig = /private triggerSync\(\): void \{([\s\S]*?)\n  \}/.exec(writer);
+  const trig = /^\s*triggerSync\(\): void\s*\{([\s\S]*?)\n  \}/m.exec(writer);
   assert.ok(trig, 'triggerSync body not found');
   assert.match(trig[1], /bindBridgeRunner\(getContext\(\) as common\.UIAbilityContext\)/);
   assert.match(trig[1], /syncProtocolStore\.runConfiguredCycle\(\)/);

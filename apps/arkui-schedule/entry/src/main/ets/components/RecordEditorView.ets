@@ -51,6 +51,9 @@ import { loadingText, toastMsFor } from '../common/copy';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { ActionButton } from './ActionButton';
 import { MonthCalendar } from './MonthCalendar';
+import { TimelineChooser, timelineLabel } from './TimelineChooser';
+import type { TimelineGroup } from '../model/timelineGroups';
+import { timelineGroups } from '../services/timelineGroups';
 import { StateView } from './StateView';
 
 const INPUT_HEIGHT: number = 44;
@@ -94,6 +97,7 @@ export struct RecordEditorView {
   @Prop recordId: string = '';
   /** 新建时用于副标题提示的日期（可空）。 */
   @Prop defaultDate: string = '';
+  @Prop defaultTimelineId: string = '';
   /**
    * 是否让标题输入框在挂载时自动获得焦点（省掉「点标题」这一次 tap）。
    *
@@ -125,6 +129,10 @@ export struct RecordEditorView {
   @State author: string = '';
   /** 本条记录要保存到的日期 `YYYY-MM-DD`（仅新建可选：决定 ts 落在哪个日片；已有记录只读）。 */
   @State formDate: string = '';
+  @State timelineId: string = '';
+  @State showTimelines: boolean = false;
+  @State groups: TimelineGroup[] = [];
+  private originalTimelineId: string = '';
   /** 是否展开日历选择器（复用 `MonthCalendar`，不另造一套日期 UI）。 */
   @State showDatePicker: boolean = false;
   @State done: boolean = false;
@@ -191,8 +199,13 @@ export struct RecordEditorView {
     this.clearPersistTimer();
     const saved: EditorText = { title: this.originalTitle, body: this.originalBody };
     const current: EditorText = { title: this.title, body: this.body };
-    const key: string = draftKey(this.recordId);
-    if (!dirtyAgainst(saved, current)) {
+    const key: string = draftKey(this.recordId, this.defaultTimelineId);
+    if (!this.loaded)
+    {
+      return;
+    }
+    if (!dirtyAgainst(saved, current) && this.timelineId === this.originalTimelineId)
+    {
       // 与磁盘记录一致：草稿没意义，清掉本键（不会碰别的记录）
       this.forgetDraft(key);
       return;
@@ -211,13 +224,13 @@ export struct RecordEditorView {
    * 挂载时恢复**本记录专属**的草稿。
    *
    * 顺序契约（`tools/test/editorDraft.test.mjs` 有静态断言盯着）：
-   * ① 先按当前 `recordId` 算键（`draftKey(this.recordId)`）并只读这把键；
+   * ① 先按当前 `recordId` 算键（`draftKey(this.recordId, this.defaultTimelineId)`）并只读这把键；
    * ② 只有 `draft.recordId` 与 `this.recordId` **匹配**才用草稿覆盖表单；
    * ③ 最后才清「本记录」的键——别的记录的键一个字都不碰
    *    （旧实现先 `setOrCreate(DRAFT_KEY, '')` 再比对，从 A 切到 B 就把 A 的草稿销毁了）。
    */
   private restoreDraft(): boolean {
-    const key: string = draftKey(this.recordId);
+    const key: string = draftKey(this.recordId, this.defaultTimelineId);
     this.draftHint = '';
     const memoryDraft: EditorDraft | null = this.readMemoryDraft(key);
     let diskDraft: EditorDraft | null = null;
@@ -239,6 +252,14 @@ export struct RecordEditorView {
     }
     this.title = draft.title;
     this.body = draft.body;
+    if (draft.timelineId !== undefined)
+    {
+      this.timelineId = draft.timelineId;
+    }
+    if (this.dateEditable() && draft.formDate !== undefined && parseDateKey(draft.formDate) !== null)
+    {
+      this.formDate = draft.formDate;
+    }
     this.draftHint = hint;
     this.draftError = '';
     this.lastPersistDraft = draft;
@@ -314,6 +335,8 @@ export struct RecordEditorView {
         this.loadRecord();
       } else {
         this.loaded = true;
+        this.originalTimelineId = this.defaultTimelineId;
+        this.timelineId = this.defaultTimelineId;
         // 新建：日期默认取容器传入的 defaultDate（parseDateKey 严格校验），非法退回本机今天。
         // 仅当 formDate 仍为空才写：retryLoad() 重跑时不能冲掉用户已经选好的日期。
         if (this.formDate.length === 0) {
@@ -322,6 +345,10 @@ export struct RecordEditorView {
       }
       // 有草稿（同一条记录）就优先用草稿，覆盖刚读到的记录字段
       this.restoreDraft();
+      if (this.timelineId.length > 0)
+      {
+        this.refreshTimelines();
+      }
     } catch (error) {
       this.ready = false;
       this.statusText = `初始化失败：${describeError(error)}`;
@@ -349,6 +376,9 @@ export struct RecordEditorView {
     this.body = record.body;
     this.author = record.author.length > 0 ? record.author : this.author;
     this.done = record.done;
+    this.originalTimelineId = record.timelineId === undefined ? '' : record.timelineId;
+    this.timelineId = this.originalTimelineId;
+    this.pageObjectsJson = record.pageObjects === undefined ? '' : record.pageObjects;
     this.ocrText = record.ocr_text === undefined ? '' : record.ocr_text;
     this.attachments = record.attachments === undefined ? [] : record.attachments;
     this.originalTitle = record.title;
@@ -527,6 +557,10 @@ export struct RecordEditorView {
 
   /** 脏判定：新建时只要有内容就算脏；已有记录只看标题/正文（日期固定，不参与）。 */
   private isDirty(): boolean {
+    if (this.timelineId !== this.originalTimelineId)
+    {
+      return true;
+    }
     if (this.recordId.length === 0) {
       return this.title.trim().length > 0 || this.body.length > 0 || this.attachments.length > 0;
     }
@@ -538,6 +572,7 @@ export struct RecordEditorView {
     this.formDate = dateKey;
     this.showDatePicker = false;
     this.notifyDirty();
+    this.schedulePersist();
   }
 
   private notifyDirty(): void {
@@ -560,6 +595,8 @@ export struct RecordEditorView {
       recordId: this.recordId,
       title: this.title,
       body: this.body,
+      timelineId: this.timelineId,
+      formDate: this.formDate,
       savedAt: now
     };
     return draft;
@@ -577,9 +614,14 @@ export struct RecordEditorView {
     const now: number = Date.now();
     const saved: EditorText = { title: this.originalTitle, body: this.originalBody };
     const current: EditorText = { title: this.title, body: this.body };
-    if (!dirtyAgainst(saved, current)) {
+    if (!this.loaded)
+    {
+      return;
+    }
+    if (!dirtyAgainst(saved, current) && this.timelineId === this.originalTimelineId)
+    {
       this.clearPersistTimer();
-      this.forgetDraft(draftKey(this.recordId));
+      this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
       this.lastPersistDraft = null;
       this.lastPersistAt = now;
       return;
@@ -613,7 +655,7 @@ export struct RecordEditorView {
    */
   private persistNow(draft: EditorDraft): void {
     this.clearPersistTimer();
-    const key: string = draftKey(draft.recordId);
+    const key: string = draftKey(draft.recordId, this.defaultTimelineId);
     this.lastPersistDraft = draft;
     this.lastPersistAt = draft.savedAt;
     try {
@@ -649,7 +691,7 @@ export struct RecordEditorView {
    */
   private discardDraft(): void {
     this.clearPersistTimer();
-    this.forgetDraft(draftKey(this.recordId));
+    this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
     this.draftHint = '';
     this.draftError = '';
     this.lastPersistDraft = null;
@@ -659,6 +701,7 @@ export struct RecordEditorView {
     } else {
       this.title = '';
       this.body = '';
+      this.timelineId = this.defaultTimelineId;
     }
     this.notifyDirty();
   }
@@ -694,6 +737,10 @@ export struct RecordEditorView {
       ? this.formDate
       : (parseDateKey(this.defaultDate) !== null ? this.defaultDate : localDateKey(new Date()));
     const params: Record<string, string> = { 'date': dateParam, 'draftKey': this.writingDraftKey() };
+    if (this.isDirty())
+    {
+      this.persistNow(this.buildDraft(Date.now()));
+    }
     router.pushUrl({ url: route, params: params }).catch((error: Error) => {
       promptAction.showToast({ message: `打开手写板失败：${describeError(error)}` });
     });
@@ -708,7 +755,8 @@ export struct RecordEditorView {
       promptAction.showToast({ message: '请先填写标题' });
       return;
     }
-    if (!scheduleStore.isReady()) {
+    if (!this.loaded || !scheduleStore.isReady())
+    {
       promptAction.showToast({ message: '存储尚未就绪，请稍后重试' });
       return;
     }
@@ -730,6 +778,10 @@ export struct RecordEditorView {
       done: this.done,
       ai_processed: changed ? false : this.originalAiProcessed
     };
+    if (this.timelineId.length > 0 || this.originalTimelineId.length > 0)
+    {
+      record.timelineId = this.timelineId;
+    }
     if (this.ocrText.length > 0) {
       record.ocr_text = this.ocrText;
     }
@@ -760,12 +812,13 @@ export struct RecordEditorView {
     this.saving = false;
     this.originalTitle = title;
     this.originalBody = this.body;
+    this.originalTimelineId = this.timelineId;
     this.originalTs = record.ts;
     this.showDatePicker = false;
     this.lastDirty = false;
     // 保存成功 = 磁盘记录已是权威内容：清掉本记录的草稿键与「已恢复…」提示
     this.clearPersistTimer();
-    this.forgetDraft(draftKey(this.recordId));
+    this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
     this.draftHint = '';
     this.draftError = '';
     this.lastPersistDraft = null;
@@ -811,6 +864,77 @@ export struct RecordEditorView {
       .fontColor($r('app.color.text_secondary'))
       .width('100%')
       .textAlign(TextAlign.Start)
+  }
+
+  private refreshTimelines(): void
+  {
+    try
+    {
+      this.groups = timelineGroups.list();
+    }
+    catch (error)
+    {
+      this.groups = [];
+      promptAction.showToast({ message: describeError(error), duration: toastMsFor(true) });
+    }
+  }
+
+  private selectTimeline(id: string): void
+  {
+    this.timelineId = id;
+    this.showTimelines = false;
+    this.refreshTimelines();
+    this.notifyDirty();
+    this.schedulePersist();
+  }
+
+  @Builder
+  TimelineField()
+  {
+    Column({ space: SPACING.xs })
+    {
+      Row({ space: SPACING.sm })
+      {
+        Text('时间线（选填）')
+          .fontSize(FONT.caption)
+          .fontColor($r('app.color.text_secondary'))
+        Text(timelineLabel(this.groups, this.timelineId))
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontSize(FONT.body)
+          .fontColor($r('app.color.text_primary'))
+        Text(this.showTimelines ? '收起' : '选择')
+          .fontSize(FONT.body)
+          .fontColor($r('app.color.brand'))
+      }
+      .constraintSize({ minHeight: TOUCH_MIN })
+      .width('100%')
+      .onClick(() =>
+      {
+        this.showTimelines = !this.showTimelines;
+        if (this.showTimelines)
+        {
+          this.showDatePicker = false;
+          this.refreshTimelines();
+        }
+      })
+      if (this.showTimelines)
+      {
+        Column()
+        {
+          TimelineChooser({
+            groups: this.groups,
+            selectedId: this.timelineId,
+            allowClear: true,
+            onSelect: (id: string): void => this.selectTimeline(id)
+          })
+        }
+        .width('100%')
+        .height(260)
+      }
+    }
+    .width('100%')
   }
 
   @Builder
@@ -1018,6 +1142,7 @@ export struct RecordEditorView {
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
+          this.TimelineField()
 
           Column({ space: SPACING.xs }) {
             Row({ space: SPACING.sm }) {

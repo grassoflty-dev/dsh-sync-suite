@@ -75,6 +75,10 @@ import { APP_VERSION } from '../../common/version';
 import { applyAiResult, buildAiPayload } from '../../model/aiPayload';
 import type { AiPayload, ScheduleRecord } from '../../model/types';
 import { cloneRecord } from '../../model/types';
+import { groupRecords } from '../../model/timelineGroups';
+import type { TimelineGroup } from '../../model/timelineGroups';
+import { timelineGroups } from '../../services/timelineGroups';
+import { TimelineChooser, timelineLabel } from '../../components/TimelineChooser';
 import { SUMMARY_MAX_POINTS, truncateSummaryForDisplay } from '../../model/dailySummary';
 import type { DailySummary, SummaryDisplay } from '../../model/dailySummary';
 import { applyQuery, authorsOf, hasKeyword, isFilterActive, makeFilter } from '../../model/query';
@@ -158,8 +162,7 @@ function two(value: number): string {
   return value < 10 ? `0${value}` : `${value}`;
 }
 
-/** 首页两个 tab：`today` = 当前所选日期（默认今天）；`pending` = 跨日未完成。 */
-type HomeTab = 'today' | 'pending';
+type HomeTab = 'today' | 'pending' | 'timeline';
 
 @Component
 export struct SchedulePane {
@@ -186,8 +189,15 @@ export struct SchedulePane {
   @State selectedDate: string = localDateKey(new Date());
   /** 是否展开日期选择器。 */
   @State showDatePicker: boolean = false;
-  /** 两个 tab：today = 当日全部日程（默认，所选日期的全部记录）；pending = 跨日未完成。 */
   @State tab: HomeTab = 'today';
+  @State timelineId: string = '';
+  @State groups: TimelineGroup[] = [];
+  @State renaming: boolean = false;
+  @State newName: string = '';
+  private renameRevision: string = '';
+  @State editorTimelineId: string = '';
+  @State editorSession: number = 0;
+  private discardEditor: () => void = (): void => {};
   /** 列表数据（每次操作后重读存储，保证追加语义一致）。 */
   @State records: ScheduleRecord[] = [];
   @State statusText: string = '';
@@ -464,6 +474,10 @@ export struct SchedulePane {
    * `records` 是该 tab 的全量，列表渲染的只是它的过滤子集，这里按全量判断即可。
    */
   private reconcileSavedRow(saved: SavedMarker): void {
+    if (this.tab === 'timeline')
+    {
+      return;
+    }
     if (this.tab === 'pending' && saved.done === true) {
       return;
     }
@@ -524,16 +538,25 @@ export struct SchedulePane {
     // 三态行只跟随唯一数据源：创建记录 / 下拉刷新 / 重试后都在这里取最新快照。
     this.syncStatus = syncStatusStore.snapshot();
     try {
-      // v2 是唯一读路径：无条件读 timelineStore，绝不碰 openIndexStore / reconcile / v1 分片。
-      this.records = this.tab === 'pending'
-        ? this.pendingSorted() // 跨日未完成（closed_at 派生），按日期再按 ts 升序
-        : timelineStore.readDay(this.selectedDate); // 今日 tab = 当天全部记录（含已完成），排序不变
-      if (this.records.length === 0) {
-        this.statusText = this.emptyCopy();
-      } else if (this.tab === 'today') {
-        this.statusText = this.todayCountText();
-      } else {
-        this.statusText = `未完成 ${this.records.length} 条（v2 时间线，自动同步）`;
+      if (this.tab === 'timeline')
+      {
+        this.loadTimelines();
+      }
+      else
+      {
+        this.records = this.tab === 'pending'
+          ? this.pendingSorted()
+          : timelineStore.readDay(this.selectedDate);
+        if (this.records.length === 0)
+        {
+          this.statusText = this.emptyCopy();
+        }
+        else
+        {
+          this.statusText = this.tab === 'today'
+            ? this.todayCountText()
+            : `未完成 ${this.records.length} 条`;
+        }
       }
     } catch (error) {
       this.records = [];
@@ -543,9 +566,63 @@ export struct SchedulePane {
     this.pruneSelection();
   }
 
+  private loadTimelines(): void
+  {
+    this.groups = timelineGroups.list();
+    if (this.timelineId.length === 0)
+    {
+      this.records = [];
+      this.statusText = '';
+
+      return;
+    }
+    this.records = groupRecords(timelineStore.readAll(), this.timelineId);
+    this.statusText = this.records.length.toString() + ' 条日程 · 按日期升序';
+  }
+
+  private openTimeline(id: string): void
+  {
+    this.tab = 'timeline';
+    this.timelineId = id;
+    this.renaming = false;
+    this.showDatePicker = false;
+    this.reload();
+  }
+
+  private startRename(): void
+  {
+    const current = this.groups.find((group: TimelineGroup): boolean => group.id === this.timelineId);
+
+    if (current === undefined)
+    {
+      promptAction.showToast({ message: '未找到时间线，请刷新后重试' });
+
+      return;
+    }
+    this.renameRevision = current.revision;
+    this.newName = current.name;
+    this.renaming = true;
+  }
+
+  private renameTimeline(): void
+  {
+    try
+    {
+      timelineGroups.rename(this.timelineId, this.newName.trim(), this.renameRevision);
+      recordWriter.triggerSync();
+      this.renaming = false;
+      this.reload();
+    }
+    catch (error)
+    {
+      promptAction.showToast({ message: describeError(error), duration: toastMsFor(true) });
+      this.reload();
+    }
+  }
+
   /** 当日全部日程 tab 的计数文案：当天记录总数（已完成 + 未完成），不再区分完成状态、无「共 N 条」后缀。 */
   private todayCountText(): string {
-    return `当日全部日程 ${this.records.length} 条（v2 时间线，自动同步）`;
+    return `当日全部日程 ${this.records.length} 条`;
   }
 
   /** 跨日未完成：按日期键、再按 ts 升序；返回新数组，不改动 store 的结果。 */
@@ -587,6 +664,10 @@ export struct SchedulePane {
 
   /** 页头标题：只给相对标签（今天 / 未完成 / 日程），具体日期归左栏或日期条，避免同一信息出现两次。 */
   private pageTitle(): string {
+    if (this.tab === 'timeline')
+    {
+      return '时间线';
+    }
     if (this.tab === 'pending') {
       return '未完成';
     }
@@ -645,7 +726,12 @@ export struct SchedulePane {
   }
 
   private openNew(): void {
-    const params: Record<string, string> = { 'id': '', 'date': this.selectedDate };
+    const params: Record<string, string> = {
+      'id': '',
+      'date': this.selectedDate,
+      'timelineId': this.tab === 'timeline' ? this.timelineId : ''
+    };
+
     router.pushUrl({ url: 'pages/Edit', params: params }).catch((error: Error) => {
       promptAction.showToast({ message: `打开编辑页失败：${describeError(error)}` });
     });
@@ -671,6 +757,7 @@ export struct SchedulePane {
       })
       .then((result: promptAction.ShowDialogSuccessResponse) => {
         if (result.index === 1) {
+          this.discardEditor();
           this.editorDirty = false;
           action();
         }
@@ -700,6 +787,8 @@ export struct SchedulePane {
       return;
     }
     this.guardEditor(() => {
+      this.editorTimelineId = this.tab === 'timeline' ? this.timelineId : '';
+      this.editorSession += 1;
       this.editorRecordId = '';
       this.editorDirty = false;
       this.paneMode = 'editor';
@@ -712,6 +801,8 @@ export struct SchedulePane {
     if (this.selectedId.length === 0) {
       return;
     }
+    this.editorTimelineId = '';
+    this.editorSession += 1;
     this.editorRecordId = this.selectedId;
     this.editorDirty = false;
     this.paneMode = 'editor';
@@ -926,11 +1017,15 @@ export struct SchedulePane {
    * 否则会出现「筛选条件看得见、列表却永远为空」的怪异状态。
    */
   private refreshQuery(): void {
+    let filter: QueryFilter = this.tab === 'timeline' ? makeFilter('', 'all', '') : this.currentFilter();
+
     this.authorChips = authorsOf(this.records);
-    if (this.authorFilter.length > 0 && this.authorChips.indexOf(this.authorFilter) < 0) {
+    if (this.tab !== 'timeline' && this.authorFilter.length > 0 &&
+      this.authorChips.indexOf(this.authorFilter) < 0)
+    {
       this.authorFilter = '';
+      filter = this.currentFilter();
     }
-    const filter: QueryFilter = this.currentFilter();
     this.visibleRecords = applyQuery(this.records, filter);
     this.hasSearchWord = hasKeyword(filter);
     this.hasActiveFilter = isFilterActive(filter);
@@ -1266,20 +1361,68 @@ export struct SchedulePane {
     .width('100%')
   }
 
-  /**
-   * 仅两个 tab（mod-home-filters / mod-home-filters-2：原 5 个筛选控件 → 2 个）：
-   * - 当日全部日程（默认）：所选日期的全部记录（已完成 + 未完成），排序不变；
-   * - 未完成：跨日未完成（按日期再按 ts 升序）。
-   * 完成状态只由行上的勾选指示，不再提供第二个完成状态开关。
-   */
+  @Builder
+  TimelineHeader()
+  {
+    Row({ space: SPACING.xs })
+    {
+      if (this.renaming)
+      {
+        TextInput({ text: this.newName, placeholder: '时间线名称' })
+          .layoutWeight(1)
+          .height(TOUCH_MIN)
+          .fontSize(FONT.body)
+          .fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.control_fill'))
+          .onChange((name: string): void =>
+          {
+            this.newName = name;
+          })
+        ActionButton({
+          label: '保存',
+          actionEnabled: this.newName.trim().length > 0,
+          disabledReason: '请先输入时间线名称',
+          onTap: (): void => this.renameTimeline()
+        })
+        ActionButton({
+          label: '取消',
+          variant: 'ghost',
+          onTap: (): void =>
+          {
+            this.renaming = false;
+          }
+        })
+      }
+      else
+      {
+        ActionButton({
+          label: '‹ 列表',
+          variant: 'ghost',
+          onTap: (): void => this.openTimeline('')
+        })
+        Text(timelineLabel(this.groups, this.timelineId))
+          .layoutWeight(1)
+          .fontSize(FONT.body)
+          .fontColor($r('app.color.text_primary'))
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        ActionButton({
+          label: '重命名',
+          variant: 'ghost',
+          onTap: (): void => this.startRename()
+        })
+      }
+    }
+    .width('100%')
+  }
+
   @Builder
   ModeTabs() {
     Column({ space: SPACING.sm }) {
       Row({ space: SPACING.sm }) {
-        // 两段各占一半（ActionButton 撑满外层 Column，宽度由 layoutWeight 均分）
         Column() {
           ActionButton({
-            label: '当日全部日程',
+            label: '全部',
             actionEnabled: true,
             disabledReason: '',
             busy: false,
@@ -1306,6 +1449,17 @@ export struct SchedulePane {
               this.showDatePicker = false;
               this.reload();
             }
+          })
+        }
+        .layoutWeight(1)
+
+        Column()
+        {
+          ActionButton({
+            label: '时间线',
+            variant: this.tab === 'timeline' ? 'primary' : 'ghost',
+            block: true,
+            onTap: (): void => this.openTimeline('')
           })
         }
         .layoutWeight(1)
@@ -1732,12 +1886,27 @@ export struct SchedulePane {
         .textAlign(TextAlign.Start)
         .padding({ top: SPACING.md })
     }
+    else if (this.tab === 'timeline' && this.statusText.indexOf('失败') < 0)
+    {
+      Text('点下方「新建」，添加第一条日程')
+        .fontSize(FONT.body)
+        .fontColor($r('app.color.text_secondary'))
+        .padding({ top: SPACING.md })
+    }
   }
 
   /** 列表区：有结果渲染行；无结果时先看筛选空态，再看 tab 空态。 */
   @Builder
   RecordList() {
-    if (this.visibleRecords.length > 0) {
+    if (this.tab === 'timeline' && this.timelineId.length === 0)
+    {
+      TimelineChooser({
+        groups: this.groups,
+        onSelect: (id: string): void => this.openTimeline(id)
+      })
+    }
+    else if (this.visibleRecords.length > 0)
+    {
       this.ListRows()
     } else if (this.hasSearchWord || this.hasActiveFilter) {
       this.EmptyResults()
@@ -1778,20 +1947,28 @@ export struct SchedulePane {
     Refresh({ refreshing: $$this.paneRefreshing }) {
       Column() {
         if (this.paneMode === 'editor') {
-          RecordEditorView({
-            recordId: this.editorRecordId,
-            defaultDate: this.selectedDate,
-            refreshTick: this.paneTick,
-            onSaved: (record: ScheduleRecord) => {
-              this.onEditorSaved(record);
-            },
-            onCancel: () => {
-              this.onEditorCancel();
-            },
-            onDirtyChange: (dirty: boolean) => {
-              this.editorDirty = dirty;
-            }
-          })
+          ForEach([this.editorSession], (session: number) =>
+          {
+            RecordEditorView({
+              defaultTimelineId: this.editorTimelineId,
+              onRegisterGuard: (probe: () => boolean, discard: () => void): void =>
+              {
+                this.discardEditor = discard;
+              },
+              recordId: this.editorRecordId,
+              defaultDate: this.selectedDate,
+              refreshTick: this.paneTick,
+              onSaved: (record: ScheduleRecord) => {
+                this.onEditorSaved(record);
+              },
+              onCancel: () => {
+                this.onEditorCancel();
+              },
+              onDirtyChange: (dirty: boolean) => {
+                this.editorDirty = dirty;
+              }
+            })
+          }, (session: number): string => session.toString())
         } else {
           RecordDetailView({
             recordId: this.paneMode === 'detail' ? this.selectedId : '',
@@ -1834,9 +2011,19 @@ export struct SchedulePane {
   @Builder
   CompactBody() {
     Column({ space: SPACING.md }) {
-      this.DateBlock()
+      if (this.tab !== 'timeline')
+      {
+        this.DateBlock()
+      }
       this.ModeTabs()
-      this.SearchFilterBar()
+      if (this.tab !== 'timeline')
+      {
+        this.SearchFilterBar()
+      }
+      else if (this.timelineId.length > 0)
+      {
+        this.TimelineHeader()
+      }
       this.SyncStatusRow()
       Divider()
         .strokeWidth(DIVIDER)
@@ -1859,7 +2046,10 @@ export struct SchedulePane {
       .width('100%')
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
-      this.PrimaryAction()
+      if (this.tab !== 'timeline' || this.timelineId.length > 0)
+      {
+        this.PrimaryAction()
+      }
     }
     .width('100%')
     .height('100%')
@@ -1874,9 +2064,19 @@ export struct SchedulePane {
   WideBody() {
     Row({ space: SPACING.lg }) {
       Column({ space: SPACING.md }) {
-        this.DateBlock()
+        if (this.tab !== 'timeline')
+        {
+          this.DateBlock()
+        }
         this.ModeTabs()
-        this.SearchFilterBar()
+        if (this.tab !== 'timeline')
+        {
+          this.SearchFilterBar()
+        }
+        else if (this.timelineId.length > 0)
+        {
+          this.TimelineHeader()
+        }
         this.SyncStatusRow()
           Divider()
           .strokeWidth(DIVIDER)
@@ -1900,7 +2100,10 @@ export struct SchedulePane {
         .width('100%')
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
-        this.SidebarAction()
+        if (this.tab !== 'timeline' || this.timelineId.length > 0)
+        {
+          this.SidebarAction()
+        }
       }
       .width(masterPaneWidth(this.contentWidth))
       .height('100%')

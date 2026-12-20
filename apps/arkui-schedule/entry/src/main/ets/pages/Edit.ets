@@ -17,6 +17,7 @@ import { RecordEditorView } from '../components/RecordEditorView';
 struct Edit {
   @State recordId: string = '';
   @State defaultDate: string = '';
+  @State defaultTimelineId: string = '';
   /** 子组件回填触发器（手写板返回 +1）。 */
   @State tick: number = 0;
 
@@ -36,6 +37,8 @@ struct Edit {
     try {
       const params = router.getParams() as Record<string, string>;
       if (params !== undefined && params !== null) {
+        const timelineId = params['timelineId'];
+
         const id = params['id'];
         if (id !== undefined && id.length > 0) {
           this.recordId = id;
@@ -43,6 +46,10 @@ struct Edit {
         const date = params['date'];
         if (date !== undefined && date.length > 0) {
           this.defaultDate = date;
+        }
+        if (this.recordId.length === 0 && typeof timelineId === 'string' && /^[0-9a-f]{32}$/.test(timelineId))
+        {
+          this.defaultTimelineId = timelineId;
         }
       }
     } catch (error) {
@@ -89,7 +96,7 @@ struct Edit {
     promptAction
       .showDialog({
         title: '放弃当前编辑？',
-        message: '刚打的字还没保存，返回后会丢失。',
+        message: '返回后未保存的修改会丢失。',
         buttons: [
           // 颜色一律走资源令牌（深色下系统对话框是深底，写死深灰字会直接看不见）
           { text: '继续编辑', color: $r('app.color.text_primary') },
@@ -120,6 +127,7 @@ struct Edit {
         RecordEditorView({
           recordId: this.recordId,
           defaultDate: this.defaultDate,
+          defaultTimelineId: this.defaultTimelineId,
           // 新建记录自动聚焦标题（省掉点标题那一次 tap）；已有记录由组件内部判 recordId 不聚焦
           autoFocusTitle: true,
           refreshTick: this.tick,

@@ -747,8 +747,20 @@
     }
   }
 
+  /** 时间线分组目录只允许由分组标识和修订标识组成的不可变事件。 */
+  function isGroupPath(path)
+  {
+
+    return /^timeline\/groups\/[0-9a-f]{32}\/[0-9a-f]{32}\.json$/.test(path);
+  }
+
   function isTimelineFile(path)
   {
+    if (typeof path === 'string' && /^timeline\/groups(?:\/|$)/.test(path))
+    {
+
+      return isGroupPath(path);
+    }
 
     return typeof path === 'string' && path.startsWith('timeline/') &&
       !path.includes('..') && !/[\\:\0]/.test(path) && !/(^|\/)\.?($|\/)/.test(path);
@@ -2337,7 +2349,7 @@
     if (op === 'listLocalTimeline') {
       // 首跑引导：本地工作副本 timeline/** 的相对路径（schema.json + 各日文件 + 账本）。
       var timelineDir = pathJoin(session.repoRoot, 'timeline');
-      out.value = JSON.stringify(listFilesRecursive(timelineDir, 'timeline'));
+      out.value = JSON.stringify(listFilesRecursive(timelineDir, 'timeline').filter(isTimelineFile));
       return out;
     }
     if (op === 'readLocalTimelineSchema') {
@@ -2521,6 +2533,11 @@
         var workdir = row ? row[2] : 0;
         var tracked = row ? (row[1] === 1 || row[3] !== 0) : false;
         var stageAsRemoval;
+
+        if (isGroupPath(stagePath) && (workdir === 0 || (row[1] === 1 && workdir !== 1)))
+        {
+          throw bridgeError('E_GIT', '不可覆盖或删除已提交的时间线分组事件：' + stagePath);
+        }
         if (workdir !== 0) {
           stageAsRemoval = false; // 文件在磁盘上：普通 staging，与旧行为逐字一致
         } else if (tracked) {
@@ -2626,7 +2643,7 @@
         fs: session.fs, dir: root,
         ref: 'refs/heads/' + (branch || 'main'), value: originSha, force: true
       });
-      await git.checkout({ fs: session.fs, dir: root, ref: 'HEAD', force: true });
+      await git.checkout({ fs: session.fs, dir: root, ref: branch || 'main', force: true });
       out.oid = originSha;
       return out;
     }

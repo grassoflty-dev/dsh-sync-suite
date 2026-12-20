@@ -112,6 +112,7 @@ function fullRecord() {
         mime: 'image/jpeg'
       }
     ],
+    timelineId: 'b'.repeat(32),
     pageObjects: PAGE_OBJECTS_V2,
     ai_structured: '- 待办：补测试\n- 待办：发布',
     ai_processed: true,
@@ -190,7 +191,7 @@ test('cloneRecord：ScheduleRecord 的每一个可选字段都被覆盖（清单
   // 新增可选字段时这条会失败 —— 提醒同步更新 fullRecord() 与 cloneRecord()
   assert.deepEqual(
     optional.sort(),
-    ['ai_structured', 'attachments', 'ocr_text', 'ocr_time', 'pageObjects'],
+    ['ai_structured', 'attachments', 'ocr_text', 'ocr_time', 'pageObjects', 'timelineId'],
     `ScheduleRecord 可选字段清单变了：${optional.join(', ')}`
   );
 

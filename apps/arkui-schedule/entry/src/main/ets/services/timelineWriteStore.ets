@@ -32,6 +32,7 @@
  */
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
+import { timelineGroups } from './timelineGroups';
 import { timelineStore } from './timelineStore';
 import { parseTimelineDay, parseLedger, visibleRecords, timelineDayPath, isV1OnlyRecordField } from '../model/timeline';
 import type { TimelineRecord, TimelineMedia } from '../model/timeline';
@@ -104,6 +105,7 @@ export class TimelineWriteStore {
     this.ready = true;
     // 空仓库即正常起点：首用（初始化）就建 timeline/ 与 schema 标记；旧设备目录不读不写。
     this.ensureSkeleton();
+    timelineGroups.initialize(this.filesDir);
   }
 
   /** 写路径始终可用；空仓库由 ensureSkeleton/ensureDay 在首用时建骨架，不再有未迁移拒绝。 */
@@ -403,7 +405,21 @@ export class TimelineWriteStore {
         continue;
       }
       out[key] = tailSource[key];
+      written.add(key);
     }
+    if (existing)
+    {
+      const optional: string[] = ['closed_at', 'ocr_text', 'ocr_time', 'ai_structured', 'pageObjects'];
+
+      for (const key of Object.keys(existing))
+      {
+        if (!written.has(key) && !optional.includes(key) && !isV1OnlyRecordField(key))
+        {
+          out[key] = existing[key];
+        }
+      }
+    }
+
     return out;
   }
 

@@ -61,7 +61,7 @@ function sync(work, bare)
   git(bare, 'fetch', work, 'main:refs/heads/main')
 }
 
-async function transport(dir, args, signal)
+async function transport(dir, args, signal, input)
 {
   if (args[0] === 'push')
   {
@@ -75,7 +75,7 @@ async function transport(dir, args, signal)
     return ''
   }
 
-  return run(dir, args, signal)
+  return run(dir, args, signal, input)
 }
 
 function mcp(params)
@@ -89,7 +89,8 @@ function mcp(params)
   assert.equal(child.status, 0)
   assert.equal(replies[0].result.protocolVersion, '2025-06-18')
   assert.deepEqual(replies[1].result.tools.map(tool => tool.name).sort(),
-    ['schedule_add', 'schedule_edit', 'schedule_list', 'schedule_open_settings'])
+    ['schedule_add', 'schedule_edit', 'schedule_list', 'schedule_open_settings',
+      'timeline_create', 'timeline_list', 'timeline_rename', 'timeline_view'])
 
   return replies[2].result
 }
@@ -141,6 +142,8 @@ test('空仓库由日程插件初始化，两个宿主可读写且拒绝过期�
 test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及指定的五个目录', async t =>
 {
   const { work, bare } = setup(t)
+  const timelineId = 'f'.repeat(32)
+  const revision = 'b'.repeat(32)
   const media = 'synthetic'
   const sha256 = createHash('sha256').update(media).digest('hex')
   const file = 'timeline/' + date + '/media/' + sha256.slice(0, 16) + '.jpg'
@@ -154,6 +157,10 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   execFileSync(process.execPath, [join(root, 'tools/migrate-v1-to-v2.mjs'), '--repo', work, '--apply', '--quiet'])
   doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
   doc.records[0].extra = 'keep'
+  doc.records[0].ocr_text = '合成识别'
+  doc.records[0].pageObjects = '[]'
+  put(work, 'timeline/groups/' + timelineId + '/' + revision + '.json',
+    JSON.stringify({ id: timelineId, name: '平板时间线', revision, version: 1 }) + '\n')
   put(work, records, JSON.stringify(doc))
   put(work, file, media)
   for (const dir of ['chat-acks', 'chat-prompts', 'chat-requests', 'chat-sessions', 'chats', 'chat-other'])
@@ -163,9 +170,16 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   sync(work, bare)
   entry = (await codex('schedule_list', { date })).records[0]
   assert.equal(entry.hasMedia, true)
-  await dsh('schedule_edit', { date, id: entry.id, revision: entry.revision, title: '已改' }, undefined, transport)
+  assert.equal(entry.timelineId, '')
+  assert.deepEqual((await codex('timeline_view', { timelineId })).records, [])
+  await dsh('schedule_edit', { date, id: entry.id, revision: entry.revision, title: '已改', timelineId },
+    undefined, transport)
+  assert.equal((await codex('timeline_view', { timelineId })).records[0].id, entry.id)
   git(work, 'pull', '--ff-only', bare, 'main')
   doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
+  assert.equal(doc.records[0].timelineId, timelineId)
+  assert.equal(doc.records[0].ocr_text, '合成识别')
+  assert.equal(doc.records[0].pageObjects, '[]')
   assert.equal(doc.records[0].extra, 'keep')
   assert.equal(doc.records[0].media[0].sha256, sha256)
   assert.equal(doc.records[0].title, '已改')
@@ -209,4 +223,45 @@ test('损坏数据、删除账本、远端并发更新和敏感地址均不能�
   response = mcp({ name: 'schedule_list', arguments: { date } })
   assert.equal(response.isError, true)
   assert.doesNotMatch(JSON.stringify(response), /secret|example.invalid/)
+})
+
+test('DSH 与 Codex 的时间线共用原日程，跨日排序、完成、改名、改绑与解除均保真', async t =>
+{
+  const { bare } = setup(t)
+  const registry = new Map()
+  const call = (host, name, args) => host(name, args, undefined, transport)
+  const { timeline } = await call(dsh, 'timeline_create', { name: '  旅行  ' })
+  const timelineId = timeline.id
+  const later = await call(codex, 'schedule_add', { date, title: '结束', timelineId })
+  const before = await call(dsh, 'schedule_add', { date: '2026-11-11', title: '准备', done: true, timelineId })
+  const other = await call(codex, 'timeline_create', { name: '其他' })
+  const rename = { timelineId, revision: timeline.revision, name: '新名称' }
+  const renamed = await call(codex, 'timeline_rename', rename)
+  const response = mcp({ name: 'timeline_view', arguments: { timelineId } })
+  const view = JSON.parse(response.content[0].text)
+  const edit = { date, id: later.record.id, revision: later.record.revision, timelineId: other.timeline.id }
+  let changed
+  let cleared
+
+  apply({ tools: { register: tool => registry.set(tool.name, tool) } })
+  assert.equal(registry.size, 7)
+  assert.equal(timeline.name, '旅行')
+  assert.equal(renamed.timeline.id, timelineId)
+  assert.equal(view.timeline.name, '新名称')
+  assert.deepEqual(view.records.map(item => item.id), [before.record.id, later.record.id])
+  assert.equal(view.records[0].done, true)
+  assert.equal(view.records[0].date, '2026-11-11')
+  assert.deepEqual(await registry.get('timeline_view').execute({ timelineId }), view)
+  assert.equal((await registry.get('timeline_list').execute({})).timelines.length, 2)
+  await assert.rejects(call(dsh, 'timeline_rename', rename), /变化/)
+  await assert.rejects(call(codex, 'timeline_create', { name: '其他' }), /已存在/)
+  await assert.rejects(call(codex, 'schedule_edit', { ...edit, timelineId: '../x' }), /不存在/)
+  changed = await call(dsh, 'schedule_edit', edit)
+  assert.equal((await codex('timeline_view', { timelineId })).records.length, 1)
+  assert.equal(changed.record.timelineId, other.timeline.id)
+  cleared = await call(codex, 'schedule_edit', { ...edit, revision: changed.record.revision, timelineId: '' })
+  assert.equal(cleared.record.timelineId, '')
+  assert.equal((await dsh('timeline_view', { timelineId: other.timeline.id })).records.length, 0)
+  assert.equal((await dsh('schedule_list', { date })).records[0].title, '结束')
+  assert.equal(git(bare, 'ls-tree', '-r', '--name-only', 'main', '--', 'timeline/groups').split('\n').length, 3)
 })

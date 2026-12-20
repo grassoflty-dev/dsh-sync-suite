@@ -77,6 +77,8 @@ import type { ScheduleRecord } from '../model/types';
 import type { TimelineMedia } from '../model/timeline';
 import { describeError, resolveRecordDate, scheduleStore } from './scheduleStore';
 import { timelineStore } from './timelineStore';
+import { TimelineEvent } from '../model/timelineGroups';
+import { timelineGroups } from './timelineGroups';
 import { timelineWriteStore } from './timelineWriteStore';
 
 /** 导出目录名（`<filesDir>/exports`，不在 `git-repo/` 里）。 */
@@ -856,6 +858,7 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
       dates.push(date);
     }
   }
+  const bound: Set<string> = new Set<string>();
   const prepared: V2PreparedDay[] = [];
   const dayEntries: V2BundleDay[] = [];
   const mediaEntries: V2BundleMedia[] = [];
@@ -875,6 +878,11 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
       const shaByFile = new Map<string, string>();
       for (const record of records) {
         const at: number = Date.parse(record.ts);
+
+        if (record.timelineId)
+        {
+          bound.add(record.timelineId);
+        }
         if (!Number.isNaN(at) && (latestTs.length === 0 || at > Date.parse(latestTs))) {
           latestTs = record.ts;
         }
@@ -941,7 +949,8 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
     };
     const manifestText: string = buildV2Manifest({
       from: range.from, to: range.to, exportedAt: latestTs, days: dayEntries, media: mediaEntries,
-      mediaArchive: archive
+      mediaArchive: archive,
+      timelines: timelineGroups.list().filter((item: TimelineEvent): boolean => bound.has(item.id))
     });
     writeTextFile(`${dir}/${V2_MANIFEST_FILE}`, manifestText);
     for (const day of prepared) {
@@ -1116,6 +1125,18 @@ function applyV2ImportOnce(
     return v2ApplyFailure(mediaCheck.code, mediaCheck.reason);
   }
 
+  if (plan.manifest && plan.manifest.timelines)
+  {
+    try
+    {
+      timelineGroups.restore(plan.manifest.timelines);
+    }
+    catch (error)
+    {
+
+      return v2ApplyFailure('', '恢复时间线失败：' + describeError(error));
+    }
+  }
   for (const day of plan.days) {
     let existing: ScheduleRecord[] = [];
     try {

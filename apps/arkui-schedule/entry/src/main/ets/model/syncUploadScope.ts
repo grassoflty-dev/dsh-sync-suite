@@ -1,4 +1,5 @@
 import { normalizeRepoPath } from './syncScope';
+import { isGroupPath } from './timelineGroups';
 
 /** 仓库内时间线根目录名（与 timelineWriteStore / 桥侧白名单同一个字面量）。 */
 export const TIMELINE_DIR_NAME: string = 'timeline';
@@ -70,25 +71,27 @@ function timelineParts(path: string): string[] | null {
 }
 
 /**
- * 路径所属的日（`timeline/<date>/…` → `date`；`timeline/schema.json` → 空串）。
+ * 日期目录取所属日，仓库标记和时间线分组事件返回空串。
  * 非法 / 不在时间线范围内返回 `null`（调用方据此丢弃，绝不猜日期）。
  */
-export function timelineDayOfPath(path: string): string | null {
+export function timelineDayOfPath(path: string): string | null
+{
   const parts: string[] | null = timelineParts(path);
-  if (parts === null) {
-    return null;
+
+  if (parts === null)
+  {
+
+    return isGroupPath(path) ? '' : null;
   }
-  if (parts.length === 2) {
-    return '';
-  }
-  return parts[1];
+
+  return parts.length === 2 ? '' : parts[1];
 }
 
-/** 只上传时间线的结构标记和日期目录中的文件，排除临时文件与备份。 */
+/** 分组事件不依赖日程日期，普通文件仍排除临时写入和备份。 */
 export function isUploadableTimelinePath(path: string): boolean
 {
 
-  return timelineParts(path) !== null && !isTempLeftoverPath(path);
+  return timelineDayOfPath(path) !== null && !isTempLeftoverPath(path);
 }
 
 export function partitionDirtyPaths(paths: string[]): DirtyPartition
@@ -102,14 +105,14 @@ export function partitionDirtyPaths(paths: string[]): DirtyPartition
   {
     const raw: string = typeof path === 'string' ? path : '';
     const normalized: string | null = normalizeRepoPath(raw);
-    const key: string = normalized === null ? raw : normalized;
+    const key: string = normalized === null || isGroupPath(normalized) ? raw : normalized;
 
     if (seen.has(key))
     {
       continue;
     }
     seen.add(key);
-    if (normalized !== null && isUploadableTimelinePath(normalized))
+    if (normalized !== null && isUploadableTimelinePath(key))
     {
       uploadable.push(normalized);
     }

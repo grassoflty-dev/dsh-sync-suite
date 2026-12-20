@@ -113,7 +113,7 @@ export class RecordWriter {
    * `runCycle` 覆盖项交给全局协调器——与外壳下拉 / 面板下拉共用它的唯一 `inFlight` Promise。
    * 于是自动同步在飞时用户再下拉，只会共享同一次周期与一次 commit，不会双写仓库。
    */
-  private triggerSync(): void {
+  triggerSync(): void {
     // 建记录后的 fire-and-forget 也走同一条确定性绑定：不依赖「EntryAbility.onCreate 一定先跑过」
     // 或「页面 bootstrap 已完成」这种时序假设；即使两者都缺席，runner 也在此一次到位。
     bindBridgeRunner(getContext() as common.UIAbilityContext);

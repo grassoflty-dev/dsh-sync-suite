@@ -28,6 +28,8 @@ import { deviceTimeZone, summarize } from '../services/deepseek';
 import { loadingText, toastMsFor } from '../common/copy';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { StateView } from './StateView';
+import { timelineGroups } from '../services/timelineGroups';
+import { timelineLabel } from './TimelineChooser';
 
 const PRIMARY_HEIGHT: number = 48;
 const THUMB: number = 88;
@@ -47,6 +49,7 @@ export struct RecordDetailView {
   onDelete: (() => void) | null = null;
 
   @State title: string = '';
+  @State timelineName: string = '';
   @State ts: string = '';
   @State author: string = '';
   @State done: boolean = false;
@@ -150,6 +153,18 @@ export struct RecordDetailView {
     }
     this.raw = record;
     this.title = record.title;
+    this.timelineName = '';
+    if (record.timelineId)
+    {
+      try
+      {
+        this.timelineName = timelineLabel(timelineGroups.list(), record.timelineId);
+      }
+      catch (error)
+      {
+        this.timelineName = '时间线暂不可用';
+      }
+    }
     this.ts = record.ts;
     this.author = record.author;
     this.done = record.done;
@@ -307,6 +322,11 @@ export struct RecordDetailView {
       parts.push(this.author);
     }
     parts.push(this.done ? '已完成' : '未完成');
+    if (this.timelineName.length > 0)
+    {
+      parts.push(this.timelineName);
+    }
+
     return parts.join(' · ');
   }
 

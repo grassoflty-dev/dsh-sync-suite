@@ -142,7 +142,7 @@ test('4 static: BridgeGitRunner waits for the kernel instead of throwing on firs
 
 test('5 static: post-create triggers the same cycle function as the manual 同步 path', () => {
   const writer = src('services/recordWriter.ets');
-  const trig = /private triggerSync\(\): void \{([\s\S]*?)\n  \}/.exec(writer);
+  const trig = /^\s*triggerSync\(\): void\s*\{([\s\S]*?)\n  \}/m.exec(writer);
   assert.ok(trig, 'triggerSync body not found');
   assert.match(trig[1], /syncStatusStore\.setSyncing\(\)/);
   assert.match(trig[1], /syncProtocolStore\.runConfiguredCycle\(\)/);

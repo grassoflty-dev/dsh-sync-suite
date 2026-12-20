@@ -13,6 +13,8 @@ import { registerHooks } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 
 import { stripComments } from './helpers/etsSource.mjs';
 import { requireOverlayRestored } from './guard.mjs';
@@ -42,6 +44,7 @@ const {
 const { makeIntentId, MAX_ATTEMPTS } = await import('../.build/model/syncProtocol.js');
 const { canonicalRecordLine, parseTimelineDay } = await import('../.build/model/timeline.js');
 const { buildRecordsText } = await import('../.build/model/timelineWrite.js');
+const { stagePathsForCycle, daysInStageSet } = await import('../.build/model/syncUploadScope.js');
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = join(HERE, '..', '..');
@@ -265,6 +268,165 @@ function runWith(fake, outbox, write) {
 function run(fake, outbox) {
   return runWith(fake, outbox, writeOf(fake));
 }
+
+const GROUP_DIR = 'timeline/groups/' + 'b'.repeat(32);
+const LOCAL_EVENT = GROUP_DIR + '/' + 'c'.repeat(32) + '.json';
+const REMOTE_EVENT = GROUP_DIR + '/' + 'd'.repeat(32) + '.json';
+const LATER_EVENT = GROUP_DIR + '/' + 'e'.repeat(32) + '.json';
+
+test('分组事件不计日数，排除无效标识、别名和临时文件', () =>
+{
+  const invalid =
+  [
+    LOCAL_EVENT.toUpperCase(), LOCAL_EVENT.replace('ccc', 'cc'), LOCAL_EVENT + '.bak-1',
+    './' + LOCAL_EVENT, LOCAL_EVENT.replace('groups/', 'groups//'), GROUP_DIR + '/other.json',
+    LOCAL_EVENT.replace('/bbb', '/Bbb'), LOCAL_EVENT.replace('/ccc', '/Ccc')
+  ];
+  const dirty = invalid.concat([LOCAL_EVENT, REMOTE_EVENT, LOCAL_EVENT, 'timeline/' + DAY + '/records.json']);
+  const staged = stagePathsForCycle([], dirty, []);
+
+  assert.deepEqual(staged, [LOCAL_EVENT, REMOTE_EVENT]);
+  assert.equal(daysInStageSet(staged), 0);
+});
+
+test('空仓只有离线分组时首个提交包含事件和标记，无需写日文件', async () =>
+{
+  const fake = new FakeBootstrapGit({ noLocalPaths: true });
+  const write = writeOf(fake);
+  let result;
+
+  fake.local.clear();
+  write.replayGroups = () =>
+  {
+    fake.local.set('timeline/schema.json', SCHEMA_TEXT);
+    fake.local.set(LOCAL_EVENT, '离线');
+
+    return [LOCAL_EVENT];
+  };
+  result = await runWith(fake, [], write);
+  assert.equal(result.ok, true);
+  assert.deepEqual(fake.added, [['timeline/schema.json', LOCAL_EVENT]]);
+  assert.equal(fake.writeDayCalls, 0);
+  assert.equal(fake.remote.get(LOCAL_EVENT), '离线');
+});
+
+/** 运行实际同步服务的周期接线，文件、网络和分组日志全部由内存夹具提供。 */
+function groupStore(fake, journal)
+{
+  const code = readFileSync(join(ETS, 'services/syncProtocolStore.ets'), 'utf8');
+  const js = ts.transpileModule(code,
+  {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
+  });
+  const exports = {};
+  const modules =
+  {
+    '../model/syncCycle': { runCyclePure },
+    './timelineGroups': { timelineGroups: journal }
+  };
+  let store;
+
+  runInNewContext(js.outputText, { exports, require: name => modules[name] ?? {} });
+  store = exports.syncProtocolStore;
+  store.bindAtStartup(fake, { filesDir: 'test' });
+  store.localDates = () => [];
+  store.dirtyPathsOf = async () => [];
+  store.writeOutbox = entries => assert.equal(entries.length, 0);
+
+  return store;
+}
+
+test('拒推后重放初始事件并快进并发修订，成功只确认首轮快照', async () =>
+{
+  const fake = new FakeBootstrapGit({ hasMain: true, pushFailures: 1 });
+  const queue = new Set([LOCAL_EVENT]);
+  const journal =
+  {
+    initialize: dir => assert.equal(dir, 'test'),
+    replay()
+    {
+      for (const path of queue)
+      {
+        fake.local.set(path, '本机');
+      }
+
+      return [...queue];
+    },
+    confirm(paths)
+    {
+      for (const path of paths)
+      {
+        queue.delete(path);
+      }
+    }
+  };
+  const store = groupStore(fake, journal);
+  let result;
+
+  fake.resetHardOrigin = async () =>
+  {
+    fake.head = fake.origin;
+    fake.local = new Map(fake.remote);
+    queue.add(LATER_EVENT);
+  };
+  fake.fetchMain = async () =>
+  {
+    if (fake.pushCount > 0)
+    {
+      fake.origin = 'd'.repeat(40);
+      fake.remote.set(REMOTE_EVENT, '并发');
+    }
+  };
+  fake.headRelation = async () => fake.head === fake.origin ? 'equal' : 'behind';
+  fake.fastForward = async (protect, known) =>
+  {
+    assert.ok(known && protect.includes(LOCAL_EVENT));
+    assert.equal(fake.local.get(LOCAL_EVENT), '本机');
+    fake.local.set(REMOTE_EVENT, fake.remote.get(REMOTE_EVENT));
+    fake.head = fake.origin;
+  };
+  result = await store.runWiredCycleWithOutbox([]);
+  assert.equal(result.ok, true);
+  assert.equal(result.attempts, 2);
+  assert.deepEqual(fake.added, [[LOCAL_EVENT], [LOCAL_EVENT]]);
+  assert.equal(fake.local.get(REMOTE_EVENT), '并发');
+  assert.equal(fake.remote.get(LOCAL_EVENT), '本机');
+  assert.deepEqual([...queue], [LATER_EVENT]);
+});
+
+test('连续拒推到预算耗尽仍保留分组，下一轮可重新上传', async () =>
+{
+  const fake = new FakeBootstrapGit({ hasMain: true, pushFailures: MAX_ATTEMPTS });
+  const confirmed = [];
+  const journal =
+  {
+    initialize: dir => assert.equal(dir, 'test'),
+    replay()
+    {
+      fake.local.set(LOCAL_EVENT, '保留');
+
+      return [LOCAL_EVENT];
+    },
+    confirm: paths => confirmed.push(...paths)
+  };
+  const store = groupStore(fake, journal);
+  let result;
+
+  fake.resetHardOrigin = async () =>
+  {
+    fake.head = fake.origin;
+    fake.local = new Map(fake.remote);
+  };
+  result = await store.runWiredCycleWithOutbox([]);
+  assert.equal(result.ok, false);
+  assert.equal(result.attempts, MAX_ATTEMPTS);
+  assert.equal(fake.local.get(LOCAL_EVENT), '保留');
+  assert.deepEqual(confirmed, []);
+  result = await store.runWiredCycleWithOutbox([]);
+  assert.equal(result.ok, true);
+  assert.equal(fake.remote.get(LOCAL_EVENT), '保留');
+  assert.deepEqual(confirmed, [LOCAL_EVENT]);
+});
 
 // ---------------------------------------------------------------- 检测规则（纯判定）
 

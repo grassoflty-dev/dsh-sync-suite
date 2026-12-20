@@ -18,6 +18,7 @@
  *   返回类型沿用页面既有的 ScheduleRecord，v2 的多余字段（media/opened_at/closed_at 等）
  *   随对象原样带出，不做字段裁剪。
  */
+import { timelineGroups } from './timelineGroups';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import {
@@ -68,6 +69,7 @@ export class TimelineStore {
     }
     const abilityContext = context as common.UIAbilityContext;
     this.filesDir = abilityContext.filesDir;
+    timelineGroups.initialize(this.filesDir);
     try {
       const markerPath = this.schemaPath();
       const markerText: string = this.fileExists(markerPath) ? fs.readTextSync(markerPath) : '';

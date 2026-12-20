@@ -7,7 +7,7 @@ const root = resolve(import.meta.dirname, '..')
 const app = 'apps/arkui-schedule'
 const checkOnly = process.argv.includes('--check')
 const modules = [
-  'model/timeline', 'model/timelineWrite', 'model/recordSaveTs', 'common/date',
+  'model/timelineGroups', 'model/timeline', 'model/timelineWrite', 'model/recordSaveTs', 'common/date',
   'model/repoUrl', 'model/repoVisibility', 'model/repoVisibilityClient'
 ]
 

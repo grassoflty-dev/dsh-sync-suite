@@ -31,6 +31,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { timelineStore } from './timelineStore';
 import { timelineWriteStore } from './timelineWriteStore';
+import { timelineGroups } from './timelineGroups';
 import { parseSchemaMarker, timelineDayPath } from '../model/timeline';
 import {
   assertWritable, isFastForwardable, unionDay, replayable, markAttempt,
@@ -375,6 +376,9 @@ export class SyncProtocolStore {
     // 既不在 localDates()（本地没有 records.json）也不在 remoteDays（远端也没有），
     // 任何后续周期都取不到它 → 永久滞留，构成 §9 禁止的「静默本地未推提交」。
     const parkedDays: string[] = [];
+    let groupSnapshot: string[] | undefined = undefined;
+
+    timelineGroups.initialize(this.filesDir);
     for (const entry of outbox) {
       parkedDays.push(entry.date);
     }
@@ -398,6 +402,17 @@ export class SyncProtocolStore {
       return read;
     };
     const write: WritePort = {
+      replayGroups: (): string[] =>
+      {
+        const paths: string[] = timelineGroups.replay();
+
+        if (groupSnapshot === undefined)
+        {
+          groupSnapshot = paths.slice();
+        }
+
+        return paths;
+      },
       writeDay: async (date: string, texts: DayWriteTexts): Promise<void> => {
         timelineWriteStore.ensureSkeleton(); // 引导阶段可能还没有仓库骨架（首装未进过任何页面就同步）；幂等：已存在 v2 标记时不写
         this.writeDayTexts(date, texts);
@@ -410,6 +425,11 @@ export class SyncProtocolStore {
     const outcome: CycleOutcome = await runCyclePure(port, days, readDay, outbox, now, write, false,
       async (): Promise<string[]> => await this.dirtyPathsOf());
     this.writeOutbox(outcome.resultOutbox);
+    if (outcome.ok && groupSnapshot !== undefined)
+    {
+      timelineGroups.confirm(groupSnapshot);
+    }
+
     return this.outcomeToResult(outcome);
   }
 

@@ -436,3 +436,11 @@ v2 替换的是 v1 的**日程时间线域**：`devices/<deviceId>/schedules/*.j
 - **周期 / 变更 / 提交门**：阶段在周期唯一 commit 前运行（`CycleOptions.configMirror`；`bootstrap` 注入 `profileDir`，`index.ts` 传递）；`updatedAt` 仅在 provider/model/baseURL 实际变化或旧文件非严格 schema 时更新（避免每周期时间戳抖动提交）；阶段 skip / 失败不影响时间线同步；内嵌宿主双守卫（v2 不挂载 + `DSH_OHOS_APP_REPO_DIR`）；无新定时器 / RPC。提交门只接受字面路径 `config/nonsecret.json`，且内容必须为严格 canonical schema（归属 / ahead `isOursCommit` / `describePendingOwnership` fail-closed；`gitPort.aheadCommits` 只读读取 blob；周期提交前剔除非法镜像）；`config/*` 其它文件、`.bak`、路径穿越、`devices/**` 拒绝；既有 `timeline/**`、`chats/`、`chat-acks/` 规则不变；`devices/**` 旧快照不动；`NOT_SYNCED_MESSAGE` 同步点名该字面路径。
 - **应用只读解析 / 应用**：应用侧 `model/embeddedProviderImport.ts` 校验相同 6 键集合 / 字段模式 / UTF-8 ≤1024 B，额外键（含 headers / 凭据）按格式错误拒绝；`providerId` 必须恰为应用支持的 5 个 id 之一（`deepseek` / `opencode-go` / `codex` / `openrouter` / `custom`），否则 typed 拒绝且不回显不可信 id（`dsh-opencode-go` / `deepseek-official` 被拒）；本机 API Key 必须已保存且保持不写不动（`replaceKey=false`）；应用只写 `providerId/model/baseURL` + marker `settled`；`baseURL` 经既有校验归一（大写协议 → 小写方案 + 主机，保留路径）。应用解析器对键序 / pretty JSON / 小数位数比 PC canonical 门宽松（已接受 P3；PC 写者 canonical 且提交门拒绝非 canonical 内容）。
 - **不涉及**：不新增 RPC / 定时器 / 桥能力 / 内嵌 allowlist；不改变 `chats/`、`chat-declarations/`、`chat-prompts/`、`chat-acks/`、`chat-sessions/`、`timeline/**` 或 `devices/**` 的任何形状。
+
+## 可选的命名时间线
+
+日程记录可附带 `timelineId`，缺省或空字符串表示未绑定。已绑定值为 32 位小写十六进制标识。日程始终只写入原日期目录，继续应用 v2 的修订、删除与恢复规则。名称索引不决定记录可见性。
+
+每次新建或改名都追加一个文件 `timeline/groups/<id>/<revision>.json`。UTF-8 JSON 的字段依次为 `id`、`name`、`revision` 和 `version`，结尾为换行。修订也是 32 位小写十六进制标识。名称去除首尾空白后为 1 至 60 个 UTF-16 代码单元，不允许控制字符。版本从 1 开始，改名递增，要求提供当前修订。离线并发改名后先比较版本，再按修订字典序选较大者，保留两份历史。不同标识的同名分组不会自动合并。
+
+平板在工作树外保存待传的时间线修订。同步被拒后重放，确认成功后仅移除当次快照。按日期导出的 v2 manifest 可含 `timelines`，仅携带导出日程所引用时间线的当前修订。空时间线、未引用的时间线及历史名称不随区间备份导出。旧备份无该字段时照常处理。

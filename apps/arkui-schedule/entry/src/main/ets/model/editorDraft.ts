@@ -51,6 +51,8 @@ export interface EditorDraft {
   recordId: string;
   title: string;
   body: string;
+  timelineId?: string;
+  formDate?: string;
   /** 落盘时间（毫秒时间戳）：去抖比较与「几分钟前」提示都用它。 */
   savedAt: number;
 }
@@ -66,6 +68,8 @@ interface RawEditorDraft {
   recordId?: string;
   title?: string;
   body?: string;
+  timelineId?: string;
+  formDate?: string;
   savedAt?: number;
 }
 
@@ -95,9 +99,16 @@ function startsWithDigit(text: string): boolean {
  * `recordId` 已由上层校验（时间戳+随机后缀），这里不做字符清洗——落盘前
  * `model/draft.ts` 的 `sanitizeDraftKey()` 会把它变成安全文件名。
  */
-export function draftKey(recordId: string): string {
+export function draftKey(recordId: string, defaultTimelineId: string = ''): string
+{
   const id: string = typeof recordId === 'string' ? recordId.trim() : '';
-  if (id.length === 0) {
+
+  if (id.length === 0 && /^[0-9a-f]{32}$/.test(defaultTimelineId))
+  {
+    return EDITOR_DRAFT_PREFIX + 'group.' + defaultTimelineId;
+  }
+  if (id.length === 0)
+  {
     return `${EDITOR_DRAFT_PREFIX}${EDITOR_DRAFT_NEW_SLOT}`;
   }
   return `${EDITOR_DRAFT_PREFIX}${id}`;
@@ -114,6 +125,8 @@ export function serializeEditorDraft(draft: EditorDraft): string {
     recordId: typeof draft.recordId === 'string' ? draft.recordId : '',
     title: truncate(draft.title, EDITOR_DRAFT_MAX_TITLE),
     body: truncate(draft.body, EDITOR_DRAFT_MAX_BODY),
+    timelineId: draft.timelineId,
+    formDate: draft.formDate,
     savedAt: Number.isFinite(draft.savedAt) ? draft.savedAt : 0
   };
   return JSON.stringify(safe);
@@ -126,7 +139,7 @@ export function serializeEditorDraft(draft: EditorDraft): string {
  * - `null` / `undefined` / 空串 / 纯空白（没有草稿，正常情况）；
  * - 整段文本超过 `EDITOR_DRAFT_MAX_RAW` 字符（超大脏数据）；
  * - JSON 语法错误、不是对象、是数组；
- * - `recordId` 不是非空字符串；`title` / `body` 不是字符串；`savedAt` 不是有限数。
+ * - 输入缺少字符串标识、标题、正文或有限的保存时间。空标识表示新建记录。
  *
  * 字段超长（正文 > 20000 / 标题 > 200）时**截断保留**（见文件头：不整段丢弃）。
  */
@@ -151,7 +164,8 @@ export function parseEditorDraft(raw: string | null | undefined): EditorDraft | 
   const rawTitle: string | undefined = parsed.title;
   const rawBody: string | undefined = parsed.body;
   const rawSavedAt: number | undefined = parsed.savedAt;
-  if (typeof rawRecordId !== 'string' || rawRecordId.length === 0) {
+  if (typeof rawRecordId !== 'string')
+  {
     return null;
   }
   if (typeof rawTitle !== 'string' || typeof rawBody !== 'string') {
@@ -166,6 +180,16 @@ export function parseEditorDraft(raw: string | null | undefined): EditorDraft | 
     body: truncate(rawBody, EDITOR_DRAFT_MAX_BODY),
     savedAt: rawSavedAt
   };
+  if (typeof parsed.timelineId === 'string' &&
+    (parsed.timelineId === '' || /^[0-9a-f]{32}$/.test(parsed.timelineId)))
+  {
+    draft.timelineId = parsed.timelineId;
+  }
+  if (typeof parsed.formDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.formDate))
+  {
+    draft.formDate = parsed.formDate;
+  }
+
   return draft;
 }
 
@@ -194,7 +218,9 @@ export function shouldPersistDraft(
   if (previous.recordId !== next.recordId) {
     return true;
   }
-  if (previous.title === next.title && previous.body === next.body) {
+  if (previous.title === next.title && previous.body === next.body &&
+    previous.timelineId === next.timelineId && previous.formDate === next.formDate)
+  {
     return false;
   }
   const interval: number = Number.isFinite(minIntervalMs) && minIntervalMs > 0 ? minIntervalMs : 0;
@@ -244,7 +270,8 @@ export function describeRestore(draft: EditorDraft | null, now: number): string 
   }
   const title: string = typeof draft.title === 'string' ? draft.title.trim() : '';
   const body: string = typeof draft.body === 'string' ? draft.body : '';
-  if (title.length === 0 && body.length === 0) {
+  if (title.length === 0 && body.length === 0 && draft.timelineId === undefined)
+  {
     return '';
   }
   const current: number = Number.isFinite(now) ? now : Date.now();

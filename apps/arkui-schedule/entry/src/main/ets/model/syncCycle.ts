@@ -26,6 +26,7 @@ import { parseSchemaMarker, parseTimelineDay } from './timeline';
 import { decideFreshStart } from './freshStart';
 import type { FreshStartDecision } from './freshStart';
 import { stagePathsForCycle, daysInStageSet } from './syncUploadScope';
+import { isGroupPath } from './timelineGroups';
 import { isPushStage } from './gitCommitLock';
 
 /**
@@ -119,6 +120,7 @@ export interface DayWriteTexts {
 /** 写端口：把 union 结果原子写进工作副本（由 syncProtocolStore 实现）。 */
 export interface WritePort {
   writeDay(date: string, texts: DayWriteTexts): Promise<void>;
+  replayGroups?(): string[];
   /**
    * P1-3：每次推送尝试的 attempts/state 变化都要**当场**原子落盘（仓库之外的 outbox）。
    * 可选只为保持旧预览调用（write 缺省）可用；生产接线必须实现，否则崩溃会重置预算。
@@ -406,6 +408,27 @@ async function gateOf(port: GitPort): Promise<WriteGateResult> {
   return assertWritable(input);
 }
 
+/** 拒推后重新取回并发提交，快进时保留待上传事件与其他本机改动。 */
+async function refreshGroupBase(
+  port: GitPort, groupPaths: string[], dirtyPathsOf?: () => Promise<string[]>
+): Promise<WriteGateResult>
+{
+  let gate: WriteGateResult;
+
+  await port.fetchMain();
+  gate = await gateOf(port);
+  if (gate.ok && await port.headRelation() === 'behind')
+  {
+    const protect: string[] = dirtyPathsOf === undefined ? [] : (await dirtyPathsOf()).slice();
+
+    pushUnique(protect, groupPaths);
+    await port.fastForward(protect, dirtyPathsOf !== undefined);
+    gate = await gateOf(port);
+  }
+
+  return gate;
+}
+
 /**
  * 引导路径的 schema 判定：先用 decideFreshStart 区分「缺标记 = 正常起点」与「标记存在但不可识别」，
  * 再交给与普通周期同一个 assertWritable 产出逐字 typed 码与文案。
@@ -548,6 +571,7 @@ async function bootstrapEmptyRemote(
     }
   }
   const needsPostWriteCheck: boolean = fresh.needSchema;
+  const groupPaths: string[] = write?.replayGroups?.() ?? [];
 
   // 阶段 1：远端为空 → 无并发冲突可能。用既有 unionDay + WritePort 把本地记录与 outbox 意图落盘，
   // 这些字节随后一起进入初始提交（「via existing writer/commit path」）。
@@ -627,6 +651,7 @@ async function bootstrapEmptyRemote(
   if (paths.indexOf('timeline/schema.json') < 0) {
     paths = ['timeline/schema.json'].concat(paths);
   }
+  paths = stagePathsForCycle(paths.concat(groupPaths), undefined, days);
 
   // 阶段 3：commit + push（无 force / 无 reset / 不改写历史）。失败即 typed 错误 + outbox 停放，
   // 绝不把「本地已提交但没推成功」的中间态报成成功。
@@ -762,19 +787,21 @@ export async function runCyclePure(
     return gateFailure(gate, outbox);
   }
   // 步骤 3：behind（HEAD 是 origin/main 的祖先）→ 快进；失败在端口层抛错，此处 typed 返回。
+  const groupPaths: string[] = skipBootstrapProbe === true ? [] : (write?.replayGroups?.() ?? []);
   let protect: string[] = [];
   // 终审 §15.1 A：`protect` 必须带上「这份列表是不是真的拿到了」。`dirtyPathsOf()` 抛错时退回的
   // 空数组**不是**「本机没有脏路径」，把它当完整声明会让 force checkout 覆盖已 stage 的改动。
   let protectKnown: boolean = false;
   if (dirtyPathsOf !== undefined) {
     try {
-      protect = await dirtyPathsOf();
+      protect = (await dirtyPathsOf()).slice();
       protectKnown = true;
     } catch (error) {
       protect = [];
       protectKnown = false; // 拿不到 ⇒ 让端口走「跳过同步」的安全路径，绝不假装完整
     }
   }
+  pushUnique(protect, groupPaths);
   if (relation === 'behind') {
     try {
       await port.fastForward(protect, protectKnown);
@@ -908,7 +935,7 @@ export async function runCyclePure(
         dirtyPaths = undefined;
       }
     }
-    const stagePaths: string[] = stagePathsForCycle(changedPaths, dirtyPaths, days);
+    const stagePaths: string[] = stagePathsForCycle(changedPaths.concat(groupPaths), dirtyPaths, days);
 
     let stage: 'commit' | 'push' = 'commit';
     try {
@@ -949,7 +976,14 @@ export async function runCyclePure(
       // 保真原始 push 错误（E_AUTH / E_IO / 拒推文案），不再一律塌缩成 E_PUSH_REJECTED。
       lastPushError = error instanceof Error ? error.message : String(error);
       // 本地真值在仓库外 outbox，reset 不丢数据；绝不 force-push / 改写远端历史。
-      await port.resetHardOrigin();
+      try
+      {
+        await port.resetHardOrigin();
+      }
+      finally
+      {
+        write?.replayGroups?.();
+      }
       if (attempts >= MAX_ATTEMPTS) {
         break;
       }
@@ -963,6 +997,25 @@ export async function runCyclePure(
       // 崩溃发生在下一次推送前也不会把预算重置为 0（不是周期末尾才写一次）。
       current = bumpAttempts(current, lastPushError);
       await persistOutbox(write, current);
+      if (stagePaths.some(isGroupPath))
+      {
+        try
+        {
+          const refreshed: WriteGateResult = await refreshGroupBase(port, groupPaths, dirtyPathsOf);
+
+          if (!refreshed.ok)
+          {
+
+            return gateFailure(refreshed, current);
+          }
+        }
+        catch (error)
+        {
+          const text: string = error instanceof Error ? error.message : String(error);
+
+          return pullFailureOutcome(text, current);
+        }
+      }
     }
   }
 

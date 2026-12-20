@@ -17,6 +17,7 @@
  * - 非法输入**不抛异常**（返回 `ok:false` / `invalid` / 兜底值）；
  *   只有「导出区间非法 / 缺 deviceId」这类**调用方编程错误**才抛中文 Error（区间必须先过 `parseDateRange`）。
  */
+import { TimelineEvent, groupPath, parseGroupEvent } from './timelineGroups';
 import { localDateKey } from '../common/date';
 import { formatDateKey, parseDateKey } from './calendar';
 import { encodeRecord, recordDateKey, sortRecords } from './jsonl';
@@ -1224,6 +1225,7 @@ export interface V2MediaArchive {
 
 /** v2 manifest 的逐字结构（键序即契约；bundleVersion 为最外层版本门槛）。 */
 export interface V2Manifest {
+  timelines?: TimelineEvent[];
   bundleVersion: number;
   schemaVersion: number;
   kind: string;
@@ -1238,6 +1240,7 @@ export interface V2Manifest {
 
 /** `buildV2Manifest` 入参。 */
 export interface V2ManifestInput {
+  timelines?: TimelineEvent[];
   from: string;
   to: string;
   exportedAt: string;
@@ -1372,6 +1375,11 @@ export function buildV2Manifest(input: V2ManifestInput): string {
     media: media,
     mediaArchive: archive
   };
+  if (input.timelines && input.timelines.length > 0)
+  {
+    doc.timelines = input.timelines;
+  }
+
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
@@ -1576,6 +1584,38 @@ export function parseV2Manifest(text: string): V2ManifestResult {
     media: media,
     mediaArchive: archive
   };
+  if (doc.timelines !== undefined)
+  {
+    const groups: TimelineEvent[] = [];
+    const seen: Set<string> = new Set<string>();
+
+    if (!Array.isArray(doc.timelines))
+    {
+
+      return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线目录格式错误');
+    }
+    try
+    {
+      for (const item of doc.timelines as TimelineEvent[])
+      {
+        const entry = parseGroupEvent(JSON.stringify(item), groupPath(item));
+
+        if (seen.has(entry.id))
+        {
+
+          return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线目录重复');
+        }
+        seen.add(entry.id);
+        groups.push(entry);
+      }
+    }
+    catch
+    {
+
+      return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线目录损坏');
+    }
+    result.timelines = groups;
+  }
   const ok: V2ManifestResult = { ok: true, code: '', reason: '', manifest: result };
   return ok;
 }

@@ -1,13 +1,3 @@
-// mod-home-filters / mod-home-filters-2：首页筛选控件收敛的源码级契约。
-// 最终控制集 = 恰好 2 个 tab（当日全部日程 / 未完成），没有完成状态开关：
-// - 当日全部日程 tab 显示当天**全部**记录（已完成 + 未完成，行上勾选只是状态指示，不参与过滤），
-//   计数 = 当天记录总数（tab 全量），排序规则不变；
-// - 未完成 tab 保留跨日未完成取数与「先日期、再 ts」排序，计数 = 未完成条数。
-//
-// ArkTS（.ets）依赖 @kit.ArkUI，Node 里跑不起来；沿用 b4DateUi.test.mjs / indexHeader.test.mjs 的
-// stripComments + bodyFrom 风格，只钉「能在源码里逐字复核」的事实：状态默认值、tab 取数、
-// 排序键、计数来源、空态文案，以及旧控件名 / 开关在 UI、测试与工具源码里彻底消失。
-// 被删控件名按字符拼出来，避免本测试文件自身被下面的「旧标签消失」扫描命中。
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, test } from 'node:test';
@@ -107,27 +97,32 @@ const QUOTE = String.fromCharCode(39);
 const ALL = '全' + '部';
 const DONE = '已' + '完' + '成';
 const PENDING = '未' + '完' + '成';
-const REMOVED_LABELS = [ALL + PENDING, QUOTE + DONE + QUOTE, QUOTE + ALL + QUOTE];
+const REMOVED_LABELS = [ALL + PENDING, QUOTE + DONE + QUOTE];
 const TODAY_TODO = '今' + '日' + '待' + '办';
 // 已删的开关 / 状态 / 回调名同样拼接，保证仓库里不再出现这些字面量。
 const SHOW_DONE = 'show' + 'Done';
 const ON_SHOW_DONE_CHANGE = 'on' + SHOW_DONE + 'Change';
 const TOGGLE_LABEL = '显' + '示' + DONE;
 
-describe('mod-home-filters-2 · 控制集恰好两 tab，开关彻底删除', () => {
+describe('首页三个标签保留各自范围，不增加完成状态开关', () =>
+{
   test('默认状态：仅 tab=today；旧跨日状态 / 状态片 / 完成状态开关状态均已删', () => {
-    assert.match(INDEX, /type HomeTab = 'today' \| 'pending';/);
+    assert.match(INDEX, /type HomeTab = 'today' \| 'pending' \| 'timeline';/);
     assert.match(INDEX, /@State tab: HomeTab = 'today';/);
     assert.equal(INDEX.includes('showAllPending'), false, '旧 tab 状态名及其所有引用必须删除');
     assert.equal(INDEX.includes('@State statusFilter'), false, '旧状态 chip 字符串状态必须删除');
     assert.equal(INDEX.includes('@State ' + SHOW_DONE), false, '开关 @State 必须删除');
   });
 
-  test('tab 文案恰好两项「当日全部日程 / 未完成」，两段各自的主次态绑定正确', () => {
+  test('全部、未完成和时间线各自绑定选中状态', () =>
+  {
     const labels = [...MODE_TABS.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
-    assert.deepEqual(labels, ['当日全部日程', '未完成'], `tab 文案应为两项，实际 ${JSON.stringify(labels)}`);
+
+    assert.deepEqual(labels, ['全部', '未完成', '时间线']);
     assert.ok(MODE_TABS.includes("this.tab === 'today' ? 'primary' : 'ghost'"));
     assert.ok(MODE_TABS.includes("this.tab === 'pending' ? 'primary' : 'ghost'"));
+    assert.ok(MODE_TABS.includes("this.tab === 'timeline' ? 'primary' : 'ghost'"));
+    assert.ok(MODE_TABS.includes("this.openTimeline('')"));
   });
 
   // mod-home-drop-quick：快捷记录行整条删除后的正向守卫（替代已删除的 quickRecordUi.test.mjs 跨文件断言）。
@@ -221,8 +216,8 @@ describe('mod-home-filters-2 · tab 取数、排序与今日全量', () => {
 
 describe('mod-home-filters-2 · 计数、空态与不变量', () => {
   test('今日计数 = 当天记录总数（tab 全量），不是未完成数、不是可见列表长度', () => {
-    assert.ok(RELOAD.includes('this.statusText = this.todayCountText();'), 'reload 今日分支走统一计数文案');
-    assert.ok(TODAY_COUNT_TEXT.includes('`当日全部日程 ${this.records.length} 条（v2 时间线，自动同步）`'),
+    assert.match(RELOAD, /this.tab === 'today'\s*\? this.todayCountText\(\)/);
+    assert.ok(TODAY_COUNT_TEXT.includes('`当日全部日程 ${this.records.length} 条`'),
       '当日全部日程 N 条 = 当天记录总数');
     assert.equal(TODAY_COUNT_TEXT.includes('pendingCountOf'), false, '不再按未完成数计数');
     assert.equal(TODAY_COUNT_TEXT.includes('visibleRecords.length'), false, '计数不取被过滤的可见列表');
@@ -230,7 +225,7 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
 
   test('无任何「共 M 条」后缀：今日与未完成副标题都不含「共」', () => {
     assert.equal(TODAY_COUNT_TEXT.includes('共'), false, '今日副标题无「共 M 条」');
-    assert.ok(RELOAD.includes('`未完成 ${this.records.length} 条（v2 时间线，自动同步）`'),
+    assert.ok(RELOAD.includes('`未完成 ${this.records.length} 条`'),
       '未完成 tab 副标题 = 未完成 N 条');
     assert.equal(RELOAD.includes('条未完成'), false, '旧「共 N 条未完成」句式已删');
     assert.equal(INDEX.includes('· 共 '), false, '首页所有副标题都无「· 共 M 条」后缀');
