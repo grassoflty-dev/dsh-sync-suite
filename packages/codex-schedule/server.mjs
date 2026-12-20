@@ -1,10 +1,48 @@
 import { createInterface } from 'node:readline'
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { invoke, tools } from './lib/calendar.mjs'
 import { ScheduleError } from './lib/repository.mjs'
 
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
 const pending = new Map()
+const run = promisify(execFile)
+const settingsTool = {
+  name: 'schedule_open_settings',
+  description: '在用户要求配置日程时打开 Windows 本机设置窗口。令牌只在窗口内输入。',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+}
+
+// 启动随插件安装的本机表单，工具参数不接收凭据。
+async function openSettings()
+{
+  const path = fileURLToPath(new URL('./settings.ps1', import.meta.url))
+  const script = "$argsLine = '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File \"' " +
+    "+ $env:SCHEDULE_SETTINGS_SCRIPT + '\"'; " +
+    "$form = Start-Process powershell.exe -ArgumentList $argsLine -WindowStyle Hidden -PassThru; " +
+    "for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 200; $form.Refresh(); " +
+    "if ($form.HasExited) { exit 1 }; if ($form.MainWindowTitle) { exit 0 } }; exit 1"
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+
+  if (process.platform !== 'win32')
+  {
+    throw new ScheduleError('本机设置窗口需要 Windows。')
+  }
+  try
+  {
+    await run('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded], {
+      env: { ...process.env, SCHEDULE_SETTINGS_SCRIPT: path }, windowsHide: true, timeout: 10000
+    })
+  }
+  catch
+  {
+    throw new ScheduleError('未能确认设置窗口已打开，请使用发行包里的 Open-Schedule-Settings.cmd。')
+  }
+
+  return { message: '已启动本机日程设置，请在窗口内填写仓库地址和令牌。' }
+}
 
 function send(id, payload)
 {
@@ -31,7 +69,7 @@ async function respond(request)
   {
     send(id, { result: {
       protocolVersion: versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
-      capabilities: { tools: {} }, serverInfo: { name: 'git-schedule', version: '1.0.1' }
+      capabilities: { tools: {} }, serverInfo: { name: 'git-schedule', version: '1.0.3' }
     } })
   }
   else if (method === 'ping')
@@ -40,14 +78,16 @@ async function respond(request)
   }
   else if (method === 'tools/list')
   {
-    send(id, { result: { tools } })
+    send(id, { result: { tools: [...tools, settingsTool] } })
   }
   else if (method === 'tools/call')
   {
     pending.set(id, controller)
     try
     {
-      value = await invoke(params?.name, params?.arguments, controller.signal)
+      value = params?.name === settingsTool.name
+        ? await openSettings()
+        : await invoke(params?.name, params?.arguments, controller.signal)
       send(id, { result: { content: [{ type: 'text', text: JSON.stringify(value) }] } })
     }
     catch (error)

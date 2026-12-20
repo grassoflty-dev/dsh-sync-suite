@@ -35,6 +35,8 @@ Windows 用户解压 Codex 日程插件包后，双击 `packages/codex-schedule/
 
 Windows 上的 Codex 和 DSH 日程插件共用此窗口保存的设置。仓库地址保存在 `~/.schedule-git.json`，令牌由 Git Credential Manager 保存。测试会确认日程插件能读取 `main`。两端需以同一个 Windows 用户运行，且宿主设置的 `SCHEDULE_GIT_URL` 会优先于窗口保存的地址。
 
+安装 Codex 日程插件 1.0.3 后，也可以在 Codex 选择「日程」并发送「打开日程配置」，由插件打开本机表单。
+
 ### DSH
 
 使用已有 tools 服务的配置。示例采用 web 配置，在插件管理界面添加本地目录 `packages/dsh-schedule`，或执行以下命令后重启相应宿主。
