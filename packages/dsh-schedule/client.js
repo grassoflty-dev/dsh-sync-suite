@@ -139,8 +139,8 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx)
       {
-        ctx.slots.inject('settings.plugins.tab', () => ctx.slots.register({
-          name: 'settings.plugins.tab', id: 'dsh-schedule', label: '日程', order: 71
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section', id: 'dsh-schedule', label: () => '日程', order: 71
         }, ScheduleSettings))
       }
     }
