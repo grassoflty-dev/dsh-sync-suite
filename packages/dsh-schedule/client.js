@@ -8,16 +8,16 @@ window.__ModuleLoader__.load({
     // 所有请求发往当前 DSH 宿主，表单内容不进入聊天工具。
     async function request(action, fields = {})
     {
-      const response = await fetch('/dsh-schedule/settings', {
+      const response = await fetch('/api/dsh-schedule/settings', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action, ...fields })
       })
-      const result = await response.json()
+      const result = await response.json().catch(() => ({}))
 
       if (!response.ok || result.error)
       {
-        throw new Error(result.error || '无法加载日程设置。')
+        throw new Error(result.error || `无法加载日程设置（HTTP ${response.status}）。`)
       }
 
       return result
@@ -52,11 +52,11 @@ window.__ModuleLoader__.load({
           setStatus(result.overridden ? '请清除 SCHEDULE_GIT_URL 覆盖后重新打开设置。'
             : result.url ? '' : '填写仓库地址和令牌后保存。')
           setBusy(false)
-        }).catch(() =>
+        }).catch(error =>
         {
           if (mounted)
           {
-            setStatus(unavailable)
+            setStatus(error.message || unavailable)
             setBusy(false)
           }
         })

@@ -47,7 +47,7 @@ dsh plugin --profile web add "link:$((Resolve-Path ./packages/dsh-schedule).Path
 
 使用独立分发包时链接解压后含 `cordis.patch.yml` 的目录。安装和重启只针对使用此插件的产品宿主。
 
-DSH 日程插件 1.0.2 的配置入口在 **设置 → 日程**。在「配置 Git 日程」中输入仓库地址和 Gitee 令牌，点「保存设置」，再点「测试连接」。
+DSH 日程插件的配置入口在 **设置 → 日程**。在「配置 Git 日程」中输入仓库地址和 Gitee 令牌，点「保存设置」，再点「测试连接」。
 
 ## 查看和编辑
 

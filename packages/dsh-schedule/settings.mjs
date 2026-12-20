@@ -6,8 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { ScheduleError, withRepository } from './lib/repository.mjs'
 
 const configPath = join(homedir(), '.schedule-git.json')
-const localAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
-export const settingsPath = '/dsh-schedule/settings'
+export const settingsPath = '/api/dsh-schedule/settings'
 
 // 仅接受标准 Gitee HTTPS 仓库地址。
 function repositoryUrl(value)
@@ -131,45 +130,59 @@ async function readPayload(req)
 {
   let body = ''
 
-  for await (const chunk of req)
+  const reader = req.body?.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let part
+
+  if (!reader)
   {
-    body += chunk
-    if (Buffer.byteLength(body) > 4096)
+    throw new ScheduleError('缺少配置请求。')
+  }
+  try
+  {
+    part = await reader.read()
+    while (!part.done)
     {
-      throw new ScheduleError('配置请求过长。')
+      bytes += part.value.byteLength
+      if (bytes > 4096)
+      {
+        await reader.cancel()
+        throw new ScheduleError('配置请求过长。')
+      }
+      body += decoder.decode(part.value, { stream: true })
+      part = await reader.read()
     }
   }
+  finally
+  {
+    reader.releaseLock()
+  }
 
-  return JSON.parse(body)
+  return JSON.parse(body + decoder.decode())
 }
 
-// 使用宿主鉴权，并将凭据配置限制在本机客户端。
-export function settingsHandler(connection)
+// 由宿主 API 通道鉴权，仅允许宿主的所有者访问。
+export function settingsHandler()
 {
   let saving = false
 
-  return async (req, res) =>
+  return async req =>
   {
-    const rejection = connection.requestRejection(req)
+    const headers = { 'Cache-Control': 'no-store' }
+    const requestHost = req.headers.get('host') || new URL(req.url).host
     let payload
     let settings
     let result
 
-    res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-store')
-    if (rejection || !localAddresses.has(req.socket.remoteAddress))
+    if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(requestHost) &&
+        !(new URL(req.url).protocol === 'dsh-app:' && requestHost === 'app'))
     {
-      res.statusCode = rejection || 403
-      res.end(JSON.stringify({ error: '请在本机打开已登录的 DSH 设置。' }))
-
-      return
+      return Response.json({ error: '请在本机打开已登录的 DSH 设置。' }, { status: 403, headers })
     }
-    if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json')
+    if (req.method !== 'POST' || req.headers.get('content-type') !== 'application/json')
     {
-      res.statusCode = 415
-      res.end(JSON.stringify({ error: '无效的配置请求。' }))
-
-      return
+      return Response.json({ error: '无效的配置请求。' }, { status: 415, headers })
     }
     try
     {
@@ -211,11 +224,11 @@ export function settingsHandler(connection)
       {
         throw new ScheduleError('当前操作无法执行，请稍后重试。')
       }
-      res.end(JSON.stringify(result))
+      return Response.json(result, { headers })
     }
     catch (error)
     {
-      res.end(JSON.stringify({ error: error instanceof ScheduleError ? error.message : '配置操作失败。' }))
+      return Response.json({ error: error instanceof ScheduleError ? error.message : '配置操作失败。' }, { headers })
     }
   }
 }

@@ -6,11 +6,14 @@ export const inject = ['tools']
 
 export function apply(ctx)
 {
-  ctx.inject?.(['webServer', 'connection'], webCtx =>
+  ctx.inject?.(['connection'], webCtx =>
   {
-    webCtx.effect(() => webCtx.webServer.register({
-      kind: 'exact', path: settingsPath, handler: settingsHandler(webCtx.connection)
-    }))
+    if (webCtx.connection.fetch)
+    {
+      webCtx.effect(() => webCtx.connection.fetch.register({
+        path: settingsPath, methods: ['POST'], requestBody: 'buffered', fetch: settingsHandler()
+      }))
+    }
   })
   for (const { name, description, inputSchema } of tools)
   {
