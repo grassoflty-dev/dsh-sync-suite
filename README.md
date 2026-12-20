@@ -47,6 +47,8 @@ dsh plugin --profile web add "link:$((Resolve-Path ./packages/dsh-schedule).Path
 
 使用独立分发包时链接解压后含 `cordis.patch.yml` 的目录。安装和重启只针对使用此插件的产品宿主。
 
+DSH 日程插件 1.0.1 的配置入口在 **设置 → 插件 → 日程**。在「配置 Git 日程」中输入仓库地址和 Gitee 令牌，点「保存设置」，再点「测试连接」。
+
 ## 查看和编辑
 
 可以说“查看 2026-12-12 的日程”，确认记录后再说“将这一项标为完成，确认同步到我的私有日程仓库”。工具 `schedule_list` 查询指定日期，`schedule_add` 新增，`schedule_edit` 根据查询返回的 `id` 和 `revision` 修改标题、正文、作者或完成状态。编辑不会移动记录日期，也不替换手写媒体。

@@ -88,7 +88,8 @@ function mcp(params)
 
   assert.equal(child.status, 0)
   assert.equal(replies[0].result.protocolVersion, '2025-06-18')
-  assert.equal(replies[1].result.tools.length, 3)
+  assert.deepEqual(replies[1].result.tools.map(tool => tool.name).sort(),
+    ['schedule_add', 'schedule_edit', 'schedule_list', 'schedule_open_settings'])
 
   return replies[2].result
 }

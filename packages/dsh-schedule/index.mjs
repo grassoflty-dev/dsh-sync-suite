@@ -1,10 +1,17 @@
 import { invoke, tools } from './lib/calendar.mjs'
 import { ScheduleError } from './lib/repository.mjs'
+import { settingsHandler, settingsPath } from './settings.mjs'
 
 export const inject = ['tools']
 
 export function apply(ctx)
 {
+  ctx.inject?.(['webServer', 'connection'], webCtx =>
+  {
+    webCtx.effect(() => webCtx.webServer.register({
+      kind: 'exact', path: settingsPath, handler: settingsHandler(webCtx.connection)
+    }))
+  })
   for (const { name, description, inputSchema } of tools)
   {
     ctx.tools.register({

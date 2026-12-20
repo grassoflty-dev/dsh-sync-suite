@@ -63,7 +63,7 @@ const pkgDir = path.join(repo, 'packages', 'dsh-schedule')
 const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'))
 const tgzName = `dsh-schedule-${pkgJson.version}.tgz`
 const tgzPath = path.join(outDir, tgzName)
-const members = ['lib', 'index.mjs', 'package.json', 'cordis.patch.yml'].filter((member) =>
+const members = ['lib', 'index.mjs', 'settings.mjs', 'client.js', 'README.md', 'package.json', 'cordis.patch.yml'].filter((member) =>
   existsSync(path.join(pkgDir, member)),
 )
 try {
