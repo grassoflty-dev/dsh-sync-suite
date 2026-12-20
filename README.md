@@ -31,6 +31,8 @@ codex mcp list
 
 重新打开会话，确认 `git-schedule` 插件与 `schedule` 本地 MCP 服务启用。使用独立分发包时先解压 `codex-schedule.tgz`，在包含 `.agents` 的解压目录执行以上命令。
 
+Windows 上可从本项目根目录运行 `powershell -NoProfile -STA -File .\packages\codex-schedule\settings.ps1` 打开「日程插件设置」。填写 Gitee HTTPS 仓库地址、用户名和访问令牌，保存后点「测试连接」。窗口只把地址写入 `~/.schedule-git.json`，并通过 Git Credential Manager 保存令牌。令牌框留空时沿用已有凭据。测试使用与日程插件相同的 Git 读取流程，确认能够获取 `main`。连接成功后，新会话可直接调用「日程」。
+
 ### DSH
 
 使用已有 tools 服务的配置。示例采用 web 配置，在插件管理界面添加本地目录 `packages/dsh-schedule`，或执行以下命令后重启相应宿主。
