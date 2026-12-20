@@ -1,5 +1,6 @@
 ﻿Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Net.Http
 
 $configPath = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.schedule-git.json'
 $form = New-Object Windows.Forms.Form
@@ -42,6 +43,54 @@ function Get-RepositoryUrl
   return $value.TrimEnd('/')
 }
 
+# 令牌仅通过 HTTPS 请求头发给固定的 Gitee 用户接口。
+function Get-GiteeUsername($token)
+{
+  $handler = New-Object Net.Http.HttpClientHandler
+  $client = $null
+  $response = $null
+  $login = $null
+
+  try
+  {
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(6)
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('GitScheduleSettings/1.0')
+    $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('token', $token)
+    $response = $client.GetAsync('https://gitee.com/api/v5/user').GetAwaiter().GetResult()
+    if ($response.IsSuccessStatusCode)
+    {
+      $login = ($response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json).login
+      if ($login -match '\A[a-zA-Z0-9_.-]+\z')
+      {
+
+        return $login
+      }
+    }
+  }
+  catch
+  {
+  }
+  finally
+  {
+    if ($response)
+    {
+      $response.Dispose()
+    }
+    if ($client)
+    {
+      $client.Dispose()
+    }
+    else
+    {
+      $handler.Dispose()
+    }
+  }
+
+  return $null
+}
+
 # 写入仓库地址。令牌单独由 Git Credential Manager 保存。
 function Save-Settings
 {
@@ -56,9 +105,18 @@ function Save-Settings
   {
     if ($token)
     {
-      if (!$user -or $user -match '[\r\n\x00]' -or $token -match '[\r\n\x00]')
+      if ($user -match '[\r\n\x00]' -or $token -match '[\r\n\x00]')
       {
-        throw '请输入 Gitee 用户名和有效的访问令牌。'
+        throw '凭据格式无效。'
+      }
+      if (!$user)
+      {
+        $user = Get-GiteeUsername $token
+        if (!$user)
+        {
+
+          return $false
+        }
       }
       $info = New-LocalProcess 'git' '-c credential.helper= -c credential.helper=manager credential approve'
       $info.RedirectStandardInput = $true
@@ -90,10 +148,11 @@ function Save-Settings
     {
       [IO.File]::Move($temporary, $configPath)
     }
+
+    return $true
   }
   finally
   {
-    $tokenBox.Clear()
     if ($process)
     {
       $process.Dispose()
@@ -114,7 +173,7 @@ $form.MaximizeBox = $false
 
 foreach ($field in @(
   @{ Label = 'Gitee 仓库地址'; Box = $urlBox; Y = 18 },
-  @{ Label = 'Gitee 用户名'; Box = $userBox; Y = 61 },
+  @{ Label = '用户名（选填）'; Box = $userBox; Y = 61 },
   @{ Label = 'Gitee 访问令牌'; Box = $tokenBox; Y = 104 }
 ))
 {
@@ -127,7 +186,7 @@ foreach ($field in @(
 }
 $tokenBox.UseSystemPasswordChar = $true
 $hint = New-Object Windows.Forms.Label
-$hint.Text = '令牌留空会继续使用已保存的凭据。测试读取已保存配置的 main 分支。'
+$hint.Text = 'Codex 与 DSH 共用此设置。用户名留空时用令牌查询 Gitee 账号。'
 $hint.SetBounds(20, 145, 540, 26)
 $save.Text = '保存设置'
 $save.SetBounds(155, 180, 115, 34)
@@ -150,8 +209,15 @@ catch
 $save.Add_Click({
   try
   {
-    Save-Settings
-    $status.Text = '设置已保存，可以测试连接。'
+    if (Save-Settings)
+    {
+      $tokenBox.Clear()
+      $status.Text = '设置已保存，可以测试连接。'
+    }
+    else
+    {
+      $status.Text = '无法识别 Gitee 账号。请检查令牌权限，或填写用户名后重试。'
+    }
   }
   catch
   {
@@ -200,7 +266,7 @@ $timer.Add_Tick({
   $timer.Stop()
   switch ($script:probe.ExitCode)
   {
-    0 { $status.Text = '连接成功。新会话可以使用「日程」读取此仓库。' }
+    0 { $status.Text = '连接成功。已启用日程插件的 Codex 和 DSH 会话均可读取。' }
     2 { $status.Text = '连接成功，但仓库尚无 main 分支。' }
     default { $status.Text = '读取 main 失败，请检查网络、Gitee 凭据和仓库权限。' }
   }
