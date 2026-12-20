@@ -31,7 +31,7 @@ async function respond(request)
   {
     send(id, { result: {
       protocolVersion: versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
-      capabilities: { tools: {} }, serverInfo: { name: 'git-schedule', version: '1.0.0' }
+      capabilities: { tools: {} }, serverInfo: { name: 'git-schedule', version: '1.0.1' }
     } })
   }
   else if (method === 'ping')

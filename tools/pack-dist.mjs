@@ -75,7 +75,7 @@ try {
 
 execFileSync('tar', [
   '-czf', path.join(outDir, 'codex-schedule.tgz'), '-C', repo,
-  '.agents/plugins/marketplace.json', 'packages/codex-schedule'
+  'README.md', '.agents/plugins/marketplace.json', 'packages/codex-schedule'
 ])
 copyFileSync(path.join(repo, 'README.md'), path.join(outDir, 'README.md'))
 
