@@ -123,3 +123,53 @@ export function toolbarMetrics(viewportW: number, viewportH: number, landscape: 
   };
   return metrics;
 }
+
+export interface WritingLayout
+{
+  rail: boolean;
+  inline: boolean;
+  separatePages: boolean;
+  addOnTools: boolean;
+  labelled: boolean;
+  item: number;
+  header: number;
+  gap: number;
+  gutter: number;
+  railWidth: number;
+  labelWidth: number;
+  finishWidth: number;
+  backWidth: number;
+  addWidth: number;
+  toolWidth: number;
+  toolsGap: number;
+  paperInset: number;
+  topHeight: number;
+}
+
+/** 按当前窗口分配翻页和书写工具的实际点击区，短窗改为横排，避免滚动抢走笔触。 */
+export function writingLayout(windowWidth: number, windowHeight: number, landscape: boolean): WritingLayout
+{
+  const width: number = windowWidth > 0 ? windowWidth : FALLBACK_VIEWPORT_W;
+  const height: number = windowHeight > 0 ? windowHeight : FALLBACK_VIEWPORT_H;
+  const metrics: ToolbarMetrics = toolbarMetrics(width, height, landscape);
+  const rail: boolean = landscape && width >= 760 && height >= 448;
+  const inline: boolean = !rail && width >= 944;
+  const separate: boolean = width < 320;
+  const addOnTools: boolean = width < 384 && !separate;
+  const large: boolean = width >= 560;
+  const labelled: boolean = (width >= 472 && !inline) || rail || width >= 1056;
+  const item: number = large ? clampValue(44, metrics.itemSize, 50) : 44;
+  const header: number = item + (large ? 14 : 8);
+  const gap: number = large ? 12 : 6;
+  const gutter: number = large ? 16 : 8;
+  const extraRows: number = (separate ? 1 : 0) + (rail || inline ? 0 : 1);
+
+  return {
+    rail: rail, inline: inline, separatePages: separate, addOnTools: addOnTools, labelled: labelled,
+    item: item, header: header, gap: gap, gutter: gutter, railWidth: rail ? 85 : 0,
+    labelWidth: large ? 92 : 72, finishWidth: large ? 112 : 96, backWidth: large ? 82 : item,
+    addWidth: large ? 82 : item, toolWidth: rail ? 68 : (labelled ? 80 : item),
+    toolsGap: rail ? 10 : (labelled ? 8 : 4), paperInset: large && height >= 480 ? 12 : 5,
+    topHeight: header + extraRows * (item + 6) + 1
+  };
+}

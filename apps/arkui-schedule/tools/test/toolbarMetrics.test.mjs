@@ -1,12 +1,3 @@
-// 手写板工具条尺寸（按屏比例自适应）的测试。
-//
-// 两个来源：
-// 1) `model/toolbarMetrics` 纯函数（Node 直接跑编译产物 `.build/model/toolbarMetrics.js`）；
-// 2) `Handwriting.ets` 源码断言：工具条区段**不许再写死 44/40**，分页区必须用 `metrics.gap`
-//    且不小于 8vp（`Math.max(SPACING.sm, metrics.gap)`，SPACING.sm === 8）。
-//
-// 2026-11-16 定版：工具条尺寸由「视口宽高 + 横竖屏」算出来（竖屏=顶部条高度 / 横屏=rail 宽度），
-// 不再是一组写死的 48/72/44/40；分页区同时放宽（每半 ≥44vp、页码格 ≥64vp）。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,9 +7,9 @@ import { describe, test } from 'node:test';
 import {
   FALLBACK_VIEWPORT_H,
   FALLBACK_VIEWPORT_W,
-  toolbarMetrics
+  toolbarMetrics, writingLayout
 } from '../.build/model/toolbarMetrics.js';
-import { SPACING } from '../.build/common/uiTokens.js';
+import { isLandscapeSize } from '../.build/common/uiTokens.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const pagePath = join(here, '..', '..', 'entry', 'src', 'harmony', 'ets', 'pages', 'Handwriting.ets');
@@ -195,119 +186,72 @@ describe('toolbarMetrics：按视口比例自适应', () => {
   });
 });
 
-describe('Handwriting.ets 源码接线：工具条尺寸只从 metrics 取', () => {
-  /**
-   * 工具条/分页区相关的成员（写死 44/40 在这段里必须 0 命中）。
-   *
-   * A1 去重后竖屏的 brushMenuButton / toolButton / insertMenuButton / historyButton /
-   * finishButton / exitButton 与横屏的 rail* 全部合并成一个 `buttonCell`（语义走 id、
-   * 几何走 layout 参数），控件内容拆到 `cellContent` / `cellText` / `cellArrow`。
-   * 名单按**合并后的实际成员**重钉：断言强度不变，只是锚点跟着重构走。
-   */
-  const TOOLBAR_MEMBERS = [
-    'topBar',
-    'railBar',
-    'pageStepper',
-    'insertDeleteCell',
-    'pageLabelCell',
-    'prevNextCell',
-    'buttonCell',
-    'cellContent',
-    'cellText',
-    'cellArrow',
-    'brushIcon',
-    'sizeIcon',
-    'colorIcon'
-  ];
 
-  test('工具条区段没有写死的 44 / 40：尺寸全部来自 metrics 派生方法', () => {
-    for (const member of TOOLBAR_MEMBERS) {
-      const body = builderBody(member);
-      assert.equal(
-        /\.(width|height)\((44|40)\)/.test(body),
-        false,
-        `${member} 仍有写死的 .width(44|40) / .height(44|40)`
-      );
-      assert.equal(
-        /\.(width|height)\([^)]*\b(44|40)\b[^)]*\)/.test(body.replace(/\$\{[^}]*\}/g, '')),
-        false,
-        `${member} 仍有把 44/40 写进尺寸调用`
-      );
-    }
-    // 旧的写死常量必须彻底消失（否则总有人会再引用它们）
-    for (const gone of [
-      'TOP_BAR_HEIGHT',
-      'RAIL_WIDTH',
-      'RAIL_ITEM_HEIGHT',
-      'RAIL_GAP',
-      'CELL_WIDTH',
-      'CELL_W_COMPACT',
-      'TOOL_HEIGHT',
-      'TOOL_MIN_WIDTH',
-      'EXIT_SIZE'
-    ]) {
-      assert.equal(new RegExp(`\\b${gone}\\b`).test(code), false, `不得再出现写死常量 ${gone}`);
-    }
-    // 尺寸来源：metrics 派生方法都在，且工具条控件确实在用
-    const metrics = builderBody('metrics');
-    assert.ok(/toolbarMetrics\(this\.pageW, this\.pageH, this\.landscape\)/.test(metrics), 'metrics() 必须把视口与方向传给 toolbarMetrics');
-    for (const name of ['barThickness', 'itemSize', 'controlGap', 'iconSize', 'toolbarFontSize', 'railWidth']) {
-      assert.ok(new RegExp(`\\n  private ${name}\\(`).test(code), `缺少尺寸派生方法 ${name}()`);
-    }
-    // A1 之后：按钮高度只在 `buttonCell` 里（竖屏/横屏共用同一份几何），字号只在
-    // `cellText` / `cellArrow` 里——都必须取 metrics 派生方法，别处不许再各写一套。
-    for (const member of ['buttonCell', 'insertDeleteCell', 'pageLabelCell', 'prevNextCell']) {
-      assert.ok(/\.height\(this\.itemSize\(\)\)/.test(builderBody(member)), `${member} 的高度必须取 metrics.itemSize`);
-    }
-    for (const member of ['cellText', 'cellArrow']) {
-      assert.ok(
-        /\.fontSize\(this\.toolbarFontSize\(\)\)/.test(builderBody(member)),
-        `${member} 的字号必须取 metrics.fontSize`
-      );
-    }
-    // 顶部条高度 / rail 宽度都来自 metrics
-    assert.ok(/\.height\(this\.barThickness\(\)\)/.test(builderBody('topBar')), '顶部条高度必须取 metrics.barThickness');
-    assert.ok(/\.width\(this\.railWidth\(\)/.test(builderBody('railBar')), 'rail 宽度必须取 metrics.barThickness（railWidth 的基准值）');
-    assert.ok(/metrics\.barThickness/.test(builderBody('railWidth')), 'railWidth() 必须以 metrics.barThickness 为基准');
-    // 图标尺寸也来自 metrics
-    assert.ok(/this\.iconSize\(\)/.test(builderBody('brushIcon')), '笔形图标尺寸必须取 metrics.iconSize');
-    assert.ok(/this\.iconSize\(\)/.test(builderBody('colorIcon')), '颜色图标尺寸必须取 metrics.iconSize');
-  });
+describe('手写板根据窗口实测值安排工具、分页和纸面', () =>
+{
+  const widths = [256, 280, 319, 320, 360, 383, 384, 412, 471, 472, 559, 560, 673, 759,
+    760, 840, 943, 944, 1024, 1055, 1056, 1280, 1600];
+  const heights = [260, 320, 447, 448, 480, 601, 673, 780, 960, 1200, 2560];
 
-  test('分页区放宽：每半 ≥44vp、页码格 ≥64vp、间距 = max(8, metrics.gap)', () => {
-    // 硬下限常量
-    assert.ok(/const PAGER_HALF_MIN: number = 44;/.test(code), '分页区每半硬下限必须是 44vp');
-    assert.ok(/const PAGER_LABEL_MIN: number = 64;/.test(code), '页码格硬下限必须是 64vp');
-    // 间距：metrics.gap 且不小于 8vp（SPACING.sm === 8）
-    assert.equal(SPACING.sm, 8, 'SPACING.sm 必须是 8vp（间距下限）');
-    assert.ok(/metrics\.gap/.test(code), '分页区间距必须读 metrics.gap');
-    assert.ok(
-      /Math\.max\(SPACING\.sm, metrics\.gap\)/.test(builderBody('controlGap')),
-      '间距必须是 max(8, metrics.gap)（不小于 8vp）'
-    );
-    const stepper = builderBody('pageStepper');
-    assert.ok(/Row\(\{ space: this\.controlGap\(\) \}\)/.test(stepper), '分页区三格之间必须用 controlGap()');
-    assert.ok(
-      /this\.insertDeleteCell\(this\.pagerCellWidth\(\)\)/.test(stepper) &&
-        /this\.pageLabelCell\(this\.pagerLabelWidth\(\)\)/.test(stepper) &&
-        /this\.prevNextCell\(this\.pagerCellWidth\(\)\)/.test(stepper),
-      '分页区必须用 pagerCellWidth()/pagerLabelWidth() 给宽度（不再传写死数字）'
-    );
-    // 两半单元格宽度 = 2 × 每半 + 1vp 分割线 ⇒ 每半必然 ≥44
-    const cell = builderBody('pagerCellWidth');
-    assert.ok(/2 \* this\.pagerHalfWidth\(\) \+ DIVIDER/.test(cell), '两半单元格宽度必须是「两半 + 1vp 分割线」');
-    assert.ok(/Math\.max\(PAGER_HALF_MIN,/.test(builderBody('pagerHalfWidth')), '每半宽度必须兜住 PAGER_HALF_MIN(44)');
-    assert.ok(/Math\.max\(PAGER_LABEL_MIN,/.test(builderBody('pagerLabelWidth')), '页码格宽度必须兜住 PAGER_LABEL_MIN(64)');
-    // 两半仍然等分（layoutWeight(1) ×2）+ 中间 1vp 分割线
-    for (const member of ['insertDeleteCell', 'prevNextCell']) {
-      const body = builderBody(member);
-      assert.equal((body.match(/\.layoutWeight\(1\)/g) ?? []).length, 2, `${member} 两半必须等分`);
-      assert.ok(/\.vertical\(true\)/.test(body), `${member} 两半之间必须有竖向分割线`);
+  for (const width of widths)
+  {
+    test('窗口宽 ' + width + ' vp，常用操作与页码无需滑动可见', () =>
+    {
+      for (const height of heights)
+      {
+        const view = writingLayout(width, height, isLandscapeSize(width, height));
+        const add = view.addOnTools ? 0 : view.gap + view.addWidth;
+        const pages = 2 * view.item + view.labelWidth + add;
+        const buttons = 5 * view.toolWidth + 4 * view.toolsGap +
+          (view.addOnTools ? view.toolsGap + view.addWidth : 0);
+        const penBadge = width >= 640 ? 76 : 0;
+        const required = penBadge + 2 * view.gutter + view.backWidth + view.finishWidth +
+          (view.separatePages ? 0 : pages) + (view.inline ? buttons : 0);
+        const available = width - view.railWidth;
+
+        assert.ok(view.item >= 44 && view.toolWidth >= 44 && view.labelWidth >= 72);
+        assert.ok(view.finishWidth >= 96 && view.addWidth >= 44 && view.backWidth >= 44);
+        assert.ok(required <= available, '返回或保存超出首行 ' + width + ' × ' + height);
+        assert.ok(pages <= available);
+        if (view.rail)
+        {
+          assert.ok(view.header + 5 * 62 + 4 * view.toolsGap <= height);
+          assert.ok(view.railWidth >= view.toolWidth + 1);
+          assert.equal(view.inline, false);
+        }
+        else
+        {
+          assert.ok(buttons <= available);
+        }
+        assert.ok(height - view.topHeight - 2 * view.paperInset >= 96);
+        assert.ok(available - 2 * view.paperInset >= 232);
+        if (height >= 600 && width >= 320)
+        {
+          assert.ok(height - view.topHeight - 2 * view.paperInset >= height * 0.72);
+        }
+      }
+    });
+  }
+
+  test('布局取实际可用区，不按设备名称猜方向，旋转不卸载画布', () =>
+  {
+    const build = builderBody('build');
+
+    assert.match(build, /this\.layout = writingLayout\(width, height, this\.landscape\)/);
+    assert.match(build, /this\.landscape = isLandscapeSize\(width, height\)/);
+    assert.match(builderBody('metrics'), /toolbarMetrics\(this\.pageW, this\.pageH, this\.landscape\)/);
+    assert.equal(build.split('HandwritingPager({').length - 1, 1);
+    assert.match(build, /\.padding\(this\.layout\.paperInset\)/);
+    assert.match(builderBody('topBar'), /this\.layout\.separatePages/);
+    assert.match(builderBody('toolItems'), /CELL_INK[\s\S]+CELL_ERASER[\s\S]+CELL_UNDO[\s\S]+CELL_REDO[\s\S]+CELL_INSERT/);
+    assert.match(builderBody('pageStepper'), /this\.pageArrow\(true\)[\s\S]+labelWidth[\s\S]+this\.pageArrow\(false\)/);
+    assert.match(builderBody('railBar'), /this\.toolItems\(\)/);
+    assert.match(builderBody('horizontalTools'), /this\.toolItems\(\)/);
+    assert.match(builderBody('pageStepper'), /if \(!this\.layout\.addOnTools\)/);
+    assert.match(builderBody('horizontalTools'), /if \(this\.layout\.addOnTools\)/);
+    for (const name of ['topBar', 'railBar', 'horizontalTools', 'pageStepper', 'toolItems'])
+    {
+      assert.doesNotMatch(builderBody(name), /Scroll\(|\.scrollable\(/);
     }
-    // 横屏 rail 也放得下分页区：rail 宽度必须 ≥ 两半单元格宽度
-    assert.ok(
-      /Math\.max\(width, this\.pagerCellWidth\(\)\)/.test(builderBody('railWidth')),
-      'rail 宽度必须兜住分页区单元格宽度（否则横屏两半 <44vp）'
-    );
   });
 });

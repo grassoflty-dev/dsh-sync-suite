@@ -25,11 +25,7 @@ import { describeError, scheduleStore } from '../services/scheduleStore';
 import { BRUSHES, brushSpec } from '../model/brush';
 import type { BrushKind, BrushSpec } from '../model/brush';
 import { PEN_WIDTHS, PEN_COLORS } from '../model/strokeHistory';
-// 色值收编（2026-11-18）：字面色一律走资源令牌；Canvas 内绘制色走 `CANVAS_PAINTS`
-// （Canvas 的 fillStyle/strokeStyle 不收 `$r()` 资源对象）；被静态测试钉住的字面量走
-// `DARK_FALLBACK` 取深色档。判定规则见 `model/theme.ts` 与 `docs/UI-DESIGN.md` §8。
-import { CANVAS_PAINTS, DARK_FALLBACK } from '../model/theme';
-import { isSystemDark } from '../common/themeApply';
+import { CANVAS_PAINTS } from '../model/theme';
 import type { Stroke } from '../model/strokeHistory';
 import {
   DRAFT_KEY_DEFAULT,
@@ -46,8 +42,8 @@ import {
 import type { DraftDoc, DraftPage, DraftParseResult } from '../model/draft';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN, isLandscapeSize } from '../common/uiTokens';
 import { TYPE, LEADING, CORNER } from '../common/visual';
-import { toolbarMetrics } from '../model/toolbarMetrics';
-import type { ToolbarMetrics } from '../model/toolbarMetrics';
+import { toolbarMetrics, writingLayout } from '../model/toolbarMetrics';
+import type { ToolbarMetrics, WritingLayout } from '../model/toolbarMetrics';
 import type { RegionBox } from '../model/types';
 import type { Attachment } from '../model/types';
 import { IMAGE_MAX_BYTES, IMAGE_MAX_SIDE, TABLE_DEFAULT_LINES, addEmptyPage, bringToFront, clampTableLines, countObjects, deleteObject, findObject, hitTest, imageEntryName, imageObjectRefs, imageRectFor, makePageObject, moveObject, objectsOfPage, removePageObjects, replaceObject, resizeObject, serializePageObjects, setObjectsOfPage, tableRect } from '../model/pageObjects';
@@ -63,46 +59,6 @@ import type { SavedImage } from '../services/attachmentStore';
 const IMAGE_JPEG_QUALITY: number = 90;
 const IMAGE_JPEG_LOW_QUALITY: number = 60;
 
-/**
- * 工具条尺寸（2026-11-16 定版）：**整页不再写死 48 / 72 / 44 / 40**。
- *
- * 唯一来源是 `model/toolbarMetrics` 的 `toolbarMetrics(vw, vh, landscape)`：
- * - 竖屏：`barThickness` = 顶部条高度（48~64vp）、`itemSize` = 控件边长（40~64vp）；
- * - 横屏：`barThickness` = rail 宽度（56~84vp）、`itemSize` = 控件边长（40~72vp）；
- * - `gap` / `iconSize` / `fontSize` 由 `itemSize` 派生（0.15 / 0.5 / 0.32，各带上下限）。
- *
- * 页面侧一律通过派生方法取值（`barThickness()` / `itemSize()` / `controlGap()` /
- * `iconSize()` / `toolbarFontSize()` / `pagerCellWidth()` / `pagerLabelWidth()`），
- * 这样「屏变大 → 控件变大」只有一处系数可调，也不会再出现某个控件漏改的写死值。
- */
-/** 横屏 rail 底色（比画布浅一点，与内容区分开；不用投影）。 */
-const RAIL_BG: string = '#F7F9FB';
-const FINISH_MIN_WIDTH: number = 104;
-/**
- * 分页区单元格的硬下限（vp）：`−`/`+`、`‹`/`›` **每半边 ≥44vp**，
- * `1/1` 页码格 ≥64vp（用户定版：分页区要「放宽」，不许再压成 36vp 的小格）。
- */
-const PAGER_HALF_MIN: number = 44;
-const PAGER_LABEL_MIN: number = 64;
-/** 控件间距的硬下限（vp）：分页区三个单元格挨太近会误触。 */
-const GAP_MIN: number = 8;
-/**
- * 竖屏顶部条「一屏一行」的宽度下限（vp，缺陷 3）。
- *
- * 低于它（手机竖屏 / 分屏）不可能把 9 项挤进一行，**直接折成两行**；
- * 高于它还要再按 `topBarRequiredWidth()` 实算一次，实算放不下才折行。
- * 任何情况下都**不许再用横向 `Scroll`**（真机上工具按钮被滚走 = 用户找不到）。
- */
-const TOP_BAR_SINGLE_ROW_MIN: number = 640;
-
-/**
- * 工具条单元格 id：`buttonCell(id, layout, width)` 的语义键。
- *
- * 2026-11-18 重构（A 线）：「退出/笔迹/橡皮/手动框/插入/↶/↷/完成」原先在 `topBar` 与
- * `railBar` 里各写一套 builder（8 对近似重复，改一处必须同步另一处）；现在语义只有一份
- * （`cellLabel` / `cellTextColor` / `cellBackground` / `onCellTap`），两个布局壳只决定
- * 「怎么排」与「宽度从哪儿来」。
- */
 const CELL_EXIT: string = 'exit';
 const CELL_INK: string = 'ink';
 const CELL_ERASER: string = 'eraser';
@@ -111,26 +67,15 @@ const CELL_INSERT: string = 'insert';
 const CELL_UNDO: string = 'undo';
 const CELL_REDO: string = 'redo';
 const CELL_FINISH: string = 'finish';
-/**
- * 布局壳标识（只有两个）：竖屏顶部条的单元格宽度**按内容自适应**，
- * 横屏 rail 的单元格**铺满 rail 宽**（`railWidth()`）——几何差异只在这里分叉。
- */
-const LAYOUT_PORTRAIT: string = 'portrait';
-const LAYOUT_RAIL: string = 'rail';
-/** 二级面板每行高度（vp）。 */
 const MENU_ROW_HEIGHT: number = 44;
 /** 二级面板每项最小宽度（vp）——用户定版 ≥140。 */
 const MENU_MIN_WIDTH: number = 140;
 /** 面板里粗细圆点的直径（与 `PEN_WIDTHS` 一一对应，定版 4/7/10/13/16）。 */
 const SIZE_DOTS: number[] = [4, 7, 10, 13, 16];
-/** 面板里颜色块的边长（vp）。 */
-const SWATCH: number = 28;
 /** 颜色名（与 `PEN_COLORS` 顺序一一对应）。 */
 const COLOR_LABELS: string[] = ['黑', '红', '蓝', '绿', '橙'];
-/** 二级面板标识。 */
 /** 「笔迹设置」面板：笔形 + 粗细合在一个浮层里（用户需求：合并成一个二级菜单）。 */
 const PANEL_INK: string = 'ink';
-const PANEL_COLOR: string = 'color';
 /** 「插入」二级菜单：图片 / 表格（不为它们各加一个 rail 按钮）。 */
 const PANEL_INSERT: string = 'insert';
 /** 笔迹设置面板最小宽度（vp）——用户定版 ≥260（三段：笔形 / 粗细 / 颜色）。 */
@@ -231,8 +176,7 @@ struct Handwriting {
    * ② `settingsStore.save({ penOnlyInput })` 落盘。
    */
   @State penOnlyInput: boolean = false;
-  /** 笔迹面板的二级菜单（「更多 ▸」）是否展开。 */
-  @State inkMoreOpen: boolean = false;
+  @State layout: WritingLayout = writingLayout(0, 0, false);
   /** 上一次打印过的「撤销/重做可用性」组合（只在变化时打日志 + 触发重建）。 */
   private lastHistoryKey: string = '';
   private manager: OcrBatchManager | null = null;
@@ -259,149 +203,28 @@ struct Handwriting {
     return toolbarMetrics(this.pageW, this.pageH, this.landscape);
   }
 
-  /** 工具条「厚度」：竖屏 = 顶部条高度；横屏 = rail 宽度（vp）。 */
-  private barThickness(): number {
-    return this.metrics().barThickness;
-  }
-
-  /** 单个控件的方形边长（vp）：控件高度与最小宽度都用它。 */
-  private itemSize(): number {
-    const metrics: ToolbarMetrics = this.metrics();
-    if (this.landscape) {
-      return metrics.itemSize;
-    }
-    // 竖屏兜底：控件不能比顶部条还高（极端方形屏会出现 barThickness < itemSize）
-    return Math.min(metrics.itemSize, metrics.barThickness);
-  }
-
-  /** 控件间距（vp）：取 `metrics.gap`，但**不小于 8vp**（`SPACING.sm`，分页区三格挨太近会误触）。 */
-  private controlGap(): number {
-    const metrics: ToolbarMetrics = this.metrics();
-    return Math.max(SPACING.sm, metrics.gap);
-  }
-
-  /** 自绘图标的基准尺寸（vp）。 */
-  private iconSize(): number {
-    return this.metrics().iconSize;
-  }
-
-  /** 工具条文字字号（fp）。 */
-  private toolbarFontSize(): number {
-    return this.metrics().fontSize;
-  }
-
-  /**
-   * 横屏 rail 的实际宽度（vp）。
-   *
-   * 主值取 `metrics.barThickness`（56~84），但 rail 里还塞着**分页区三个单元格**：
-   * `[−|+]` / `[‹|›]` 每半 ≥44vp ⇒ 单元格 ≥89vp，`1/1` ≥64vp。窄于这个下限时宁可 rail 宽一点，
-   * 也不压缩分页区（用户定版「不要压缩控件」）；同时兜住「手动框」这类 3 字标签的排版宽度。
-   */
-  private railWidth(): number {
-    const metrics: ToolbarMetrics = this.metrics();
-    const forThreeLabels: number = metrics.fontSize * 3 + SPACING.xs;
-    let width: number = Math.max(metrics.barThickness, forThreeLabels);
-    width = Math.max(width, this.pagerCellWidth());
-
-    return Math.max(width, this.pagerLabelWidth(), this.finishWidth());
-  }
-
-  /** 横屏 rail 容器宽度（含 1vp 分割线；竖屏为 0）。 */
-  private railTotalWidth(): number {
-    return this.landscape ? this.railWidth() + DIVIDER : 0;
-  }
-
-  /** 竖屏顶部条容器高度（含 1vp 分割线；横屏为 0）。 */
-  private topBarTotalHeight(): number {
-    return this.landscape ? 0 : this.topBarHeight() + DIVIDER;
-  }
-
-  /**
-   * 竖屏顶部条内容高度（vp，不含分割线）：一行 = `barThickness`，两行 = 2 × `barThickness`。
-   *
-   * 折行后**必须把高度一起放大**：`build()` 里装工具条的 `Column` 带 `clip(true)`，
-   * 高度不变的话第二行会被裁掉（这正是「工具项看不见」的另一种死法）。
-   */
-  private topBarHeight(): number {
-    return this.topBarTwoRows() ? 2 * this.barThickness() : this.barThickness();
-  }
-
-  /**
-   * 竖屏顶部条是否折成**两行**（缺陷 3 的唯一判据；横屏 rail 不参与）。
-   *
-   * 1. 极窄屏（`pageW < TOP_BAR_SINGLE_ROW_MIN` = 640vp）：9 项不可能一行放下 → 直接两行；
-   * 2. 否则按**真实控件宽度**实算（`topBarRequiredWidth()`），超过可用宽度才折行。
-   *
-   * 屏幕尺寸还没量出来（`pageW === 0`）时先按一行画，`onAreaChange` 一到就重算 —— 不猜设备。
-   */
-  private topBarTwoRows(): boolean {
-    if (this.landscape) {
-      return false;
-    }
-    if (this.pageW <= 0) {
-      return false;
-    }
-    if (this.pageW < TOP_BAR_SINGLE_ROW_MIN) {
-      return true;
-    }
-    return this.topBarRequiredWidth() > this.pageW;
-  }
-
-  /**
-   * 竖屏一行放下 **9 项**所需的宽度（vp）：控件宽度之和 + 8 个间距 + 两侧 padding。
-   *
-   * 9 项 = 退出 / 笔迹 / 橡皮 / 手动框 / 插入 / ↶ / ↷ / 分页组 / 完成。
-   * 「笔迹」比 `itemSize` 宽（文字 + 色块 + ▾ 三段），按两侧 padding 兜住。
-   */
-  private topBarRequiredWidth(): number {
-    // 8 个单控件里，只有「完成」用 finishWidth()（≥64vp），其余 7 个都按 itemSize 兜
-    const singles: number = 7 * this.itemSize() + this.finishWidth();
-    const brushExtra: number = 2 * SPACING.sm;
-    const gaps: number = 8 * this.controlGap();
-    return singles + brushExtra + this.pagerTotalWidth() + gaps + 2 * SPACING.sm;
-  }
-
-  /**
-   * 分页区每个「半边」（`−` / `+` / `‹` / `›`）的宽度（vp）：**≥44vp**。
-   *
-   * 竖屏顶部条宽裕，跟着 `itemSize` 一起放大；横屏 rail 竖向空间宝贵，守住 44 下限即可，
-   * 否则 rail 会被分页区撑得过宽。
-   */
-  private pagerHalfWidth(): number {
-    if (this.landscape) {
-      return PAGER_HALF_MIN;
-    }
-    const metrics: ToolbarMetrics = this.metrics();
-    return Math.max(PAGER_HALF_MIN, metrics.itemSize * 0.75);
-  }
-
-  /** 分页区 `[−|+]` / `[‹|›]` 单元格宽度（vp）：两半 + 中间 1vp 分割线。 */
-  private pagerCellWidth(): number {
-    return 2 * this.pagerHalfWidth() + DIVIDER;
-  }
-
-  /** 分页区 `1/1` 页码格宽度（vp）：**≥64vp**。 */
-  private pagerLabelWidth(): number {
-    const metrics: ToolbarMetrics = this.metrics();
-
-    return Math.max(PAGER_LABEL_MIN, metrics.itemSize * 1.1, metrics.fontSize * 5.5);
-  }
-
-  /** 分页区「三格 + 两个间距」的总宽（vp，竖屏判断放不放得下用）。 */
-  private pagerTotalWidth(): number {
-    return 2 * this.pagerCellWidth() + this.pagerLabelWidth() + 2 * this.controlGap();
-  }
-
-  /**
-   * 竖屏顶部条里，分页组是否**固定在横向 Scroll 之外**（永远可见）。
-   *
-   * ⚠ 2026-11-18 起这条判断已作废：横向 Scroll 整体删除（缺陷 3），9 项要么一行、
-   * 要么两行（`topBarTwoRows()`），分页组永远在可视区内。保留此注释只为说明历史原因。
-   */
-
-  private finishWidth(): number
+  private iconSize(): number
   {
-    return Math.max(FINISH_MIN_WIDTH, this.itemSize(), this.toolbarFontSize() * 4 + 2 * SPACING.sm);
+
+    return Math.min(24, this.metrics().iconSize);
+  }
+
+  private toolbarFontSize(): number
+  {
+
+    return Math.min(16, Math.max(14, this.metrics().fontSize));
+  }
+
+  private railTotalWidth(): number
+  {
+
+    return this.layout.railWidth;
+  }
+
+  private topBarTotalHeight(): number
+  {
+
+    return this.layout.topHeight;
   }
 
   aboutToAppear(): void {
@@ -442,6 +265,14 @@ struct Handwriting {
     else if (this.previewText.length > 0)
     {
       this.dismissPreview();
+    }
+    else if (this.confirmStage !== CONFIRM_NONE || this.panel.length > 0)
+    {
+      this.closeOverlays();
+    }
+    else if (this.tipVisible)
+    {
+      this.markTipShown();
     }
     else
     {
@@ -492,12 +323,6 @@ struct Handwriting {
       promptAction.showToast({ message: `保存「仅手写笔输入」失败：${describeError(error)}`, duration: 4000 });
       console.error(`[hw] penOnly save failed: ${describeError(error)}`);
     }
-  }
-
-  /** 二级菜单「更多 ▸」开合（笔迹面板底部；展开后才出现开关，面板默认只有笔形/粗细/颜色三段）。 */
-  private toggleInkMore(): void {
-    this.inkMoreOpen = !this.inkMoreOpen;
-    console.info(`[hw] ink more open=${this.inkMoreOpen ? 1 : 0} panel=open`);
   }
 
   // ------------------------------------------------------------------ 撤销 / 重做（缺陷 4）
@@ -1039,16 +864,12 @@ struct Handwriting {
 
   // ------------------------------------------------------------------ 工具条动作
 
-  private togglePanel(name: string): void {
-    this.confirmStage = CONFIRM_NONE;
+  private togglePanel(name: string): void
+  {
     const next: string = this.panel === name ? '' : name;
+
+    this.confirmStage = CONFIRM_NONE;
     this.panel = next;
-    // 换到别处（或关面板）就收起「更多」：下次点「笔迹」仍是最常用的笔形/粗细/颜色三段
-    if (next !== PANEL_INK) {
-      this.inkMoreOpen = false;
-    }
-    // 真机自证（Popup/自定义浮层不一定出现在 `ui layout` 里）：
-    // hilog | grep '[hw] menu=' 就能看到「点了哪个菜单、开还是关」
     console.info(`[hw] menu=${name} open=${next.length === 0 ? 0 : 1} panel=${next.length === 0 ? 'none' : next}`);
   }
 
@@ -1310,7 +1131,6 @@ struct Handwriting {
     }
     this.panel = '';
     this.confirmStage = CONFIRM_NONE;
-    this.inkMoreOpen = false;
   }
 
   private pickBrush(kind: BrushKind): void {
@@ -1402,7 +1222,7 @@ struct Handwriting {
     }
   }
 
-  /** `−`：删除当前页（两步确认）。 */
+  /** 「更多」中删除当前页，保留两步确认。 */
   private startDeletePage(): void {
     if (this.pageTotal() <= 1) {
       return;
@@ -1656,124 +1476,12 @@ struct Handwriting {
 
   // ------------------------------------------------------------------ 图标（自绘几何，不依赖 sys.symbol 名字）
 
-  /** 笔形的图标粗细（vp，按笔刷类型区分）。 */
-  private brushIconWidth(kind: string): number {
-    if (kind === 'ballpoint') {
-      return 2;
-    }
-    if (kind === 'pencil') {
-      return 4;
-    }
-    if (kind === 'marker') {
-      return 7;
-    }
-    if (kind === 'highlighter') {
-      return 9;
-    }
-    return 3;
-  }
-
-  /** 当前是否深色（只有「被静态测试钉住、无法用 `$r()` 的底色」需要它选两套值）。 */
-  private isDarkTheme(): boolean {
-    try {
-      return isSystemDark(getContext(this) as common.Context);
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * 横屏 rail 底色：深色档取 `DARK_FALLBACK.railFill`（= `dark/color.json` 的 `control_fill`），
-   * 浅色档继续用 `RAIL_BG`。
-   *
-   * ⚠ `tools/test/handwritingToolbar.test.mjs:652` 曾断言这里必须是 `.backgroundColor(RAIL_BG)`；
-   * 该断言在深色下会把 rail 钉在 #F7F9FB 浅灰上，而文字色是令牌（深色下变浅灰）→ 字看不见。
-   * 因此把它降级为「浅色档常量」（其值仍被 :653 钉住），断言需由该测试 owner 改成
-   * `$r('app.color.control_fill_alt')`。
-   */
-  private railBackground(): ResourceColor {
-    return this.isDarkTheme() ? DARK_FALLBACK.railFill : RAIL_BG;
-  }
-
-  /** 笔形的图标颜色（铅笔灰、荧光笔黄，其余主文字色）。 */
-  private brushIconColor(kind: string): ResourceColor {
-    if (kind === 'pencil') {
-      return $r('app.color.ink_pencil');
-    }
-    if (kind === 'highlighter') {
-      return $r('app.color.ink_highlighter');
-    }
-    return $r('app.color.text_primary');
-  }
-
-  /** 笔形图标：一根按笔刷类型变粗的斜杆（长度取 `metrics.iconSize`）。 */
-  @Builder
-  brushIcon(kind: string) {
-    Text('')
-      .width(this.brushIconWidth(kind))
-      .height(this.iconSize() * 0.75)
-      .borderRadius(2)
-      .backgroundColor(this.brushIconColor(kind))
-      .rotate({ angle: -35 })
-  }
-
-  /** 粗细图标：三个递增圆点（圆点直径代表档位，容器高度取 `metrics.iconSize`）。 */
-  @Builder
-  sizeIcon() {
-    Row({ space: 1 }) {
-      Text('')
-        .width(4)
-        .height(4)
-        .borderRadius(2)
-        .backgroundColor($r('app.color.text_primary'))
-      Text('')
-        .width(7)
-        .height(7)
-        .borderRadius(3.5)
-        .backgroundColor($r('app.color.text_primary'))
-      Text('')
-        .width(10)
-        .height(10)
-        .borderRadius(5)
-        .backgroundColor($r('app.color.text_primary'))
-    }
-    .height(this.iconSize() * 0.75)
-    .alignItems(VerticalAlign.Center)
-  }
-
-  /** 颜色图标：三个小色块（尺寸随 `metrics.iconSize` 缩放）。 */
-  @Builder
-  colorIcon() {
-    Row({ space: 1 }) {
-      Text('')
-        .width(this.iconSize() * 0.25)
-        .height(this.iconSize() * 0.4)
-        .backgroundColor(PEN_COLORS[0])
-      Text('')
-        .width(this.iconSize() * 0.25)
-        .height(this.iconSize() * 0.4)
-        .backgroundColor(PEN_COLORS[1])
-      Text('')
-        .width(this.iconSize() * 0.25)
-        .height(this.iconSize() * 0.4)
-        .backgroundColor(PEN_COLORS[2])
-    }
-    .height(this.iconSize() * 0.75)
-  }
-
-  // ------------------------------------------------------------------ 工具条按钮（宽度随内容自适应）
-
-  /**
-   * 当前笔迹状态摘要：`笔刷名 · 档位 · 色名`（例：`钢笔 · 3.5 · 黑`）。
-   *
-   * **按钮上不再显示它**（真机上会被裁成 `钢笔 · 3.5`）——按钮固定写「笔迹」，
-   * 具体选中项在面板里看。这里只留给 hilog / 提示文案用。
-   */
+  /** 笔迹按钮向读屏提供当前笔刷、粗细与颜色。 */
   private inkSummary(): string {
     return `${this.currentBrushLabel()} · ${this.pagerState.penWidth} · ${this.currentColorLabel()}`;
   }
 
-  /** 当前颜色名（颜色面板里显示；按钮上只写「颜色」+ 色块）。 */
+  /** 为读屏输出当前颜色名。 */
   private currentColorLabel(): string {
     const index: number = PEN_COLORS.indexOf(this.pagerState.penColor);
     return index >= 0 && index < COLOR_LABELS.length ? COLOR_LABELS[index] : '色';
@@ -1784,130 +1492,146 @@ struct Handwriting {
     return brushSpec(this.pagerState.brush).label;
   }
 
-  /** 当前粗细档对应的圆点直径（按钮与菜单共用，保证「看到的粗细 = 选中的档位」）。 */
-  private currentDotSize(): number {
-    const index: number = PEN_WIDTHS.indexOf(this.pagerState.penWidth);
-    return index >= 0 && index < SIZE_DOTS.length ? SIZE_DOTS[index] : SIZE_DOTS[2];
-  }
-
-  // ------------------------------------------------------------------ 工具条单元格（唯一实现，两套布局壳共用）
-
-  /**
-   * 单元格主文案（`''` = 没有文字）。
-   *
-   * **唯一文案表**：竖屏顶部条与横屏 rail 都从这里取字，不再各自写一遍 `Text('橡皮')`。
-   */
-  private cellLabel(id: string): string {
-    switch (id) {
+  /** 工具栏与读屏共享同一套标签，选择框启用后仍显示在常用工具区。 */
+  private cellLabel(id: string): string
+  {
+    switch (id)
+    {
       case CELL_EXIT:
-        return '‹';
+
+        return '返回';
       case CELL_INK:
+
         return '笔迹';
       case CELL_ERASER:
+
         return '橡皮';
       case CELL_SELECT:
+
         return '手动框';
-      case CELL_INSERT:
-        return '更多';
       case CELL_UNDO:
-        return '↶';
+
+        return '撤销';
       case CELL_REDO:
-        return '↷';
+
+        return '重做';
       default:
-        return '';
+
+        return this.pagerState.tool === HW_TOOL_SELECT ? '框选' : '更多';
     }
   }
 
-  /** 单元格绑定的绘画工具（只有橡皮 / 手动框有，其余返回 `''`）。 */
-  private cellTool(id: string): string {
-    if (id === CELL_ERASER) {
-      return HW_TOOL_ERASER;
+  private toolSymbol(id: string): Resource
+  {
+    switch (id)
+    {
+      case CELL_EXIT:
+
+        return $r('sys.symbol.arrow_left');
+      case CELL_INK:
+
+        return $r('sys.symbol.pen_tip');
+      case CELL_ERASER:
+
+        return $r('sys.symbol.eraser_line');
+      case CELL_UNDO:
+
+        return $r('sys.symbol.undo');
+      case CELL_REDO:
+
+        return $r('sys.symbol.redo');
+      default:
+
+        return $r('sys.symbol.more');
     }
-    if (id === CELL_SELECT) {
-      return HW_TOOL_SELECT;
-    }
-    return '';
   }
 
-  /** 选中态：橡皮 / 手动框看当前工具，笔迹 / 插入看对应面板是否展开（其余永远 false）。 */
-  private cellSelected(id: string): boolean {
-    if (id === CELL_ERASER || id === CELL_SELECT) {
-      return this.pagerState.tool === this.cellTool(id);
+  private cellSelected(id: string): boolean
+  {
+    if (id === CELL_INK)
+    {
+
+      return this.pagerState.tool === HW_TOOL_BRUSH;
     }
-    if (id === CELL_INK) {
-      return this.panel === PANEL_INK;
+    if (id === CELL_ERASER)
+    {
+
+      return this.pagerState.tool === HW_TOOL_ERASER;
     }
-    if (id === CELL_INSERT) {
-      return this.panel === PANEL_INSERT;
-    }
-    return false;
+
+    return id === CELL_INSERT && (this.panel === PANEL_INSERT || this.pagerState.tool === HW_TOOL_SELECT);
   }
 
-  /** 历史单元格是否可用（撤销栈空 / 没有可重做时为 false：只影响字色，按钮仍然可点）。 */
-  private historyAvailable(id: string): boolean {
+  private historyAvailable(id: string): boolean
+  {
+
     return id === CELL_UNDO ? this.pagerState.undoSteps > 0 : this.pagerState.redoAvailable;
   }
 
-  /** 单元格文字颜色：选中态品牌色、面板展开反白、历史不可用走次要色（**不降透明度**）。 */
-  private cellTextColor(id: string): ResourceColor {
-    const selected: boolean = this.cellSelected(id);
-    if (id === CELL_UNDO || id === CELL_REDO) {
-      return this.historyAvailable(id) ? $r('app.color.text_primary') : $r('app.color.text_secondary');
+  private cellTextColor(id: string): ResourceColor
+  {
+    if ((id === CELL_UNDO || id === CELL_REDO) && !this.historyAvailable(id))
+    {
+
+      return $r('app.color.text_secondary');
     }
-    if (id === CELL_INK || id === CELL_INSERT) {
-      return selected ? $r('app.color.text_inverse') : $r('app.color.text_primary');
-    }
-    if (id === CELL_ERASER || id === CELL_SELECT) {
-      return selected ? $r('app.color.brand') : $r('app.color.text_primary');
-    }
-    return $r('app.color.text_primary');
+
+    return this.cellSelected(id) ? $r('app.color.brand') : $r('app.color.text_primary');
   }
 
-  /** 单元格「▾」的颜色（面板展开时与文字一起反白）。 */
-  private cellArrowColor(id: string): ResourceColor {
-    return this.cellSelected(id) ? $r('app.color.text_inverse') : $r('app.color.text_secondary');
+  private toolName(id: string): string
+  {
+    const selected: string = this.cellSelected(id) ? '，已选中' : '';
+
+    if (id === CELL_INK)
+    {
+
+      return '笔迹，' + this.inkSummary() + selected + (this.penOnlyInput ? '，仅手写笔输入' : '');
+    }
+    if (id === CELL_INSERT)
+    {
+
+      return '更多，识别文字、插入、手动框、仅手写笔输入、删除页' +
+        (this.pagerState.tool === HW_TOOL_SELECT ? '，正在框选' : '');
+    }
+    if (id === CELL_UNDO || id === CELL_REDO)
+    {
+
+      return this.cellLabel(id) + (this.historyAvailable(id) ? '上一步' : '，暂无可用步骤');
+    }
+
+    return this.cellLabel(id) + selected;
   }
 
-  /** 单元格底色：面板展开 = 品牌蓝、工具选中 = 选中底、历史 = 输入框底、其余 = 控件底。 */
-  private cellBackground(id: string): ResourceColor {
-    if (id === CELL_INK || id === CELL_INSERT) {
-      return this.cellSelected(id) ? $r('app.color.brand') : $r('app.color.control_fill');
-    }
-    if (id === CELL_ERASER || id === CELL_SELECT) {
-      return this.cellSelected(id)
-        ? $r('app.color.selection_fill')
-        : (this.isDarkTheme() ? DARK_FALLBACK.railFill : '#F1F3F5');
-    }
-    if (id === CELL_UNDO || id === CELL_REDO) {
-      return $r('app.color.field_fill');
-    }
-    return $r('app.color.control_fill');
+  private toolsReady(): boolean
+  {
+
+    return !this.restoring && !this.busy && !this.draftClosed && !this.previewText &&
+      !this.tipVisible && this.confirmStage === CONFIRM_NONE;
   }
 
-  /** 选中描边宽度：只有橡皮 / 手动框选中时 1vp，其余 0（0 = 不描边，也就没有视觉差）。 */
-  private cellBorderWidth(id: string): number {
-    if (id === CELL_ERASER || id === CELL_SELECT) {
-      return this.cellSelected(id) ? 1 : 0;
-    }
-    return 0;
-  }
+  /** 从橡皮或框选切回笔迹只需轻点一次，再点已选中的笔迹才展开设置。 */
+  private onCellTap(id: string): void
+  {
+    if (!this.toolsReady())
+    {
 
-  /**
-   * 单元格点击分派（`@Builder` 里**不传闭包**：只传 id，行为在这里 `switch`）。
-   *
-   * 缺陷 4 的两个成因都在这里收口：
-   * - (a) 手势被 Scrollable 抢走：历史按钮是 `Row` + `.onClick`（有独立点击区的真按钮），
-   *   竖屏顶部条里没有任何 Scroll，横屏那条 Scroll 是竖向的，不会吃横向点击；
-   * - (b) 禁用态哑巴：**不用 `.enabled(false)`**（真机会「看着能点、点了没反应」），
-   *   历史按钮永远可点，只用字色体现「没东西可撤销」，点下去 toast 说明原因。
-   */
-  private onCellTap(id: string): void {
-    switch (id) {
+      return;
+    }
+    switch (id)
+    {
       case CELL_EXIT:
         this.exitWritingBoard();
         break;
       case CELL_INK:
-        this.togglePanel(PANEL_INK);
+        if (this.pagerState.tool !== HW_TOOL_BRUSH)
+        {
+          this.toggleTool(HW_TOOL_BRUSH);
+        }
+        else
+        {
+          this.togglePanel(PANEL_INK);
+        }
         break;
       case CELL_ERASER:
         this.toggleTool(HW_TOOL_ERASER);
@@ -1927,425 +1651,316 @@ struct Handwriting {
       case CELL_FINISH:
         this.finish();
         break;
-      default:
-        break;
     }
   }
 
-  /** 单元格主文案：字号 / 不截断 / 颜色全部由 id 派生（`maxLines(1)` + 禁止省略号）。 */
   @Builder
-  cellText(id: string) {
-    Text(this.cellLabel(id))
-      .fontSize(this.toolbarFontSize())
-      .maxLines(1)
-      .textOverflow({ overflow: TextOverflow.None })
-      .textAlign(TextAlign.Center)
-      .fontColor(this.cellTextColor(id))
-  }
-
-  /** 「▾」：面板类单元格（笔迹 / 插入）的展开指示。 */
-  @Builder
-  cellArrow(id: string) {
-    Text('▾')
-      .fontSize(this.toolbarFontSize())
-      .maxLines(1)
-      .textOverflow({ overflow: TextOverflow.None })
-      .fontColor(this.cellArrowColor(id))
-  }
-
-  /** 单元格内容（文字 / 当前色块 / ▾）：竖屏与横屏共用同一份。 */
-  @Builder
-  cellContent(id: string) {
-    if (id === CELL_INK) {
-      Row({ space: 2 }) {
-        this.cellText(id)
-        // 当前色块（边长取 `metrics.iconSize × 0.6`）：文案收缩时也还能看出颜色
+  toolIcon(id: string)
+  {
+    Stack({ alignContent: Alignment.BottomEnd })
+    {
+      SymbolGlyph(this.toolSymbol(id))
+        .fontSize(this.layout.labelled ? this.iconSize() : TYPE.section)
+        .fontColor([this.cellTextColor(id)])
+      if (id === CELL_INK)
+      {
         Text('')
-          .width(this.iconSize() * 0.6)
-          .height(this.iconSize() * 0.6)
-          .borderRadius(3)
+          .width(10)
+          .height(10)
+          .borderRadius(5)
           .backgroundColor(this.pagerState.penColor)
-          .border({
-            width: 1,
-            color: this.cellSelected(id) ? $r('app.color.text_inverse') : $r('app.color.border')
-          })
-          .margin({ left: 2 })
-        this.cellArrow(id)
+          .border({ width: 1, color: $r('app.color.surface') })
+          .translate({ x: 3, y: 2 })
       }
-    } else if (id === CELL_INSERT) {
-      Row({ space: 2 }) {
-        this.cellText(id)
-        this.cellArrow(id)
-      }
-    } else {
-      this.cellText(id)
     }
   }
 
-  private toolName(id: string): string
-  {
-    if (id === CELL_EXIT)
-    {
-
-      return '退出手写板';
-    }
-    if (id === CELL_UNDO || id === CELL_REDO)
-    {
-
-      return id === CELL_UNDO ? '撤销上一步' : '重做上一步';
-    }
-
-    return this.cellLabel(id);
-  }
-
-  /**
-   * 工具条单元格（**所有按钮的唯一实现**，竖屏顶部条 / 横屏 rail 共用）。
-   *
-   * 两个布局壳只差几何，语义一律走 id（`cellLabel` / `cellTextColor` / `cellBackground`）：
-   * - 竖屏（`LAYOUT_PORTRAIT`）：宽度**按内容自适应**——只给 `minWidth = itemSize` + 左右 8vp
-   *   padding + `flexShrink(0)`，**不给固定 width**（真机上固定宽会把「手动框」截断）；
-   * - 横屏（`LAYOUT_RAIL`）：铺满 rail（`minWidth = railWidth()`）、不加内边距。
-   * 参数只用简单类型（`@Builder` 不传闭包），点击行为由 `onCellTap(id)` 的 `switch` 分派；
-   * `width` 只给「完成」用（竖屏 `finishWidth()` / 横屏 `railWidth()`），其余单元格传 0。
-   */
   @Builder
-  buttonCell(id: string, layout: string, width: number)
+  toolLabel(id: string)
   {
-    if (id === CELL_FINISH)
+    Text(this.cellLabel(id))
+      .fontSize(this.layout.rail || !this.layout.labelled ? FONT.caption : this.toolbarFontSize())
+      .fontWeight(this.cellSelected(id) ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(this.cellTextColor(id))
+      .maxFontScale(this.layout.labelled ? 1.2 : 1.1)
+      .maxLines(1)
+  }
+
+  @Builder
+  buttonCell(id: string)
+  {
+    Row({ space: SPACING.xs })
     {
-      Button(this.busy ? '处理中' : '保存手写')
-        .width(width)
-        .height(this.itemSize())
-        .constraintSize({ minWidth: FINISH_MIN_WIDTH })
-        .padding({ left: SPACING.xs, right: SPACING.xs })
-        // 横屏用 RADIUS.sm（与 rail 其它控件一致）；竖屏保持 Button 默认的胶囊圆角（= 高度的一半）
-        .borderRadius(layout === LAYOUT_RAIL ? RADIUS.sm : this.itemSize() / 2)
-        .fontSize(this.toolbarFontSize())
-        .backgroundColor($r('app.color.brand_solid'))
-        .fontColor(Color.White)
-        .accessibilityText(this.busy ? '正在处理手写页' : '保存全部手写原图并返回日程')
-        .enabled(!this.busy)
-        .flexShrink(0)
-        .onClick(() => {
-          this.onCellTap(id);
-        })
-    } else {
-      Row() {
-        this.cellContent(id)
+      if ((this.layout.rail || !this.layout.labelled) && id !== CELL_EXIT)
+      {
+        Column({ space: this.layout.rail ? 3 : 1 })
+        {
+          this.toolIcon(id)
+          this.toolLabel(id)
+        }
       }
-      .constraintSize({ minWidth: layout === LAYOUT_RAIL ? this.railWidth() : this.itemSize() })
-      .height(this.itemSize())
-      .padding({
-        left: layout === LAYOUT_RAIL ? 0 : SPACING.sm,
-        right: layout === LAYOUT_RAIL ? 0 : SPACING.sm
-      })
-      .justifyContent(FlexAlign.Center)
-      .borderRadius(RADIUS.sm)
-      .backgroundColor(this.cellBackground(id))
-      .accessibilityGroup(true)
-      .accessibilityText(this.toolName(id))
-      .border({ width: this.cellBorderWidth(id), color: $r('app.color.brand') })
+      else
+      {
+        this.toolIcon(id)
+        if (id !== CELL_EXIT || this.layout.backWidth > this.layout.item)
+        {
+          this.toolLabel(id)
+        }
+      }
+    }
+    .width(id === CELL_EXIT ? this.layout.backWidth : this.layout.toolWidth)
+    .height(this.layout.rail && id !== CELL_EXIT ? 62 : this.layout.item)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(CORNER.control)
+    .backgroundColor(this.rowBackground(this.cellSelected(id)))
+    .border({ width: this.cellSelected(id) ? 1 : 0, color: $r('app.color.brand') })
+    .accessibilityGroup(true)
+    .accessibilityText(this.toolName(id))
+    .focusable(true)
+    .flexShrink(0)
+    .onClick(() =>
+    {
+      this.onCellTap(id);
+    })
+  }
+
+  @Builder
+  finishButton()
+  {
+    Button(this.busy ? '处理中' : '保存手写')
+      .width(this.layout.finishWidth)
+      .height(this.layout.item)
+      .padding({ left: SPACING.xs, right: SPACING.xs })
+      .borderRadius(CORNER.control)
+      .fontSize(this.toolbarFontSize())
+      .fontWeight(FontWeight.Medium)
+      .maxFontScale(1.22)
+      .backgroundColor($r('app.color.brand_solid'))
+      .fontColor(Color.White)
+      .accessibilityText(this.busy ? '正在处理手写页' : '保存全部手写原图并返回日程')
+      .enabled(this.toolsReady())
       .flexShrink(0)
-      .onClick(() => {
-        this.onCellTap(id);
+      .onClick(() =>
+      {
+        this.onCellTap(CELL_FINISH);
       })
-    }
   }
 
-  /**
-   * 分页区 = **三个单元格**（用户定版：`-+` 一个单元格、`3/5` 一个、`<>` 一个）。
-   *
-   * ```
-   * [ − | + ]   [ 3/5 ]   [ ‹ | › ]
-   * ```
-   * 2026-11-16「分页区放宽」定版：`−`/`+`、`‹`/`›` **每半 ≥44vp**（`PAGER_HALF_MIN`），
-   * 页码格 **≥64vp**（`PAGER_LABEL_MIN`），格间距 = `controlGap()`（`metrics.gap`，且不小于 8vp）。
-   * 竖屏顶部条与横屏 rail **共用这一套单元格**，宽度分别由 `pagerCellWidth()` / `pagerLabelWidth()` 给。
-   *
-   * 竖屏：默认固定在顶部条里、横向 Scroll 之外（永远可见，真机上曾被 Scroll 边缘裁掉）；
-   * 只有窄屏连「退出 + 笔迹 + 分页组 + 完成」都放不下时，才整体并进 Scroll（宁可滚动、不压缩）。
-   * 横屏：放在 rail 里纵向堆叠，宽度 = rail 宽度（`railWidth()` 已兜住 ≥89vp 的分页下限）。
-   */
   @Builder
-  pageStepper() {
-    Row({ space: this.controlGap() }) {
-      this.insertDeleteCell(this.pagerCellWidth())
-      this.pageLabelCell(this.pagerLabelWidth())
-      this.prevNextCell(this.pagerCellWidth())
+  addPageButton()
+  {
+    Row({ space: SPACING.xs })
+    {
+      SymbolGlyph($r('sys.symbol.plus'))
+        .fontSize(TYPE.section)
+        .fontColor([this.pageTotal() < MAX_HANDWRITING_PAGES ?
+          $r('app.color.brand') : $r('app.color.text_secondary')])
+      if (this.layout.addWidth > this.layout.item)
+      {
+        Text('加页')
+          .fontSize(this.toolbarFontSize())
+          .maxFontScale(1.22)
+          .maxLines(1)
+          .fontColor($r('app.color.brand'))
+      }
     }
-    .height(this.itemSize())
+    .width(this.layout.addWidth)
+    .height(this.layout.item)
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(CORNER.control)
+    .backgroundColor($r('app.color.section_fill'))
+    .accessibilityGroup(true)
+    .accessibilityText('在当前页后加页')
+    .focusable(true)
+    .enabled(this.pageTotal() < MAX_HANDWRITING_PAGES)
+    .onClick(() =>
+    {
+      this.insertPage();
+    })
+  }
+
+  @Builder
+  pageArrow(previous: boolean)
+  {
+    Row()
+    {
+      SymbolGlyph(previous ? $r('sys.symbol.chevron_left') : $r('sys.symbol.chevron_right'))
+        .fontSize(TYPE.section)
+        .fontColor([(previous ? this.canPrevPage() : this.canNextPage()) ?
+          $r('app.color.text_primary') : $r('app.color.text_secondary')])
+    }
+    .width(this.layout.item)
+    .height(this.layout.item)
+    .justifyContent(FlexAlign.Center)
+    .accessibilityGroup(true)
+    .accessibilityText(previous ? '上一页' : '下一页')
+    .focusable(true)
+    .enabled(previous ? this.canPrevPage() : this.canNextPage())
+    .onClick(() =>
+    {
+      if (previous)
+      {
+        this.goPrevPage();
+      }
+      else
+      {
+        this.goNextPage();
+      }
+    })
+  }
+
+  @Builder
+  pageStepper()
+  {
+    Row({ space: this.layout.gap })
+    {
+      Row()
+      {
+        this.pageArrow(true)
+        Text((this.pageIndex() + 1).toString() + ' / ' + this.pageTotal().toString())
+          .width(this.layout.labelWidth)
+          .maxFontSize(this.toolbarFontSize())
+          .minFontSize(11)
+          .maxLines(1)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .textAlign(TextAlign.Center)
+          .accessibilityText('第' + (this.pageIndex() + 1) + '页，共' + this.pageTotal() + '页')
+        this.pageArrow(false)
+      }
+      .height(this.layout.item)
+      .borderRadius(CORNER.control)
+      .backgroundColor($r('app.color.field_fill'))
+      if (!this.layout.addOnTools)
+      {
+        this.addPageButton()
+      }
+    }
     .flexShrink(0)
   }
 
-  /** 是否还有上一页（首页禁用 `‹`）。 */
-  private canPrevPage(): boolean {
+  private canPrevPage(): boolean
+  {
+
     return this.pageIndex() > 0;
   }
 
-  /** 是否还有下一页（末页禁用 `›`）。 */
-  private canNextPage(): boolean {
+  private canNextPage(): boolean
+  {
+
     return this.pageIndex() < this.pageTotal() - 1;
   }
 
-  /** `[−|+]` 单元格：左半删当前页（两次确认）、右半在当前页之后插页，各自独立禁用。 */
   @Builder
-  insertDeleteCell(width: number) {
-    Row() {
-      Text('−')
-        .layoutWeight(1)
-        .height(this.itemSize())
-        .fontSize(this.toolbarFontSize())
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.None })
-        .textAlign(TextAlign.Center)
-        .fontColor(this.pageTotal() > 1 ? $r('app.color.danger') : $r('app.color.text_secondary'))
-        .enabled(this.pageTotal() > 1)
-        .onClick(() => {
-          this.startDeletePage();
-        })
+  toolItems()
+  {
+    this.buttonCell(CELL_INK)
+    this.buttonCell(CELL_ERASER)
+    this.buttonCell(CELL_UNDO)
+    this.buttonCell(CELL_REDO)
+    this.buttonCell(CELL_INSERT)
+  }
 
-      // 两半之间的 1vp 分割线（单元格内部结构，不是控件之间的间距）
-      Divider()
-        .vertical(true)
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-        .height(this.itemSize())
-
-      Text('+')
-        .layoutWeight(1)
-        .height(this.itemSize())
-        .fontSize(this.toolbarFontSize())
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.None })
-        .textAlign(TextAlign.Center)
-        .fontColor(this.pageTotal() < MAX_HANDWRITING_PAGES ? $r('app.color.brand') : $r('app.color.text_secondary'))
-        .enabled(this.pageTotal() < MAX_HANDWRITING_PAGES)
-        .onClick(() => {
-          this.insertPage();
-        })
+  @Builder
+  horizontalTools()
+  {
+    Row({ space: this.layout.toolsGap })
+    {
+      this.toolItems()
+      if (this.layout.addOnTools)
+      {
+        this.addPageButton()
+      }
     }
-    .width(width)
-    .height(this.itemSize())
-    .borderRadius(RADIUS.sm)
-    .backgroundColor(this.isDarkTheme() ? DARK_FALLBACK.chipFill : '#F7F8FA')
-    .clip(true)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
     .flexShrink(0)
   }
 
-  /** `[n/m]` 单元格：只读页码。 */
   @Builder
-  pageLabelCell(width: number) {
-    Row() {
-      Text(`${this.pageIndex() + 1}/${this.pageTotal()}`)
-        .width('100%')
-        .height(this.itemSize())
-        .fontSize(this.toolbarFontSize())
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.None })
-        .textAlign(TextAlign.Center)
-        .fontColor($r('app.color.text_primary'))
-    }
-    .width(width)
-    .height(this.itemSize())
-    .borderRadius(RADIUS.sm)
-    .backgroundColor(this.isDarkTheme() ? DARK_FALLBACK.chipFill : '#F7F8FA')
-    .clip(true)
-    .flexShrink(0)
-  }
-
-  /** `[‹|›]` 单元格：左半上一页（首页禁用）、右半下一页（末页禁用）。 */
-  @Builder
-  prevNextCell(width: number) {
-    Row() {
-      Text('‹')
-        .layoutWeight(1)
-        .height(this.itemSize())
-        .fontSize(this.toolbarFontSize())
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.None })
-        .textAlign(TextAlign.Center)
-        .fontColor(this.canPrevPage() ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
-        .enabled(this.canPrevPage())
-        .onClick(() => {
-          this.goPrevPage();
-        })
-
-      Divider()
-        .vertical(true)
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-        .height(this.itemSize())
-
-      Text('›')
-        .layoutWeight(1)
-        .height(this.itemSize())
-        .fontSize(this.toolbarFontSize())
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.None })
-        .textAlign(TextAlign.Center)
-        .fontColor(this.canNextPage() ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
-        .enabled(this.canNextPage())
-        .onClick(() => {
-          this.goNextPage();
-        })
-    }
-    .width(width)
-    .height(this.itemSize())
-    .borderRadius(RADIUS.sm)
-    .backgroundColor(this.isDarkTheme() ? DARK_FALLBACK.chipFill : '#F7F8FA')
-    .clip(true)
-    .flexShrink(0)
-  }
-
-  /**
-   * 竖屏：顶部工具条（**9 项一屏排完，绝不横向滚动**）。
-   *
-   * ```
-   * 宽屏（一屏一行）：
-   * [‹] [笔迹▾] [橡皮] [手动框] [插入▾] [↶] [↷] [ −|+ ][n/m][‹|› ] [完成]
-   *
-   * 极窄屏（两行折行，`topBarTwoRows()` 为真）：
-   * 第一行 [‹] [笔迹▾] [橡皮] [手动框] [插入▾] [↶] [↷]
-   * 第二行 [ −|+ ][n/m][‹|› ] [完成]
-   * ```
-   *
-   * 缺陷 3 的定版：**删掉包裹工具项的 `Scroll().scrollable(Horizontal)`** —— 真机上
-   * 橡皮/手动框/插入/撤销/重做 被滚出屏幕、用户以为「按钮没了」；而且这条横向 Scroll
-   * 会抢走历史按钮的点击手势（缺陷 4a）。现在要么一行、要么两行，**两种都是静态布局**：
-   * - 一行判据：`pageW ≥ 640vp` 且 `topBarRequiredWidth() ≤ pageW`（按真实控件宽度实算）；
-   * - 否则两行：第一行 7 个工具按钮 + 第二行「分页组 + 完成」（两行都放得下才叫折行，
-   *   控件尺寸一律不压缩、不隐藏）；顶部条高度由 `topBarHeight()` 一起放大到 2 × 厚度。
-   * - **注意**：这里只是同一个 builder 的两个 if 分支，画布（`HandwritingPager`）始终在
-   *   `build()` 的同一位置，不会因宽度变化被重建（重建会丢掉已经画好的像素）。
-   *
-   * 单元格语义只有一份（`buttonCell` + `cellContent`）：本壳只负责「排成一行还是两行」，
-   * 不再重复定义按钮。
-   */
-  @Builder
-  topBar() {
-    if (this.topBarTwoRows()) {
-      // ---- 极窄屏：两行折行（不用滚动，也不隐藏任何控件）
-      Column() {
-        Row({ space: this.controlGap() }) {
-          this.buttonCell(CELL_EXIT, LAYOUT_PORTRAIT, 0)
-          this.buttonCell(CELL_INK, LAYOUT_PORTRAIT, 0)
-          this.buttonCell(CELL_ERASER, LAYOUT_PORTRAIT, 0)
-          this.buttonCell(CELL_SELECT, LAYOUT_PORTRAIT, 0)
-          this.buttonCell(CELL_INSERT, LAYOUT_PORTRAIT, 0)
-          this.buttonCell(CELL_UNDO, LAYOUT_PORTRAIT, 0)
-          this.buttonCell(CELL_REDO, LAYOUT_PORTRAIT, 0)
+  topBar()
+  {
+    Column()
+    {
+      Row()
+      {
+        this.buttonCell(CELL_EXIT)
+        if (this.penOnlyInput && this.pageW >= 640)
+        {
+          Text('仅手写笔')
+            .fontSize(FONT.caption)
+            .maxFontScale(1.2)
+            .maxLines(1)
+            .fontColor($r('app.color.brand'))
+            .backgroundColor($r('app.color.section_fill'))
+            .padding(SPACING.xs)
+            .borderRadius(RADIUS.sm)
         }
-        .width('100%')
-        .height(this.barThickness())
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
-
-        Row({ space: this.controlGap() }) {
+        Blank()
+        if (this.layout.inline)
+        {
+          this.horizontalTools()
+          Blank()
+        }
+        if (!this.layout.separatePages)
+        {
           this.pageStepper()
-          this.buttonCell(CELL_FINISH, LAYOUT_PORTRAIT, this.finishWidth())
+          Blank()
         }
-        .width('100%')
-        .height(this.barThickness())
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
+        this.finishButton()
       }
+      .height(this.layout.header)
       .width('100%')
-      .height(this.topBarHeight())
-      .padding({ left: SPACING.sm, right: SPACING.sm })
-      .backgroundColor($r('app.color.page_background'))
-      .justifyContent(FlexAlign.Center)
-    } else {
-      // ---- 宽屏：9 项一屏一行
-      Row({ space: this.controlGap() }) {
-        this.buttonCell(CELL_EXIT, LAYOUT_PORTRAIT, 0)
-        this.buttonCell(CELL_INK, LAYOUT_PORTRAIT, 0)
-        this.buttonCell(CELL_ERASER, LAYOUT_PORTRAIT, 0)
-        this.buttonCell(CELL_SELECT, LAYOUT_PORTRAIT, 0)
-        this.buttonCell(CELL_INSERT, LAYOUT_PORTRAIT, 0)
-        this.buttonCell(CELL_UNDO, LAYOUT_PORTRAIT, 0)
-        this.buttonCell(CELL_REDO, LAYOUT_PORTRAIT, 0)
-        this.pageStepper()
-        this.buttonCell(CELL_FINISH, LAYOUT_PORTRAIT, this.finishWidth())
-      }
-      .width('100%')
-      .height(this.barThickness())
-      .padding({ left: SPACING.sm, right: SPACING.sm })
-      .backgroundColor($r('app.color.page_background'))
+      .padding({ left: this.layout.gutter, right: this.layout.gutter })
       .alignItems(VerticalAlign.Center)
-    }
-  }
-
-  /** 竖屏：工具条与画布之间的 1vp 横分割线（用户反馈两者「糊在一起」）。 */
-  @Builder
-  topBarDivider() {
-    Divider()
-      .strokeWidth(DIVIDER)
-      .color($r('app.color.divider'))
-      .width('100%')
-  }
-
-  /**
-   * 横屏：最左侧竖排 rail（宽度 = `railWidth()` + 1vp 分割线）。
-   *
-   * 12 项：`‹` 退出 + 笔迹 + 橡皮 + 手动框 + 插入 + ↶ + ↷ + **三个分页单元格**
-   * （`[−|+]` / `[n/m]` / `[‹|›]`）；「完成」压到底部、不参与滚动。
-   *
-   * 尺寸改成随屏自适应后（`itemSize` 最大 72vp），12 项竖向总高可能超过真机可用高度
-   * （≈601vp），因此中段整体放进**竖向 Scroll**：所有控件都点得到、「完成」也不会被挤出屏幕。
-   * 这不是「压缩控件」——每个控件仍是 `metrics.itemSize` 见方，只是允许滚动。
-   *
-   * 单元格语义与竖屏完全一致（同一个 `buttonCell`）：本壳只负责「竖着排、铺满 rail 宽」。
-   */
-  @Builder
-  railBar() {
-    Row() {
-      Column({ space: this.controlGap() }) {
-        Scroll() {
-          Column({ space: this.controlGap() }) {
-            // 与竖屏同一份单元格语义，这里只换成「铺满 rail 宽」的布局壳（LAYOUT_RAIL）
-            this.buttonCell(CELL_EXIT, LAYOUT_RAIL, 0)
-            this.buttonCell(CELL_INK, LAYOUT_RAIL, 0)
-            this.buttonCell(CELL_ERASER, LAYOUT_RAIL, 0)
-            this.buttonCell(CELL_SELECT, LAYOUT_RAIL, 0)
-            this.buttonCell(CELL_INSERT, LAYOUT_RAIL, 0)
-            this.buttonCell(CELL_UNDO, LAYOUT_RAIL, 0)
-            this.buttonCell(CELL_REDO, LAYOUT_RAIL, 0)
-            // 分页三单元格：宽度 = rail 宽度（`railWidth()` 已兜住「每半 ≥44」的下限）
-            this.insertDeleteCell(this.railWidth())
-            this.pageLabelCell(this.railWidth())
-            this.prevNextCell(this.railWidth())
-          }
-          .width('100%')
+      if (this.layout.separatePages)
+      {
+        Row()
+        {
+          this.pageStepper()
         }
-        .scrollable(ScrollDirection.Vertical)
-        .scrollBar(BarState.Off)
+        .height(this.layout.item + 6)
         .width('100%')
-        .layoutWeight(1)
-        .align(Alignment.Top)
-
-        this.buttonCell(CELL_FINISH, LAYOUT_RAIL, this.railWidth())
+        .justifyContent(FlexAlign.Center)
       }
-      .width(this.railWidth())
-      .height('100%')
-      .padding({ top: SPACING.sm, bottom: SPACING.sm })
-      .backgroundColor(this.railBackground())
-      .alignItems(HorizontalAlign.Center)
-
-      // 与画布之间的 1vp 分割线（用户反馈：工具条与画布「糊在一起」）
-      Divider()
-        .vertical(true)
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-        .height('100%')
+      if (!this.layout.rail && !this.layout.inline)
+      {
+        Row()
+        {
+          this.horizontalTools()
+        }
+        .height(this.layout.item + 6)
+        .width('100%')
+        .backgroundColor($r('app.color.control_fill_alt'))
+        .justifyContent(FlexAlign.Center)
+      }
+      Divider().strokeWidth(DIVIDER).color($r('app.color.divider'))
     }
-    .width(this.railWidth() + DIVIDER)
-    .height('100%')
-    .alignItems(VerticalAlign.Top)
+    .width('100%')
+    .height(this.topBarTotalHeight())
+    .backgroundColor($r('app.color.surface_raised'))
   }
 
-  // ------------------------------------------------------------------ 二级面板（绝对定位浮层，不挤压画布）
-
-  // ------------------------------------------------------------------ 对象层（框 / 图片 / 表格）
+  @Builder
+  railBar()
+  {
+    Row()
+    {
+      Column({ space: this.layout.toolsGap })
+      {
+        this.toolItems()
+      }
+      .width(this.layout.railWidth - DIVIDER)
+      .height('100%')
+      .padding({ top: this.layout.header })
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor($r('app.color.surface'))
+      .alignItems(HorizontalAlign.Center)
+      Divider().vertical(true).strokeWidth(DIVIDER).color($r('app.color.divider'))
+    }
+    .width(this.layout.railWidth)
+    .height('100%')
+  }
 
   // ------------------------------------------------------------------ 按页对象（B2 批 1）
 
@@ -2393,22 +2008,29 @@ struct Handwriting {
     this.loadCurrentImages();
   }
 
-  /** 对象层左上角 x（竖屏贴左边、横屏贴 rail 右侧；rail 宽度随屏自适应）。 */
-  private objectLeft(): number {
-    return this.railTotalWidth();
+  /** 与纸面外层共用同一内边距，对象触摸和缩放均以纯画布为坐标原点。 */
+  private objectLeft(): number
+  {
+
+    return this.railTotalWidth() + this.layout.paperInset;
   }
 
-  /** 对象层左上角 y（竖屏在工具条下方、横屏顶到 0）。 */
-  private objectTop(): number {
-    return this.topBarTotalHeight();
+  private objectTop(): number
+  {
+
+    return this.topBarTotalHeight() + this.layout.paperInset;
   }
 
-  private objectWidth(): number {
-    return Math.max(0, this.pageW - this.objectLeft());
+  private objectWidth(): number
+  {
+
+    return Math.max(0, this.pageW - this.objectLeft() - this.layout.paperInset);
   }
 
-  private objectHeight(): number {
-    return Math.max(0, this.pageH - this.objectTop());
+  private objectHeight(): number
+  {
+
+    return Math.max(0, this.pageH - this.objectTop() - this.layout.paperInset);
   }
 
   /** 触摸点（`Up` 时 `touches` 可能已空，退到 `changedTouches`）。 */
@@ -2545,12 +2167,19 @@ struct Handwriting {
    *   用户仍可拉新框；
    * - 否则对象层优先命中已有对象（选中/移动/缩放/删除），点空白才把事件让给画布。
    */
-  private onObjectTouch(event: TouchEvent): void {
+  private onObjectTouch(event: TouchEvent): void
+  {
+    const touch: TouchObject | null = this.primaryTouch(event);
+
+    if (!this.toolsReady() || this.panel.length > 0)
+    {
+
+      return;
+    }
     if (this.pagerState.tool === HW_TOOL_SELECT) {
       // 手动框优先：不拦截，让画布拉框
       return;
     }
-    const touch: TouchObject | null = this.primaryTouch(event);
     if (touch === null) {
       return;
     }
@@ -2611,30 +2240,35 @@ struct Handwriting {
     }
   }
 
-  /** 面板锚点：竖屏在工具条下方、横屏在 rail 右侧（都不碰画布中心）。 */
-  private panelLeft(): number {
-    // 横屏：rail 宽 + 8vp 间距；竖屏：贴工具条左边 8vp（railTotalWidth 竖屏为 0）
-    return this.railTotalWidth() + SPACING.sm;
+  private panelLeft(): number
+  {
+    const left: number = this.railTotalWidth() + SPACING.sm;
+    const right: number = Math.max(left, this.pageW - this.panelWidth() - SPACING.sm);
+    const tools: number = this.layout.toolWidth * 5 + this.layout.toolsGap * 4;
+    const anchor: number = this.layout.inline ? this.layout.backWidth + this.layout.gutter :
+      (this.pageW - tools) / 2;
+    const position: number = this.panel === PANEL_INK ? anchor : anchor + tools - this.panelWidth();
+
+    return this.layout.rail ? left : Math.max(left, Math.min(right, position));
   }
 
-  private panelTop(): number {
-    if (this.landscape) {
-      // rail 顺序：笔迹(0) / 橡皮(1) / 手动框(2) / 插入(3)，控件高 = metrics.itemSize、间距 = controlGap
-      const index: number = this.panel === PANEL_INK ? 0 : (this.panel === PANEL_INSERT ? 3 : 1);
-      return SPACING.sm + index * (this.itemSize() + this.controlGap());
-    }
-    return this.topBarTotalHeight() + SPACING.xs;
+  private panelTop(): number
+  {
+
+    return Math.max(SPACING.xs, Math.min(this.topBarTotalHeight() + SPACING.xs, this.pageH - 240));
   }
 
-  /** 面板宽度（按内容给足，避免文字被截断）。 */
-  private panelWidth(): number {
-    if (this.panel === PANEL_INK) {
-      return INK_PANEL_MIN_WIDTH + 2 * SPACING.sm;
-    }
-    if (this.panel === PANEL_INSERT) {
-      return 224;
-    }
-    return 156;
+  private panelHeight(): number
+  {
+
+    return Math.max(1, this.pageH - this.panelTop() - SPACING.sm);
+  }
+
+  private panelWidth(): number
+  {
+    const target: number = this.panel === PANEL_INK ? INK_PANEL_MIN_WIDTH + 2 * SPACING.sm : 316;
+
+    return Math.min(target, Math.max(MENU_MIN_WIDTH, this.pageW - this.railTotalWidth() - 2 * SPACING.sm));
   }
 
   /** 选中行底色。 */
@@ -2642,530 +2276,478 @@ struct Handwriting {
     return selected ? $r('app.color.selection_fill') : Color.Transparent;
   }
 
-  /**
-   * 二级面板：**「笔迹设置」= 笔形 + 粗细两段**（用户需求：合并成一个二级菜单）；
-   * 另一套是「颜色」。
-   *
-   * 结构：标题 → `笔形` 小标题 + 5 个 chip（可换行）→ 1vp 分割线 → `粗细` 小标题 + 5 个档位格。
-   * 选任一项立即生效并关面板（`pickBrush`/`pickWidth` 内部已 `panel = ''`）。
-   */
+  /** 行列各自占一行，数字和加减按钮在窄窗也有独立触控区。 */
   @Builder
-  overlayPanel() {
-    Column({ space: SPACING.xs }) {
-      if (this.panel === PANEL_INK) {
-        Text('笔迹设置')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.None })
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_secondary'))
+  tableStepper(rows: boolean)
+  {
+    Row({ space: SPACING.sm })
+    {
+      Text(rows ? '表格行数' : '表格列数')
+        .fontSize(TYPE.label)
+        .fontColor($r('app.color.text_secondary'))
+        .maxFontScale(1.2)
+        .layoutWeight(1)
+      Button('−')
+        .width(MENU_ROW_HEIGHT)
+        .height(MENU_ROW_HEIGHT)
+        .padding(0)
+        .fontSize(TYPE.section)
+        .fontColor($r('app.color.text_primary'))
+        .backgroundColor($r('app.color.control_fill_alt'))
+        .accessibilityText(rows ? '减少一行' : '减少一列')
+        .onClick(() =>
+        {
+          this.stepTableLines(-1, rows);
+        })
+      Text((rows ? this.insertRows : this.insertCols).toString())
+        .fontSize(TYPE.label)
+        .maxFontScale(1.2)
+        .fontColor($r('app.color.text_primary'))
+        .textAlign(TextAlign.Center)
+        .width(28)
+      Button('+')
+        .width(MENU_ROW_HEIGHT)
+        .height(MENU_ROW_HEIGHT)
+        .padding(0)
+        .fontSize(TYPE.section)
+        .fontColor($r('app.color.text_primary'))
+        .backgroundColor($r('app.color.control_fill_alt'))
+        .accessibilityText(rows ? '增加一行' : '增加一列')
+        .onClick(() =>
+        {
+          this.stepTableLines(1, rows);
+        })
+    }
+    .width('100%')
+  }
 
-        // ---- 段 1：笔形（5 个 chip，窄屏自动换行）
-        Text('笔形')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.None })
-          .fontColor($r('app.color.text_secondary'))
-        Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
-          ForEach(
-            BRUSHES,
-            (spec: BrushSpec) => {
-              Row({ space: 4 }) {
-                if (this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH) {
-                  Text('✓')
+  /** 按笔迹和更多两组展示设置，短窗可纵向滚动，避免挤压画布。 */
+  @Builder
+  overlayPanel()
+  {
+    Scroll()
+    {
+      Column({ space: SPACING.xs })
+      {
+        if (this.panel === PANEL_INK)
+        {
+          Text('笔迹设置')
+            .fontSize(TYPE.heading)
+            .lineHeight(LEADING.heading)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.None })
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+
+          Text('笔形')
+            .fontSize(FONT.caption)
+            .lineHeight(LINE_HEIGHT.caption)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.None })
+            .fontColor($r('app.color.text_secondary'))
+          Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start })
+          {
+            ForEach(
+              BRUSHES,
+              (spec: BrushSpec) =>
+              {
+                Row({ space: 4 })
+                {
+                  if (this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH)
+                  {
+                    Text('✓')
+                      .fontSize(FONT.caption)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.None })
+                      .fontColor($r('app.color.brand'))
+                  }
+                  Text(spec.label)
                     .fontSize(FONT.caption)
+                    .lineHeight(LINE_HEIGHT.caption)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.None })
-                    .fontColor($r('app.color.brand'))
+                    .fontColor(
+                      this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH
+                        ? $r('app.color.brand')
+                        : $r('app.color.text_primary')
+                    )
                 }
-                Text(spec.label)
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.None })
-                  .fontColor(
-                    this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH
-                      ? $r('app.color.brand')
-                      : $r('app.color.text_primary')
-                  )
-              }
-              .height(CHIP_HEIGHT)
-              .constraintSize({ minWidth: 56 })
-              .padding({ left: SPACING.sm, right: SPACING.sm })
-              .margin({ right: SPACING.xs, bottom: SPACING.xs })
-              .borderRadius(RADIUS.sm)
-              .backgroundColor(
-                this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH ? $r('app.color.selection_fill') : $r('app.color.control_fill_alt')
-              )
-              .border({
-                width: this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH ? 1.5 : 0,
-                color: $r('app.color.brand')
-              })
-              .onClick(() => {
-                this.pickBrush(spec.kind);
-              })
-            },
-            (spec: BrushSpec) => `ink-brush-${spec.kind}`
-          )
-        }
-        .width('100%')
-
-        // ---- 两段之间的 1vp 分割线
-        Divider()
-          .strokeWidth(DIVIDER)
-          .color($r('app.color.divider'))
-          .width('100%')
-
-        // ---- 段 2：粗细（圆点 + 数值，5 档等分，选中加粗描边 + 数值高亮）
-        Text('粗细')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.None })
-          .fontColor($r('app.color.text_secondary'))
-        Row() {
-          ForEach(
-            PEN_WIDTHS,
-            (width: number, index: number) => {
-              Row({ space: 2 }) {
-                // 圆点必须显式给宽高/圆角/颜色（用户曾反馈「5 个选项空白」）
-                Text('')
-                  .width(SIZE_DOTS[index])
-                  .height(SIZE_DOTS[index])
-                  .borderRadius(SIZE_DOTS[index] / 2)
-                  .backgroundColor(
-                    this.pagerState.penWidth === width
-                      ? $r('app.color.brand')
-                      : $r('app.color.text_primary')
-                  )
-                Text(`${width}`)
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.None })
-                  .fontColor(
-                    this.pagerState.penWidth === width
-                      ? $r('app.color.brand')
-                      : $r('app.color.text_primary')
-                  )
-                  .fontWeight(this.pagerState.penWidth === width ? FontWeight.Bold : FontWeight.Normal)
-              }
-              .layoutWeight(1)
-              .height(CHIP_HEIGHT)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(RADIUS.sm)
-              .backgroundColor(this.pagerState.penWidth === width ? $r('app.color.selection_fill') : Color.Transparent)
-              .border({
-                width: this.pagerState.penWidth === width ? 1.5 : 0,
-                color: $r('app.color.brand')
-              })
-              .onClick(() => {
-                this.pickWidth(width);
-              })
-            },
-            (width: number) => `ink-size-${width}`
-          )
-        }
-        .width('100%')
-        .height(CHIP_HEIGHT)
-
-        // ---- 两段之间的 1vp 分割线（粗细 → 颜色）
-        Divider()
-          .strokeWidth(DIVIDER)
-          .color($r('app.color.divider'))
-          .width('100%')
-
-        // ---- 段 3：颜色（色块 + 色名，5 个等分，选中加描边）
-        Text('颜色')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.None })
-          .fontColor($r('app.color.text_secondary'))
-        Row() {
-          ForEach(
-            PEN_COLORS,
-            (color: string, index: number) => {
-              Row({ space: 4 }) {
-                Text('')
-                  .width(20)
-                  .height(20)
-                  .borderRadius(RADIUS.sm)
-                  .backgroundColor(color)
-                  .border({
-                    width: this.pagerState.penColor === color ? 2 : 1,
-                    color: this.pagerState.penColor === color ? $r('app.color.brand') : $r('app.color.border')
-                  })
-                Text(COLOR_LABELS[index])
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.None })
-                  .fontColor(
-                    this.pagerState.penColor === color
-                      ? $r('app.color.brand')
-                      : $r('app.color.text_primary')
-                  )
-                  .fontWeight(this.pagerState.penColor === color ? FontWeight.Bold : FontWeight.Normal)
-              }
-              .layoutWeight(1)
-              .height(CHIP_HEIGHT)
-              .justifyContent(FlexAlign.Center)
-              .borderRadius(RADIUS.sm)
-              .backgroundColor(this.pagerState.penColor === color ? $r('app.color.selection_fill') : Color.Transparent)
-              .onClick(() => {
-                this.pickColor(color);
-              })
-            },
-            (color: string) => `ink-color-${color}`
-          )
-        }
-        .width('100%')
-        .height(CHIP_HEIGHT)
-
-        // ---- 二级菜单入口「更多 ▸」：把「仅手写笔输入」这类不常改的开关收在面板第二层，
-        // 视觉上仍守住「每屏 1 个主操作、其余进更多」（docs/UI-DESIGN.md §9）。
-        Divider()
-          .strokeWidth(DIVIDER)
-          .color($r('app.color.divider'))
-          .width('100%')
-
-        Row({ space: SPACING.xs }) {
-          Text('更多')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .fontColor($r('app.color.text_primary'))
-            .layoutWeight(1)
-          Text(this.inkMoreOpen ? '▾' : '▸')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .width('100%')
-        .height(CHIP_HEIGHT)
-        .padding({ left: SPACING.sm, right: SPACING.sm })
-        .borderRadius(RADIUS.sm)
-        .onClick(() => {
-          this.toggleInkMore();
-        })
-
-        if (this.inkMoreOpen) {
-          // 缺陷 2：「仅手写笔输入」的开关落在手写板自己的笔迹面板里（设置页那条已删除）。
-          // 切换即落盘（settingsStore.save）+ 立刻作用于画布（pagerState.setPenOnlyInput）。
-          Row({ space: SPACING.sm }) {
-            Text('仅手写笔输入')
-              .fontSize(FONT.caption)
-              .lineHeight(LINE_HEIGHT.caption)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.None })
-              .fontColor($r('app.color.text_primary'))
-              .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.penOnlyInput })
-              .selectedColor($r('app.color.brand'))
-              .onChange((isOn: boolean) => {
-                this.savePenOnlyInput(isOn);
-              })
+                .height(CHIP_HEIGHT)
+                .focusable(true)
+                .accessibilityGroup(true)
+                .accessibilityText(spec.label + (this.pagerState.brush === spec.kind ? '，已选中' : ''))
+                .constraintSize({ minWidth: 56 })
+                .padding({ left: SPACING.sm, right: SPACING.sm })
+                .margin({ right: SPACING.xs, bottom: SPACING.xs })
+                .borderRadius(RADIUS.sm)
+                .backgroundColor(
+                  this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH ? $r('app.color.selection_fill') : $r('app.color.control_fill_alt')
+                )
+                .border({
+                  width: this.pagerState.brush === spec.kind && this.pagerState.tool === HW_TOOL_BRUSH ? 1.5 : 0,
+                  color: $r('app.color.brand')
+                })
+                .onClick(() =>
+                {
+                  this.pickBrush(spec.kind);
+                })
+              },
+              (spec: BrushSpec) => `ink-brush-${spec.kind}`
+            )
           }
           .width('100%')
-          .height(CHIP_HEIGHT)
-          .padding({ left: SPACING.sm, right: SPACING.sm })
-          .alignItems(VerticalAlign.Center)
 
-          Text('开启后手指不能写，只能用手写笔')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .fontColor($r('app.color.text_secondary'))
-            .padding({ left: SPACING.sm, right: SPACING.sm })
-        }
-      } else if (this.panel === PANEL_INSERT) {
-        Button('识别文字')
-          .height(CHIP_HEIGHT)
-          .width('100%')
-          .fontSize(TYPE.label)
-          .fontColor($r('app.color.brand'))
-          .backgroundColor($r('app.color.section_fill'))
-          .accessibilityText('识别文字，预览后选择是否追加到正文')
-          .onClick(() =>
-          {
-            this.finish(true);
-          })
-        Text('插入')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.None })
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_secondary'))
-
-        Row({ space: SPACING.xs }) {
-          Text('图片')
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .textAlign(TextAlign.Center)
-            .height(CHIP_HEIGHT)
-            .layoutWeight(1)
-            .borderRadius(RADIUS.sm)
-            .backgroundColor($r('app.color.control_fill_alt'))
-            .fontColor($r('app.color.text_primary'))
-            .onClick(() => {
-              this.insertImage();
-            })
-          Text('表格')
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .textAlign(TextAlign.Center)
-            .height(CHIP_HEIGHT)
-            .layoutWeight(1)
-            .borderRadius(RADIUS.sm)
-            .backgroundColor($r('app.color.control_fill_alt'))
-            .fontColor($r('app.color.text_primary'))
-            .onClick(() => {
-              this.insertTable();
-            })
-        }
-        .width('100%')
-
-        Divider()
-          .strokeWidth(DIVIDER)
-          .color($r('app.color.divider'))
-          .width('100%')
-
-        // ---- 表格行列（1..10，默认 3×3）；「表格」按钮用当前选择插入
-        Text('表格行列')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.None })
-          .fontColor($r('app.color.text_secondary'))
-        Row({ space: SPACING.xs }) {
-          Text('−')
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .height(CHIP_HEIGHT)
-            .width(TOUCH_MIN)
-            .textAlign(TextAlign.Center)
-            .borderRadius(RADIUS.sm)
-            .backgroundColor($r('app.color.control_fill'))
-            .onClick(() => {
-              this.stepTableLines(-1, true);
-            })
-          Text(`行 ${this.insertRows}`)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .layoutWeight(1)
-            .textAlign(TextAlign.Center)
-            .fontColor($r('app.color.text_primary'))
-          Text('+')
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .height(CHIP_HEIGHT)
-            .width(TOUCH_MIN)
-            .textAlign(TextAlign.Center)
-            .borderRadius(RADIUS.sm)
-            .backgroundColor($r('app.color.control_fill'))
-            .onClick(() => {
-              this.stepTableLines(1, true);
-            })
-          Text('−')
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .height(CHIP_HEIGHT)
-            .width(TOUCH_MIN)
-            .textAlign(TextAlign.Center)
-            .borderRadius(RADIUS.sm)
-            .backgroundColor($r('app.color.control_fill'))
-            .onClick(() => {
-              this.stepTableLines(-1, false);
-            })
-          Text(`列 ${this.insertCols}`)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .layoutWeight(1)
-            .textAlign(TextAlign.Center)
-            .fontColor($r('app.color.text_primary'))
-          Text('+')
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.None })
-            .height(CHIP_HEIGHT)
-            .width(TOUCH_MIN)
-            .textAlign(TextAlign.Center)
-            .borderRadius(RADIUS.sm)
-            .backgroundColor($r('app.color.control_fill'))
-            .onClick(() => {
-              this.stepTableLines(1, false);
-            })
-        }
-        .width('100%')
-        .height(CHIP_HEIGHT)
-        // 选中表格时给「识别文字」开关（关闭后该表恢复整块填白 + 占位符）
-        if (this.selectedTableObject() !== undefined) {
           Divider()
             .strokeWidth(DIVIDER)
             .color($r('app.color.divider'))
             .width('100%')
-          Row({ space: SPACING.xs }) {
-            Text('识别文字')
-              .fontSize(FONT.caption)
-              .lineHeight(LINE_HEIGHT.caption)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.None })
-              .fontColor($r('app.color.text_primary'))
-              .layoutWeight(1)
-            Text(this.tableOcrSwitchText())
-              .fontSize(FONT.caption)
-              .lineHeight(LINE_HEIGHT.caption)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.None })
-              .fontColor(this.tableOcrSwitchOn() ? $r('app.color.brand') : $r('app.color.text_secondary'))
+
+          Text('粗细')
+            .fontSize(FONT.caption)
+            .lineHeight(LINE_HEIGHT.caption)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.None })
+            .fontColor($r('app.color.text_secondary'))
+          Row()
+          {
+            ForEach(
+              PEN_WIDTHS,
+              (width: number, index: number) =>
+              {
+                Row({ space: 2 })
+                {
+
+                  Text('')
+                    .width(SIZE_DOTS[index])
+                    .height(SIZE_DOTS[index])
+                    .borderRadius(SIZE_DOTS[index] / 2)
+                    .backgroundColor(
+                      this.pagerState.penWidth === width
+                        ? $r('app.color.brand')
+                        : $r('app.color.text_primary')
+                    )
+                  Text(`${width}`)
+                    .fontSize(FONT.caption)
+                    .lineHeight(LINE_HEIGHT.caption)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.None })
+                    .fontColor(
+                      this.pagerState.penWidth === width
+                        ? $r('app.color.brand')
+                        : $r('app.color.text_primary')
+                    )
+                    .fontWeight(this.pagerState.penWidth === width ? FontWeight.Bold : FontWeight.Normal)
+                }
+                .layoutWeight(1)
+                .height(CHIP_HEIGHT)
+                .justifyContent(FlexAlign.Center)
+                .borderRadius(RADIUS.sm)
+                .backgroundColor(this.pagerState.penWidth === width ? $r('app.color.selection_fill') : Color.Transparent)
+                .border({
+                  width: this.pagerState.penWidth === width ? 1.5 : 0,
+                  color: $r('app.color.brand')
+                })
+                .focusable(true)
+                .accessibilityGroup(true)
+                .accessibilityText('粗细 ' + width + (this.pagerState.penWidth === width ? '，已选中' : ''))
+                .onClick(() =>
+                {
+                  this.pickWidth(width);
+                })
+              },
+              (width: number) => `ink-size-${width}`
+            )
           }
           .width('100%')
           .height(CHIP_HEIGHT)
-          .padding({ left: SPACING.sm, right: SPACING.sm })
-          .borderRadius(RADIUS.sm)
-          .backgroundColor($r('app.color.control_fill_alt'))
-          .onClick(() => {
-            this.toggleTableOcr();
-          })
-        }
-      } else {
-        ForEach(
-          PEN_COLORS,
-          (color: string, index: number) => {
-            Row() {
-              Text('')
-                .width(SWATCH)
-                .height(SWATCH)
+
+          Divider()
+            .strokeWidth(DIVIDER)
+            .color($r('app.color.divider'))
+            .width('100%')
+
+          Text('颜色')
+            .fontSize(FONT.caption)
+            .lineHeight(LINE_HEIGHT.caption)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.None })
+            .fontColor($r('app.color.text_secondary'))
+          Row()
+          {
+            ForEach(
+              PEN_COLORS,
+              (color: string, index: number) =>
+              {
+                Row({ space: 4 })
+                {
+                  Text('')
+                    .width(20)
+                    .height(20)
+                    .borderRadius(RADIUS.sm)
+                    .backgroundColor(color)
+                    .border({
+                      width: this.pagerState.penColor === color ? 2 : 1,
+                      color: this.pagerState.penColor === color ? $r('app.color.brand') : $r('app.color.border')
+                    })
+                  Text(COLOR_LABELS[index])
+                    .fontSize(FONT.caption)
+                    .lineHeight(LINE_HEIGHT.caption)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.None })
+                    .fontColor(
+                      this.pagerState.penColor === color
+                        ? $r('app.color.brand')
+                        : $r('app.color.text_primary')
+                    )
+                    .fontWeight(this.pagerState.penColor === color ? FontWeight.Bold : FontWeight.Normal)
+                }
+                .layoutWeight(1)
+                .height(CHIP_HEIGHT)
+                .justifyContent(FlexAlign.Center)
                 .borderRadius(RADIUS.sm)
-                .backgroundColor(color)
-                .border({
-                  width: this.pagerState.penColor === color ? 2 : 1,
-                  color: this.pagerState.penColor === color ? $r('app.color.brand') : $r('app.color.border')
+                .backgroundColor(this.pagerState.penColor === color ? $r('app.color.selection_fill') : Color.Transparent)
+                .focusable(true)
+                .accessibilityGroup(true)
+                .accessibilityText(COLOR_LABELS[index] + (this.pagerState.penColor === color ? '，已选中' : ''))
+                .onClick(() =>
+                {
+                  this.pickColor(color);
                 })
-              Text(COLOR_LABELS[index])
+              },
+              (color: string) => `ink-color-${color}`
+            )
+          }
+          .width('100%')
+          .height(CHIP_HEIGHT)
+
+        }
+        else if (this.panel === PANEL_INSERT)
+        {
+          Row({ space: SPACING.sm })
+          {
+            Text('仅手写笔输入')
+              .fontSize(TYPE.label)
+              .fontColor($r('app.color.text_primary'))
+              .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.penOnlyInput })
+              .selectedColor($r('app.color.brand'))
+              .accessibilityText('仅手写笔输入，开启后手指不能写')
+              .onChange((isOn: boolean) =>
+              {
+                this.savePenOnlyInput(isOn);
+              })
+          }
+          .width('100%')
+          .height(MENU_ROW_HEIGHT)
+          .padding({ left: SPACING.sm, right: SPACING.sm })
+          Button(this.pagerState.tool === HW_TOOL_SELECT ? '结束手动框选' : '手动框选（跳过识别）')
+            .height(MENU_ROW_HEIGHT)
+            .width('100%')
+            .fontSize(TYPE.label)
+            .backgroundColor(this.rowBackground(this.pagerState.tool === HW_TOOL_SELECT))
+            .fontColor($r('app.color.brand'))
+            .onClick(() =>
+            {
+              this.onCellTap(CELL_SELECT);
+            })
+          Button('识别文字')
+            .height(MENU_ROW_HEIGHT)
+            .width('100%')
+            .fontSize(TYPE.label)
+            .fontColor($r('app.color.brand'))
+            .backgroundColor($r('app.color.section_fill'))
+            .accessibilityText('识别文字，预览后选择是否追加到正文')
+            .onClick(() =>
+            {
+              this.finish(true);
+            })
+          Divider().strokeWidth(DIVIDER).color($r('app.color.divider'))
+          Text('插入')
+            .fontSize(FONT.caption)
+            .lineHeight(LINE_HEIGHT.caption)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.None })
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_secondary'))
+
+          Row({ space: SPACING.xs })
+          {
+            Text('图片')
+              .fontSize(FONT.body)
+              .lineHeight(LINE_HEIGHT.body)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.None })
+              .textAlign(TextAlign.Center)
+              .height(CHIP_HEIGHT)
+              .layoutWeight(1)
+              .borderRadius(RADIUS.sm)
+              .backgroundColor($r('app.color.control_fill_alt'))
+              .fontColor($r('app.color.text_primary'))
+              .focusable(true)
+              .onClick(() =>
+              {
+                this.insertImage();
+              })
+            Text('表格')
+              .fontSize(FONT.body)
+              .lineHeight(LINE_HEIGHT.body)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.None })
+              .textAlign(TextAlign.Center)
+              .height(CHIP_HEIGHT)
+              .layoutWeight(1)
+              .borderRadius(RADIUS.sm)
+              .backgroundColor($r('app.color.control_fill_alt'))
+              .fontColor($r('app.color.text_primary'))
+              .focusable(true)
+              .onClick(() =>
+              {
+                this.insertTable();
+              })
+          }
+          .width('100%')
+
+          Divider()
+            .strokeWidth(DIVIDER)
+            .color($r('app.color.divider'))
+            .width('100%')
+
+          this.tableStepper(true)
+          this.tableStepper(false)
+          if (this.selectedTableObject() !== undefined)
+          {
+            Divider()
+              .strokeWidth(DIVIDER)
+              .color($r('app.color.divider'))
+              .width('100%')
+            Row({ space: SPACING.xs })
+            {
+              Text('识别选中表格')
                 .fontSize(FONT.caption)
                 .lineHeight(LINE_HEIGHT.caption)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.None })
                 .fontColor($r('app.color.text_primary'))
-                .margin({ left: SPACING.sm })
-              Blank()
-              if (this.pagerState.penColor === color) {
-                Text('✓')
-                  .fontSize(FONT.caption)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.None })
-                  .fontColor($r('app.color.brand'))
-              }
+                .layoutWeight(1)
+              Text(this.tableOcrSwitchText())
+                .fontSize(FONT.caption)
+                .lineHeight(LINE_HEIGHT.caption)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.None })
+                .fontColor(this.tableOcrSwitchOn() ? $r('app.color.brand') : $r('app.color.text_secondary'))
             }
             .width('100%')
-            .height(MENU_ROW_HEIGHT)
+            .height(CHIP_HEIGHT)
             .padding({ left: SPACING.sm, right: SPACING.sm })
-            .backgroundColor(this.rowBackground(this.pagerState.penColor === color))
-            .onClick(() => {
-              this.pickColor(color);
+            .borderRadius(RADIUS.sm)
+            .backgroundColor($r('app.color.control_fill_alt'))
+            .onClick(() =>
+            {
+              this.toggleTableOcr();
             })
-          },
-          (color: string) => `panel-color-${color}`
-        )
+          }
+          Divider().strokeWidth(DIVIDER).color($r('app.color.divider'))
+          Button('删除第 ' + (this.pageIndex() + 1) + ' 页')
+            .height(MENU_ROW_HEIGHT)
+            .width('100%')
+            .fontSize(TYPE.label)
+            .fontColor(this.pageTotal() > 1 ? $r('app.color.danger') : $r('app.color.text_secondary'))
+            .backgroundColor($r('app.color.surface_raised'))
+            .enabled(this.pageTotal() > 1)
+            .onClick(() =>
+            {
+              this.startDeletePage();
+            })
+        }
       }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.sm)
     }
-    .constraintSize({ minWidth: MENU_MIN_WIDTH })
+    .constraintSize({ minWidth: MENU_MIN_WIDTH, maxHeight: this.panelHeight() })
     .width(this.panelWidth())
-    .padding({ top: SPACING.xs, bottom: SPACING.xs })
+    .scrollable(ScrollDirection.Vertical)
+    .scrollBar(BarState.Auto)
     .borderRadius(RADIUS.md)
     .backgroundColor($r('app.color.surface_raised'))
     .shadow({ radius: 16, color: $r('app.color.shadow'), offsetY: 4 })
     .position({ x: this.panelLeft(), y: this.panelTop() })
-    .alignItems(HorizontalAlign.Start)
   }
 
   /** 透明遮罩：点空白处收起浮层（画布点击不会漏进去）。 */
   @Builder
-  overlayScrim() {
+  overlayScrim()
+{
     Column()
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.scrim'))
-      .onClick(() => {
+      .onClick(() =>
+      {
         this.closeOverlays();
       })
   }
-
-  // ------------------------------------------------------------------ 删除页两步确认
 
   private dialogWidth(): number {
     return Math.min(360, Math.max(240, this.pageW - 2 * SPACING.xl));
   }
 
   @Builder
-  deleteDialog() {
-    Column() {
-      Column({ space: SPACING.md }) {
-        Text(this.confirmStage === CONFIRM_FIRST ? '删除这一页？' : '再次确认')
-          .fontSize(TYPE.heading)
-          .lineHeight(LEADING.heading)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-        Text(
-          this.confirmStage === CONFIRM_FIRST
-            ? `删除第 ${this.pageIndex() + 1} 页？该页手迹与附件将一并移除。`
-            : '再次确认：删除后无法恢复。'
-        )
-          .fontSize(FONT.body)
-          .lineHeight(LEADING.body)
-          .fontColor($r('app.color.text_secondary'))
-        Row({ space: SPACING.sm }) {
-          Button('取消')
-            .layoutWeight(1)
-            .height(TOUCH_MIN)
-            .fontSize(FONT.body)
-            .backgroundColor($r('app.color.field_fill'))
+  deleteDialog()
+{
+    Column()
+    {
+      Scroll()
+      {
+        Column({ space: SPACING.md })
+        {
+          Text(this.confirmStage === CONFIRM_FIRST ? '删除这一页？' : '再次确认')
+            .fontSize(TYPE.heading)
+            .lineHeight(LEADING.heading)
+            .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
-            .onClick(() => {
-              this.confirmStage = CONFIRM_NONE;
-              console.info('[hw] delete confirm cancelled');
-            })
-          Button(this.confirmStage === CONFIRM_FIRST ? '删除' : '确认删除')
-            .layoutWeight(1)
-            .height(TOUCH_MIN)
+          Text(
+            this.confirmStage === CONFIRM_FIRST
+              ? `删除第 ${this.pageIndex() + 1} 页？该页手迹与附件将一并移除。`
+              : '再次确认：删除后无法恢复。'
+          )
             .fontSize(FONT.body)
-            .backgroundColor($r('app.color.danger_solid'))
-            .fontColor($r('app.color.text_inverse'))
-            .onClick(() => {
-              this.confirmDelete();
-            })
+            .lineHeight(LEADING.body)
+            .fontColor($r('app.color.text_secondary'))
+          Row({ space: SPACING.sm })
+          {
+            Button('取消')
+              .layoutWeight(1)
+              .height(TOUCH_MIN)
+              .fontSize(FONT.body)
+              .backgroundColor($r('app.color.field_fill'))
+              .fontColor($r('app.color.text_primary'))
+              .onClick(() =>
+              {
+                this.confirmStage = CONFIRM_NONE;
+                console.info('[hw] delete confirm cancelled');
+              })
+            Button(this.confirmStage === CONFIRM_FIRST ? '删除' : '确认删除')
+              .layoutWeight(1)
+              .height(TOUCH_MIN)
+              .fontSize(FONT.body)
+              .backgroundColor($r('app.color.danger_solid'))
+              .fontColor($r('app.color.text_inverse'))
+              .onClick(() =>
+              {
+                this.confirmDelete();
+              })
+          }
+          .width('100%')
         }
         .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding(SPACING.lg)
       }
       .width(this.dialogWidth())
-      .padding(SPACING.lg)
+      .constraintSize({ maxHeight: Math.max(1, this.pageH - 24) })
       .borderRadius(CORNER.panel)
       .backgroundColor($r('app.color.surface_raised'))
-      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .height('100%')
@@ -3173,43 +2755,50 @@ struct Handwriting {
     .backgroundColor($r('app.color.scrim'))
   }
 
-  // ------------------------------------------------------------------ 首次引导
-
   @Builder
-  tipDialog() {
-    Column() {
-      Column({ space: SPACING.md }) {
-        Text('手写与识别')
-          .fontSize(TYPE.heading)
-          .lineHeight(LEADING.heading)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-        Text('每页都会保留原图，框选区仅存图，不识别文字。')
-          .fontSize(FONT.body)
-          .lineHeight(LEADING.body)
-          .fontColor($r('app.color.text_secondary'))
-        Text('点「保存手写」保留全部原图。需要文字时，从「更多」选择「识别文字」。')
-          .fontSize(TYPE.label)
-          .lineHeight(LEADING.label)
-          .fontColor($r('app.color.accent'))
-          .backgroundColor($r('app.color.accent_soft'))
-          .padding(SPACING.md)
-          .borderRadius(CORNER.control)
-        Button('知道了')
-          .width('100%')
-          .height(TOUCH_MIN)
-          .fontSize(FONT.body)
-          .backgroundColor($r('app.color.brand_solid'))
-          .fontColor($r('app.color.text_inverse'))
-          .onClick(() => {
-            this.markTipShown();
-          })
+  tipDialog()
+{
+    Column()
+    {
+      Scroll()
+      {
+        Column({ space: SPACING.md })
+        {
+          Text('手写与识别')
+            .fontSize(TYPE.heading)
+            .lineHeight(LEADING.heading)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+          Text('每页都会保留原图，框选区仅存图，不识别文字。')
+            .fontSize(FONT.body)
+            .lineHeight(LEADING.body)
+            .fontColor($r('app.color.text_secondary'))
+          Text('点「保存手写」保留全部原图。需要文字时，从「更多」选择「识别文字」。')
+            .fontSize(TYPE.label)
+            .lineHeight(LEADING.label)
+            .fontColor($r('app.color.accent'))
+            .backgroundColor($r('app.color.accent_soft'))
+            .padding(SPACING.md)
+            .borderRadius(CORNER.control)
+          Button('知道了')
+            .width('100%')
+            .height(TOUCH_MIN)
+            .fontSize(FONT.body)
+            .backgroundColor($r('app.color.brand_solid'))
+            .fontColor($r('app.color.text_inverse'))
+            .onClick(() =>
+            {
+              this.markTipShown();
+            })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding(SPACING.lg)
       }
       .width(this.dialogWidth())
-      .padding(SPACING.lg)
+      .constraintSize({ maxHeight: Math.max(1, this.pageH - 24) })
       .borderRadius(CORNER.panel)
       .backgroundColor($r('app.color.surface_raised'))
-      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .height('100%')
@@ -3222,87 +2811,116 @@ struct Handwriting {
   {
     Column()
     {
-      Column({ space: SPACING.md })
+      Scroll()
       {
-        if (this.restoreProblem.length > 0)
+        Column({ space: SPACING.md })
         {
-          Text(this.restoreProblem)
-            .fontSize(TYPE.body)
-            .fontColor($r('app.color.text_primary'))
-          Button('返回编辑页')
-            .onClick(() =>
-            {
-              this.exitWritingBoard();
-            })
-        }
-        else if (this.busy)
-        {
-          Text(this.ocrProgress)
-            .fontSize(TYPE.body)
-            .fontColor($r('app.color.text_primary'))
-          Button('取消')
-            .fontColor($r('app.color.brand'))
-            .backgroundColor($r('app.color.section_fill'))
-            .onClick(() =>
-            {
-              this.cancelOperation();
-            })
-        }
-        else if (this.previewText.length > 0)
-        {
-          Text('识别结果')
-            .fontSize(TYPE.heading)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-          Scroll()
+          if (this.restoreProblem.length > 0)
           {
-            Text(this.previewText)
-              .width('100%')
+            Text(this.restoreProblem)
               .fontSize(TYPE.body)
-              .lineHeight(LEADING.body)
               .fontColor($r('app.color.text_primary'))
+            Button('返回编辑页')
+              .height(MENU_ROW_HEIGHT)
+              .fontSize(TYPE.label)
+              .maxFontScale(1.2)
+              .padding({ left: SPACING.xs, right: SPACING.xs })
+              .onClick(() =>
+              {
+                this.exitWritingBoard();
+              })
           }
-          .constraintSize({ maxHeight: Math.max(72, this.pageH * 0.42) })
-          .width('100%')
-          Button('追加到正文')
-            .width('100%')
-            .backgroundColor($r('app.color.brand_solid'))
-            .fontColor($r('app.color.text_inverse'))
-            .onClick(() =>
-            {
-              this.handoff(this.previewText, this.previewRaw);
-            })
-          Row({ space: SPACING.sm })
+          else if (this.busy)
           {
-            Button('仅保存手写')
-              .layoutWeight(1)
+            LoadingProgress()
+              .width(30)
+              .height(30)
+              .color($r('app.color.brand'))
+            Text(this.ocrProgress)
+              .fontSize(TYPE.body)
+              .fontColor($r('app.color.text_primary'))
+            Button('取消')
               .fontColor($r('app.color.brand'))
               .backgroundColor($r('app.color.section_fill'))
               .onClick(() =>
               {
-                this.handoff('', '');
-              })
-            Button('继续书写')
-              .layoutWeight(1)
-              .fontColor($r('app.color.text_primary'))
-              .backgroundColor($r('app.color.section_fill'))
-              .onClick(() =>
-              {
-                this.dismissPreview();
+                this.cancelOperation();
               })
           }
-          .width('100%')
+          else if (this.previewText.length > 0)
+          {
+            Text('识别结果')
+              .fontSize(TYPE.heading)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.text_primary'))
+            Scroll()
+            {
+              Text(this.previewText)
+                .width('100%')
+                .fontSize(TYPE.body)
+                .lineHeight(LEADING.body)
+                .padding(SPACING.sm)
+                .fontColor($r('app.color.text_primary'))
+            }
+            .scrollBar(BarState.Auto)
+            .backgroundColor($r('app.color.field_fill'))
+            .borderRadius(CORNER.control)
+            .constraintSize({ maxHeight: Math.max(52, Math.min(this.pageH - 226, this.pageH * 0.48)) })
+            .width('100%')
+            Button('追加到正文')
+              .height(MENU_ROW_HEIGHT)
+              .fontSize(TYPE.label)
+              .maxFontScale(1.2)
+              .padding({ left: SPACING.xs, right: SPACING.xs })
+              .width('100%')
+              .backgroundColor($r('app.color.brand_solid'))
+              .fontColor($r('app.color.text_inverse'))
+              .onClick(() =>
+              {
+                this.handoff(this.previewText, this.previewRaw);
+              })
+            Row({ space: SPACING.sm })
+            {
+              Button('仅保存手写')
+                .height(MENU_ROW_HEIGHT)
+                .fontSize(TYPE.label)
+                .maxFontScale(1.2)
+                .padding({ left: SPACING.xs, right: SPACING.xs })
+                .layoutWeight(1)
+                .fontColor($r('app.color.brand'))
+                .backgroundColor($r('app.color.section_fill'))
+                .onClick(() =>
+                {
+                  this.handoff('', '');
+                })
+              Button('继续书写')
+                .height(MENU_ROW_HEIGHT)
+                .fontSize(TYPE.label)
+                .maxFontScale(1.2)
+                .padding({ left: SPACING.xs, right: SPACING.xs })
+                .layoutWeight(1)
+                .fontColor($r('app.color.text_primary'))
+                .backgroundColor($r('app.color.section_fill'))
+                .onClick(() =>
+                {
+                  this.dismissPreview();
+                })
+            }
+            .width('100%')
+          }
+          else
+          {
+            Text('正在打开手写页…')
+              .fontSize(TYPE.body)
+              .fontColor($r('app.color.text_primary'))
+          }
         }
-        else
-        {
-          Text('正在打开手写页…')
-            .fontSize(TYPE.body)
-            .fontColor($r('app.color.text_primary'))
-        }
+        .width('100%')
+        .padding(this.pageW < 360 ? SPACING.sm : SPACING.lg)
       }
-      .width('90%')
-      .constraintSize({ maxWidth: 520 })
-      .padding(SPACING.lg)
+      .width('92%')
+      .constraintSize({ maxWidth: 540, maxHeight: Math.max(1, this.pageH - 24) })
+      .scrollBar(BarState.Auto)
       .borderRadius(CORNER.panel)
       .backgroundColor($r('app.color.surface'))
     }
@@ -3314,71 +2932,84 @@ struct Handwriting {
     {
     })
   }
-  build() {
-    Stack() {
-      // 恒定组件树：rail 宽度 / 顶部条高度随方向变化（不重建画布）
-      Row() {
-        Column() {
-          this.railBar()
+  build()
+  {
+    Stack()
+    {
+      Row()
+      {
+        Column()
+        {
+          if (this.layout.rail)
+          {
+            this.railBar()
+          }
         }
-        // rail 容器 = railWidth + 1vp 分割线（分割线在 railBar 内部，宽度也算进来）
         .width(this.railTotalWidth())
         .height('100%')
-        .clip(true)
 
-        Column() {
-          Column() {
-            this.topBar()
-            this.topBarDivider()
-          }
-          .height(this.topBarTotalHeight())
-          .clip(true)
-
-          HandwritingPager({
-            state: this.pagerState,
-            maxPages: MAX_HANDWRITING_PAGES,
-            // 页码都直接读 pagerState（唯一真相源）；这个回调只用来**触发重绘**
-            onStateChange: () => {
-              this.touchUi();
-            },
-            // 撤销/重做可用性变化 → 工具条重建（缺陷 4b：子组件只改 @Observed 字段时，
-            // 个别 ArkUI 版本不会重跑父页面 build，按钮就停在旧状态）
-            onStatsChange: (undoSteps: number, redoAvailable: boolean) => {
-              this.onHistoryStats(undoSteps, redoAvailable);
+        Column()
+        {
+          this.topBar()
+          Column()
+          {
+            Column()
+            {
+              HandwritingPager({
+                state: this.pagerState,
+                maxPages: MAX_HANDWRITING_PAGES,
+                onStateChange: () =>
+                {
+                  this.touchUi();
+                },
+                onStatsChange: (undoSteps: number, redoAvailable: boolean) =>
+                {
+                  this.onHistoryStats(undoSteps, redoAvailable);
+                }
+              })
+                .width('100%')
+                .height('100%')
             }
-          })
             .width('100%')
-            .layoutWeight(1)
+            .height('100%')
+            .backgroundColor($r('app.color.ink_paper'))
+            .shadow({ radius: 6, color: $r('app.color.shadow'), offsetY: 2 })
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .padding(this.layout.paperInset)
         }
         .layoutWeight(1)
         .height('100%')
       }
       .width('100%')
       .height('100%')
+      .hitTestBehavior(this.toolsReady() && this.panel.length === 0 ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.toolsReady() && this.panel.length === 0 ? 'auto' : 'no-hide-descendants')
 
-      // 对象层（框 / 图片 / 表格）：**绝对定位覆盖在画布区域之上**，不参与布局，
-      // 因此不影响笔迹画布尺寸；它自己一层 Canvas，笔迹重绘/撤销与对象层互不影响。
-      if (this.pageW > 0) {
+      if (this.pageW > 0)
+      {
         this.objectLayer()
       }
 
-      // 读取 uiTick 建立重绘依赖（条件恒为假，不渲染任何东西）：
-      // 页数/当前页变化后 bump 一次，页码与 `− / +` 的可用性立刻跟着变。
-      if (this.uiTick < 0) {
+      if (this.uiTick < 0)
+{
         Text('')
       }
 
-      // 浮层永远画在画布之上，但**不参与布局**（绝对定位），所以不挤压画布
-      if (this.panel !== '') {
+      if (this.panel !== '')
+{
         this.overlayScrim()
         this.overlayPanel()
       }
 
-      if (this.confirmStage !== CONFIRM_NONE) {
+      if (this.confirmStage !== CONFIRM_NONE)
+{
         this.deleteDialog()
       }
 
-      if (this.tipVisible) {
+      if (this.tipVisible)
+{
         this.tipDialog()
       }
       if (this.restoring || this.busy || this.previewText.length > 0)
@@ -3389,12 +3020,15 @@ struct Handwriting {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.page_background'))
-    .onAreaChange((_oldValue: Area, newValue: Area) => {
+    .onAreaChange((_oldValue: Area, newValue: Area) =>
+    {
       const width: number = newValue.width as number;
       const height: number = newValue.height as number;
+
       this.pageW = width;
       this.pageH = height;
       this.landscape = isLandscapeSize(width, height);
+      this.layout = writingLayout(width, height, this.landscape);
     })
   }
 }

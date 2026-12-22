@@ -31,7 +31,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 import {
   COLOR_BUDGET,
-  PINNED_HEX_VALUES,
   bucketFiles,
   budgetViolations,
   collectColorHits,
@@ -237,18 +236,11 @@ describe('色值收编：目录级预算 + 语义形态（硬门闸）', () => {
     }
   });
 
-  test('harmony 树 hex ≤5，且值只能是被钉住的浅色档、位置只能是三元假分支/常量声明', () => {
-    const hits = collectColorHits().filter((hit) => hit.bucket === 'harmony' && hit.kind === 'hex');
-    assert.ok(hits.length <= 5, `harmony 树 hex 数量超预算（≤5，实测 ${hits.length}）：\n${hits.map((hit) => `${hit.file}:${hit.line} ${hit.literal}`).join('\n')}`);
-    for (const hit of hits) {
-      assert.ok(
-        PINNED_HEX_VALUES.has(hit.literal.toUpperCase()),
-        `${hit.file}:${hit.line} 的 ${hit.literal} 不在被 handwritingToolbar.test.mjs 钉住的值集合里`
-      );
-    }
-    const values = [...new Set(hits.map((hit) => hit.literal))].sort();
-    assert.deepEqual(values, ['#F1F3F5', '#F7F8FA', '#F7F9FB'], `钉住值的集合变了：${values.join(', ')}`);
-    assert.deepEqual(shapeViolations(hits).map((item) => formatHit(item.hit)), [], 'harmony 树的 hex 必须都在三元假分支或常量声明里');
+  test('鸿蒙手写工具栏和面板均使用主题资源，应用代码不再内嵌十六进制色值', () =>
+  {
+    const hits = collectColorHits().filter(hit => hit.bucket === 'harmony' && hit.kind === 'hex');
+
+    assert.deepEqual(hits.map(formatHit), []);
   });
 
   test('命名色只剩预算内：完成按钮的 Color.White ×1 + 透明 ×5（S3 逐字复制，逐文件钉死）', () => {
