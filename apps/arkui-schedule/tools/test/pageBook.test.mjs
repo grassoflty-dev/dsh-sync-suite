@@ -62,9 +62,9 @@ function bookWithPages(pages) {
 }
 
 describe('PageBook：初始状态与页数上限', () => {
-  test('初始 1 页：slots=[0]、regions=[[]]、current=0、maxPages=10', () => {
+  test('初始 1 页：slots=[0]、regions=[[]]、current=0、maxPages=4096', () => {
     const book = new PageBook();
-    assert.equal(MAX_HANDWRITING_PAGES, 10);
+    assert.equal(MAX_HANDWRITING_PAGES, 4096);
     assert.deepEqual(book.slots, [0]);
     assert.deepEqual(book.regions, [[]]);
     assert.deepEqual(book.regionsAt(0), []);
@@ -76,8 +76,10 @@ describe('PageBook：初始状态与页数上限', () => {
   });
 
   test('addPage 逐个加到 10 页，第 11 次返回 false 且不改状态', () => {
-    const book = new PageBook();
-    for (let pageIndex = 1; pageIndex < MAX_HANDWRITING_PAGES; pageIndex++) {
+    const book = new PageBook(10);
+
+    for (let pageIndex = 1; pageIndex < book.maxPages; pageIndex++)
+    {
       assert.equal(book.addPage(), true, `第 ${pageIndex + 1} 页应能新增`);
       assert.equal(book.current, pageIndex, '新增后 current 指向新页');
       assert.deepEqual(book.regionsAt(pageIndex), [], '新页区域为空');
@@ -162,7 +164,9 @@ describe('PageBook：删页后 addPage 复用被回收的槽位', () => {
   });
 
   test('满 10 页时删 1 页再加回：页数回到 10、槽位不越界、不重复', () => {
-    const book = bookWithPages(MAX_HANDWRITING_PAGES);
+    const book = bookWithPages(10);
+
+    book.setMaxPages(10);
     assert.equal(book.slots.length, 10);
     assert.equal(book.removePage(4), true);
     assert.equal(book.pageCount(), 9);
@@ -227,11 +231,11 @@ describe('PageBook：setMaxPages 裁剪与夹紧', () => {
     assertInvariants(book);
   });
 
-  test('setMaxPages(99) 夹到 10；setMaxPages(0)/负数夹到 1 并把页裁到 1', () => {
+  test('setMaxPages(9999) 夹到 4096；setMaxPages(0)/负数夹到 1 并把页裁到 1', () => {
     const book = bookWithPages(5);
     book.setRegions(1, [box(0.1, 0.1)]);
-    book.setMaxPages(99);
-    assert.equal(book.maxPages, MAX_HANDWRITING_PAGES, '上限夹到 10');
+    book.setMaxPages(9999);
+    assert.equal(book.maxPages, MAX_HANDWRITING_PAGES, '上限夹到 4096');
     assert.equal(book.pageCount(), 5, '放大上限不补页');
     assertInvariants(book);
 
@@ -461,7 +465,9 @@ describe('PageBook：insertPageAfter（在当前页之后插入）', () => {
   });
 
   test('插页上限 10：满 10 页后 insertPageAfter 返回 -1 且不改状态', () => {
-    const book = bookWithPages(MAX_HANDWRITING_PAGES);
+    const book = bookWithPages(10);
+
+    book.setMaxPages(10);
     const beforeIds = book.pageIds();
     const beforeSlots = book.slots.slice();
     assert.equal(book.insertPageAfter(0), -1);
@@ -498,4 +504,34 @@ describe('PageBook：insertPageAfter（在当前页之后插入）', () => {
     assert.equal(book.removePage(0), false);
     assert.equal(book.pageCount(), 1);
   });
+});
+
+test('按草稿原编号恢复，删页、插页后不覆盖其它页', () =>
+{
+  const book = new PageBook();
+  const ids = ['p7', 'p1', 'p2'];
+
+  assert.equal(book.restoreIds(ids), true);
+  assert.equal(book.insertPageAfter(1), 2);
+  assert.deepEqual(book.pageIds(), ['p7', 'p1', 'p8', 'p2']);
+  assert.deepEqual(ids, ['p7', 'p1', 'p2']);
+  assert.equal(book.removePage(0), true);
+  assert.equal(book.insertPageAfter(0), 1);
+  assert.deepEqual(book.pageIds(), ['p1', 'p9', 'p8', 'p2']);
+});
+
+test('恢复 4096 页不裁尾，重复、非法编号与超限拒绝整批且不污染原页', () =>
+{
+  const book = new PageBook();
+  const ids = Array.from({ length: 4096 }, (_, index) => 'p' + (index + 1));
+
+  assert.equal(book.restoreIds(ids), true);
+  assert.equal(book.jumpTo(4095), true);
+  assert.equal(book.addPage(), false);
+  for (const invalid of [ids.concat('p4097'), ['p1', 'p1'], ['p0'], ['bad'], []])
+  {
+    assert.equal(book.restoreIds(invalid), false);
+    assert.deepEqual(book.pageIds(), ids);
+    assert.equal(book.current, 4095);
+  }
 });

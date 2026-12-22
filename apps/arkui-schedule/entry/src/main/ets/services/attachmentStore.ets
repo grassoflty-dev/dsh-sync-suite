@@ -17,6 +17,7 @@
  * 说明：共享层（main）禁止引用 `@kit.ImageKit` / PixelMap（validate 规则 4），
  * 因此详情页预览用沙箱文件 URI（`file://<绝对路径>`）交给 `Image()`，不在这里解码像素。
  */
+import type { InkMedia } from '../model/editableInk';
 import { imageEntryName } from '../model/pageObjects';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import type { PageShotRef } from '../model/attachments';
@@ -333,6 +334,11 @@ export class AttachmentStore {
     if (!isValidSha256(sha)) {
       return mediaViewMissing(MEDIA_REASON_ATTACHMENT_ABSENT);
     }
+    if (this.fileExists(this.sourcePath(sha)))
+    {
+
+      return mediaViewReady(this.sourceUri(sha));
+    }
     if (isLegacyAttachment(item) || item.archive === undefined || item.entry === undefined) {
       if (this.fileExists(this.attachmentPath(sha))) {
         return mediaViewReady(this.attachmentUri(sha));
@@ -422,6 +428,49 @@ export class AttachmentStore {
     }
     console.info(`[hw] media ${day} images=${written} refs=${archived.length}/${candidates.length}`);
     return archived;
+  }
+
+  /** 标题和日期均通过校验后才将手写原图移入所选日期，草稿始终留在私有目录。 */
+  publishInk(dateKey: string, refs: InkMedia[]): void
+  {
+    const pending: InkMedia[] = [];
+    const seen: Set<string> = new Set<string>();
+
+    if (!scheduleStore.isReady() || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey))
+    {
+      throw new Error('请先确认日程日期和本机存储状态');
+    }
+    for (const item of refs)
+    {
+      if (!isValidSha256(item.sha256))
+      {
+        throw new Error('手写附件引用无效');
+      }
+      if (!seen.has(item.sha256) && !this.fileExists(this.mediaPath(dateKey, item.sha256)))
+      {
+        if (!this.fileExists(this.sourcePath(item.sha256)))
+        {
+          throw new Error('缺少手写原图，请返回手写板重新保存');
+        }
+        seen.add(item.sha256);
+        pending.push(item);
+      }
+    }
+    if (pending.length > 0)
+    {
+      this.ensureDir(this.mediaDir(dateKey), '创建共享媒体目录失败');
+    }
+    for (const item of pending)
+    {
+      const bytes: ArrayBuffer = this.readSourceBytes(item.sha256);
+      const target: string = this.mediaPath(dateKey, item.sha256);
+
+      if (bytes.byteLength === 0 || sha256Hex(new Uint8Array(bytes)) !== item.sha256)
+      {
+        throw new Error('手写原图不完整，请返回手写板重新保存');
+      }
+      this.writeFileSync(target, bytes);
+    }
   }
 
   // ------------------------------------------------------------------ 内部实现

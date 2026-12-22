@@ -244,11 +244,14 @@ describe('B4 收窄：save() 的 ts 决策与单一成功提示', () => {
     assert.equal(SAVE_CODE.includes('plan.date'), false, 'SaveTsPlan 没有 date 字段');
   });
 
-  test('B4-17 恰好一条成功 toast（已保存 / 已保存（待 AI 整理）），无日期改为变体', () => {
-    assert.match(SAVE_CODE, /const savedMessage: string = changed \? '已保存（待 AI 整理）' : '已保存';/);
+  test('B4-17 成功只提示一次，本机另有手写草稿时说明去向，无改期变体', () =>
+  {
     const successAt = SAVE_CODE.indexOf('const savedMessage');
-    assert.ok(successAt >= 0, '找不到成功提示');
     const successTail = SAVE_CODE.slice(successAt);
+
+    assert.match(SAVE_CODE, /const savedMessage: string = keepLocal \? '已保存日程，另有本机手写草稿，可重新进入手写板继续。' :/);
+    assert.match(SAVE_CODE, /\(changed \? '已保存（待 AI 整理）' : '已保存'\);/);
+    assert.ok(successAt >= 0, '找不到成功提示');
     assert.equal((successTail.match(/promptAction\.showToast\(/g) ?? []).length, 1, '成功路径只弹一次 toast');
     assert.equal(SAVE_CODE.includes('日期改为'), false, '不再有改期成功文案');
     assert.equal(SAVE_CODE.includes('cleanupNote'), false, '不再有清理提示分支');

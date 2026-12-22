@@ -7,8 +7,7 @@
 //   - 序列化/反序列化**往返一致**（笔迹点、框、页序、当前页）；
 //   - 笔迹点归一化：换画布尺寸（含旋转 2389×1429 ↔ 1429×2389）后位置正确；
 //   - 损坏 JSON → 空草稿 + `corrupt`，**不抛异常**；
-//   - 超过 10 页 → 裁到 10 页且保留前 10 页顺序；
-//   - 超过 2MB → 明确返回超限/裁剪标记。
+//   - 分页草稿整本恢复，旧版裁页工具仍按调用参数工作。
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -42,6 +41,7 @@ const {
   DRAFT_KEY_DEFAULT,
   DRAFT_MAX_BYTES,
   DRAFT_MAX_PAGES,
+  DRAFT_RECOVERY_PAGES,
   DRAFT_VERSION,
   draftFileName,
   emptyDraft,
@@ -291,7 +291,8 @@ describe('草稿：损坏数据不崩', () => {
     }
   });
 
-  test('单个坏页/坏笔迹被跳过，其余照常恢复', () => {
+  test('坏页或坏笔迹须报错，禁止以缺页的副本覆盖原稿', () =>
+  {
     const json = JSON.stringify({
       version: 1,
       draftKey: 'k1',
@@ -305,11 +306,11 @@ describe('草稿：损坏数据不崩', () => {
       updatedAt: 1
     });
     const parsed = parseDraft(json, 'k1');
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.doc.pages.length, 2);
-    assert.equal(parsed.doc.pages[0].strokes.length, 1);
-    assert.equal(parsed.doc.pages[1].strokes.length, 0);
-    assert.equal(parsed.doc.pages[1].boxes.length, 1);
+    const badStroke = draftWithPages(2);
+
+    badStroke.pages[1].strokes[0].points.push(null);
+    assert.equal(parsed.reason, 'corrupt');
+    assert.equal(parseDraft(serializeDraft(badStroke), 'k1').reason, 'corrupt');
   });
 
   test('current 越界被夹回合法范围', () => {
@@ -323,7 +324,8 @@ describe('草稿：损坏数据不崩', () => {
   });
 });
 
-describe('草稿：页数上限 10 页', () => {
+describe('草稿：旧版裁页工具与无损恢复', () =>
+{
   test('超过 10 页裁到 10 页，且保留前 10 页顺序（id 连续）', () => {
     const doc = draftWithPages(14);
     const trimmed = trimToMaxPages(doc, DRAFT_MAX_PAGES);
@@ -349,10 +351,34 @@ describe('草稿：页数上限 10 页', () => {
     assert.deepEqual(trimmed.doc.pages, doc.pages);
   });
 
-  test('解析 14 页草稿时也裁到 10 页（读侧同样有上限）', () => {
-    const parsed = parseDraft(serializeDraft(draftWithPages(14)), 'k1');
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.doc.pages.length, DRAFT_MAX_PAGES);
+  test('解析 14 页保留末页、页序和当前页', () =>
+  {
+    const doc = draftWithPages(14);
+
+    doc.current = 13;
+    assert.deepEqual(parseDraft(serializeDraft(doc), doc.draftKey).doc, doc);
+  });
+
+  test('安全上限以内保留全本，超限明确失败', () =>
+  {
+    const doc = draftWithPages(DRAFT_RECOVERY_PAGES);
+
+    assert.equal(parseDraft(serializeDraft(doc), 'k1').doc.pages.length, doc.pages.length);
+    doc.pages.push({ id: 'extra', strokes: [], boxes: [] });
+    assert.equal(parseDraft(serializeDraft(doc), 'k1').reason, 'limit');
+  });
+
+  test('空白页上的对象也可单独恢复，不能静默丢弃损坏对象', () =>
+  {
+    const doc = emptyDraft('k1', { w: 100, h: 100 });
+
+    doc.pageObjects = '{"version":2,"pages":{"p1":[{"kind":"table"}]}}';
+    assert.equal(hasContent(doc), true);
+    assert.deepEqual(parseDraft(serializeDraft(doc), 'k1').doc, doc);
+    doc.pageObjects = '{"pages":';
+    assert.equal(parseDraft(serializeDraft(doc), 'k1').reason, 'corrupt');
+    doc.pageObjects = '';
+    assert.equal(hasContent(doc), false);
   });
 });
 
@@ -430,11 +456,17 @@ describe('草稿：落盘（真实文件往返，验证文件名安全）', () =
     assert.deepEqual(parsed.doc, doc);
   });
 
-  test('损坏文件读出来是 corrupt，调用方可据此删文件', () => {
+  test('损坏文件读出来是 corrupt，原件仍在', () =>
+  {
     const file = join(dir, draftFileName('broken'));
-    writeFileSync(file, '{"version":1,"pages":[', 'utf8');
-    const parsed = parseDraft(readFileSync(file, 'utf8'), 'broken');
+    const damaged = '{"version":1,"pages":[';
+    let parsed;
+
+    writeFileSync(file, damaged, 'utf8');
+    parsed = parseDraft(readFileSync(file, 'utf8'), 'broken');
+
     assert.equal(parsed.ok, false);
     assert.equal(parsed.reason, 'corrupt');
+    assert.equal(readFileSync(file, 'utf8'), damaged);
   });
 });

@@ -53,6 +53,8 @@ export interface EditorDraft {
   body: string;
   timelineId?: string;
   formDate?: string;
+  writingKey?: string;
+  inkReceipt?: string;
   /** 落盘时间（毫秒时间戳）：去抖比较与「几分钟前」提示都用它。 */
   savedAt: number;
 }
@@ -70,6 +72,8 @@ interface RawEditorDraft {
   body?: string;
   timelineId?: string;
   formDate?: string;
+  writingKey?: string;
+  inkReceipt?: string;
   savedAt?: number;
 }
 
@@ -127,6 +131,8 @@ export function serializeEditorDraft(draft: EditorDraft): string {
     body: truncate(draft.body, EDITOR_DRAFT_MAX_BODY),
     timelineId: draft.timelineId,
     formDate: draft.formDate,
+    writingKey: draft.writingKey,
+    inkReceipt: draft.inkReceipt,
     savedAt: Number.isFinite(draft.savedAt) ? draft.savedAt : 0
   };
   return JSON.stringify(safe);
@@ -190,6 +196,15 @@ export function parseEditorDraft(raw: string | null | undefined): EditorDraft | 
     draft.formDate = parsed.formDate;
   }
 
+  if (typeof parsed.writingKey === 'string' && /^new-[0-9]{1,18}$/.test(parsed.writingKey) && rawRecordId.length === 0)
+  {
+    draft.writingKey = parsed.writingKey;
+  }
+  if (typeof parsed.inkReceipt === 'string' && /^ink-return-[0-9]{1,18}$/.test(parsed.inkReceipt))
+  {
+    draft.inkReceipt = parsed.inkReceipt;
+  }
+
   return draft;
 }
 
@@ -219,7 +234,8 @@ export function shouldPersistDraft(
     return true;
   }
   if (previous.title === next.title && previous.body === next.body &&
-    previous.timelineId === next.timelineId && previous.formDate === next.formDate)
+    previous.timelineId === next.timelineId && previous.formDate === next.formDate &&
+    previous.writingKey === next.writingKey && previous.inkReceipt === next.inkReceipt)
   {
     return false;
   }
@@ -270,7 +286,7 @@ export function describeRestore(draft: EditorDraft | null, now: number): string 
   }
   const title: string = typeof draft.title === 'string' ? draft.title.trim() : '';
   const body: string = typeof draft.body === 'string' ? draft.body : '';
-  if (title.length === 0 && body.length === 0 && draft.timelineId === undefined)
+  if (title.length === 0 && body.length === 0 && draft.timelineId === undefined && !draft.writingKey && !draft.inkReceipt)
   {
     return '';
   }

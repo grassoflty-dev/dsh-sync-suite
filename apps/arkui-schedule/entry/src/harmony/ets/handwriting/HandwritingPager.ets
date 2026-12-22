@@ -118,8 +118,9 @@ export class HandwritingPagerState {
   pageIds: string[] = [];
   /** 每页的区域框（与 `slots` 等长同序；归一化坐标，框内不做 OCR）。 */
   regions: RegionBox[][] = [];
-  /** 按页索引的笔迹历史（页数变化时由本类维护；删中间页会整体重建）。 */
-  history: StrokeHistory = new StrokeHistory(MAX_HANDWRITING_PAGES);
+  history: StrokeHistory = new StrokeHistory(1);
+  readyPageId: string = '';
+  inputBlocked: boolean = true;
 
   // ---- 书写设置（工具条在父页面，画布在子组件，共享这一份）
   /** 当前工具：画笔 / 橡皮 / 框选。 */
@@ -273,6 +274,21 @@ export class HandwritingPagerState {
     this.history.ensurePageCount(this.pages);
   }
 
+  restorePages(ids: string[], boxes: RegionBox[][]): boolean
+  {
+    if (ids.length !== boxes.length || !this.book.restoreIds(ids))
+    {
+      return false;
+    }
+    for (let index = 0; index < ids.length; index++)
+    {
+      this.book.setRegions(index, boxes[index]);
+    }
+    this.history = new StrokeHistory(ids.length);
+    this.sync();
+
+    return true;
+  }
   /** 设置页数上限（模型层负责夹紧到 1..MAX 并裁剪多余页）。 */
   setMaxPages(max: number): void {
     this.book.setMaxPages(max);
@@ -362,9 +378,12 @@ export class HandwritingPagerState {
   }
 
   /** 跳到第 index 页；越界返回 false。 */
-  jumpTo(index: number): boolean {
+  jumpTo(index: number): boolean
+  {
     const jumped: boolean = this.book.jumpTo(index);
-    this.sync();
+
+    this.current = this.book.current;
+
     return jumped;
   }
 
@@ -475,12 +494,6 @@ export struct HandwritingPager {
   onStatsChange: (undoSteps: number, redoAvailable: boolean) => void = () => {};
 
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
-  /**
-   * 画布上下文池：**按稳定页 id 绑定**（`p1`/`p2`…）。
-   *
-   * 为什么不能按槽位/页序下标：`+` 插入页会让后面所有页后移，按槽位绑上下文就会把笔迹留在旧槽位，
-   * 于是「第 3 页的字跑到第 4 页」。按页 id 绑则上下文跟着页走，插入/删除都不会错位。
-   */
   private contextById: Map<string, CanvasRenderingContext2D> = new Map<string, CanvasRenderingContext2D>();
   /** 正在书写的页 id（空串表示未落笔）。 */
   private drawingPageId: string = '';
@@ -542,7 +555,12 @@ export struct HandwritingPager {
     };
     // 手写笔快捷操作：轻捏切橡皮、双击撤销（取不到就静默禁用，不影响书写）
     this.stylusShortcuts = StylusAssist.enableShortcuts(
-      () => {
+      () =>
+      {
+        if (this.state.inputBlocked)
+        {
+          return;
+        }
         this.state.setTool(HW_TOOL_ERASER);
         promptAction.showToast({ message: '手写笔轻捏：已切到橡皮', duration: 1200 });
       },
@@ -574,13 +592,20 @@ export struct HandwritingPager {
   }
 
   /** 取某个页 id 的画布上下文（第一次用到时创建；页 id 稳定 ⇒ 内容跟着页走）。 */
-  private contextFor(pageId: string): CanvasRenderingContext2D {
+  /** 仅持有当前页画布，切页后用稳定页号及笔迹历史还原。 */
+  private contextFor(pageId: string): CanvasRenderingContext2D
+  {
     const existing: CanvasRenderingContext2D | undefined = this.contextById.get(pageId);
-    if (existing !== undefined) {
+    let created: CanvasRenderingContext2D;
+
+    if (existing !== undefined)
+    {
       return existing;
     }
-    const created: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+    created = new CanvasRenderingContext2D(this.settings);
+    this.contextById.clear();
     this.contextById.set(pageId, created);
+
     return created;
   }
 
@@ -711,14 +736,13 @@ export struct HandwritingPager {
     context.restore();
   }
 
-  /**
-   * 页结构变化（插页 / 删页）后：按当前页序把**每一页**整页重放一遍。
-   *
-   * 笔迹画在按页 id 绑定的上下文上，「页移动」不需要搬画布，重放即可保持一致。
-   */
-  private replayAllPages(): void {
-    for (let page = 0; page < this.state.pages; page++) {
-      this.replayPage(page, this.state.history.strokesAt(page));
+  private replayAllPages(): void
+  {
+    const index: number = this.state.current;
+
+    if (this.state.readyPageId === this.currentPageId())
+    {
+      this.replayPage(index, this.state.history.strokesAt(index));
     }
     this.drawingPageId = '';
     this.activeStroke = null;
@@ -871,7 +895,12 @@ export struct HandwritingPager {
     context.stroke();
   }
 
-  private handleTouch(pageId: string, event: TouchEvent): void {
+  private handleTouch(pageId: string, event: TouchEvent): void
+  {
+    if (this.state.inputBlocked || this.state.readyPageId !== pageId)
+    {
+      return;
+    }
     // 缺陷 1：「仅手写笔输入」必须在这里判（画布触摸的**唯一**入口）——被拒的触摸
     // 直接 return：不落笔、不进橡皮、不进框选、不动撤销栈（也不写草稿）。
     // 只有触摸起点（Down）计入「连续拒绝次数」，Move/Up 跟着被丢但不重复计数。
@@ -958,22 +987,30 @@ export struct HandwritingPager {
 
   // ------------------------------------------------------------------ 撤销 / 重做
 
-  private onUndo(): void {
-    const strokes: Stroke[] | null = this.state.history.undo(this.state.current);
-    if (strokes === null) {
+  private onUndo(): void
+  {
+    const strokes: Stroke[] | null = this.state.inputBlocked ? null : this.state.history.undo(this.state.current);
+
+    if (strokes === null)
+    {
       return;
     }
     this.replayPage(this.state.current, strokes);
     this.refreshStats();
+    this.state.notifyDirty();
   }
 
-  private onRedo(): void {
-    const strokes: Stroke[] | null = this.state.history.redo(this.state.current);
-    if (strokes === null) {
+  private onRedo(): void
+  {
+    const strokes: Stroke[] | null = this.state.inputBlocked ? null : this.state.history.redo(this.state.current);
+
+    if (strokes === null)
+    {
       return;
     }
     this.replayPage(this.state.current, strokes);
     this.refreshStats();
+    this.state.notifyDirty();
   }
 
   // ------------------------------------------------------------------ 区域框手势
@@ -1198,27 +1235,32 @@ export struct HandwritingPager {
     this.dragging = false;
   }
 
-  build() {
-    // 画布铺满父页面给的空间：工具条/页码/完成都在父页面（`pages/Handwriting.ets`），
-    // 这里只负责 Canvas 池 + 框选 overlay —— 「画布最大化」的关键。
-    // Canvas 按**稳定页 id** 绑定：插页/删页后内容跟着页走，截图 id 也不漂移。
-    Stack() {
+  build()
+  {
+    Stack()
+    {
       ForEach(
-        this.state.pageIds,
-        (pageId: string) => {
+        [this.currentPageId()],
+        (pageId: string) =>
+        {
           Canvas(this.contextFor(pageId))
             .id(`${HANDWRITING_PAGE_ID_PREFIX}${pageId}`)
             .width('100%')
             .height('100%')
             // 纸面恒白（ink_paper 两套主题同值）：笔迹颜色是持久化数据，纸面一变黑旧墨迹就看不见
             .backgroundColor($r('app.color.ink_paper'))
-            .opacity(pageId === this.currentPageId() ? 1 : 0)
             // 框选模式下画布不接收触摸（交给上面的 overlay）
             .hitTestBehavior(
               pageId === this.currentPageId() && !this.isSelectMode() ? HitTestMode.Default : HitTestMode.None
             )
-            .onReady(() => {
-              this.initContext(pageId);
+            .onReady(() =>
+            {
+              if (pageId === this.currentPageId())
+              {
+                this.initContext(pageId);
+                this.state.readyPageId = pageId;
+                this.replayAllPages();
+              }
             })
             .onTouch((event: TouchEvent) => {
               this.handleTouch(pageId, event);
@@ -1273,13 +1315,29 @@ export struct HandwritingPager {
     .height('100%')
     .backgroundColor($r('app.color.ink_paper'))
     .clip(true)
-    .onAreaChange((_oldValue: Area, newValue: Area) => {
-      // 画布 vp 尺寸：归一化坐标 = 触摸坐标 / 尺寸（换算处都做了除零保护）
-      this.canvasW = newValue.width as number;
-      this.canvasH = newValue.height as number;
-      // 镜像给父页面（草稿归一化要用），并通知「尺寸就绪」——恢复草稿就等这一下
-      this.state.canvasW = this.canvasW;
-      this.state.canvasH = this.canvasH;
+    .onAreaChange((_oldValue: Area, newValue: Area) =>
+    {
+      const width: number = Number(newValue.width);
+      const height: number = Number(newValue.height);
+      const resized: boolean = this.canvasW > 0 && this.canvasH > 0 &&
+        (width !== this.canvasW || height !== this.canvasH);
+
+      if (width <= 0 || height <= 0 || !Number.isFinite(width) || !Number.isFinite(height))
+      {
+        return;
+      }
+      if (resized)
+      {
+        this.state.history.rescale(width / this.canvasW, height / this.canvasH);
+      }
+      this.canvasW = width;
+      this.canvasH = height;
+      this.state.canvasW = width;
+      this.state.canvasH = height;
+      if (resized)
+      {
+        this.replayAllPages();
+      }
       this.state.notifyCanvasReady();
     })
   }

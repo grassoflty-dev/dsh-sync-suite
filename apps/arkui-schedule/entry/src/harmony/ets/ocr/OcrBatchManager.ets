@@ -1,22 +1,3 @@
-/**
- * 手写页 OCR 批处理（**仅 HarmonyOS**）。
- *
- * 本文件是薄适配层：真实 SDK 能力注入给纯逻辑 `model/pageCapture.ts` 的 `runPageCaptureBatch`，
- * 顺序与内存语义全部由模型层保证（BRIEF §3.2 + 区域框需求）：
- * 1. **阶段 A（全部页都落盘）**：逐页 `componentSnapshot.get` → `image.ImagePacker.packing(PNG)` →
- *    同步写 `attachments/<sha256>.png`。落盘的是**原始截图**（含框内内容），先全部保存再识别，
- *    不做增量/单页识别；
- * 2. **阶段 B（框内填白 + 统一识别）**：有区域框的页先调 `maskPage`（handwriting pager 把框内
- *    填成白色）→ 二次截图 → 只对**遮罩图**做 `textRecognition.recognizeText`；
- *    框内内容因此不会进入识别结果，正文改由 `composePageBody` 插入
- *    `[图表/公式: 查看手迹 · 第N页·区域M]` 占位符。每个 PixelMap 用完立即释放；
- * 3. 整批 `textRecognition.init()` / `release()` 包住；取消时释放所有未处理 PixelMap；
- * 4. 全部页处理完后 0→N 拼接：`concatPageTexts(raw)` 作为 `ocr_text` 原文，
- *    `composePageBody(pageTexts, pageRegions)` 作为写入正文的文本。
- *
- * ⚠ 本机无 HarmonyOS SDK，无法编译/真机验证；`textRecognition` 的 init/release
- * 与 `componentSnapshot.get` 的可用性需真机核对（不同 API 版本存在差异）。
- */
 import { componentSnapshot } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { textRecognition } from '@kit.CoreVisionKit';
@@ -162,87 +143,157 @@ export class OcrBatchManager {
     this.cancelled = true;
   }
 
-  /**
-   * 执行整批（两阶段：**先把所有页的原始截图落盘**，再对框内填白、统一识别）。
-   * @param onProgress 每页处理完成后回调（页面用它显示「已处理 n / N 页（原图已保存）」）
-   */
-  async run(onProgress?: (done: number, total: number) => void): Promise<OcrBatchResult> {
+  /** 逐页保存未遮挡的截图到本机。每页写完即释放，不启动识别服务。 */
+  async captureOriginals(): Promise<Attachment[]>
+  {
     const ids: string[] = this.options.snapshotIds;
-    const total: number = ids.length;
-    if (total === 0) {
-      throw new Error('没有可识别的手写页：请先在画布上书写');
-    }
-    if (this.running) {
-      throw new Error('OCR 批次正在执行中，请勿重复触发');
+    const pages: Attachment[] = [];
+    let packer: image.ImagePacker | null = null;
+
+    if (ids.length === 0 || this.running)
+    {
+      throw new Error('手写页暂不可用');
     }
     this.running = true;
-    this.cancelled = false;
+    try
+    {
+      packer = image.createImagePacker();
+      for (let index = 0; index < ids.length && !this.cancelled; index++)
+      {
+        const shot: PageShot = await this.capturePage(packer, ids[index], index);
 
+        try
+        {
+          if (!this.cancelled)
+          {
+            pages.push(this.savePageAttachment(sha256Hex(shot.bytes), shot.bytes, index));
+          }
+        }
+        finally
+        {
+          this.releasePixelMap(shot.pixelMap);
+        }
+      }
+
+      return pages;
+    }
+    finally
+    {
+      this.running = false;
+      if (packer !== null)
+      {
+        await packer.release();
+      }
+    }
+  }
+
+  /** 识别单页时先写原图，框选区域仅在送识别的副本中遮挡。 */
+  private async recognizePage(packer: image.ImagePacker, index: number): Promise<PageCaptureOutcome>
+  {
+    const id: string = this.options.snapshotIds[index];
+    const mask = this.options.maskPage;
+    const regions: RegionBox[][] | undefined = this.options.pageRegions;
+    const options: PageCaptureOptions = {
+      cancelled: (): boolean => this.cancelled,
+      pageRegions: regions === undefined ? [] : [regions[index]]
+    };
+    const deps: PageCaptureDeps = {
+      capturePage: (_page: number): Promise<PageShot> => this.capturePage(packer, id, index),
+      savePageAttachment: (_page: number, sha256: string, bytes: Uint8Array): Promise<void> =>
+      {
+        this.savePageAttachment(sha256, bytes, index);
+
+        return Promise.resolve();
+      },
+      recognize: (pixelMap: image.PixelMap): Promise<string> => this.recognize(pixelMap),
+      release: (pixelMap: image.PixelMap): void =>
+      {
+        this.releasePixelMap(pixelMap);
+      },
+      sha256: (bytes: Uint8Array): string => sha256Hex(bytes)
+    };
+
+    if (mask !== undefined)
+    {
+      deps.maskPage = (_page: number, boxes: RegionBox[]): Promise<void> =>
+        this.applyMask(mask, index, boxes);
+    }
+
+    return runPageCaptureBatch(1, deps, options);
+  }
+
+  /** 显式识别按页串行执行，限制同时存活的位图数量。 */
+  async run(onProgress?: (done: number, total: number) => void): Promise<OcrBatchResult>
+  {
+    const total: number = this.options.snapshotIds.length;
+    const tasks: TableCellTask[] = this.options.tableTasks === undefined ? [] : this.options.tableTasks;
+    const outcome: PageCaptureOutcome = {
+      attachments: [], results: [], savedPages: 0, failedPage: null, pageRegions: [], maskedPages: 0
+    };
     let ocrStarted: boolean = false;
     let packer: image.ImagePacker | null = null;
-    try {
-      // OCR 引擎整批初始化（部分版本无需显式 init，失败不阻断逐页调用）
-      try {
-        await textRecognition.init();
-        ocrStarted = true;
-      } catch {
-        ocrStarted = false;
-      }
+    let result: OcrBatchResult;
+
+    if (total === 0 || this.running)
+    {
+      throw new Error('手写页暂不可用');
+    }
+    this.running = true;
+    try
+    {
+      await textRecognition.init();
+      ocrStarted = true;
       packer = image.createImagePacker();
-      const activePacker: image.ImagePacker = packer;
+      for (let index = 0; index < total && !this.cancelled; index++)
+      {
+        const page: PageCaptureOutcome = await this.recognizePage(packer, index);
 
-      const deps: PageCaptureDeps = {
-        capturePage: (pageIndex: number): Promise<PageShot> =>
-          this.capturePage(activePacker, ids[pageIndex], pageIndex),
-        savePageAttachment: (pageIndex: number, sha256: string, bytes: Uint8Array): Promise<void> => {
-          this.savePageAttachment(sha256, bytes, pageIndex);
-          return Promise.resolve();
-        },
-        recognize: (pixelMap: image.PixelMap): Promise<string> => this.recognize(pixelMap),
-        release: (pixelMap: image.PixelMap): void => {
-          this.releasePixelMap(pixelMap);
-        },
-        sha256: (bytes: Uint8Array): string => sha256Hex(bytes)
-      };
-      // 区域填白能力按需透传：没有配置就不注册（模型层会在「有框但无遮罩」时抛错）
-      const maskOption: ((pageIndex: number, regions: RegionBox[]) => Promise<void>) | undefined =
-        this.options.maskPage;
-      if (maskOption !== undefined) {
-        deps.maskPage = (pageIndex: number, regions: RegionBox[]): Promise<void> =>
-          this.applyMask(maskOption, pageIndex, regions);
+        if (this.cancelled)
+        {
+          break;
+        }
+        if (page.attachments.length !== 1 || page.results.length !== 1)
+        {
+          throw new Error('未能完整识别第 ' + (index + 1) + ' 页');
+        }
+        page.attachments[0].pageIndex = index;
+        outcome.attachments.push(page.attachments[0]);
+        outcome.results.push(page.results[0]);
+        outcome.pageRegions.push(page.pageRegions[0]);
+        outcome.savedPages++;
+        outcome.maskedPages += page.maskedPages;
+        if (onProgress !== undefined)
+        {
+          onProgress(index + 1, total);
+        }
       }
-
-      const options: PageCaptureOptions = {
-        cancelled: (): boolean => this.cancelled,
-        onProgress: onProgress
-      };
-      if (this.options.pageRegions !== undefined) {
-        options.pageRegions = this.options.pageRegions;
+      result = this.toResult(outcome);
+      if (!this.cancelled)
+      {
+        result.tables = await this.runTableOcr(tasks, result.attachments);
       }
+      result.cancelled = this.cancelled;
 
-      const outcome: PageCaptureOutcome = await runPageCaptureBatch(total, deps, options);
-      const result: OcrBatchResult = this.toResult(outcome);
-      // 表格逐格识别：在页图全部落盘之后做（用 ttachments-src 里的页 JPEG，画布区域坐标系）
-      const tasks: TableCellTask[] = this.options.tableTasks === undefined ? [] : this.options.tableTasks;
-      result.tables = await this.runTableOcr(tasks, result.attachments);
       return result;
-    } finally {
-      if (packer !== null) {
-        try {
-          await packer.release();
-        } catch {
-          // 释放失败不影响结果
-        }
-      }
-      if (ocrStarted) {
-        try {
-          await textRecognition.release();
-        } catch {
-          // release 失败忽略
-        }
-      }
-      this.drainDeferred();
+    }
+    finally
+    {
       this.running = false;
+      this.drainDeferred();
+      try
+      {
+        if (packer !== null)
+        {
+          await packer.release();
+        }
+      }
+      finally
+      {
+        if (ocrStarted)
+        {
+          await textRecognition.release();
+        }
+      }
     }
   }
 
@@ -504,15 +555,16 @@ export class OcrBatchManager {
    * 同步落盘一页截图（attachmentStore 内部按 sha256 去重命名，返回时文件已可读）。
    * 顺带校验 store 计算出的 sha256 与阶段 A 计算值一致，避免附件名与内容错位。
    */
-  private savePageAttachment(sha256: string, bytes: Uint8Array, pageIndex: number): void {
-    // 落 **JPEG 源图**（`attachments-src/<sha>.jpg`）；仓库里只放共享媒体
-    // `timeline/<date>/media/<sha16>.jpg`（见 attachmentStore.archiveDay），不写任何按天 zip。
+  private savePageAttachment(sha256: string, bytes: Uint8Array, pageIndex: number): Attachment
+  {
     const attachment: Attachment = this.options.store.savePageJpeg(this.toArrayBuffer(bytes), pageIndex);
-    if (attachment.sha256 !== sha256) {
-      throw new Error(
-        `第 ${pageIndex + 1} 页附件 sha256 与截图内容不一致（落盘 ${attachment.sha256}，计算 ${sha256}）`
-      );
+
+    if (attachment.sha256 !== sha256)
+    {
+      throw new Error('第 ' + (pageIndex + 1) + ' 页写入校验失败');
     }
+
+    return attachment;
   }
 
   private async recognize(pixelMap: image.PixelMap): Promise<string> {

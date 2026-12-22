@@ -145,6 +145,7 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   const timelineId = 'f'.repeat(32)
   const revision = 'b'.repeat(32)
   const media = 'synthetic'
+  const ink = JSON.stringify({ version: 1, pages: [{ id: 'p1', strokes: [{ points: [{ x: 0.3, y: 0.6 }] }] }] })
   const sha256 = createHash('sha256').update(media).digest('hex')
   const file = 'timeline/' + date + '/media/' + sha256.slice(0, 16) + '.jpg'
   const row = { id: 'a', title: '原始', ts: date + 'T01:00:00Z', attachments: [{ sha256, pageIndex: 0 }] }
@@ -159,6 +160,7 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   doc.records[0].extra = 'keep'
   doc.records[0].ocr_text = '合成识别'
   doc.records[0].pageObjects = '[]'
+  doc.records[0].inkDocument = ink
   put(work, 'timeline/groups/' + timelineId + '/' + revision + '.json',
     JSON.stringify({ id: timelineId, name: '平板时间线', revision, version: 1 }) + '\n')
   put(work, records, JSON.stringify(doc))
@@ -170,6 +172,7 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   sync(work, bare)
   entry = (await codex('schedule_list', { date })).records[0]
   assert.equal(entry.hasMedia, true)
+  assert.equal(Object.hasOwn(entry, 'inkDocument'), false)
   assert.equal(entry.timelineId, '')
   assert.deepEqual((await codex('timeline_view', { timelineId })).records, [])
   await dsh('schedule_edit', { date, id: entry.id, revision: entry.revision, title: '已改', timelineId },
@@ -180,6 +183,7 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   assert.equal(doc.records[0].timelineId, timelineId)
   assert.equal(doc.records[0].ocr_text, '合成识别')
   assert.equal(doc.records[0].pageObjects, '[]')
+  assert.equal(doc.records[0].inkDocument, ink)
   assert.equal(doc.records[0].extra, 'keep')
   assert.equal(doc.records[0].media[0].sha256, sha256)
   assert.equal(doc.records[0].title, '已改')

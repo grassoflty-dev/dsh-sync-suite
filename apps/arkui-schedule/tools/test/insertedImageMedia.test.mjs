@@ -123,27 +123,22 @@ test('IIM-03 archiveImageRefs 只写共享媒体，按 sha16 去重，源图缺�
   assert.equal(body.includes('slice(0, 16)'), false, '不得自己拼 <sha16>.jpg');
 });
 
-test('IIM-04 完成流程把手写板里的插图交给共享媒体，并写成记录附件', () => {
+test('IIM-04 手写板按稳定页号收集原图和插图，提交记录前只暂存本机引用', () =>
+{
   const page = PAGE_SRC('pages/Handwriting.ets');
-  const start = page.indexOf('private async finish(');
-  assert.ok(start > 0, '找不到 finish()（结构漂移请同步更新，不要删断言）');
-  const finish = page.slice(start, start + 6000);
-  assert.ok(finish.includes('imageObjectRefs(this.objectsByPage, ids)'),
-    'finish() 必须按页序收集插图对象（稳定页 id → 页序）');
-  assert.ok(finish.includes('this.archiveAttachments(result.attachments, imageRefs)'),
-    '页截图与插图必须一起进归档（同一完成流程）');
-  assert.ok(finish.includes("AppStorage.setOrCreate<string>('handwriting.attachments'"),
-    '归档结果仍按既有边键交给编辑页（不新增第二套通道）');
+  const pack = page.slice(page.indexOf('private packRefs('), page.indexOf('private handoff('));
 
-  const archive = page.slice(page.indexOf('private async archiveAttachments('), page.indexOf('private resolveRecordDateKey('));
-  assert.ok(archive.includes('attachmentStore.archiveImageRefs('), 'archiveAttachments 必须调用插图归档');
-  assert.ok(archive.includes('pages.concat(pictures)'), '页引用 + 插图引用都要返回（不互相覆盖）');
-  assert.ok(archive.includes('archiveDay('), '页截图的既有归档路径不得被替换掉');
+  assert.match(pack, /imageObjectRefs\(this\.objectsByPage, ids\)/);
+  assert.match(pack, /buildArchivedAttachmentRefs\(pages, date\)\.concat\(buildImageAttachmentRefs\(pictures, date\)\)/);
+  assert.match(page, /this\.packRefs\(pages, ids\)/);
+  assert.match(page, /this\.packRefs\(result\.attachments, ids\)/);
+  assert.match(page, /AppStorage\.setOrCreate<string>\('handwriting\.attachments', JSON\.stringify\(this\.stagedRefs\)\)/);
+  assert.doesNotMatch(page, /attachmentStore\.(?:archiveDay|archiveImageRefs|publishInk)\(/);
 });
 
 test('IIM-09 插图归档不写 devices/**：写盘目标只有 mediaPath 的 target', () => {
   const store = SRC('services/attachmentStore.ets');
-  const body = store.slice(store.indexOf('async archiveImageRefs('), store.indexOf('private ensureDir('));
+  const body = store.slice(store.indexOf('async archiveImageRefs('), store.indexOf('publishInk('));
   // 写盘目标只能是 target（来自 mediaPath）；DWP-05 的允许清单与此一致。
   const targets = [...body.matchAll(/this\.writeFileSync\(([^,]+),/g)].map((matched) => matched[1].trim());
   assert.deepEqual(targets, ['target'], `插图写盘目标必须只有 mediaPath 的 target：${targets.join(', ')}`);
@@ -174,18 +169,20 @@ test('IIM-05 media[] 里同页多条媒体都能还原成页面视图（插图�
 
 test('IIM-07 源图与共享媒体都没有的插图不返回引用（不写悬空 media[]）；失败 toast 不承诺重试（REVIEW-b30 F5/F6）', () => {
   const store = SRC('services/attachmentStore.ets');
-  const body = store.slice(store.indexOf('async archiveImageRefs('), store.indexOf('private ensureDir('));
+  const body = store.slice(store.indexOf('async archiveImageRefs('), store.indexOf('publishInk('));
   assert.ok(body.includes('if (!sourceExists && !targetExists)'),
     '两边都没有的插图必须跳过（否则记录里多一条永远落不了地的 media[]）');
   assert.ok(body.includes('const archived: Attachment[] = []'), '结果必须来自「收集清单」而不是全部候选');
   assert.ok((body.match(/archived\.push\(ref\)/g) ?? []).length === 2, '已存在与刚写入两条路径都要收集该引用');
   assert.ok(body.includes('return archived;'), '必须返回过滤后的清单');
-  // 失败路径：返回已归档成功的页引用，且不承诺「下次完成会自动重试」（重开记录没有重载路径）。
   const page = PAGE_SRC('pages/Handwriting.ets');
-  const archive = page.slice(page.indexOf('private async archiveAttachments('), page.indexOf('private resolveRecordDateKey('));
-  assert.equal(archive.includes('下次完成时会再试'), false, '不得承诺代码做不到的自动重试');
-  assert.ok(archive.includes('return pages;'), '失败时返回已归档的页引用（不引用没落地的插图）');
-  assert.ok(archive.includes("message: '手迹已保存，共享媒体写入失败'"), 'toast 只陈述已发生的事实');
+  const resolve = page.slice(page.indexOf('private imagePath('), page.indexOf('private releaseObjectImages('));
+
+  assert.match(resolve, /sourcePath\(sha\)/);
+  assert.match(resolve, /mediaPath\(this\.resolveRecordDateKey\(\), sha\)/);
+  assert.match(resolve, /!fs\.accessSync\(path\)[\s\S]*?throw new Error/);
+  assert.match(page, /this\.imagePath\(item\.sha256\);/);
+  assert.match(page, /手写页或插图保存不完整/);
 });
 
 test('IIM-06 打开手写板传记录自己的日期（插图的媒体按记录日期落 timeline/<date>/media/）', () => {
@@ -200,9 +197,13 @@ test('IIM-06 打开手写板传记录自己的日期（插图的媒体按记录�
 
 test('IIM-10 编辑页合并附件按 (sha256,pageIndex) 去重：同页的页截图 + 插图都要留住', () => {
   const editor = SRC('components/RecordEditorView.ets');
-  const merge = editor.slice(editor.indexOf('function mergeAttachments('), editor.indexOf('@Component'));
-  assert.ok(merge.includes('kept.sha256 === item.sha256 && kept.pageIndex === item.pageIndex'),
-    '去重键必须含 pageIndex（只按 sha 去重会把同页的页截图/插图合并掉）');
+  const model = SRC('model/editableInk.ts');
+  const commit = SRC('services/attachmentStore.ets');
+
+  assert.match(editor, /replaceInk\(this\.inkDocument,/);
+  assert.match(model, /item\.sha256 \+ ':' \+ item\.pageIndex\.toString\(\)/);
+  assert.match(model, /added\.has\(identity\(ref\)\)/);
+  assert.match(commit, /publishInk\([\s\S]*?this\.mediaPath\(dateKey, item\.sha256\)[\s\S]*?this\.writeFileSync\(target, bytes\)/);
 });
 
 // ---------------------------------------------------------------- 4. 文案与契约

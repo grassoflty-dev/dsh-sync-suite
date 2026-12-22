@@ -5,7 +5,7 @@
 // - AWS-01 媒体字节写入不得以 `TRUNC` 打开**正式路径**（那正是「写一半 → 永久截断文件」的成因）；
 // - AWS-02 临时路径必须由正式路径**同目录**派生，且 `renameSync(tmp, final)` 排在实际写入之后；
 // - AWS-03 失败路径必须关句柄、删掉临时文件并抛出（调用方仍能看见失败，不许静默成功）；
-// - AWS-04 文件里只有**一个**字节写入点，五处媒体写全部经它落地（不许出现第二个 writeSite）；
+// - AWS-04 文件里只有**一个**字节写入点，六处媒体写全部经它落地（不许出现第二个 writeSite）；
 // - AWS-05 负控：同一守卫必须拒绝 HEAD（修复已提交时回退到最近的祖先）里的旧实现——
 //          证明它真的测得出问题，而不是一条永远为真的断言。
 //
@@ -34,7 +34,7 @@ const STORE_PATH = join(REPO, STORE_REL);
 const WRITER_SIG = 'private writeFileSync(path: string, bytes: ArrayBuffer): void {';
 
 /** 五处媒体/字节写调用点，按出现顺序；每一项都必须是那个助手的入参名。 */
-const EXPECTED_CALL_TARGETS = ['path', 'path', 'target', 'cached', 'target'];
+const EXPECTED_CALL_TARGETS = ['path', 'path', 'target', 'cached', 'target', 'target'];
 
 function storeCode() {
   return stripComments(readFileSync(STORE_PATH, 'utf8'));
@@ -59,7 +59,8 @@ function methodBody(source, signature) {
  *
  * 之所以做成纯函数：负控要用**同一段**判定去跑 HEAD 的旧实现，否则「负控通过」本身没有意义。
  */
-function auditAtomicMediaWrite(source) {
+function auditAtomicMediaWrite(source, expectedTargets = EXPECTED_CALL_TARGETS)
+{
   const violations = [];
   const add = (code, detail) => violations.push({ code, detail });
 
@@ -134,10 +135,10 @@ function auditAtomicMediaWrite(source) {
   }
 
   // ---------------------------------------------------------------- AWS-04
-  if (callTargets.length !== EXPECTED_CALL_TARGETS.length ||
-      callTargets.some((item, index) => item !== EXPECTED_CALL_TARGETS[index])) {
+  if (callTargets.length !== expectedTargets.length ||
+      callTargets.some((item, index) => item !== expectedTargets[index])) {
     add('AWS-04',
-      `字节写调用点应恰好是 ${EXPECTED_CALL_TARGETS.join(',')}，实得 ${callTargets.join(',') || '(无)'}`);
+      `字节写调用点应恰好是 ${expectedTargets.join(',')}，实得 ${callTargets.join(',') || '(无)'}`);
   }
   if (writeOpens.length !== 3) {
     add('AWS-04', `openSync 应恰好 3 处（2 读 + 1 写临时文件），实得 ${writeOpens.length} 处`);
@@ -217,18 +218,31 @@ test('AWS-03 失败路径关句柄、删临时文件、抛出原始错误（不�
   assert.ok(writer.includes('fs.renameSync(backupPath, path)'), '回落失败必须能恢复备份');
 });
 
-test('AWS-04 五处媒体写全部走同一个助手，且全文件只有一个字节写入点', () => {
+test('AWS-04 六处媒体写全部走同一个助手，且全文件只有一个字节写入点', () => {
   const source = storeCode();
   const result = auditAtomicMediaWrite(source);
   const relevant = result.violations.filter((item) => item.code === 'AWS-04');
   assert.deepEqual(relevant, [], `写入点不唯一：\n${relevant.map((item) => item.detail).join('\n')}`);
   assert.deepEqual(result.callTargets, EXPECTED_CALL_TARGETS,
-    '按出现顺序：savePageJpeg(path) / saveImageJpeg(path) / archiveDay(target) / openMedia(cached) / archiveImageRefs(target)');
+    '按出现顺序：savePageJpeg(path) / saveImageJpeg(path) / archiveDay(target) / openMedia(cached) / archiveImageRefs(target) / publishInk(target)');
   assert.equal(result.writeOpens.filter((item) => item.mode.includes('OpenMode.TRUNC')).length, 1,
     '全文件只允许一个写入句柄');
 });
 
 // ---------------------------------------------------------------- 负控：守卫必须拒绝旧实现
+
+function historicalTargets(code)
+{
+
+  return code.includes('publishInk(') ? EXPECTED_CALL_TARGETS : EXPECTED_CALL_TARGETS.slice(0, -1);
+}
+
+function historicalAudit(raw)
+{
+  const code = stripComments(raw);
+
+  return auditAtomicMediaWrite(code, historicalTargets(code));
+}
 
 test('AWS-05 负控：同一守卫必须拒绝 HEAD 的旧实现（证明它测得出问题）', (t) => {
   // 旧实现写到临时路径再审计，证明「吃文件内容」这条链路本身可用（不只看内存字符串）。
@@ -237,14 +251,14 @@ test('AWS-05 负控：同一守卫必须拒绝 HEAD 的旧实现（证明它测�
     const headRaw = gitShow('HEAD');
     const copy = join(dir, 'attachmentStore.head.ets');
     writeFileSync(copy, headRaw, 'utf8');
-    const headViolations = auditAtomicMediaWrite(stripComments(readFileSync(copy, 'utf8'))).violations;
+    const headViolations = historicalAudit(readFileSync(copy, 'utf8')).violations;
 
     // 修复已经提交时 HEAD 就是新实现：回退到最近的祖先版本，使负控长期有效（不会因 Lead 提交而变红）。
     let revUsed = 'HEAD';
     let violations = headViolations;
     if (headViolations.length === 0) {
       for (const candidate of gitRevisions()) {
-        const found = auditAtomicMediaWrite(stripComments(gitShow(candidate))).violations;
+        const found = historicalAudit(gitShow(candidate)).violations;
         if (found.length > 0) {
           revUsed = candidate;
           violations = found;
@@ -265,9 +279,9 @@ test('AWS-05 负控：同一守卫必须拒绝 HEAD 的旧实现（证明它测�
       '旧实现必须同时踩中「直接 TRUNC 写正式路径」「没有同目录 tmp+rename」「失败不清理」三条');
     // 旧实现同样是「一个写入点」，所以 AWS-04 在负控里仍应通过（说明 AWS-01/02/03 是真正的差异点）。
     assert.deepEqual(
-      auditAtomicMediaWrite(stripComments(readFileSync(copy, 'utf8'))).callTargets,
-      EXPECTED_CALL_TARGETS,
-      '负控版本的五处调用点应与当前树相同（差异只在「是否原子」）');
+      historicalAudit(readFileSync(copy, 'utf8')).callTargets,
+      historicalTargets(headRaw),
+      '负控版本必须覆盖当时所有字节写入点');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

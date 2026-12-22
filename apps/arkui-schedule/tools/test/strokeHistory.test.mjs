@@ -388,3 +388,25 @@ describe('StrokeHistory：非法入参不抛异常', () => {
     assert.equal(history.pageCount(), 2, '非法 ensurePageCount 不改页数');
   });
 });
+
+test('画布旋转同步缩放其它页及重做中的橡皮，往返不取整', () =>
+{
+  const history = new StrokeHistory(2);
+
+  history.push(0, makeStroke(10.25, 6.75));
+  history.push(1, makeEraser(3, 4));
+  history.undo(1);
+  for (let rotation = 0; rotation < 40; rotation++)
+  {
+    history.rescale(7 / 3, 3 / 7);
+    history.rescale(3 / 7, 7 / 3);
+  }
+  history.rescale(0, 0);
+  assert.ok(Math.abs(history.strokesAt(0)[0].points[0].x - 10.25) < 1e-9);
+  assert.ok(Math.abs(history.strokesAt(0)[0].points[0].y - 6.75) < 1e-9);
+  history.rescale(2, 0.5);
+  history.redo(1);
+  assert.equal(history.strokesAt(1)[0].erase, true);
+  assert.ok(Math.abs(history.strokesAt(1)[0].points[0].x - 6) < 1e-9);
+  assert.ok(Math.abs(history.strokesAt(1)[0].points[0].y - 2) < 1e-9);
+});

@@ -235,7 +235,29 @@ export class StrokeHistory {
     }
   }
 
-  /** 页序是否落在已记录的页范围内。 */
+
+  /** 使用浮点坐标投影到新画布，保留重做栈并避免逐次取整。 */
+  rescale(scaleX: number, scaleY: number): void
+  {
+    if (!Number.isFinite(scaleX) || !Number.isFinite(scaleY) || scaleX <= 0 || scaleY <= 0)
+    {
+      return;
+    }
+    for (const history of [this.pages, this.redoPages])
+    {
+      for (const strokes of history)
+      {
+        for (const stroke of strokes)
+        {
+          for (const point of stroke.points)
+          {
+            point.x *= scaleX;
+            point.y *= scaleY;
+          }
+        }
+      }
+    }
+  }
   private hasPage(pageIndex: number): boolean {
     return isPageNumber(pageIndex) && pageIndex < this.pages.length;
   }

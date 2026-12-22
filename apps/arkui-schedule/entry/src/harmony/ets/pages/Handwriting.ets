@@ -1,48 +1,3 @@
-/**
- * 手写板页面（**仅 HarmonyOS**，只在鸿蒙清单 `entry/src/harmony/resources/base/profile/main_pages.json` 登记）。
- *
- * 契约：BRIEF §3.2、`docs/CONTRACT.md` §3.4 + 「区域框内不做 OCR，只保存原图」。
- *
- * 流程：逐页书写（画笔 / 橡皮 / 手动框，笔宽 5 档、颜色 5 色、撤销重做按页）→
- * **全部写完**后点「完成」→ OcrBatchManager 两阶段处理：
- *   阶段 A：按页序逐页「切页 → 截图 → 落盘 attachments/<sha256>.png」（**原始截图**，含框内内容）；
- *   阶段 B：有框的页先把框内填白 → 二次截图 → 只对遮罩图 OCR；正文对应位置插入区域占位符；
- * 最后 0→N 拼接到 `AppStorage['handwriting.result']` 并 `router.back()`。
- *
- * 2026-11-15 UI 定版（用户逐条确认）——**9 个位置**：
- * ```
- * 竖屏顶部横排： [笔形▾] [粗细▾] [颜色▾] [橡皮] [手动框] [撤销] [重做] [− n/m +] [完成]
- * 横屏左侧竖排： 同序自上而下（rail ≤56vp，「完成」贴底）
- * ```
- * 2026-11-15 真机缺陷修复（第二轮，Lead 定版）：
- * - 笔形/粗细/颜色按钮改成**图标 + ▾**（不再显示「钢」「粗」「色」单字，真机被截断）；
- * - 每个控件 `minWidth ≥44vp`、`height 40vp`、`flexShrink(0)`，`Text` 一律 `maxLines(1)` +
- *   `textOverflow(TextOverflow.None)`，**禁止省略号**；整行仍是横向 `Scroll`（溢出滚动、不加高）；
- * - 二级面板改成**竖向列表**：笔形「图标 + 名称 + ✓」、粗细「圆点 + 数值 + ✓」、颜色「色块 + 名称 + ✓」，
- *   行高 44vp（用户原话：粗细微菜单「5 个选项空白」= 旧实现只画了空 Text 没画圆点）；
- * - 禁用态**不再整体降透明度**（用户反馈「-」看不见）：只改文字/图标颜色，控件本体保持不透明；
- * - 「完成」实底品牌蓝 + 白字、`minWidth 64vp`、`flexShrink(0)`（真机被省略号截断）；
- * - 面板开合打 `[hw] panel open=...` 日志，便于 `hilog | grep '[hw]'` 自证（Popup 不一定进 `ui layout`）。
- *
- * 2026-11-16 尺寸定版（**按屏比例自适应**，详见 `model/toolbarMetrics.ts`）：
- * - 上面那些写死的 48 / 72 / 44 / 40 全部作废：工具条控件的**宽/高/间距/图标/字号**改为从
- *   `toolbarMetrics(视口宽, 视口高, 横屏?)` 取（竖屏 `barThickness`=顶部条高度、横屏=rail 宽度）；
- * - 分页区**放宽**：`−`/`+`、`‹`/`›` 每半 ≥44vp、`1/1` 格 ≥64vp、格间距 = `max(8vp, metrics.gap)`；
- * - 放不下就折行、**不压缩控件**：竖屏顶部条一屏排完 9 项，极窄屏折成两行；
- *   横屏 rail 中段竖向 Scroll（「完成」永远固定）；
- * - 页面侧只读派生方法（`barThickness()/itemSize()/controlGap()/iconSize()/toolbarFontSize()`），
- *   两套布局的组件树结构保持恒定。
- *
- * 2026-11-18 真机缺陷修复（用户报的三条，见 `docs/UI-DESIGN.md` §9）：
- * - 竖屏顶部条**删掉横向 Scroll**（工具项被滚出屏幕 = 用户以为按钮没了），9 项一屏排完，
- *   极窄屏（<640vp 或实算放不下）折成**两行**，绝不用滚动；
- * - 「仅手写笔输入」开关从设置页搬到**笔迹面板「更多」**二级菜单，切换即落盘并立刻生效；
- * - 撤销/重做按钮改成 `Row` + `.onClick`（不是裸 `Text`），禁用时仍可点并 toast 说明，
- *   `onStatsChange → touchUi()` 保证撤销栈一变工具条就重建。
- *
- * 布局不用 `if/else` 切横竖屏（会重建 `HandwritingPager`，画布已画的像素会丢）：
- * rail 宽度、顶部条高度随 `landscape` 变化，组件树结构保持恒定。
- */
 import { promptAction, router } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -59,6 +14,9 @@ import {
   MAX_HANDWRITING_PAGES
 } from '../handwriting/HandwritingPager';
 import { OcrBatchManager } from '../ocr/OcrBatchManager';
+import type { OcrBatchResult } from '../ocr/OcrBatchManager';
+import { buildArchivedAttachmentRefs, buildImageAttachmentRefs } from '../model/attachments';
+import type { PageShotRef } from '../model/attachments';
 import { attachmentStore } from '../services/attachmentStore';
 import { draftStore } from '../services/draftStore';
 import { settingsStore } from '../services/settingsStore';
@@ -75,10 +33,7 @@ import { isSystemDark } from '../common/themeApply';
 import type { Stroke } from '../model/strokeHistory';
 import {
   DRAFT_KEY_DEFAULT,
-  DRAFT_MAX_BYTES,
-  DRAFT_MAX_PAGES,
   DRAFT_VERSION,
-  fitDraftToLimits,
   fromDraftBoxes,
   fromDraftStrokes,
   hasContent,
@@ -88,7 +43,7 @@ import {
   toDraftBoxes,
   toDraftStrokes
 } from '../model/draft';
-import type { DraftDoc, DraftPage } from '../model/draft';
+import type { DraftDoc, DraftPage, DraftParseResult } from '../model/draft';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN, isLandscapeSize } from '../common/uiTokens';
 import { TYPE, LEADING, CORNER } from '../common/visual';
 import { toolbarMetrics } from '../model/toolbarMetrics';
@@ -98,17 +53,11 @@ import type { Attachment } from '../model/types';
 import { IMAGE_MAX_BYTES, IMAGE_MAX_SIDE, TABLE_DEFAULT_LINES, addEmptyPage, bringToFront, clampTableLines, countObjects, deleteObject, findObject, hitTest, imageEntryName, imageObjectRefs, imageRectFor, makePageObject, moveObject, objectsOfPage, removePageObjects, replaceObject, resizeObject, serializePageObjects, setObjectsOfPage, tableRect } from '../model/pageObjects';
 import type { ImageObjectRef, NormalizedRect, ObjectsByPage, PageObject } from '../model/pageObjects';
 import { canOcrTable, objectsToMask, tableOcrEnabled, tablePlaceholder } from '../model/tableOcr';
-import { imageObjectFromSelection } from '../model/pageObjects';
+import { imageObjectFromSelection, parsePageObjectsDoc } from '../model/pageObjects';
 import type { SelectionImagePlan } from '../model/pageObjects';
 import type { TableCellTask, TableOcrResult } from '../ocr/OcrBatchManager';
 import { objectPlaceholder, sortObjectsByPosition } from '../model/pageObjects';
 import type { SavedImage } from '../services/attachmentStore';
-
-/** `archiveDay` 的入参形状（显式接口：ArkTS 禁止内联对象类型）。 */
-interface ArchivePage {
-  sha256: string;
-  pageIndex: number;
-}
 
 /** 插入图片的 JPEG 质量：先 90（清晰），体积仍超 5MB 再降到 60。 */
 const IMAGE_JPEG_QUALITY: number = 90;
@@ -128,12 +77,7 @@ const IMAGE_JPEG_LOW_QUALITY: number = 60;
  */
 /** 横屏 rail 底色（比画布浅一点，与内容区分开；不用投影）。 */
 const RAIL_BG: string = '#F7F9FB';
-/**
- * 「完成」最小宽度（vp）——定版要求 ≥64vp（真机上曾被省略号截断）。
- *
- * 实际宽度 = `max(该下限, metrics.itemSize)`：小屏守住 64、大屏与控制齐平。
- */
-const FINISH_MIN_WIDTH: number = 64;
+const FINISH_MIN_WIDTH: number = 104;
 /**
  * 分页区单元格的硬下限（vp）：`−`/`+`、`‹`/`›` **每半边 ≥44vp**，
  * `1/1` 页码格 ≥64vp（用户定版：分页区要「放宽」，不许再压成 36vp 的小格）。
@@ -204,8 +148,7 @@ const CONFIRM_SECOND: number = 2;
 const DRAFT_SAVE_DEBOUNCE_MS: number = 2000;
 /** 草稿提示文案（用户可见，别写内部术语）。 */
 const DRAFT_TOAST_RESTORED: string = '已恢复上次未完成的手迹';
-const DRAFT_TOAST_TOO_LARGE: string = '草稿过大，已只保留前 10 页';
-const DRAFT_TOAST_SAVE_FAILED: string = '暂存失败，退出后可能丢失这次手迹';
+const DRAFT_TOAST_SAVE_FAILED: string = '暂存失败，请检查存储空间或减少内容后重试。手写板已保留。';
 
 /** 归一化坐标点（拖拽起点、触摸换算共用，避免 ArkTS 禁止的"对象字面量当类型"）。 */
 interface NormPoint {
@@ -241,6 +184,16 @@ struct Handwriting {
   /** 「插入 → 表格」面板里的行列选择（1..10，默认 3×3）。 */
   /** OCR 进度文案（表格逐格识别时显示在状态行）。 */
   @State ocrProgress: string = '';
+  @State restoring: boolean = true;
+  @State restoreProblem: string = '';
+  @State previewText: string = '';
+  private previewRaw: string = '';
+  private stagedRefs: Attachment[] = [];
+  private stagedDraft: string = '';
+  private stagedObjects: string = '';
+  private draftDirty: boolean = false;
+  private localRestored: boolean = false;
+  private imageGeneration: number = 0;
   @State insertRows: number = TABLE_DEFAULT_LINES;
   @State insertCols: number = TABLE_DEFAULT_LINES;
   /** 当前选中的对象 id（'' = 没选中）；选中态画品牌色描边 + 手柄 + ×。 */
@@ -292,12 +245,6 @@ struct Handwriting {
   private pendingDraft: DraftDoc | null = null;
   /** 是否已经完成过一次草稿恢复（避免每次 onAreaChange 都重放）。 */
   private draftApplied: boolean = false;
-  /**
-   * 「完成」且 OCR 成功后置 true：本页不再写草稿。
-   *
-   * 否则 `discardDraft()` 删掉草稿后，紧接着的 `aboutToDisappear()` 又会从画布
-   * 重新生成一份存回去 —— 用户下次进来就会看到「已经识别过了的手迹」还在。
-   */
   private draftClosed: boolean = false;
 
   // ------------------------------------------------------------------ 工具条尺寸（按视口比例自适应）
@@ -355,7 +302,8 @@ struct Handwriting {
     const forThreeLabels: number = metrics.fontSize * 3 + SPACING.xs;
     let width: number = Math.max(metrics.barThickness, forThreeLabels);
     width = Math.max(width, this.pagerCellWidth());
-    return Math.max(width, this.pagerLabelWidth());
+
+    return Math.max(width, this.pagerLabelWidth(), this.finishWidth());
   }
 
   /** 横屏 rail 容器宽度（含 1vp 分割线；竖屏为 0）。 */
@@ -435,7 +383,8 @@ struct Handwriting {
   /** 分页区 `1/1` 页码格宽度（vp）：**≥64vp**。 */
   private pagerLabelWidth(): number {
     const metrics: ToolbarMetrics = this.metrics();
-    return Math.max(PAGER_LABEL_MIN, metrics.itemSize * 1.1);
+
+    return Math.max(PAGER_LABEL_MIN, metrics.itemSize * 1.1, metrics.fontSize * 5.5);
   }
 
   /** 分页区「三格 + 两个间距」的总宽（vp，竖屏判断放不放得下用）。 */
@@ -450,9 +399,9 @@ struct Handwriting {
    * 要么两行（`topBarTwoRows()`），分页组永远在可视区内。保留此注释只为说明历史原因。
    */
 
-  /** 「完成」按钮宽度（vp）：≥64vp，且不小于控件边长。 */
-  private finishWidth(): number {
-    return Math.max(FINISH_MIN_WIDTH, this.itemSize());
+  private finishWidth(): number
+  {
+    return Math.max(FINISH_MIN_WIDTH, this.itemSize(), this.toolbarFontSize() * 4 + 2 * SPACING.sm);
   }
 
   aboutToAppear(): void {
@@ -477,18 +426,29 @@ struct Handwriting {
     this.clearDraftTimer();
     // 兜底再存一次（正常情况下退出按钮/返回键已经存过了）
     this.saveDraftNow(false);
+    this.releaseObjectImages();
     if (this.manager !== null) {
       this.manager.cancel();
       this.manager = null;
     }
   }
 
-  /** 系统返回 / 侧滑返回：与「‹」按钮走同一条路径（先存草稿再放行）。 */
-  onBackPress(): boolean {
-    this.clearDraftTimer();
-    this.saveDraftNow(false);
-    // 返回 false = 仍按系统默认行为退出页面（此时草稿已落盘）
-    return false;
+  onBackPress(): boolean
+  {
+    if (this.busy)
+    {
+      this.cancelOperation();
+    }
+    else if (this.previewText.length > 0)
+    {
+      this.dismissPreview();
+    }
+    else
+    {
+      this.exitWritingBoard();
+    }
+
+    return true;
   }
 
   // ------------------------------------------------------------------ 仅手写笔输入（缺陷 1 / 2）
@@ -613,65 +573,83 @@ struct Handwriting {
   }
 
   /** 把当前分页状态打包成草稿（笔迹点在这里归一化）。 */
-  private buildDraftDoc(): DraftDoc | null {
+  private buildDraftDoc(): DraftDoc | null
+  {
     const w: number = this.pagerState.canvasW;
     const h: number = this.pagerState.canvasH;
-    if (!isUsableCanvas(w, h)) {
+    const pages: DraftPage[] = [];
+    const ids: string[] = this.pagerState.pageIds;
+
+    if (!isUsableCanvas(w, h) || ids.length !== this.pageTotal())
+    {
       return null;
     }
-    const pages: DraftPage[] = [];
-    const count: number = this.pageTotal();
-    for (let index = 0; index < count; index++) {
+    for (let index = 0; index < ids.length; index++)
+    {
       const strokes: Stroke[] = this.pagerState.history.strokesAt(index);
-      const ids: string[] = this.pagerState.pageIds;
+
       pages.push({
-        id: index < ids.length ? ids[index] : `p${index + 1}`,
+        id: ids[index],
         strokes: toDraftStrokes(strokes, w, h),
         boxes: toDraftBoxes(this.pagerState.regionsAt(index))
       });
     }
+
     return {
       version: DRAFT_VERSION,
       draftKey: this.draftKey,
       canvas: { w: w, h: h },
       current: this.pageIndex(),
       pages: pages,
+      pageObjects: this.hasAnyObject() ? serializePageObjects(this.objectsByPage) : '',
       updatedAt: Date.now()
     };
   }
 
-  /**
-   * 立即把草稿写盘（同步，几百 KB 级别）。
-   *
-   * - 没有内容就不写（避免留下一份空草稿把下次进入搞成「恢复了空白」）；
-   * - 超 10 页 / 2MB 由 `fitDraftToLimits` 裁掉多余页并 toast 一次；
-   * - `notifyFailure = true` 时失败才 toast（退出路径上静默，不挡用户离开）。
-   */
-  private saveDraftNow(notifyFailure: boolean): void {
-    if (this.draftClosed) {
-      return;
+  private saveDraftNow(notifyFailure: boolean): boolean
+  {
+    if (this.draftClosed || !this.draftDirty)
+    {
+      return true;
     }
-    const doc: DraftDoc | null = this.buildDraftDoc();
-    if (doc === null || !hasContent(doc)) {
-      return;
-    }
-    const encoded = fitDraftToLimits(doc, DRAFT_MAX_PAGES, DRAFT_MAX_BYTES);
-    if (encoded.trimmed) {
-      promptAction.showToast({ message: DRAFT_TOAST_TOO_LARGE, duration: 3000 });
-    }
-    try {
-      draftStore.saveDraftSync(this.draftKey, encoded.json);
-      console.info(`[hw] draft saved key=${this.draftKey} pages=${encoded.pages} bytes=${encoded.bytes}`);
-    } catch (error) {
-      console.error(`[hw] draft save failed: ${describeError(error)}`);
-      if (notifyFailure) {
-        promptAction.showToast({ message: DRAFT_TOAST_SAVE_FAILED, duration: 4000 });
+    try
+    {
+      const doc: DraftDoc | null = this.buildDraftDoc();
+
+      if (doc === null)
+      {
+        throw new Error('画布未就绪');
       }
+      if (!hasContent(doc))
+      {
+        draftStore.deleteDraftSync(this.draftKey);
+      }
+      else
+      {
+        draftStore.saveDraftSync(this.draftKey, JSON.stringify(doc));
+      }
+      this.draftDirty = false;
+
+      return true;
+    }
+    catch
+    {
+      if (notifyFailure)
+      {
+        promptAction.showToast({ message: DRAFT_TOAST_SAVE_FAILED, duration: 3500 });
+      }
+
+      return false;
     }
   }
 
   /** 安排一次防抖保存（抬笔 2s 后、或页/框变化后触发）。 */
   private scheduleDraftSave(): void {
+    if (this.restoring || this.restoreProblem.length > 0 || this.draftClosed || this.busy)
+    {
+      return;
+    }
+    this.draftDirty = true;
     this.clearDraftTimer();
     this.draftTimer = setTimeout(() => {
       this.draftTimer = -1;
@@ -686,144 +664,205 @@ struct Handwriting {
     }
   }
 
-  /** 进入页面时读草稿：有就等画布就绪后恢复（归一化重投影），坏文件直接删掉。 */
-  private async restoreDraft(): Promise<void> {
-    try {
-      await scheduleStore.ensureReady(getContext(this) as common.UIAbilityContext);
-    } catch (error) {
-      console.error(`[hw] draft restore skipped: ${describeError(error)}`);
-      return;
-    }
-    let text: string = '';
-    try {
-      text = draftStore.readDraftSync(this.draftKey);
-    } catch (error) {
-      console.error(`[hw] draft read failed: ${describeError(error)}`);
-      return;
-    }
-    const parsed = parseDraft(text, this.draftKey);
-    if (parsed.reason === 'empty') {
-      return;
-    }
-    if (!parsed.ok) {
-      // 损坏：删掉坏文件，页面照常空白进入
-      try {
-        draftStore.deleteDraftSync(this.draftKey);
-        console.info(`[hw] draft corrupt, removed key=${this.draftKey}`);
-      } catch (error) {
-        console.error(`[hw] draft corrupt, remove failed: ${describeError(error)}`);
+  /** 以最近版本为准，发现坏档时保留原文件并阻止空白画布覆盖。 */
+  private async restoreDraft(): Promise<void>
+  {
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    let local: DraftParseResult;
+    let source: DraftParseResult;
+
+    try
+    {
+      await scheduleStore.ensureReady(context);
+      await attachmentStore.ensureReady(context);
+      if (this.draftClosed)
+      {
+        return;
       }
-      return;
+      local = parseDraft(draftStore.readDraftSync(this.draftKey), this.draftKey);
+      source = parseDraft(AppStorage.get<string>('handwriting.sourceDraft'), this.draftKey);
+
+      if ((!local.ok && local.reason !== 'empty') || (!source.ok && source.reason !== 'empty' && !local.ok))
+      {
+        this.restoreProblem = local.reason === 'limit' || source.reason === 'limit' ?
+          '手写内容超出 4096 页或 64 MB 限制，原件已保留。' : '手写内容损坏，未覆盖原件。';
+
+        return;
+      }
+      if (!local.ok && !source.ok)
+      {
+        this.restoring = false;
+        this.pagerState.inputBlocked = false;
+
+        return;
+      }
+      this.localRestored = local.ok && (!source.ok || local.doc.updatedAt >= source.doc.updatedAt);
+      this.pendingDraft = this.localRestored ? local.doc : source.doc;
+      this.applyPendingDraft();
     }
-    this.pendingDraft = parsed.doc;
-    this.applyPendingDraft();
+    catch
+    {
+      this.restoreProblem = '无法打开手写内容，原件已保留。请检查本机存储后重试。';
+    }
   }
 
-  /**
-   * 把已读到的草稿落到画布上。
-   *
-   * 必须等画布量出尺寸：草稿里是归一化点，要用**当前**画布宽高重投影
-   * （旋转/换尺寸后位置才对）。这套换算与框选 `RegionBox` 完全一致。
-   */
-  private applyPendingDraft(): void {
+  private applyPendingDraft(): void
+  {
     const doc: DraftDoc | null = this.pendingDraft;
-    if (doc === null || this.draftApplied) {
-      return;
-    }
     const w: number = this.pagerState.canvasW;
     const h: number = this.pagerState.canvasH;
-    if (!isUsableCanvas(w, h)) {
+
+    if (doc === null || this.draftApplied || !isUsableCanvas(w, h) || this.draftClosed)
+    {
       return;
     }
     this.draftApplied = true;
     this.pendingDraft = null;
+    try
+    {
+      const ids: string[] = doc.pages.map((page: DraftPage) => page.id);
+      const boxes: RegionBox[][] = doc.pages.map((page: DraftPage) => fromDraftBoxes(page.boxes));
+      const objects: string = doc.pageObjects ?? '';
+      const parsed: ObjectsByPage = parsePageObjectsDoc(objects).pages;
+      const stableIds: Set<string> = new Set<string>(ids);
 
-    // 页数：先补到草稿页数（`PageBook` 只提供「追加」的公开操作）
-    const target: number = doc.pages.length;
-    while (this.pagerState.pages < target) {
-      if (!this.pagerState.addPage()) {
-        break;
+      if (objects.length > 0 && countObjects(parsed) === 0)
+      {
+        throw new Error('对象数据无效');
+      }
+      for (const id of Object.keys(parsed))
+      {
+        if (!stableIds.has(id))
+        {
+          throw new Error('对象所属页面缺失');
+        }
+      }
+      if (!this.pagerState.restorePages(ids, boxes))
+      {
+        throw new Error('页号无效');
+      }
+      for (let index = 0; index < doc.pages.length; index++)
+      {
+        const strokes: Stroke[] = fromDraftStrokes(doc.pages[index].strokes, w, h);
+
+        for (const stroke of strokes)
+        {
+          this.pagerState.history.push(index, stroke);
+        }
+      }
+      this.objectsByPage = parsed;
+      this.pagerState.jumpTo(doc.current);
+      this.replayCurrentPage();
+      this.onPageSwitched();
+      this.restoring = false;
+      this.pagerState.inputBlocked = false;
+      if (this.localRestored)
+      {
+        promptAction.showToast({ message: DRAFT_TOAST_RESTORED, duration: 1800 });
       }
     }
-    for (let index = 0; index < doc.pages.length && index < this.pagerState.pages; index++) {
-      const page: DraftPage = doc.pages[index];
-      const strokes: Stroke[] = fromDraftStrokes(page.strokes, w, h);
-      this.pagerState.clearPageHistory(index);
-      for (let step = 0; step < strokes.length; step++) {
-        this.pagerState.history.push(index, strokes[step]);
-      }
-      this.pagerState.setRegions(index, fromDraftBoxes(page.boxes));
+    catch
+    {
+      this.restoreProblem = '手写页或插入对象无法完整恢复，原件已保留。';
     }
-    this.pagerState.jumpTo(doc.current);
+  }
+
+  private replayCurrentPage(): void
+  {
     const replay = this.pagerState.replayAllImpl;
-    if (replay !== null) {
+
+    if (replay !== null)
+    {
       replay();
     }
     this.touchUi();
-    if (hasContent(doc)) {
-      promptAction.showToast({ message: DRAFT_TOAST_RESTORED, duration: 2500 });
-      console.info(
-        `[hw] draft restored key=${this.draftKey} pages=${doc.pages.length} current=${doc.current + 1}`
-      );
-    }
   }
 
-  /** 「完成」且 OCR 成功：草稿作废（失败要保留，让用户能重试）。 */
-  private discardDraft(): void {
-    this.clearDraftTimer();
-    this.pendingDraft = null;
-    // 关掉后续保存（否则离开页面时 aboutToDisappear 会把刚删的草稿又写回去）
-    this.draftClosed = true;
-    try {
-      draftStore.deleteDraftSync(this.draftKey);
-      console.info(`[hw] draft cleared key=${this.draftKey}`);
-    } catch (error) {
-      console.error(`[hw] draft clear failed: ${describeError(error)}`);
+  /** 插图跟随记录保存时才进入共享媒体，此处只查找源文件或已有记录图片。 */
+  private imagePath(sha: string): string
+  {
+    const local: string = attachmentStore.sourcePath(sha);
+    const params: Record<string, string> = router.getParams() as Record<string, string>;
+    const original: string = params?.['sourceDate'] ?? '';
+    let path: string = fs.accessSync(local) ? local : attachmentStore.mediaPath(this.resolveRecordDateKey(), sha);
+
+    if (!fs.accessSync(path) && /^\d{4}-\d{2}-\d{2}$/.test(original))
+    {
+      path = attachmentStore.mediaPath(original, sha);
     }
+
+    if (!fs.accessSync(path))
+    {
+      throw new Error('插图文件缺失');
+    }
+
+    return path;
   }
 
-  /**
-   * 把本次的**页截图与插入的图片**写进共享时间线媒体（`timeline/<date>/media/<sha16>.jpg`），
-   * 并返回带 `archive/entry` 的兼容引用（`archive/entry` 只服务旧 zip 的读取回退）。
-   *
-   * - 日期取路由参数 `date`（Edit 侧传记录日期），读不到就退回今天；
-   * - 页截图先写、插图后写：插图**不按页折叠**（一页可以有多张，见
-   *   `model/attachments.buildImageAttachmentRefs()`），落点与去重口径与页截图完全相同；
-   * - 写不进共享媒体（桥未就绪 / 写失败）→ **不影响完成**：返回**已经归档成功的那些**引用
-   *   （页截图成功就带归档引用；失败的插图不会被引用，避免记录里出现落不了地的 `media[]`），
-   *   并 toast 说明失败。**不**承诺「下次完成会自动重试」——重开记录没有插图/页对象的重载路径，
-   *   这句承诺代码证明不了（REVIEW-b30 F5）。
-   */
-  private async archiveAttachments(items: Attachment[], images: ImageObjectRef[]): Promise<Attachment[]> {
-    if (items.length === 0 && images.length === 0) {
-      return items;
-    }
-    const dateKey: string = this.resolveRecordDateKey();
-    let pages: Attachment[] = items;
-    try {
-      const packed: Attachment[] = await attachmentStore.archiveDay(
-        dateKey,
-        items.map((item: Attachment) => {
-          const page: ArchivePage = { sha256: item.sha256, pageIndex: item.pageIndex };
-          return page;
-        })
-      );
-      pages = packed.length > 0 ? packed : items;
-      if (images.length === 0) {
-        return pages;
+  private releaseObjectImages(): void
+  {
+    this.imageGeneration++;
+    this.objectImages.forEach((pixel: image.PixelMap) =>
+    {
+      this.releasePixelSafely(pixel);
+    });
+    this.objectImages.clear();
+  }
+
+  private async loadCurrentImages(): Promise<void>
+  {
+    const generation: number = this.imageGeneration;
+    const objects: PageObject[] = this.currentObjects();
+
+    for (const object of objects)
+    {
+      if (generation !== this.imageGeneration)
+      {
+        return;
       }
-      const pictures: Attachment[] = await attachmentStore.archiveImageRefs(
-        dateKey,
-        images.map((image: ImageObjectRef) => {
-          const page: ArchivePage = { sha256: image.sha256, pageIndex: image.pageIndex };
-          return page;
-        })
-      );
-      return pages.concat(pictures);
-    } catch (error) {
-      console.error(`[hw] archive media failed: ${describeError(error)}`);
-      promptAction.showToast({ message: '手迹已保存，共享媒体写入失败', duration: 3000 });
-      return pages;
+      if (object.kind !== 'image' || this.objectImages.has(object.id))
+      {
+        continue;
+      }
+      try
+      {
+        const file: fs.File = fs.openSync(this.imagePath(object.sha256 ?? ''), fs.OpenMode.READ_ONLY);
+        let source: image.ImageSource | null = null;
+
+        try
+        {
+          const active: image.ImageSource = image.createImageSource(file.fd);
+          let pixel: image.PixelMap;
+
+          source = active;
+          pixel = await active.createPixelMap();
+
+          if (generation !== this.imageGeneration || this.objectImages.has(object.id))
+          {
+            this.releasePixelSafely(pixel);
+          }
+          else
+          {
+            this.objectImages.set(object.id, pixel);
+            this.redrawObjects();
+          }
+        }
+        finally
+        {
+          fs.closeSync(file);
+          if (source !== null)
+          {
+            await source.release();
+          }
+        }
+      }
+      catch
+      {
+        if (generation === this.imageGeneration)
+        {
+          promptAction.showToast({ message: '有插图无法打开，原有引用已保留。', duration: 2500 });
+        }
+      }
     }
   }
 
@@ -945,11 +984,14 @@ struct Handwriting {
     return map;
   }
 
-  /** 「‹」退出：存草稿 → 返回上一页（不二次确认）。 */
-  private exitWritingBoard(): void {    this.clearDraftTimer();
-    this.saveDraftNow(false);
-    console.info(`[hw] exit key=${this.draftKey}`);
-    // 上一次完成留下的标记不能沿用到「退出」路径（退出 = 明确不保存）。
+  private exitWritingBoard(): void
+  {
+    this.clearDraftTimer();
+    if (this.busy || !this.saveDraftNow(true))
+    {
+      return;
+    }
+    this.draftClosed = true;
     AppStorage.setOrCreate<string>('handwriting.autosave', '');
     router.back();
   }
@@ -1211,10 +1253,6 @@ struct Handwriting {
       taken = true;
       this.insertImageAt(saved.sha256, saved.entry, width, height);
       console.info(`[hw] insert ok id=image-${saved.sha256.slice(0, 8)}`);
-      // mod-app-no-devices-media-write：不再把插图 zipUpsert 进 devices/<id>/attachments/<date>.zip。
-      // 那张 zip 没有任何读者（条目名 image-<sha8>.<ext> 不被 parseZipEntryName 接受，导出走 media.zip）。
-      // mod-app-inserted-image-media：插图字节先留在本机 attachments-src/（第 ⑤ 步），点「完成」时
-      // 由 `archiveAttachments()` 复制进共享媒体并被记录的 `media[]` 索引 —— 别的设备因此也能拿到。
     } finally {
       if (file !== null) {
         try {
@@ -1358,6 +1396,7 @@ struct Handwriting {
     if (this.pagerState.insertPageAfterCurrent()) {
       console.info(`[hw] page insert after, now=${this.pagerState.current + 1}/${this.pagerState.pages}`);
       this.logPageState('insert');
+      this.onPageSwitched();
       this.touchUi();
       this.scheduleDraftSave();
     }
@@ -1391,112 +1430,227 @@ struct Handwriting {
         this.selectedObjectId = '';
         console.info(`[hw] page deleted ${pageNo}, pages=${this.pagerState.pages}`);
         this.logPageState('delete');
+        this.onPageSwitched();
         this.touchUi();
         this.scheduleDraftSave();
       }
     }
   }
 
-  // ------------------------------------------------------------------ 完成（统一识别）
+  /** 等目标页的画布完成挂载和笔迹回放，再截取这一页。 */
+  private async preparePage(pageIndex: number): Promise<void>
+  {
+    const id: string = this.pagerState.pageIds[pageIndex];
+    const manager: OcrBatchManager | null = this.manager;
+    const deadline: number = Date.now() + 3500;
 
-  /**
-   * 截图前把目标页切到前台并等一帧（只有当前页完全可见，截图才完整）。
-   * 必须走 `jumpTo`：直接改 `current` 会让 PageBook 账本与 UI 不同步。
-   * 这一帧同时覆盖「区域填白后画布重绘」，保证二次截图拿到填白后的画面。
-   */
-  private async preparePage(pageIndex: number): Promise<void> {
-    if (this.pagerState.current !== pageIndex) {
+    if (manager === null || manager.isCancelled())
+    {
+      throw new Error('已取消');
+    }
+    if (this.pagerState.current !== pageIndex)
+    {
       this.pagerState.jumpTo(pageIndex);
     }
-    // 切页只走 pagerState.jumpTo（真相源），不再维护本地副本
-    await new Promise<void>((resolve) => {
-      setTimeout(() => {
-        resolve();
-      }, 80);
+    while (this.pagerState.readyPageId !== id && Date.now() < deadline && !manager.isCancelled())
+    {
+      await new Promise<void>((resolve) =>
+      {
+        setTimeout(resolve, 20);
+      });
+    }
+    await new Promise<void>((resolve) =>
+    {
+      setTimeout(resolve, 80);
     });
+    if (manager.isCancelled() || this.currentPageId() !== id || this.pagerState.readyPageId !== id)
+    {
+      throw new Error('页面尚未就绪');
+    }
   }
 
-  private async finish(): Promise<void> {
-    if (this.busy) {
+  private packRefs(items: Attachment[], ids: string[]): Attachment[]
+  {
+    const date: string = this.resolveRecordDateKey();
+    const images: ImageObjectRef[] = imageObjectRefs(this.objectsByPage, ids);
+    const pages: PageShotRef[] = [];
+    const pictures: PageShotRef[] = [];
+
+    if (items.length !== ids.length)
+    {
+      throw new Error('手写页保存不完整');
+    }
+    for (let page = 0; page < ids.length; page++)
+    {
+      const item: Attachment = items[page];
+
+      if (item.pageIndex !== page)
+      {
+        throw new Error('手写页顺序无效');
+      }
+      pages.push({ sha256: item.sha256, pageIndex: page });
+    }
+    for (const item of images)
+    {
+      this.imagePath(item.sha256);
+      pictures.push({ sha256: item.sha256, pageIndex: item.pageIndex });
+    }
+
+    return buildArchivedAttachmentRefs(pages, date).concat(buildImageAttachmentRefs(pictures, date));
+  }
+
+  private handoff(body: string, raw: string): void
+  {
+    if (this.stagedDraft.length === 0 || this.stagedRefs.length === 0 || this.draftClosed)
+    {
+      return;
+    }
+    try
+    {
+      AppStorage.setOrCreate<string>('handwriting.savedDraft', this.stagedDraft);
+      AppStorage.setOrCreate<string>('handwriting.attachments', JSON.stringify(this.stagedRefs));
+      AppStorage.setOrCreate<string>('handwriting.pageObjects', this.stagedObjects);
+      AppStorage.setOrCreate<string>('handwriting.result', body);
+      AppStorage.setOrCreate<string>('handwriting.ocrText', raw);
+      AppStorage.setOrCreate<string>('handwriting.autosave', '1');
+      this.draftClosed = true;
+      router.back();
+    }
+    catch
+    {
+      this.draftClosed = false;
+      AppStorage.setOrCreate<string>('handwriting.autosave', '');
+      AppStorage.setOrCreate<string>('handwriting.savedDraft', '');
+      promptAction.showToast({ message: '返回编辑页失败，已保留本机草稿，请重试。', duration: 3000 });
+    }
+  }
+
+  private dismissPreview(): void
+  {
+    this.previewText = '';
+    this.previewRaw = '';
+    this.stagedRefs = [];
+    this.stagedDraft = '';
+    this.stagedObjects = '';
+    this.pagerState.inputBlocked = false;
+  }
+
+  private cancelOperation(): void
+  {
+    if (this.manager !== null)
+    {
+      this.manager.cancel();
+      this.ocrProgress = '正在取消…';
+    }
+  }
+
+  private async finish(recognize: boolean = false): Promise<void>
+  {
+    const ids: string[] = this.pagerState.pageIds.slice();
+    const current: number = this.pageIndex();
+    let doc: DraftDoc | null = null;
+    let manager: OcrBatchManager | null = null;
+    let saved: boolean = false;
+    let result: OcrBatchResult;
+    let markdowns: Map<string, string>;
+
+    if (this.busy || this.restoring || this.draftClosed || this.previewText.length > 0)
+    {
       return;
     }
     this.closeOverlays();
-    try {
-      await attachmentStore.ensureReady(getContext(this) as common.UIAbilityContext);
-    } catch (error) {
-      promptAction.showToast({ message: `附件存储初始化失败：${describeError(error)}`, duration: 5000 });
-      return;
-    }
-    // 按页序取截图 id（稳定页 id：插页/删页后 id 不漂移）
-    const ids: string[] = this.pagerState.snapshotIds(HANDWRITING_PAGE_ID_PREFIX);
-    const pageRegions: RegionBox[][] = this.pagerState.regionsList();
-    // 插入对象（框/图片/表格）也要填白：合并到每页的遮罩矩形里，框内内容不送 OCR
-    const maskRegions: RegionBox[][] = this.mergeObjectMasks(pageRegions, ids);
-    let regionTotal: number = 0;
-    for (let index = 0; index < maskRegions.length; index++) {
-      regionTotal += maskRegions[index].length;
-    }
-    const manager = new OcrBatchManager({
-      snapshotIds: ids,
-      pageRegions: maskRegions,
-      store: attachmentStore,
-      preparePage: (pageIndex: number) => this.preparePage(pageIndex),
-      // 区域填白由子组件实现（pager 持有画布上下文），这里只转调注册好的实现
-      maskPage: (pageIndex: number, regions: RegionBox[]) => this.pagerState.maskPage(pageIndex, regions),
-      // 表格逐格识别任务（仅 ocrEnabled 的表格；矩形是**画布区域**归一化坐标（与落盘 JPEG 同基准））
-      tableTasks: this.collectTableTasks(ids),
-      onProgress: (message: string, ratio: number) => {
-        this.ocrProgress = message;
-      }
-    });
-    this.manager = manager;
+    this.clearDraftTimer();
+    this.pagerState.inputBlocked = true;
     this.busy = true;
-    promptAction.showToast({ message: `正在保存 ${ids.length} 页原图并识别…`, duration: 2000 });
-    try {
-      const result = await manager.run();
-      if (result.cancelled) {
-        promptAction.showToast({ message: '已取消识别：已落盘的附件保留在设备目录中', duration: 3000 });
+    this.ocrProgress = '正在暂存手写…';
+    try
+    {
+      doc = this.buildDraftDoc();
+      if (doc === null || !hasContent(doc))
+      {
+        promptAction.showToast({ message: '请先书写或插入内容。', duration: 1800 });
+
         return;
       }
-      // 正文：每页「识别文本 + 该页对象占位符（按 y 升序）」，页间空行分隔
-      const markdowns: Map<string, string> = this.markdownMap(result.tables);
-      const body: string = this.composeBodyWithObjects(result.pageTexts, ids, markdowns);
-      const failedTables: TableOcrResult[] = result.tables.filter((item: TableOcrResult) => !item.ok);
-      AppStorage.setOrCreate<string>('handwriting.result', body);
-      AppStorage.setOrCreate<string>('handwriting.ocrText', result.rawText);
-      // 附件：页截图 + 插入的图片都写进共享媒体（`timeline/<date>/media/`）；失败回退原引用，不阻塞完成
-      const imageRefs: ImageObjectRef[] = imageObjectRefs(this.objectsByPage, ids);
-      const packed: Attachment[] = await this.archiveAttachments(result.attachments, imageRefs);
-      AppStorage.setOrCreate<string>('handwriting.attachments', JSON.stringify(packed));
-      // 插入对象（框/图片/表格）按页写入记录：v2 文档，键是稳定页 id
-      const objectsJson: string = this.hasAnyObject() ? serializePageObjects(this.objectsByPage) : '';
-      AppStorage.setOrCreate<string>('handwriting.pageObjects', objectsJson);
-      if (objectsJson.length > 0) {
-        console.info(`[hw] objects total=${countObjects(this.objectsByPage)} pages=${Object.keys(this.objectsByPage).length}`);
-      }
-      promptAction.showToast({
-        message: `已保存 ${result.attachments.length} 页手迹`,
-        duration: 3000
+      this.stagedObjects = doc.pageObjects ?? '';
+      this.stagedDraft = JSON.stringify(doc);
+      draftStore.saveDraftSync(this.draftKey, this.stagedDraft);
+      this.draftDirty = false;
+      saved = true;
+      manager = new OcrBatchManager({
+        snapshotIds: this.pagerState.snapshotIds(HANDWRITING_PAGE_ID_PREFIX),
+        pageRegions: recognize ? this.mergeObjectMasks(this.pagerState.regionsList(), ids) : [],
+        store: attachmentStore,
+        preparePage: (index: number): Promise<void> =>
+        {
+          this.ocrProgress = (recognize ? '正在识别 ' : '正在保存 ') + (index + 1) + ' / ' + ids.length + ' 页';
+
+          return this.preparePage(index);
+        },
+        maskPage: (index: number, boxes: RegionBox[]) => this.pagerState.maskPage(index, boxes),
+        tableTasks: recognize ? this.collectTableTasks(ids) : [],
+        onProgress: (message: string, _ratio: number) =>
+        {
+          this.ocrProgress = message;
+        }
       });
-      if (failedTables.length > 0) {
-        promptAction.showToast({ message: '表格识别超时，已保留原图', duration: 3000 });
+      this.manager = manager;
+      if (!recognize)
+      {
+        const pages: Attachment[] = await manager.captureOriginals();
+
+        if (!manager.isCancelled() && !this.draftClosed)
+        {
+          this.stagedRefs = this.packRefs(pages, ids);
+          this.handoff('', '');
+        }
+
+        return;
       }
-      // B3（路径 2）：把「这一次完成是否允许编辑页自动保存」一并交出去（一次性键，编辑页消费即清）。
-      // 只有识别到文字或插入了对象才算有内容：空笔迹 / 识别不出字时宁可让用户手动补一句，
-      // 也不自动保存出一条半成品记录（失败可解释、可继续编辑）。
-      const autoSaveReady: boolean = body.trim().length > 0 || objectsJson.length > 0;
-      AppStorage.setOrCreate<string>('handwriting.autosave', autoSaveReady ? '1' : '');
-      if (!autoSaveReady) {
-        promptAction.showToast({ message: '没有识别到文字：原图已保留，回到编辑页补充正文后再保存', duration: 4000 });
+      result = await manager.run();
+      markdowns = this.markdownMap(result.tables);
+
+      if (result.cancelled || manager.isCancelled() || this.draftClosed)
+      {
+        return;
       }
-      // 只有「完成且 OCR 成功」才作废草稿；失败路径保留（catch 里不动草稿）
-      this.discardDraft();
-      router.back();
-    } catch (error) {
-      promptAction.showToast({ message: `识别失败：${describeError(error)}`, duration: 5000 });
-    } finally {
+      if (result.tables.some((table: TableOcrResult) => !table.ok || table.failedCells > 0))
+      {
+        throw new Error('表格识别不完整');
+      }
+      if (result.rawText.trim().length === 0 && markdowns.size === 0)
+      {
+        promptAction.showToast({ message: '未识别到文字，可直接保存手写。', duration: 2500 });
+
+        return;
+      }
+      this.stagedRefs = this.packRefs(result.attachments, ids);
+      this.previewRaw = result.rawText;
+      this.previewText = this.composeBodyWithObjects(result.pageTexts, ids, markdowns);
+    }
+    catch
+    {
+      const message: string = recognize ? '识别未完成，可重试或直接保存手写。' :
+        '手写页或插图保存不完整，已保留本机草稿，请检查存储后重试。';
+
+      if (manager === null || !manager.isCancelled())
+      {
+        promptAction.showToast({ message: saved ? message : DRAFT_TOAST_SAVE_FAILED, duration: 3500 });
+      }
+    }
+    finally
+    {
       this.busy = false;
       this.manager = null;
+      if (!this.draftClosed)
+      {
+        this.pagerState.jumpTo(current);
+        this.replayCurrentPage();
+        if (this.previewText.length === 0)
+        {
+          this.dismissPreview();
+        }
+      }
     }
   }
 
@@ -1654,7 +1808,7 @@ struct Handwriting {
       case CELL_SELECT:
         return '手动框';
       case CELL_INSERT:
-        return '插入';
+        return '更多';
       case CELL_UNDO:
         return '↶';
       case CELL_REDO:
@@ -1857,10 +2011,9 @@ struct Handwriting {
   @Builder
   buttonCell(id: string, layout: string, width: number)
   {
-    if (id === CELL_FINISH) {
-      // 「完成」是唯一主操作：实底品牌蓝 + 白字、不收缩。真机缺陷：rail 里 56vp 宽时
-      // Button 内部 padding 会把 2 个字挤成「...」——宽度守 64 下限，并显式给 4vp 左右 padding。
-      Button(this.busy ? '识别中' : '完成')
+    if (id === CELL_FINISH)
+    {
+      Button(this.busy ? '处理中' : '保存手写')
         .width(width)
         .height(this.itemSize())
         .constraintSize({ minWidth: FINISH_MIN_WIDTH })
@@ -1870,7 +2023,7 @@ struct Handwriting {
         .fontSize(this.toolbarFontSize())
         .backgroundColor($r('app.color.brand_solid'))
         .fontColor(Color.White)
-        .accessibilityText(this.busy ? '正在识别手写内容' : '完成手写并返回日程')
+        .accessibilityText(this.busy ? '正在处理手写页' : '保存全部手写原图并返回日程')
         .enabled(!this.busy)
         .flexShrink(0)
         .onClick(() => {
@@ -2223,6 +2376,7 @@ struct Handwriting {
       return;
     }
     this.objectsByPage = setObjectsOfPage(this.objectsByPage, pageId, objects);
+    this.scheduleDraftSave();
   }
 
   /** 是否有任何页存在对象（finish 决定要不要写 pageObjects 字段）。 */
@@ -2231,9 +2385,12 @@ struct Handwriting {
   }
 
   /** 页面切换后：取消选中并重绘（对象随页切换，不会串页）。 */
-  private onPageSwitched(): void {
+  private onPageSwitched(): void
+  {
     this.selectedObjectId = '';
+    this.releaseObjectImages();
     this.redrawObjects();
+    this.loadCurrentImages();
   }
 
   /** 对象层左上角 x（竖屏贴左边、横屏贴 rail 右侧；rail 宽度随屏自适应）。 */
@@ -2729,7 +2886,17 @@ struct Handwriting {
             .padding({ left: SPACING.sm, right: SPACING.sm })
         }
       } else if (this.panel === PANEL_INSERT) {
-        // ---- 「插入」二级菜单：图片 / 表格（表格带 行×列 步进，1..10）
+        Button('识别文字')
+          .height(CHIP_HEIGHT)
+          .width('100%')
+          .fontSize(TYPE.label)
+          .fontColor($r('app.color.brand'))
+          .backgroundColor($r('app.color.section_fill'))
+          .accessibilityText('识别文字，预览后选择是否追加到正文')
+          .onClick(() =>
+          {
+            this.finish(true);
+          })
         Text('插入')
           .fontSize(FONT.caption)
           .lineHeight(LINE_HEIGHT.caption)
@@ -3021,7 +3188,7 @@ struct Handwriting {
           .fontSize(FONT.body)
           .lineHeight(LEADING.body)
           .fontColor($r('app.color.text_secondary'))
-        Text('点「完成」识别整份手写并返回日程。若还没有标题，可返回后补填并保存。')
+        Text('点「保存手写」保留全部原图。需要文字时，从「更多」选择「识别文字」。')
           .fontSize(TYPE.label)
           .lineHeight(LEADING.label)
           .fontColor($r('app.color.accent'))
@@ -3050,6 +3217,103 @@ struct Handwriting {
     .backgroundColor($r('app.color.scrim'))
   }
 
+  @Builder
+  operationPanel()
+  {
+    Column()
+    {
+      Column({ space: SPACING.md })
+      {
+        if (this.restoreProblem.length > 0)
+        {
+          Text(this.restoreProblem)
+            .fontSize(TYPE.body)
+            .fontColor($r('app.color.text_primary'))
+          Button('返回编辑页')
+            .onClick(() =>
+            {
+              this.exitWritingBoard();
+            })
+        }
+        else if (this.busy)
+        {
+          Text(this.ocrProgress)
+            .fontSize(TYPE.body)
+            .fontColor($r('app.color.text_primary'))
+          Button('取消')
+            .fontColor($r('app.color.brand'))
+            .backgroundColor($r('app.color.section_fill'))
+            .onClick(() =>
+            {
+              this.cancelOperation();
+            })
+        }
+        else if (this.previewText.length > 0)
+        {
+          Text('识别结果')
+            .fontSize(TYPE.heading)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+          Scroll()
+          {
+            Text(this.previewText)
+              .width('100%')
+              .fontSize(TYPE.body)
+              .lineHeight(LEADING.body)
+              .fontColor($r('app.color.text_primary'))
+          }
+          .constraintSize({ maxHeight: Math.max(72, this.pageH * 0.42) })
+          .width('100%')
+          Button('追加到正文')
+            .width('100%')
+            .backgroundColor($r('app.color.brand_solid'))
+            .fontColor($r('app.color.text_inverse'))
+            .onClick(() =>
+            {
+              this.handoff(this.previewText, this.previewRaw);
+            })
+          Row({ space: SPACING.sm })
+          {
+            Button('仅保存手写')
+              .layoutWeight(1)
+              .fontColor($r('app.color.brand'))
+              .backgroundColor($r('app.color.section_fill'))
+              .onClick(() =>
+              {
+                this.handoff('', '');
+              })
+            Button('继续书写')
+              .layoutWeight(1)
+              .fontColor($r('app.color.text_primary'))
+              .backgroundColor($r('app.color.section_fill'))
+              .onClick(() =>
+              {
+                this.dismissPreview();
+              })
+          }
+          .width('100%')
+        }
+        else
+        {
+          Text('正在打开手写页…')
+            .fontSize(TYPE.body)
+            .fontColor($r('app.color.text_primary'))
+        }
+      }
+      .width('90%')
+      .constraintSize({ maxWidth: 520 })
+      .padding(SPACING.lg)
+      .borderRadius(CORNER.panel)
+      .backgroundColor($r('app.color.surface'))
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor($r('app.color.scrim'))
+    .onClick(() =>
+    {
+    })
+  }
   build() {
     Stack() {
       // 恒定组件树：rail 宽度 / 顶部条高度随方向变化（不重建画布）
@@ -3116,6 +3380,10 @@ struct Handwriting {
 
       if (this.tipVisible) {
         this.tipDialog()
+      }
+      if (this.restoring || this.busy || this.previewText.length > 0)
+      {
+        this.operationPanel()
       }
     }
     .width('100%')

@@ -1,31 +1,294 @@
-/**
- * 草稿存储：`<filesDir>/drafts/<key>.json`（应用沙箱文件，不用 preferences）。
- *
- * 为什么不放 preferences：草稿是「整页笔迹 + 框」的结构化数据，几 KB 到几百 KB，
- * preferences 只适合小标量（`handwriting.tipShown` 那种）；编辑页正文草稿同理（可能上万字）。
- *
- * 两套使用方，同一套落盘机制：
- * - 手写板：`saveDraftSync` / `readDraftSync` / `deleteDraftSync`（`key` 是 `new-<ts>` 这类 draftKey）；
- * - 编辑页正文：`saveTextSync` / `readTextSync` / `removeTextSync`（`key` 是 `editor.draft.<recordId>`，
- *   见 `model/editorDraft.ts`）。
- *
- * 约定：
- * - **原子替换**：先写 `.tmp`，再 `renameSync` 覆盖正式文件；
- * - 鸿蒙上「`renameSync` 覆盖已存在目标」**未经真机验证（unverified）**：失败时回落到
- *   「删旧 → 改名」（旧行为）。回落路径中间被杀仍有小窗口，但那种残留 `.tmp` 会被下面的
- *   启动扫描接住——**任何一条路都不许直接抛平台差异**；
- * - **启动扫描**：进程内第一次访问草稿目录时扫一遍残留 `.tmp`（正式文件不在就顶上去，
- *   已在就清掉），`readTextAtPath` 也会先看正式文件、再看 `.tmp`（双保险）；
- * - 读取失败/JSON 损坏由 `model/draft.ts` 的 `parseDraft()` / `model/editorDraft.ts` 的
- *   `parseEditorDraft()` 判定，本类只负责字节；
- * - 页面路径与文件名都由 `sanitizeDraftKey()` 清洗，不会目录穿越。
- */
 import { fileIo as fs } from '@kit.CoreFileKit';
-import { DRAFT_DIR_NAME, draftFileName } from '../model/draft';
+import { util } from '@kit.ArkTS';
+import {
+  DRAFT_DIR_NAME, DRAFT_RECOVERY_BYTES, DRAFT_RECOVERY_PAGES, DRAFT_VERSION,
+  DraftCanvas, DraftDoc, DraftPage, DraftParseResult, draftFileName, parseDraft, sanitizeDraftKey, sizeOfDraft
+} from '../model/draft';
+import { sha256Hex } from '../model/sha256';
 import { describeError, scheduleStore } from './scheduleStore';
 
-/** 临时文件后缀（写完 rename 成正式文件）。 */
 const TMP_SUFFIX: string = '.tmp';
+const INDEX_VERSION: number = 2;
+const TOO_LARGE: string = `手写草稿超过 ${DRAFT_RECOVERY_PAGES} 页或 ${DRAFT_RECOVERY_BYTES / 1024 / 1024} MiB，未截断原稿`;
+const DAMAGED: string = '手写草稿损坏或不完整，已保留原稿';
+
+interface DraftIndex
+{
+  version: number;
+  draftKey: string;
+  canvas: DraftCanvas;
+  current: number;
+  updatedAt: number;
+  pages: string[];
+  pageObjects?: string;
+  checksum?: string;
+}
+
+/** 每页按内容命名，翻页或调序只需更新清单。 */
+function fingerprint(text: string): string
+{
+  const encoder: util.TextEncoder = new util.TextEncoder();
+
+  return sha256Hex(encoder.encodeInto(text));
+}
+
+/** 仅向上层传递可展示的错误，不附带路径、正文或解析器输出。 */
+function draftError(error: Object, fallback: string): Error
+{
+  if (error instanceof Error && (error.message === TOO_LARGE || error.message === DAMAGED))
+  {
+
+    return error;
+  }
+
+  return new Error(fallback);
+}
+
+/** 限制单次读入和整本累计字节数，避免异常清单触发过量读取。 */
+function readBounded(path: string, remaining: number): string
+{
+  const size: number = fs.statSync(path).size;
+  let text: string;
+
+  if (size > remaining)
+  {
+    throw new Error(TOO_LARGE);
+  }
+  text = fs.readTextSync(path);
+  if (!text || sizeOfDraft(text) !== size)
+  {
+    throw new Error(DAMAGED);
+  }
+
+  return text;
+}
+
+/** 临时文件与目标同目录，不使用旧版启动时会自动提升的临时文件名。 */
+function publish(path: string, text: string): void
+{
+  const pending: string = path + '.pending';
+  const file: fs.File = fs.openSync(pending, fs.OpenMode.WRITE_ONLY | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+
+  try
+  {
+    if (fs.writeSync(file.fd, text) !== sizeOfDraft(text))
+    {
+      throw new Error('草稿写入不完整');
+    }
+    fs.fsyncSync(file.fd);
+  }
+  finally
+  {
+    fs.closeSync(file);
+  }
+  if (fs.readTextSync(pending) !== text)
+  {
+    throw new Error('草稿写入校验失败');
+  }
+  fs.renameSync(pending, path);
+}
+
+/** 清单提交后才清理未引用的旧页，中断留下的孤页由下次保存或删除回收。 */
+function prune(path: string, keep: Set<string>): void
+{
+  const folder: string = path + '.pages';
+
+  try
+  {
+    if (fs.accessSync(path + '.pending'))
+    {
+      fs.unlinkSync(path + '.pending');
+    }
+    if (fs.accessSync(folder))
+    {
+      for (const name of fs.listFileSync(folder))
+      {
+        if (/^[a-f0-9]{64}(\.pending)?$/.test(name) && !keep.has(name))
+        {
+          fs.unlinkSync(folder + '/' + name);
+        }
+      }
+    }
+  }
+  catch
+  {
+
+    return;
+  }
+}
+
+function readHead(path: string): string
+{
+  if (fs.accessSync(path))
+  {
+
+    return readBounded(path, DRAFT_RECOVERY_BYTES);
+  }
+
+  return fs.accessSync(path + TMP_SUFFIX) ? readBounded(path + TMP_SUFFIX, DRAFT_RECOVERY_BYTES) : '';
+}
+
+/** 旧草稿与清单共用入口，解析器错误可能包含正文，统一按损坏处理。 */
+function parseHead(head: string): DraftIndex
+{
+  let index: DraftIndex;
+
+  try
+  {
+    index = JSON.parse(head) as DraftIndex;
+  }
+  catch
+  {
+    throw new Error(DAMAGED);
+  }
+  if (!index)
+  {
+    throw new Error(DAMAGED);
+  }
+
+  return index;
+}
+
+/** 先验证清单，拦截缺页、错序或不属于当前草稿的索引。 */
+function verifyIndex(index: DraftIndex, key: string): void
+{
+  const checksum: string | undefined = index.checksum;
+
+  index.checksum = undefined;
+  if (index.version !== INDEX_VERSION || index.draftKey !== key ||
+    !Array.isArray(index.pages) || index.pages.length === 0 ||
+    checksum !== fingerprint(JSON.stringify(index)))
+  {
+    throw new Error(DAMAGED);
+  }
+  if (index.pages.length > DRAFT_RECOVERY_PAGES)
+  {
+    throw new Error(TOO_LARGE);
+  }
+}
+
+/** 迁移前检查旧文件，避免新草稿覆盖无法恢复的原件。 */
+function previousPayloads(head: string, key: string): Set<string>
+{
+  const old: Set<string> = new Set<string>();
+  let index: DraftIndex;
+
+  if (head)
+  {
+    index = parseHead(head);
+    if (index.version === DRAFT_VERSION)
+    {
+      checkedDraft(head, key);
+    }
+    else
+    {
+      verifyIndex(index, key);
+      for (const digest of index.pages)
+      {
+        old.add(digest);
+      }
+      if (index.pageObjects !== undefined)
+      {
+        old.add(index.pageObjects);
+      }
+    }
+  }
+
+  return old;
+}
+
+/** 只允许读取本草稿目录中摘要匹配的页面，不信任清单里的文件名。 */
+function restoreIndex(path: string, key: string, index: DraftIndex): string
+{
+  const pages: DraftPage[] = [];
+  const doc: DraftDoc = {
+    version: DRAFT_VERSION, draftKey: key, canvas: index.canvas, current: index.current,
+    updatedAt: index.updatedAt, pages: pages
+  };
+  let remaining: number = DRAFT_RECOVERY_BYTES;
+
+  verifyIndex(index, key);
+  for (const digest of index.pages)
+  {
+    const text: string = readPayload(path, digest, remaining);
+
+    remaining -= sizeOfDraft(text);
+    pages.push(JSON.parse(text) as DraftPage);
+  }
+  if (index.pageObjects !== undefined)
+  {
+    const text: string = readPayload(path, index.pageObjects, remaining);
+
+    doc.pageObjects = JSON.parse(text) as string;
+  }
+
+  return JSON.stringify(doc);
+}
+
+function readPayload(path: string, digest: string, remaining: number): string
+{
+  const target: string = path + '.pages/' + digest;
+  let text: string;
+
+  if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest) || !fs.accessSync(target))
+  {
+    throw new Error(DAMAGED);
+  }
+  text = readBounded(target, remaining);
+  if (fingerprint(text) !== digest)
+  {
+    throw new Error(DAMAGED);
+  }
+
+  return text;
+}
+
+function checkedDraft(text: string, key: string): DraftDoc
+{
+  const parsed: DraftParseResult = parseDraft(text, key);
+
+  if (!parsed.ok)
+  {
+    throw new Error(parsed.reason === 'limit' ? TOO_LARGE : DAMAGED);
+  }
+
+  return parsed.doc;
+}
+
+/** 将补齐默认字段后的正文与分页间的逗号计入总大小，保证写出的整本仍可读。 */
+function remainingBytes(doc: DraftDoc): number
+{
+  const header: DraftDoc = {
+    version: doc.version, draftKey: doc.draftKey, canvas: doc.canvas, current: doc.current,
+    pages: [], pageObjects: doc.pageObjects, updatedAt: doc.updatedAt
+  };
+  const separators: number = doc.pages.length - 1;
+
+  return DRAFT_RECOVERY_BYTES - sizeOfDraft(JSON.stringify(header)) - separators;
+}
+
+function storePayload(path: string, text: string, old: Set<string>, keep: Set<string>): string
+{
+  const digest: string = fingerprint(text);
+  const target: string = path + '.pages/' + digest;
+
+  if (!fs.accessSync(target))
+  {
+    if (old.has(digest))
+    {
+      throw new Error(DAMAGED);
+    }
+    publish(target, text);
+  }
+  else if (readBounded(target, DRAFT_RECOVERY_BYTES) !== text)
+  {
+    throw new Error(DAMAGED);
+  }
+  old.delete(digest);
+  keep.add(digest);
+
+  return digest;
+}
 
 export class DraftStore {
   /**
@@ -46,22 +309,64 @@ export class DraftStore {
     return `${this.draftsDir()}/${draftFileName(draftKey)}`;
   }
 
-  /** 草稿是否存在（`.tmp` 残留会在本方法里先被恢复/清理）。 */
-  hasDraft(draftKey: string): boolean {
-    if (!scheduleStore.isReady()) {
-      return false;
-    }
-    this.sweepTempFilesOnce();
-    return this.fileExists(this.draftPath(draftKey));
+  /** 只认已提交的清单或旧版草稿，绝不将未完成的分页写入当作草稿。 */
+  hasDraft(draftKey: string): boolean
+  {
+    const path: string = this.draftPath(draftKey);
+
+    return scheduleStore.isReady() && (this.fileExists(path) || this.fileExists(path + TMP_SUFFIX));
   }
 
-  /**
-   * 写手写板草稿（原子替换）。
-   *
-   * 失败抛中文错误（调用方只 toast，不阻塞退出）。
-   */
-  saveDraftSync(draftKey: string, json: string): void {
-    this.saveTextSync(draftKey, json);
+  /** 一次只发布一份完整清单，旧清单引用的页在新清单就绪前始终可读。 */
+  saveDraftSync(draftKey: string, json: string): void
+  {
+    const key: string = sanitizeDraftKey(draftKey);
+    const path: string = this.draftPath(key);
+    const keep: Set<string> = new Set<string>();
+    const doc: DraftDoc = checkedDraft(json, key);
+    const index: DraftIndex = {
+      version: INDEX_VERSION, draftKey: key, canvas: doc.canvas, current: doc.current,
+      updatedAt: doc.updatedAt, pages: []
+    };
+
+    if (!scheduleStore.isReady())
+    {
+      throw new Error('草稿存储尚未初始化');
+    }
+    try
+    {
+      const head: string = readHead(path);
+      const old: Set<string> = previousPayloads(head, key);
+      let remaining: number = remainingBytes(doc);
+
+      this.ensureDirSync(path + '.pages');
+      for (const page of doc.pages)
+      {
+        const text: string = JSON.stringify(page);
+
+        remaining -= sizeOfDraft(text);
+        if (remaining < 0)
+        {
+          throw new Error(TOO_LARGE);
+        }
+        index.pages.push(storePayload(path, text, old, keep));
+      }
+      if (doc.pageObjects !== undefined)
+      {
+        index.pageObjects = storePayload(path, JSON.stringify(doc.pageObjects), old, keep);
+      }
+      for (const digest of old)
+      {
+        readPayload(path, digest, DRAFT_RECOVERY_BYTES);
+      }
+      index.checksum = fingerprint(JSON.stringify(index));
+      publish(path, JSON.stringify(index));
+      prune(path, keep);
+    }
+    catch (error)
+    {
+      throw draftError(error, '手写草稿保存失败，请检查存储空间后重试');
+    }
   }
 
   /**
@@ -78,9 +383,37 @@ export class DraftStore {
     this.writeAtomically(this.draftPath(draftKey), text);
   }
 
-  /** 读手写板草稿文本；不存在返回空串（不抛）。 */
-  readDraftSync(draftKey: string): string {
-    return this.readTextSync(draftKey);
+  /** 旧版单文件原样读取。遇到损坏、缺页或超限时保留现场并明确报错。 */
+  readDraftSync(draftKey: string): string
+  {
+    const key: string = sanitizeDraftKey(draftKey);
+    const path: string = this.draftPath(key);
+    let head: string;
+    let index: DraftIndex;
+    let text: string;
+
+    if (!scheduleStore.isReady())
+    {
+      throw new Error('草稿存储尚未初始化');
+    }
+    try
+    {
+      head = readHead(path);
+      if (!head)
+      {
+
+        return '';
+      }
+      index = parseHead(head);
+      text = index.version === DRAFT_VERSION ? head : restoreIndex(path, key, index);
+      checkedDraft(text, key);
+
+      return text;
+    }
+    catch (error)
+    {
+      throw draftError(error, '手写草稿读取失败，已保留原稿');
+    }
   }
 
   /** 读文本草稿；不存在返回空串（读失败才抛，`.tmp` 残留会被认）。 */
@@ -88,9 +421,31 @@ export class DraftStore {
     return this.readTextAtPath(this.draftPath(draftKey));
   }
 
-  /** 丢弃手写板草稿（不存在也当成功；用于「完成且 OCR 成功」与损坏文件清理）。 */
-  deleteDraftSync(draftKey: string): void {
-    this.removeTextSync(draftKey);
+  /** 先移除旧版备用文件，再删除清单，避免重启时复活已擦除的笔迹。 */
+  deleteDraftSync(draftKey: string): void
+  {
+    const path: string = this.draftPath(draftKey);
+
+    if (!scheduleStore.isReady())
+    {
+      throw new Error('草稿存储尚未初始化');
+    }
+    try
+    {
+      if (fs.accessSync(path + TMP_SUFFIX))
+      {
+        fs.unlinkSync(path + TMP_SUFFIX);
+      }
+      if (fs.accessSync(path))
+      {
+        fs.unlinkSync(path);
+      }
+      prune(path, new Set<string>());
+    }
+    catch
+    {
+      throw new Error('手写草稿删除失败，请重试');
+    }
   }
 
   /**

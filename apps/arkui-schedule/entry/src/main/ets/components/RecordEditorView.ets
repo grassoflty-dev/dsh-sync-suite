@@ -48,6 +48,9 @@ import { attachmentStore, parseAttachmentList } from '../services/attachmentStor
 import { MEDIA_PLACEHOLDER, mediaPlaceholderLineOf } from '../model/mediaView';
 import type { MediaViewState } from '../model/mediaView';
 import { draftStore } from '../services/draftStore';
+import { parseDraft, sanitizeDraftKey } from '../model/draft';
+import { editableSource, matchesDraft, inkMedia, readInkReceipt, replaceInk } from '../model/editableInk';
+import type { InkReceipt, InkUpdate } from '../model/editableInk';
 import { loadingText, toastMsFor } from '../common/copy';
 import { FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { ActionButton } from './ActionButton';
@@ -56,6 +59,11 @@ import { TimelineChooser, timelineLabel } from './TimelineChooser';
 import type { TimelineGroup } from '../model/timelineGroups';
 import { timelineGroups } from '../services/timelineGroups';
 import { StateView } from './StateView';
+
+interface InkOwner
+{
+  draftKey: string;
+}
 
 const INPUT_HEIGHT: number = 44;
 const BODY_HEIGHT: number = 200;
@@ -69,28 +77,6 @@ const THUMB: number = 88;
  * 避免组件里出现第二个魔法数字。
  */
 const DRAFT_MIN_INTERVAL_MS: number = EDITOR_DRAFT_MIN_INTERVAL_MS;
-
-/** 按 sha256 合并两批附件（去重、按 pageIndex 升序）。 */
-function mergeAttachments(base: Attachment[], incoming: Attachment[]): Attachment[] {
-  const merged: Attachment[] = [];
-  for (const item of base) {
-    merged.push(item);
-  }
-  for (const item of incoming) {
-    let exists = false;
-    for (const kept of merged) {
-      if (kept.sha256 === item.sha256 && kept.pageIndex === item.pageIndex) {
-        exists = true;
-        break;
-      }
-    }
-    if (!exists) {
-      merged.push(item);
-    }
-  }
-  merged.sort((left: Attachment, right: Attachment) => left.pageIndex - right.pageIndex);
-  return merged;
-}
 
 @Component
 export struct RecordEditorView {
@@ -177,6 +163,8 @@ export struct RecordEditorView {
   private persistTimer: number = -1;
   /** 新建记录的手写板草稿键：本编辑器实例内稳定，换一张新记录即换新键。 */
   private writingDraftKeyValue: string = '';
+  private inkReceiptKey: string = '';
+  @State inkDocument: string = '';
 
   aboutToAppear(): void {
     this.handwritingAvailable = getFeatures().handwriting;
@@ -210,7 +198,8 @@ export struct RecordEditorView {
     {
       return;
     }
-    if (!dirtyAgainst(saved, current) && this.timelineId === this.originalTimelineId)
+    if (!this.inkReturned && !this.writingDraftKeyValue && !dirtyAgainst(saved, current) &&
+      this.timelineId === this.originalTimelineId)
     {
       // 与磁盘记录一致：草稿没意义，清掉本键（不会碰别的记录）
       this.forgetDraft(key);
@@ -268,6 +257,7 @@ export struct RecordEditorView {
     }
     this.draftHint = hint;
     this.draftError = '';
+    this.recoverInkReceipt(draft);
     this.lastPersistDraft = draft;
     this.lastPersistAt = draft.savedAt;
     // 内存稿已经进表单：只清本记录这一把键（`key` 由本次 recordId 算出来）
@@ -407,6 +397,7 @@ export struct RecordEditorView {
     this.originalTimelineId = record.timelineId === undefined ? '' : record.timelineId;
     this.timelineId = this.originalTimelineId;
     this.pageObjectsJson = record.pageObjects === undefined ? '' : record.pageObjects;
+    this.inkDocument = record.inkDocument === undefined ? '' : record.inkDocument;
     this.ocrText = record.ocr_text === undefined ? '' : record.ocr_text;
     this.attachments = record.attachments === undefined ? [] : record.attachments;
     this.originalTitle = record.title;
@@ -489,57 +480,150 @@ export struct RecordEditorView {
     return '';
   }
 
-  /**
-   * 手写板回填：正文、原始识别文本、截图附件、插入对象四路数据（读后立即清空键）。
-   *
-   * 返回 `applied` = 本次是否真的把内容回填进表单：只有内容真的进来了，调用方才值得
-   * 省掉那一次「保存日程」tap；空回来（失败 / 退出 / 空笔迹）一个字都不自动写。
-   */
-  private applyPendingInkResult(): boolean {
-    let applied: boolean = false;
-    const text = AppStorage.get<string>('handwriting.result');
-    if (text !== undefined && text.length > 0) {
-      this.body = this.body.length > 0 ? `${this.body}\n${text}` : text;
-      applied = true;
-      AppStorage.setOrCreate<string>('handwriting.result', '');
-    }
-    const ocrText = AppStorage.get<string>('handwriting.ocrText');
-    if (ocrText !== undefined && ocrText.length > 0) {
-      this.ocrText = ocrText;
-      applied = true;
-      AppStorage.setOrCreate<string>('handwriting.ocrText', '');
-    }
-    const pageObjectsJson = AppStorage.get<string>('handwriting.pageObjects');
-    if (pageObjectsJson !== undefined && pageObjectsJson.length > 0) {
-      this.pageObjectsJson = pageObjectsJson;
-      applied = true;
-      AppStorage.setOrCreate<string>('handwriting.pageObjects', '');
-    }
-    const attachmentsJson = AppStorage.get<string>('handwriting.attachments');
-    if (attachmentsJson !== undefined && attachmentsJson.length > 0) {
-      const incoming = parseAttachmentList(attachmentsJson);
-      if (incoming.length > 0) {
-        this.attachments = mergeAttachments(this.attachments, incoming);
-        applied = true;
-      }
-      AppStorage.setOrCreate<string>('handwriting.attachments', '');
-      // 回填后重算缩略图：新存的页截图/插图在共享媒体里可读，缺的仍显示占位
-      this.refreshAttachmentThumbs();
-    }
-    if (applied)
+  /** 本机回执把未填写标题时的原图、对象及 OCR 与正文草稿关联起来。 */
+  private recoverInkReceipt(draft: EditorDraft): void
+  {
+    if (draft.writingKey && this.recordId.length === 0)
     {
-      this.inkReturned = true;
+      this.writingDraftKeyValue = draft.writingKey;
     }
+    if (!draft.inkReceipt)
+    {
+
+      return;
+    }
+    try
+    {
+      const text = draftStore.readTextSync(draft.inkReceipt);
+      const receipt = readInkReceipt(text, this.recordId, this.originalTs, this.writingDraftKey());
+
+      this.inkReceiptKey = draft.inkReceipt;
+      this.acceptInk(receipt.update);
+      this.ocrText = receipt.ocrText;
+    }
+    catch
+    {
+      this.draftError = '手写回填未恢复，请打开手写板检查本机草稿后再保存。';
+    }
+  }
+
+  private acceptInk(update: InkUpdate): void
+  {
+    this.inkDocument = update.document;
+    this.pageObjectsJson = update.objects;
+    this.attachments = update.attachments;
+    this.inkReturned = true;
+    this.refreshAttachmentThumbs();
+  }
+
+  /** 仅在用户已保存或明确放弃这份编辑时清除关联的本机回执。 */
+  private dismissInk(clearLocal: boolean = true): void
+  {
+    const key: string = this.recordId.length > 0 ? this.recordId : this.writingDraftKeyValue;
+
+    if (key.length > 0 && clearLocal)
+    {
+      try
+      {
+        draftStore.deleteDraftSync(key);
+      }
+      catch
+      {
+        promptAction.showToast({ message: '本机仍有手写草稿，重新进入时请核对' });
+      }
+    }
+    if (this.inkReceiptKey)
+    {
+      this.forgetDraft(this.inkReceiptKey);
+    }
+    this.writingDraftKeyValue = '';
+    this.inkReceiptKey = '';
+    this.inkReturned = false;
+  }
+
+  private keepInkReceipt(update: InkUpdate): void
+  {
+    const key: string = this.inkReceiptKey || 'ink-return-' + Date.now().toString();
+    const receipt: InkReceipt = {
+      recordId: this.recordId, baseTs: this.originalTs, key: this.writingDraftKey(),
+      update: update, ocrText: this.ocrText
+    };
+
+    try
+    {
+      draftStore.saveTextSync(key, JSON.stringify(receipt));
+      this.inkReceiptKey = key;
+      this.persistNow(this.buildDraft(Date.now()));
+    }
+    catch
+    {
+      this.draftError = '手写仍在表单中，请先保存日程。重启后可从手写板恢复原笔迹。';
+    }
+  }
+
+  /** 先校验回传所属的草稿和完整页序，再一次性应用。空返回或过期结果不能触发自动保存。 */
+  private applyPendingInkResult(): boolean
+  {
+    const raw = AppStorage.get<string>('handwriting.savedDraft');
+    const text = AppStorage.get<string>('handwriting.result');
+    const ocrText = AppStorage.get<string>('handwriting.ocrText');
+    const pageObjectsJson = AppStorage.get<string>('handwriting.pageObjects');
+    const attachmentsJson = AppStorage.get<string>('handwriting.attachments');
+    const key: string = this.recordId.length > 0 ? this.recordId : this.writingDraftKeyValue;
+    let update: InkUpdate;
+
+    if (!raw || !this.loaded || !key)
+    {
+
+      return false;
+    }
+    try
+    {
+      const owner: string = (JSON.parse(raw) as InkOwner).draftKey;
+      const parsed = parseDraft(raw, key);
+      const incoming: Attachment[] = parseAttachmentList(attachmentsJson || '');
+
+      if (owner !== sanitizeDraftKey(key) || !parsed.ok ||
+        (parsed.doc.pageObjects || '') !== (pageObjectsJson || ''))
+      {
+        throw new Error('手写回填不匹配');
+      }
+      update = replaceInk(this.inkDocument, this.pageObjectsJson, this.attachments, parsed.doc, incoming);
+    }
+    catch
+    {
+      this.draftError = '手写页未完整返回。请打开手写板核对本机草稿后重试。';
+
+      return false;
+    }
+    finally
+    {
+      AppStorage.setOrCreate<string>('handwriting.savedDraft', '');
+      AppStorage.setOrCreate<string>('handwriting.sourceDraft', '');
+      AppStorage.setOrCreate<string>('handwriting.result', '');
+      AppStorage.setOrCreate<string>('handwriting.ocrText', '');
+      AppStorage.setOrCreate<string>('handwriting.pageObjects', '');
+      AppStorage.setOrCreate<string>('handwriting.attachments', '');
+    }
+    if (text && text.trim().length > 0)
+    {
+      this.body = this.body.length > 0 ? this.body + '\n' + text : text;
+    }
+    if (ocrText && ocrText.trim().length > 0 && this.ocrText !== ocrText)
+    {
+      this.ocrText = this.ocrText.length > 0 ? this.ocrText + '\n' + ocrText : ocrText;
+    }
+    this.acceptInk(update);
+    this.keepInkReceipt(update);
     this.notifyDirty();
-    // 手写板回填也是「刚从手写板回来」的未保存输入：立刻按去抖规则落盘，别等用户再敲键
-    this.schedulePersist();
-    return applied;
+
+    return true;
   }
 
   /**
-   * 手写板「完成」返回后的自动保存（B3 路径 2）：省掉「保存日程」这一 tap 与回首页那一次等待。
+   * 手写板「保存手写」返回后的自动保存（B3 路径 2）：省掉「保存日程」这一 tap 与回首页那一次等待。
    *
-   * 一次性键 `handwriting.autosave` 由手写板在**识别成功且有内容**时写 `'1'`；这里读后**立即清空**
+   * 一次性键 `handwriting.autosave` 由手写板在**原图和笔迹就绪**时写 `'1'`；这里读后**立即清空**
    * （不管走不走自动保存），绝不让下一次进入编辑页误触发。以下情况不自动保存，只给原因并停在
    * 可继续操作的状态（`docs/FAILURE-MODES.md` §6：宁可多一步，不写半条坏记录）：
    * - 手写板没给可保存信号（识别失败 / 空笔迹 / 用户点的是「退出」）；
@@ -636,6 +720,8 @@ export struct RecordEditorView {
       body: this.body,
       timelineId: this.timelineId,
       formDate: this.formDate,
+      writingKey: this.writingDraftKeyValue || undefined,
+      inkReceipt: this.inkReceiptKey || undefined,
       savedAt: now
     };
     return draft;
@@ -657,7 +743,8 @@ export struct RecordEditorView {
     {
       return;
     }
-    if (!dirtyAgainst(saved, current) && this.timelineId === this.originalTimelineId)
+    if (!this.inkReturned && !this.writingDraftKeyValue && !dirtyAgainst(saved, current) &&
+      this.timelineId === this.originalTimelineId)
     {
       this.clearPersistTimer();
       this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
@@ -730,6 +817,7 @@ export struct RecordEditorView {
    */
   private discardDraft(): void {
     this.clearPersistTimer();
+    this.dismissInk(this.inkReturned || this.writingDraftKeyValue.length > 0);
     this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
     this.draftHint = '';
     this.draftError = '';
@@ -741,6 +829,10 @@ export struct RecordEditorView {
     } else {
       this.title = '';
       this.body = '';
+      this.inkDocument = '';
+      this.pageObjectsJson = '';
+      this.ocrText = '';
+      this.attachments = [];
       this.timelineId = this.defaultTimelineId;
     }
     this.notifyDirty();
@@ -776,14 +868,57 @@ export struct RecordEditorView {
     const dateParam: string = parseDateKey(this.formDate) !== null
       ? this.formDate
       : (parseDateKey(this.defaultDate) !== null ? this.defaultDate : localDateKey(new Date()));
-    const params: Record<string, string> = { 'date': dateParam, 'draftKey': this.writingDraftKey() };
-    if (this.isDirty())
+    const params: Record<string, string> = {
+      'date': dateParam, 'draftKey': this.writingDraftKey(),
+      'sourceDate': this.originalTs ? resolveRecordDate(this.originalTs) : dateParam
+    };
+    if (!this.loaded || this.saving)
     {
-      this.persistNow(this.buildDraft(Date.now()));
+      promptAction.showToast({ message: '日程还在准备，请稍后再试' });
+
+      return;
     }
+    try
+    {
+      const source = editableSource(this.inkDocument, this.pageObjectsJson, this.writingDraftKey());
+
+      AppStorage.setOrCreate<string>('handwriting.savedDraft', '');
+      AppStorage.setOrCreate<string>('handwriting.autosave', '');
+      AppStorage.setOrCreate<string>('handwriting.sourceDraft', source);
+    }
+    catch
+    {
+      promptAction.showToast({ message: '手写页无法安全打开，原图和笔迹已保留' });
+
+      return;
+    }
+    this.persistNow(this.buildDraft(Date.now()));
     router.pushUrl({ url: route, params: params }).catch((error: Error) => {
       promptAction.showToast({ message: `打开手写板失败：${describeError(error)}` });
     });
+  }
+
+  /** 用户直接退出手写板时，未确认的新修改只随日程编号转存到本机，绝不加入共享记录。 */
+  private preserveLocalWriting(id: string): boolean
+  {
+    const key: string = this.writingDraftKey();
+    const text: string = draftStore.readDraftSync(key);
+
+    if (!text || (this.inkReturned && matchesDraft(text, key, this.inkDocument, this.pageObjectsJson)))
+    {
+
+      return false;
+    }
+    if (!this.recordId)
+    {
+      if (draftStore.hasDraft(id))
+      {
+        throw new Error('日程编号已有本机草稿，请重新保存');
+      }
+      draftStore.saveDraftSync(id, text);
+    }
+
+    return true;
   }
 
   private save(): void {
@@ -833,6 +968,10 @@ export struct RecordEditorView {
     if (this.pageObjectsJson.length > 0) {
       record.pageObjects = this.pageObjectsJson;
     }
+    if (this.inkDocument)
+    {
+      record.inkDocument = this.inkDocument;
+    }
     if (!changed && this.originalAiStructured.length > 0) {
       record.ai_structured = this.originalAiStructured;
     }
@@ -841,16 +980,40 @@ export struct RecordEditorView {
     if (ocrTime.length > 0) {
       record.ocr_time = ocrTime;
     }
+    let keepLocal: boolean = false;
+
     this.saving = true;
     try {
-      // 分流写入：v2 走 timeline，失败停放 outbox 并抛 E_V2_WRITE_PARKED；v1 走原 appendRecord
+      if (this.inkReturned && this.inkDocument)
+      {
+        attachmentStore.publishInk(plan.ts.slice(0, 10), inkMedia(this.inkDocument));
+      }
+      if (this.inkReturned || this.writingDraftKeyValue)
+      {
+        keepLocal = this.preserveLocalWriting(record.id);
+      }
       recordWriter.writeRecord(record);
     } catch (error) {
+      if (keepLocal && !this.recordId)
+      {
+        try
+        {
+          draftStore.deleteDraftSync(record.id);
+        }
+        catch
+        {
+          this.draftError = '本机另有一份待清理的手写副本，原稿仍保留。';
+        }
+      }
       this.saving = false;
       promptAction.showToast({ message: `保存失败：${describeError(error)}`, duration: toastMsFor(true) });
       return;
     }
     this.saving = false;
+    if (this.inkReturned || this.writingDraftKeyValue)
+    {
+      this.dismissInk(!keepLocal || !this.recordId);
+    }
     this.originalAuthor = this.author;
     this.originalDone = this.done;
     this.inkReturned = false;
@@ -873,7 +1036,8 @@ export struct RecordEditorView {
       dirtyHandler(false);
     }
     // 只弹一次成功提示：内容变更时说明待 AI 整理，日期固定不再有改期提示分支。
-    const savedMessage: string = changed ? '已保存（待 AI 整理）' : '已保存';
+    const savedMessage: string = keepLocal ? '已保存日程，另有本机手写草稿，可重新进入手写板继续。' :
+      (changed ? '已保存（待 AI 整理）' : '已保存');
     promptAction.showToast({ message: savedMessage });
     // 一次性「保存返回」标记：必须在 onSaved（它会 router.back() 触发首页 onPageShow）之前写好，
     // 首页读到就只做局部刷新（reload + 单行对账），不再跑全量对账 / 重读汇总 / 推进 paneTick。
@@ -989,10 +1153,21 @@ export struct RecordEditorView {
     .width('100%')
   }
 
+  private inkHint(): string
+  {
+    if (!this.inkDocument && this.attachments.length > 0)
+    {
+
+      return '原图会保留，新手写页可继续编辑。';
+    }
+
+    return this.title.trim().length > 0 ? '保存手写时一并保存日程，识别文字可选。' : '可以先写，返回后补填标题再保存。';
+  }
+
   @Builder
   WritingEntry() {
     if (this.handwritingAvailable) {
-      Text('打开手写板')
+      Text(this.inkDocument.length > 0 ? '继续手写' : '打开手写板')
         .fontSize(FONT.caption)
         .lineHeight(LINE_HEIGHT.caption)
         .fontColor($r('app.color.brand'))
@@ -1002,7 +1177,7 @@ export struct RecordEditorView {
         .fontWeight(FontWeight.Medium)
         .backgroundColor($r('app.color.brand_soft'))
         .borderRadius(CORNER.control)
-        .accessibilityText('打开手写板，完成识别后返回日程')
+        .accessibilityText(this.inkDocument.length > 0 ? '继续编辑已有手写页' : '打开手写板，保存后返回日程')
         .onClick(() => this.openWritingBoard())
     }
   }
@@ -1253,7 +1428,7 @@ export struct RecordEditorView {
               }
               else if (this.handwritingAvailable)
               {
-                Text(this.title.trim().length > 0 ? '手写识别成功后自动保存日程。' : '先填标题，手写识别成功后可自动保存。')
+                Text(this.inkHint())
                   .fontSize(TYPE.meta)
                   .lineHeight(LEADING.meta)
                   .fontColor($r('app.color.text_secondary'))

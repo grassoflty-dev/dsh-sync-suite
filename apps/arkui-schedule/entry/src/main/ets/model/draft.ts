@@ -3,12 +3,12 @@
  *
  * 用户诉求：手写板要能「退出暂存、再进继续改」，只有点「完成」才走 OCR。
  *
- * 落盘格式（`filesDir/drafts/<draftKey>.json`）：
+ * 交换格式与旧版单文件格式：
  * ```json
  * { "version": 1, "draftKey": "new-1763200000000", "canvas": { "w": 2389, "h": 1429 },
  *   "current": 0,
  *   "pages": [ { "id": "p1",
- *     "strokes": [ { "points": [[0.1,0.2],[0.11,0.21]], "width": 3.5,
+ *     "strokes": [ { "points": [{"x":0.1,"y":0.2},{"x":0.11,"y":0.21}], "width": 3.5,
  *                    "color": "#182431", "brush": "pen", "erase": false } ],
  *     "boxes": [ { "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.25 } ] } ],
  *   "updatedAt": 1763200000000 }
@@ -20,7 +20,7 @@
  *   所以「旋转 / 换尺寸后按新尺寸重投影」是同一套换算，不写第二套。
  * - 框（`RegionBox`）本来就归一化，直接存。
  * - 读取容错：任何字段坏了都当草稿损坏处理（返回空草稿 + `corrupt`），**绝不抛异常**。
- * - 体积/页数上限在 `fitDraftToLimits()` 里统一处理（≤10 页、≤2MB）。
+ * - 手写草稿整本恢复或明确报错。仅旧版兼容接口允许调用方主动裁页。
  */
 import type { BrushKind } from './brush';
 import type { RegionBox } from './types';
@@ -30,11 +30,12 @@ import { sanitizeRegion } from './regions';
 /** 草稿格式版本（结构变更时 +1；读到不认识的版本按损坏处理）。 */
 export const DRAFT_VERSION: number = 1;
 
-/** 草稿最多保留页数（与手写板页数上限一致）。 */
+/** 旧版裁页工具的默认参数。 */
 export const DRAFT_MAX_PAGES: number = 10;
-
-/** 草稿文件大小上限（2MB）：超过就裁页，避免把沙箱写爆。 */
 export const DRAFT_MAX_BYTES: number = 2 * 1024 * 1024;
+
+export const DRAFT_RECOVERY_BYTES: number = 64 * 1024 * 1024;
+export const DRAFT_RECOVERY_PAGES: number = 4096;
 
 /** 草稿目录名（相对 `filesDir`）。 */
 export const DRAFT_DIR_NAME: string = 'drafts';
@@ -85,21 +86,23 @@ export interface DraftCanvas {
 }
 
 /** 整份草稿。 */
-export interface DraftDoc {
+export interface DraftDoc
+{
   version: number;
   draftKey: string;
   canvas: DraftCanvas;
   current: number;
   pages: DraftPage[];
+  pageObjects?: string;
   updatedAt: number;
 }
 
-/** 解析结果分类：正常 / 没有草稿 / 草稿损坏。 */
-export type DraftParseReason = 'ok' | 'empty' | 'corrupt';
+/** 解析结果分类：正常 / 没有草稿 / 草稿损坏 / 超出安全读取范围。 */
+export type DraftParseReason = 'ok' | 'empty' | 'corrupt' | 'limit';
 
 /** 解析结果。 */
 export interface DraftParseResult {
-  /** 是否得到可用草稿（`empty`/`corrupt` 时为 false）。 */
+  /** 是否得到可用草稿。 */
   ok: boolean;
   reason: DraftParseReason;
   /** 可用草稿；`ok === false` 时是空草稿（1 页、无笔迹）。 */
@@ -130,12 +133,14 @@ export interface DraftEncodeResult {
  * 草稿 JSON 的「原始」形状：所有字段都可能缺失/类型不对（外部数据不可信）。
  * 内部用它接 `JSON.parse` 的结果，再做逐字段校验，避免对必填字段做 `=== undefined` 判断。
  */
-interface RawDraft {
+interface RawDraft
+{
   version?: number;
   draftKey?: string;
   canvas?: RawCanvas;
   current?: number;
   pages?: RawPage[];
+  pageObjects?: string;
   updatedAt?: number;
 }
 
@@ -404,22 +409,29 @@ export function sizeOfDraft(json: string): number {
   return bytes;
 }
 
-/** 草稿是否有内容（有笔迹或有框）；用来决定是否提示「已恢复」。 */
-export function hasContent(doc: DraftDoc): boolean {
-  if (doc === null || doc === undefined || !Array.isArray(doc.pages)) {
+/** 无笔迹的文本框、表格和图片也需要恢复。 */
+export function hasContent(doc: DraftDoc): boolean
+{
+  if (!doc || !Array.isArray(doc.pages))
+  {
+
     return false;
   }
-  for (let index = 0; index < doc.pages.length; index++) {
-    const page: DraftPage = doc.pages[index];
-    if (page === null || page === undefined) {
-      continue;
-    }
-    const strokes: DraftStroke[] = Array.isArray(page.strokes) ? page.strokes : [];
-    const boxes: RegionBox[] = Array.isArray(page.boxes) ? page.boxes : [];
-    if (strokes.length > 0 || boxes.length > 0) {
+  if (typeof doc.pageObjects === 'string' && doc.pageObjects.trim().length > 0)
+  {
+
+    return true;
+  }
+  for (const page of doc.pages)
+  {
+    if (page && ((Array.isArray(page.strokes) && page.strokes.length > 0) ||
+      (Array.isArray(page.boxes) && page.boxes.length > 0)))
+    {
+
       return true;
     }
   }
+
   return false;
 }
 
@@ -439,6 +451,7 @@ export function trimToMaxPages(doc: DraftDoc, max: number): DraftTrimResult {
     canvas: doc.canvas,
     current: doc.current >= limit ? limit - 1 : doc.current,
     pages: kept,
+    pageObjects: doc.pageObjects,
     updatedAt: doc.updatedAt
   };
   return { doc: trimmedDoc, trimmed: true };
@@ -475,6 +488,7 @@ export function fitDraftToLimits(doc: DraftDoc, maxPages: number, maxBytes: numb
       canvas: working.canvas,
       current: working.current >= kept.length ? kept.length - 1 : working.current,
       pages: kept,
+      pageObjects: working.pageObjects,
       updatedAt: working.updatedAt
     };
     json = serializeDraft(working);
@@ -499,136 +513,171 @@ function readNumber(value: number | undefined, fallback: number): number {
   return value;
 }
 
-/**
- * 解析草稿 JSON。
- *
- * - `null`/空串/空白 → `empty`（没有草稿，正常情况）；
- * - JSON 语法错误、结构不对、版本不认识 → `corrupt`（调用方应删掉坏文件）；
- * - 否则 `ok`，并把所有字段夹到合法范围（页数、当前页、坐标 0..1）。
- *
- * **本函数不抛异常**（坏数据绝不能把页面搞崩）。
- */
-export function parseDraft(json: string | null | undefined, fallbackKey: string): DraftParseResult {
-  const key: string = sanitizeDraftKey(fallbackKey);
-  const empty: DraftDoc = emptyDraft(key, { w: 0, h: 0 });
-  const text: string = typeof json === 'string' ? json.trim() : '';
-  if (text.length === 0) {
-    return { ok: false, reason: 'empty', doc: empty };
-  }
-  let raw: RawDraft | null = null;
-  try {
-    raw = JSON.parse(text) as RawDraft;
-  } catch {
-    return { ok: false, reason: 'corrupt', doc: empty };
-  }
-  if (raw === null || raw === undefined || typeof raw !== 'object') {
-    return { ok: false, reason: 'corrupt', doc: empty };
-  }
-  if (readNumber(raw.version, -1) !== DRAFT_VERSION) {
-    return { ok: false, reason: 'corrupt', doc: empty };
-  }
-  const rawPages: RawPage[] | undefined = raw.pages;
-  if (rawPages === undefined || !Array.isArray(rawPages) || rawPages.length === 0) {
-    return { ok: false, reason: 'corrupt', doc: empty };
-  }
+/** 恢复笔迹时拒绝坏点，避免跳过中间点后将两段笔迹错误相连。 */
+function readStroke(stroke: RawStroke): DraftStroke | null
+{
+  const points: DraftPoint[] = [];
+  let width: number;
 
-  const pages: DraftPage[] = [];
-  for (let index = 0; index < rawPages.length; index++) {
-    const page: RawPage = rawPages[index];
-    if (page === null || page === undefined || typeof page !== 'object') {
-      continue;
-    }
-    const strokes: DraftStroke[] = [];
-    const rawStrokes: RawStroke[] | undefined = page.strokes;
-    if (rawStrokes !== undefined && Array.isArray(rawStrokes)) {
-      for (let s = 0; s < rawStrokes.length; s++) {
-        const stroke: RawStroke = rawStrokes[s];
-        if (stroke === null || stroke === undefined || typeof stroke !== 'object') {
-          continue;
-        }
-        const points: DraftPoint[] = [];
-        const rawPoints: RawPoint[] | undefined = stroke.points;
-        if (rawPoints !== undefined && Array.isArray(rawPoints)) {
-          for (let p = 0; p < rawPoints.length; p++) {
-            const point: RawPoint = rawPoints[p];
-            if (point === null || point === undefined || typeof point !== 'object') {
-              continue;
-            }
-            const px: number = readNumber(point.x, NaN);
-            const py: number = readNumber(point.y, NaN);
-            if (!Number.isFinite(px) || !Number.isFinite(py)) {
-              continue;
-            }
-            points.push({ x: clamp01(px), y: clamp01(py) });
-          }
-        }
-        if (points.length === 0) {
-          continue;
-        }
-        const width: number = readNumber(stroke.width, 1);
-        strokes.push({
-          points: points,
-          width: width > 0 ? width : 1,
-          color: typeof stroke.color === 'string' && stroke.color.length > 0 ? stroke.color : FALLBACK_COLOR,
-          brush: typeof stroke.brush === 'string' && stroke.brush.length > 0 ? stroke.brush : FALLBACK_BRUSH,
-          erase: stroke.erase === true
-        });
-      }
-    }
-    const boxes: RegionBox[] = [];
-    const rawBoxes: RawBox[] | undefined = page.boxes;
-    if (rawBoxes !== undefined && Array.isArray(rawBoxes)) {
-      for (let b = 0; b < rawBoxes.length; b++) {
-        const box: RawBox = rawBoxes[b];
-        if (box === null || box === undefined || typeof box !== 'object') {
-          continue;
-        }
-        const cleaned: RegionBox | null = sanitizeRegion({
-          x: readNumber(box.x, NaN),
-          y: readNumber(box.y, NaN),
-          w: readNumber(box.w, NaN),
-          h: readNumber(box.h, NaN)
-        });
-        if (cleaned !== null) {
-          boxes.push(cleaned);
-        }
-      }
-    }
-    pages.push({
-      id: typeof page.id === 'string' && page.id.length > 0 ? page.id : `${PAGE_ID_PREFIX}${index + 1}`,
-      strokes: strokes,
-      boxes: boxes
-    });
-  }
-  if (pages.length === 0) {
-    return { ok: false, reason: 'corrupt', doc: empty };
-  }
+  if (!stroke || !Array.isArray(stroke.points) || stroke.points.length === 0)
+  {
 
-  const rawCanvas: RawCanvas | undefined = raw.canvas;
-  const trimmed: DraftTrimResult = trimToMaxPages(
+    return null;
+  }
+  for (const point of stroke.points)
+  {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y))
     {
-      version: DRAFT_VERSION,
-      draftKey: key,
-      canvas: {
-        w: rawCanvas === undefined ? 0 : readNumber(rawCanvas.w, 0),
-        h: rawCanvas === undefined ? 0 : readNumber(rawCanvas.h, 0)
-      },
-      current: Math.floor(readNumber(raw.current, 0)),
-      pages: pages,
-      updatedAt: readNumber(raw.updatedAt, 0)
-    },
-    DRAFT_MAX_PAGES
-  );
-  const doc: DraftDoc = trimmed.doc;
-  // 文件存在却一条可用笔迹/框都没有 → 当作损坏（保存侧本来就不写空草稿）
-  if (!hasContent(doc)) {
-    return { ok: false, reason: 'corrupt', doc: empty };
+
+      return null;
+    }
+    points.push({ x: clamp01(readNumber(point.x, 0)), y: clamp01(readNumber(point.y, 0)) });
   }
-  if (doc.current < 0) {
-    doc.current = 0;
+  width = readNumber(stroke.width, 1);
+
+  return {
+    points: points,
+    width: width > 0 ? width : 1,
+    color: typeof stroke.color === 'string' && stroke.color.length > 0 ? stroke.color : FALLBACK_COLOR,
+    brush: typeof stroke.brush === 'string' && stroke.brush.length > 0 ? stroke.brush : FALLBACK_BRUSH,
+    erase: stroke.erase === true
+  };
+}
+
+/** 坏页不能被跳过，否则页序、当前页与对象的对应关系会发生偏移。 */
+function readPage(page: RawPage, index: number): DraftPage | null
+{
+  const strokes: DraftStroke[] = [];
+  const boxes: RegionBox[] = [];
+
+  if (!page || typeof page !== 'object' || Array.isArray(page) ||
+    (page.strokes !== undefined && !Array.isArray(page.strokes)) ||
+    (page.boxes !== undefined && !Array.isArray(page.boxes)) ||
+    (page.strokes === undefined && page.boxes === undefined))
+  {
+
+    return null;
   }
-  if (doc.current >= doc.pages.length) {
-    doc.current = doc.pages.length - 1;
+  if (page.strokes !== undefined)
+  {
+    for (const raw of page.strokes)
+    {
+      const stroke: DraftStroke | null = readStroke(raw);
+
+      if (stroke === null)
+      {
+
+        return null;
+      }
+      strokes.push(stroke);
+    }
   }
+  if (page.boxes !== undefined)
+  {
+    for (const raw of page.boxes)
+    {
+      const box: RegionBox | null = !raw ? null : sanitizeRegion({
+        x: readNumber(raw.x, NaN), y: readNumber(raw.y, NaN),
+        w: readNumber(raw.w, NaN), h: readNumber(raw.h, NaN)
+      });
+
+      if (box === null)
+      {
+
+        return null;
+      }
+      boxes.push(box);
+    }
+  }
+
+  return {
+    id: typeof page.id === 'string' && page.id.length > 0 ? page.id : PAGE_ID_PREFIX + (index + 1),
+    strokes: strokes,
+    boxes: boxes
+  };
+}
+
+/** 整本恢复旧版或分页草稿。损坏和超限都保留原件，由调用方提示。 */
+export function parseDraft(json: string | null | undefined, fallbackKey: string): DraftParseResult
+{
+  const key: string = sanitizeDraftKey(fallbackKey);
+  const doc: DraftDoc = emptyDraft(key, { w: 0, h: 0 });
+  const corrupt: DraftParseResult = { ok: false, reason: 'corrupt', doc: doc };
+  const text: string = typeof json === 'string' ? json : '';
+  const pages: DraftPage[] = [];
+  const ids: Set<string> = new Set<string>();
+  let raw: RawDraft;
+
+  if (text.length > DRAFT_RECOVERY_BYTES || sizeOfDraft(text) > DRAFT_RECOVERY_BYTES)
+  {
+
+    return { ok: false, reason: 'limit', doc: doc };
+  }
+  if (text.trim().length === 0)
+  {
+
+    return { ok: false, reason: 'empty', doc: doc };
+  }
+  try
+  {
+    raw = JSON.parse(text) as RawDraft;
+    if (!raw || raw.version !== DRAFT_VERSION || !Array.isArray(raw.pages) || raw.pages.length === 0)
+    {
+
+      return corrupt;
+    }
+    if (raw.pages.length > DRAFT_RECOVERY_PAGES)
+    {
+
+      return { ok: false, reason: 'limit', doc: doc };
+    }
+    if (raw.pageObjects !== undefined && raw.pageObjects !== '')
+    {
+      if (typeof raw.pageObjects !== 'string')
+      {
+
+        return corrupt;
+      }
+      if ((JSON.parse(raw.pageObjects) as Object | null) === null)
+      {
+
+        return corrupt;
+      }
+    }
+  }
+  catch
+  {
+
+    return corrupt;
+  }
+  for (let index = 0; index < raw.pages.length; index++)
+  {
+    const page: DraftPage | null = readPage(raw.pages[index], index);
+
+    if (page === null || ids.has(page.id))
+    {
+
+      return corrupt;
+    }
+    ids.add(page.id);
+    pages.push(page);
+  }
+  if (raw.canvas)
+  {
+    doc.canvas = { w: readNumber(raw.canvas.w, 0), h: readNumber(raw.canvas.h, 0) };
+  }
+  doc.pages = pages;
+  doc.current = Math.max(0, Math.min(pages.length - 1, Math.floor(readNumber(raw.current, 0))));
+  doc.updatedAt = readNumber(raw.updatedAt, 0);
+  if (raw.pageObjects !== undefined)
+  {
+    doc.pageObjects = raw.pageObjects;
+  }
+  if (!hasContent(doc))
+  {
+
+    return { ok: false, reason: 'corrupt', doc: emptyDraft(key, { w: 0, h: 0 }) };
+  }
+
   return { ok: true, reason: 'ok', doc: doc };
 }

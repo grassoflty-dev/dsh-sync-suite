@@ -132,62 +132,51 @@ describe('B3 路径 2：手写完成回到编辑页自动保存', () => {
     assert.ok(ifPositions.every((at) => at < saveAt), '所有前置校验都必须在 save 之前，不许先保存再补判');
   });
 
-  test('applyPendingInkResult：返回 boolean 且四个一次性键「读后清空」语义不变', () => {
+  test('applyPendingInkResult：笔迹和四个返回值整批核对、读后一起清空', () =>
+  {
     const body = methodBody('applyPendingInkResult', editorCode);
-    assert.ok(/private applyPendingInkResult\(\): boolean/.test(body), '方法签名必须显式返回 boolean（ArkTS 严格类型）');
-    assert.ok(/let applied: boolean = false;/.test(body), '必须有显式 boolean 类型的 applied 累加器');
-    for (const key of RESULT_KEYS) {
-      const getAt = body.indexOf(`AppStorage.get<string>('${key}')`);
-      const clearAt = body.indexOf(`AppStorage.setOrCreate<string>('${key}', '')`, getAt);
-      assert.ok(getAt >= 0, `${key} 必须仍被读取（四个回填通道一个都不能少）`);
-      assert.ok(clearAt > getAt, `${key} 非空时必须在读后立即清空（读后清空语义一个字都不许变）`);
-      const branch = body.slice(getAt, clearAt + 80);
-      assert.ok(branch.includes('applied = true;'), `${key} 回填分支必须置位 applied = true（真的取到内容才算）`);
+
+    assert.match(body, /owner !== sanitizeDraftKey\(key\) \|\| !parsed\.ok/);
+    assert.match(body, /replaceInk\([\s\S]*?catch\s*\{[\s\S]*?return false;[\s\S]*?finally/);
+    for (const key of [...RESULT_KEYS, 'handwriting.savedDraft'])
+    {
+      const getAt = body.indexOf("AppStorage.get<string>('" + key + "')");
+      const clearAt = body.indexOf("AppStorage.setOrCreate<string>('" + key + "', '')");
+
+      assert.ok(getAt >= 0 && clearAt > getAt && clearAt > body.indexOf('finally'), key);
     }
-    const appliedSets = body.split('applied = true;').length - 1;
-    assert.ok(appliedSets >= 4, `四个分支各自置位 applied（实际 ${appliedSets} 处）`);
-    assert.ok(/return applied;\s*\}\s*$/.test(body), '方法末尾必须 return applied（不能只置位不返回）');
+    assert.match(body, /this\.acceptInk\(update\);[\s\S]*?this\.keepInkReceipt\(update\);[\s\S]*?return true;/);
   });
 
-  test('finish()：autosave=1 只在识别成功且有内容时写，且在四个结果键之后', () => {
-    const body = methodBody('finish', handwritingCode);
-    assert.ok(
-      body.includes('const autoSaveReady: boolean = body.trim().length > 0 || objectsJson.length > 0;'),
-      'finish 成功分支必须用 autoSaveReady 判定：空笔迹 / 识别不出字不写 1（宁可让用户手动补一句）'
-    );
-    const autoAt = body.indexOf("AppStorage.setOrCreate<string>('handwriting.autosave',");
-    assert.ok(autoAt >= 0, 'finish 成功分支必须写一次性键 handwriting.autosave');
-    let prev = -1;
-    for (const key of RESULT_KEYS) {
-      const at = body.indexOf(`AppStorage.setOrCreate<string>('${key}',`);
-      assert.ok(at >= 0, `finish 成功分支必须先写结果键 ${key}`);
-      assert.ok(at > prev, `${key} 的写入位置必须在上一个结果键之后（四路结果先全部写完）`);
-      prev = at;
+  test('整份手写内容先提交到回传槽，最后设置自动保存信号，不强制识别', () =>
+  {
+    const handoff = methodBody('handoff', handwritingCode);
+    const auto = handoff.indexOf("AppStorage.setOrCreate<string>('handwriting.autosave', '1')");
+    const writes = handwritingCode.match(/'handwriting\.autosave', '1'/g);
+
+    assert.equal(writes.length, 1);
+    assert.match(handoff, /this\.stagedDraft\.length === 0 \|\| this\.stagedRefs\.length === 0/);
+    for (const key of [...RESULT_KEYS, 'handwriting.savedDraft'])
+    {
+      const at = handoff.indexOf("AppStorage.setOrCreate<string>('" + key + "',");
+
+      assert.ok(at >= 0 && at < auto, key);
     }
-    assert.ok(
-      prev < autoAt,
-      'handwriting.pageObjects（最后一个结果键）必须写在 handwriting.autosave 之前（先给内容，再给自动保存信号）'
-    );
-    const writes = handwritingCode.split("AppStorage.setOrCreate<string>('handwriting.autosave'").slice(1);
-    assert.equal(writes.length, 2, '全文件恰好两处写 autosave：finish 成功分支 + exitWritingBoard（退出清空）');
-    assert.equal(writes.filter((w) => w.includes("'1'")).length, 1, "autosave 写 '1' 只允许 finish 成功分支这一处");
+    assert.ok(auto < handoff.indexOf('router.back();'));
+    assert.match(handoff, /catch\s*\{[\s\S]*?'handwriting\.autosave', ''/);
   });
 
-  test('finish()：成功仍先 discardDraft() 后 router.back()，最后一个 catch 不碰 autosave / 草稿', () => {
-    const body = methodBody('finish', handwritingCode);
-    const discardAt = body.indexOf('this.discardDraft();');
-    const backAt = body.indexOf('router.back();');
-    assert.ok(discardAt >= 0, 'finish 成功分支仍须 discardDraft()（只作废成功这一次的草稿）');
-    assert.ok(backAt >= 0, 'finish 成功分支仍须 router.back() 回编辑页');
-    assert.ok(discardAt < backAt, 'discardDraft() 必须在 router.back() 之前（返回后组件销毁就清不到了）');
-    const lastCatch = body.slice(body.lastIndexOf('} catch (error) {'));
-    assert.ok(lastCatch.length > 0, 'finish 必须有 catch 段（识别失败要能解释）');
-    assert.equal(
-      /handwriting\.autosave/.test(lastCatch),
-      false,
-      'finish 最后一个 catch（识别失败）里不得写 autosave 标记：失败不能让读者误以为成功'
-    );
-    assert.equal(/discardDraft/.test(lastCatch), false, 'finish 最后一个 catch（识别失败）里不得作废草稿：失败路径必须保留草稿');
+  test('先暂存完整草稿再截图，取消或失败留板，不在回传前删除草稿', () =>
+  {
+    const finish = methodBody('finish', handwritingCode);
+    const handoff = methodBody('handoff', handwritingCode);
+    const persist = finish.indexOf('draftStore.saveDraftSync(this.draftKey, this.stagedDraft)');
+    const capture = finish.indexOf('await manager.captureOriginals()');
+
+    assert.ok(persist >= 0 && persist < capture && capture < finish.indexOf('await manager.run()'));
+    assert.match(finish, /if \(!recognize\)[\s\S]*?!manager\.isCancelled\(\)[\s\S]*?this\.handoff\('', ''\)/);
+    assert.doesNotMatch(finish + handoff, /discardDraft|deleteDraftSync/);
+    assert.doesNotMatch(finish.slice(finish.lastIndexOf('catch')), /this\.handoff\(|handwriting\.autosave/);
   });
 
   test('exitWritingBoard()：点「退出」必须清空 autosave 且在 router.back() 之前', () => {

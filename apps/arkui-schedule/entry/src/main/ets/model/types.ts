@@ -49,6 +49,7 @@ export interface ScheduleRecord {
    * 键是稳定页 id；旧记录没有这个字段。
    */
   pageObjects?: string;
+  inkDocument?: string;
   /** AI 结构化结果（可编辑）。 */
   ai_structured?: string;
   /** 是否已 AI 处理。 */
@@ -164,6 +165,10 @@ export function cloneRecord(source: ScheduleRecord): ScheduleRecord {
   // 手写板插入的对象层（v2 按页文档 JSON）：漏这一行 = 勾一次完成就永久丢图片/表格/框
   if (source.pageObjects !== undefined) {
     copy.pageObjects = source.pageObjects;
+  }
+  if (source.inkDocument !== undefined)
+  {
+    copy.inkDocument = source.inkDocument;
   }
   if (source.ai_structured !== undefined) {
     copy.ai_structured = source.ai_structured;

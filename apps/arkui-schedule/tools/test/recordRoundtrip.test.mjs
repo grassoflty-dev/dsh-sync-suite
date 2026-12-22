@@ -114,6 +114,7 @@ function fullRecord() {
     ],
     timelineId: 'b'.repeat(32),
     pageObjects: PAGE_OBJECTS_V2,
+    inkDocument: JSON.stringify({ version: 1, pages: [{ id: 'p1', strokes: [] }] }),
     ai_structured: '- 待办：补测试\n- 待办：发布',
     ai_processed: true,
     ocr_time: '2026-11-17T09:31:12+08:00'
@@ -191,7 +192,7 @@ test('cloneRecord：ScheduleRecord 的每一个可选字段都被覆盖（清单
   // 新增可选字段时这条会失败 —— 提醒同步更新 fullRecord() 与 cloneRecord()
   assert.deepEqual(
     optional.sort(),
-    ['ai_structured', 'attachments', 'ocr_text', 'ocr_time', 'pageObjects', 'timelineId'],
+    ['ai_structured', 'attachments', 'inkDocument', 'ocr_text', 'ocr_time', 'pageObjects', 'timelineId'],
     `ScheduleRecord 可选字段清单变了：${optional.join(', ')}`
   );
 

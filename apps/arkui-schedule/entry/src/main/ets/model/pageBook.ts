@@ -20,8 +20,7 @@
 import { sanitizeRegion, sanitizeRegions } from './regions';
 import type { RegionBox } from './types';
 
-/** 手写板最多保留的页数（同时也是画布槽位上限）。 */
-export const MAX_HANDWRITING_PAGES: number = 10;
+export const MAX_HANDWRITING_PAGES: number = 4096;
 
 /** 页 id 前缀：`p1`、`p2`…（截图组件 id 形如 `hw-page-p3`）。 */
 export const PAGE_ID_PREFIX: string = 'p';
@@ -70,7 +69,6 @@ export class PageBook {
   regions: RegionBox[][];
   /** 当前页（页序，0 起）。 */
   current: number;
-  /** 页数上限（1..10）。 */
   maxPages: number;
   /** 下一个页 id 的编号（只增不减，保证 id 永不复用）。 */
   private nextPageNo: number;
@@ -103,6 +101,39 @@ export class PageBook {
     return this.ids.slice();
   }
 
+  /** 还原原有页序与编号，后续插页的编号避开所有已恢复的页面。 */
+  restoreIds(ids: string[]): boolean
+  {
+    const used: Set<string> = new Set<string>();
+    const slots: number[] = [];
+    const regions: RegionBox[][] = [];
+    let next: number = 1;
+
+    if (ids.length === 0 || ids.length > this.maxPages)
+    {
+      return false;
+    }
+    for (const id of ids)
+    {
+      const pageNo: number = Number(id.slice(1));
+
+      if (!/^p[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(pageNo + MAX_HANDWRITING_PAGES) || used.has(id))
+      {
+        return false;
+      }
+      used.add(id);
+      slots.push(slots.length);
+      regions.push([]);
+      next = Math.max(next, pageNo + 1);
+    }
+    this.ids = ids.slice();
+    this.nextPageNo = next;
+    this.current = 0;
+    this.slots = slots;
+    this.regions = regions;
+
+    return true;
+  }
   /** 第 `index` 页的稳定 id；越界返回空串。 */
   idAt(index: number): string {
     if (!isPageIndex(index, this.ids.length)) {
@@ -125,7 +156,7 @@ export class PageBook {
   }
 
   /**
-   * 设置页数上限：夹紧到 1..10；超出上限的页（连同其区域）被裁掉，`current` 夹紧。
+   * 设置页数上限。显式缩小上限会删除超出上限的页及其区域。
    * 被裁掉的槽位自动变为空闲，后续 `addPage` / `insertPageAfter` 会复用。
    */
   setMaxPages(max: number): void {
@@ -299,12 +330,18 @@ export class PageBook {
   }
 
   /** 最小的空闲画布槽位（0..maxPages-1）；无空闲返回 -1。 */
-  private firstFreeSlot(): number {
-    for (let slot = 0; slot < this.maxPages; slot++) {
-      if (this.slots.indexOf(slot) < 0) {
+  private firstFreeSlot(): number
+  {
+    const used: Set<number> = new Set<number>(this.slots);
+
+    for (let slot = 0; slot < this.maxPages; slot++)
+    {
+      if (!used.has(slot))
+      {
         return slot;
       }
     }
+
     return -1;
   }
 }

@@ -185,7 +185,7 @@ describe('手写板工具条：宽度自适应与不截断', () => {
   test('「笔迹」按钮文案固定（不再拼接当前值，因此不会被裁）', () => {
     const label = builderBody('cellLabel');
     assert.ok(/return '笔迹';/.test(label), '文案表里「笔迹」必须固定（不拼接当前值）');
-    assert.ok(/return '插入';/.test(label), '文案表里「插入」必须固定');
+    assert.match(label, /return '更多';/);
     const content = builderBody('cellContent');
     assert.ok(/this\.cellText\(id\)/.test(content), '笔迹单元格必须用统一文字');
     assert.ok(/this\.cellArrow\(id\)/.test(content), '笔迹单元格必须有 ▾');
@@ -217,12 +217,12 @@ describe('手写板工具条：宽度自适应与不截断', () => {
       assert.equal(new RegExp(gone).test(code), false, `不得再有 ${gone}（已并入 buttonCell）`);
     }
     // 文案字面量在源码里只出现一次 = 不再成对维护
-    for (const literal of ["'笔迹'", "'橡皮'", "'手动框'", "'↶'", "'↷'", "'完成'"]) {
+    for (const literal of ["'笔迹'", "'橡皮'", "'手动框'", "'↶'", "'↷'", "'保存手写'"]) {
       const hits = code.split(literal).length - 1;
       assert.equal(hits, 1, `${literal} 只能出现一次（实际 ${hits} 次：说明又被复制了一份）`);
     }
-    // 「插入」= 单元格文案 + 插入面板菜单项；「‹」= 退出单元格 + 上一页
-    assert.equal(code.split("'插入'").length - 1, 2, '「插入」只允许「单元格文案 + 插入面板菜单项」各一处');
+    assert.equal(code.split("'插入'").length - 1, 1);
+    assert.equal(label.split("'更多'").length - 1, 1);
     assert.equal(code.split("'‹'").length - 1, 2, '「‹」只允许「退出单元格 + 上一页」各一处');
     for (const bar of ['topBar', 'railBar']) {
       const barBody = builderBody(bar);
@@ -351,7 +351,7 @@ describe('手写板工具条：宽度自适应与不截断', () => {
   test('完成按钮：实底品牌蓝 + 白字 + 不收缩 + 竖屏 ≥64', () => {
     const body = builderBody('buttonCell');
     const finish = body.slice(0, body.indexOf('} else {'));
-    assert.ok(/Button\(this\.busy \? '识别中' : '完成'\)/.test(finish), '完成必须是 Button（识别中文案变「识别中」）');
+    assert.match(finish, /Button\(this\.busy \? '处理中' : '保存手写'\)/);
     assert.ok(/\.backgroundColor\(\$r\('app\.color\.brand_solid'\)\)/.test(finish), '完成必须品牌蓝实底');
     assert.ok(/\.fontColor\(Color\.White\)/.test(finish), '完成必须白字');
     assert.ok(/\.flexShrink\(0\)/.test(finish), '完成不得被压缩');
@@ -378,8 +378,8 @@ describe('手写板工具条：宽度自适应与不截断', () => {
       /this\.buttonCell\(CELL_FINISH, LAYOUT_RAIL, this\.railWidth\(\)\)/.test(builderBody('railBar')),
       '横屏完成宽 = railWidth()'
     );
-    // finishWidth 必须兜住 64 下限
-    assert.ok(/Math\.max\(FINISH_MIN_WIDTH, this\.itemSize\(\)\)/.test(builderBody('finishWidth')), 'finishWidth() 必须 ≥64');
+    assert.match(builderBody('finishWidth'), /Math\.max\(FINISH_MIN_WIDTH, this\.itemSize\(\), this\.toolbarFontSize\(\) \* 4/);
+    assert.match(builderBody('railWidth'), /this\.finishWidth\(\)/);
   });
 
   test('工具条顺序 = 退出/笔迹/橡皮/手动框/插入/撤销/重做/步进器/完成（9 项，无 Scroll）', () => {
@@ -668,7 +668,7 @@ describe('手写板横屏 rail：宽度、纵向步进器与完整文案', () =>
   test('关键文案是完整字符串（布局里必须能读到）', () => {
     assert.ok(source.includes("'手动框'"), '源码必须含完整「手动框」');
     assert.ok(source.includes("'橡皮'"), '源码必须含「橡皮」');
-    assert.ok(source.includes("'完成'"), '源码必须含「完成」');
+    assert.ok(source.includes("'保存手写'"));
     assert.ok(source.includes("Text('−')"), '源码必须含步进器「−」');
     assert.ok(source.includes("Text('+')"), '源码必须含步进器「+」');
     assert.ok(source.includes("Text('‹')"), '源码必须含翻页「‹」');
@@ -875,18 +875,18 @@ describe('手写板退出：按钮 / 系统返回 / 草稿落盘', () => {
   test('退出 = 存草稿 → router.back()，不二次确认', () => {
     const body = builderBody('exitWritingBoard');
     assert.ok(/this\.clearDraftTimer\(\);/.test(body), '退出前先取消防抖定时器');
-    assert.ok(/this\.saveDraftNow\(false\);/.test(body), '退出必须先存草稿');
+    assert.match(body, /!this\.saveDraftNow\(true\)\)\s*\{\s*return;/);
     assert.ok(/router\.back\(\)/.test(body), '退出必须返回上一页');
     assert.equal(/confirmStage/.test(body), false, '退出不得弹二次确认');
-    // 保存失败也不能挡住退出（router.back 在 try 之外/之后）
     assert.ok(body.indexOf('router.back()') > body.indexOf('saveDraftNow'), '必须先存再返回');
   });
 
   test('系统返回/侧滑返回走同一条路径（onBackPress 存草稿）', () => {
     const body = builderBody('onBackPress');
-    assert.ok(/this\.saveDraftNow\(false\);/.test(body), 'onBackPress 必须存草稿');
-    assert.ok(/return false;/.test(body), 'onBackPress 返回 false（放行系统默认返回）');
-    assert.ok(/this\.clearDraftTimer\(\);/.test(body), 'onBackPress 先取消防抖');
+    assert.match(body, /this\.exitWritingBoard\(\);/);
+    assert.match(body, /this\.cancelOperation\(\);/);
+    assert.match(body, /this\.dismissPreview\(\);/);
+    assert.match(body, /return true;/);
   });
 
   test('抬笔/页切换/插页/删页/建框删框都会触发防抖保存', () => {
@@ -909,33 +909,34 @@ describe('手写板退出：按钮 / 系统返回 / 草稿落盘', () => {
     assert.ok(/setTimeout\(\(\) => \{/.test(builderBody('scheduleDraftSave')), '必须用 setTimeout 防抖');
   });
 
-  test('「完成」且 OCR 成功才作废草稿（失败保留）', () => {
-    const finish = builderBody('finish');
-    assert.ok(/this\.discardDraft\(\);/.test(finish), 'OCR 成功后必须删草稿');
-    // 删草稿必须同时「关掉后续保存」，否则 aboutToDisappear 会把草稿写回来（真 bug）
-    assert.ok(/this\.draftClosed = true;/.test(builderBody('discardDraft')), 'discardDraft 必须置 draftClosed');
-    assert.ok(/if \(this\.draftClosed\) \{/.test(builderBody('saveDraftNow')), 'saveDraftNow 必须尊重 draftClosed');
-    // 顺序：先 toast/写回结果，再 discard，最后 back
-    assert.ok(finish.indexOf('this.discardDraft()') < finish.indexOf('router.back()'), '作废草稿必须在返回之前');
-    // 最后的 catch 是 OCR 失败分支（前面还有一个「附件存储初始化失败」的 catch）
-    const catchPart = finish.slice(finish.lastIndexOf('catch (error)'));
-    assert.equal(/discardDraft/.test(catchPart), false, 'OCR 失败不得删草稿');
+  test('保存和取消保留草稿，只有清空内容才移除本机副本', () =>
+  {
+    const save = builderBody('saveDraftNow');
+
+    assert.match(save, /if \(this\.draftClosed \|\| !this\.draftDirty\)/);
+    assert.match(save, /if \(!hasContent\(doc\)\)\s*\{\s*draftStore\.deleteDraftSync/);
+    assert.equal(code.split('draftStore.deleteDraftSync').length - 1, 1);
+    assert.match(builderBody('handoff'), /this\.draftClosed = true;\s*router\.back\(\);/);
   });
 
-  test('进入页面读草稿并恢复；坏文件删除、不崩', () => {
+  test('读取较新的完整版本，坏文件保留并告警，按原页号重投影', () =>
+  {
     const restore = builderBody('restoreDraft');
-    assert.ok(/draftStore\.readDraftSync\(this\.draftKey\)/.test(restore), '必须按 draftKey 读草稿');
-    assert.ok(/parseDraft\(text, this\.draftKey\)/.test(restore), '必须用 model/draft 的 parseDraft 解析');
-    assert.ok(/parsed\.reason === 'empty'/.test(restore), '没有草稿直接返回');
-    assert.ok(/draftStore\.deleteDraftSync\(this\.draftKey\)/.test(restore), '损坏草稿必须删除');
-    assert.ok(/this\.pendingDraft = parsed\.doc;/.test(restore), '解析成功后挂到 pendingDraft');
-
     const apply = builderBody('applyPendingDraft');
-    assert.ok(/isUsableCanvas\(w, h\)/.test(apply), '必须等画布量出尺寸再投影');
-    assert.ok(/fromDraftStrokes\(page\.strokes, w, h\)/.test(apply), '笔迹必须按当前画布尺寸重投影');
-    assert.ok(/fromDraftBoxes\(page\.boxes\)/.test(apply), '框必须恢复');
-    assert.ok(/jumpTo\(doc\.current\)/.test(apply), '必须恢复到上次所在页');
-    assert.ok(/DRAFT_TOAST_RESTORED/.test(apply), '恢复后必须 toast');
+
+    assert.match(restore, /parseDraft\(draftStore\.readDraftSync\(this\.draftKey\)/);
+    assert.match(restore, /parseDraft\(AppStorage\.get<string>\('handwriting\.sourceDraft'\)/);
+    assert.match(restore, /local\.doc\.updatedAt >= source\.doc\.updatedAt/);
+    assert.match(restore, /local\.reason !== 'empty'/);
+    assert.match(restore, /this\.restoreProblem =/);
+    assert.doesNotMatch(restore, /deleteDraftSync/);
+    assert.match(apply, /isUsableCanvas\(w, h\)/);
+    assert.match(apply, /fromDraftStrokes\(doc\.pages\[index\]\.strokes, w, h\)/);
+    assert.match(apply, /fromDraftBoxes\(page\.boxes\)/);
+    assert.match(apply, /restorePages\(ids, boxes\)/);
+    assert.match(apply, /parsePageObjectsDoc\(objects\)/);
+    assert.match(apply, /jumpTo\(doc\.current\)/);
+    assert.match(apply, /DRAFT_TOAST_RESTORED/);
   });
 
   test('draftKey：路由参数优先，其次 AppStorage，最后默认键', () => {
@@ -946,11 +947,12 @@ describe('手写板退出：按钮 / 系统返回 / 草稿落盘', () => {
     assert.ok(/sanitizeDraftKey/.test(body), '必须清洗 key（防目录穿越）');
   });
 
-  test('草稿上限：≤10 页 / ≤2MB，超限提示固定文案', () => {
-    assert.ok(/const DRAFT_TOAST_TOO_LARGE: string = '草稿过大，已只保留前 10 页';/.test(code), '超限文案必须是定版的');
-    assert.ok(/fitDraftToLimits\(doc, DRAFT_MAX_PAGES, DRAFT_MAX_BYTES\)/.test(builderBody('saveDraftNow')), '必须走 fitDraftToLimits');
-    // 空内容不写盘（避免下次进来恢复出空白）
-    assert.ok(/!hasContent\(doc\)/.test(builderBody('saveDraftNow')), '空草稿不得写盘');
+  test('草稿写入全部页面和对象，超限禁止截断', () =>
+  {
+    assert.doesNotMatch(code, /fitDraftToLimits|只保留前 10 页/);
+    assert.match(builderBody('saveDraftNow'), /saveDraftSync\(this\.draftKey, JSON\.stringify\(doc\)\)/);
+    assert.match(builderBody('buildDraftDoc'), /serializePageObjects\(this\.objectsByPage\)/);
+    assert.match(builderBody('writeObjects'), /scheduleDraftSave\(\)/);
   });
 });
 
@@ -962,7 +964,7 @@ describe('完成流程：对象遮罩、占位符与完成反馈', () => {
   test('finish() 合并了 objectsToMask 的矩形（插入对象区域不送 OCR）', () => {
     const finish = builderBody('finish');
     assert.match(finish, /mergeObjectMasks\(/, 'finish 必须把插入对象合并进遮罩');
-    assert.match(finish, /pageRegions: maskRegions/, '传给 OCR 的必须是合并后的遮罩');
+    assert.match(finish, /pageRegions: recognize \? this\.mergeObjectMasks/);
     const merge = builderBody('mergeObjectMasks');
     assert.match(merge, /objectsToMask\(/, '合并逻辑必须调用 objectsToMask（唯一开关点）');
     assert.match(merge, /objectsOfPage\(this\.objectsByPage/, '遮罩必须按页取对象（不串页）');
@@ -977,10 +979,15 @@ describe('完成流程：对象遮罩、占位符与完成反馈', () => {
     assert.match(one, /objectPlaceholder\(object, pageNumber\)/, '图片/框用 objectPlaceholder');
   });
 
-  test('完成 toast 改成「已保存 N 页手迹」', () => {
-    const finish = builderBody('finish');
-    assert.match(finish, /已保存 \$\{result\.attachments\.length\} 页手迹/, 'toast 必须是「已保存 N 页手迹」');
-    assert.equal(/识别完成：/.test(finish), false, '旧的「识别完成：…」文案必须去掉');
+  test('识别仅从更多菜单进入，预览可追加、仅留原图或返回继续写', () =>
+  {
+    const preview = builderBody('operationPanel');
+
+    assert.equal(code.split('this.finish(true)').length - 1, 1);
+    assert.match(builderBody('overlayPanel'), /Button\('识别文字'\)[\s\S]*?this\.finish\(true\)/);
+    assert.match(preview, /Button\('追加到正文'\)[\s\S]*?this\.handoff\(this\.previewText, this\.previewRaw\)/);
+    assert.match(preview, /Button\('仅保存手写'\)[\s\S]*?this\.handoff\('', ''\)/);
+    assert.match(preview, /Button\('继续书写'\)[\s\S]*?this\.dismissPreview\(\)/);
   });
 
   test('编辑页同时显示「媒体 N 项」（正文行 + 附件区；b30 起附件含插入图片，按「页」计数会多算）', () => {
@@ -1009,7 +1016,7 @@ describe('完成流程：对象遮罩、占位符与完成反馈', () => {
 describe('表格逐格 OCR（B3 步 2）的源码级接线', () => {
   test('finish() 把 ocrEnabled 的表格收集成任务并传给 OCR（含 cellRegions 使用点）', () => {
     const finish = builderBody('finish');
-    assert.match(finish, /tableTasks: this\.collectTableTasks\(ids\)/, 'finish 必须收集表格任务');
+    assert.match(finish, /tableTasks: recognize \? this\.collectTableTasks\(ids\) : \[\]/);
     const collect = builderBody('collectTableTasks');
     assert.match(collect, /tableOcrEnabled\(object\)/, '只收开启识别的表格');
     // cellRegions 在管理器里用（整页截图坐标系）
