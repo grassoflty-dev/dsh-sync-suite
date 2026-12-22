@@ -2,7 +2,7 @@
  * 设置子页：数据导入导出（mod-settings-export-page）。
  *
  * 本页是**真页面**，不再是复用到实现宿主的薄壳：自带 `PageLayout`、一层 flex、
- * 自己的 `Scroller` 与唯一主操作「导出」（按今天日期导出完整包）。
+ * 自己的 `Scroller`，导出采用面板中可见的日期区间。
  * 正文由 `components/settings/DataSection.ets` → `components/ExportImportPanel.ets`
  * 承接（presentational body，逐字复用，不在本页内联它们的渲染）。
  *
@@ -16,7 +16,8 @@ import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { nowIso } from '../common/date';
 import { toastMsFor } from '../common/copy';
-import { FONT, RADIUS, SPACING } from '../common/uiTokens';
+import { SPACING } from '../common/uiTokens';
+import { TYPE, LEADING } from '../common/visual';
 import { settingsStore } from '../services/settingsStore';
 import { describeError, scheduleStore } from '../services/scheduleStore';
 import { GitSyncService } from '../services/GitSyncService';
@@ -26,7 +27,6 @@ import {
   applyPlan,
   clearDryRun,
   defaultExportImportState,
-  todayText,
   v2PlanSummary,
   v2RefusalNext,
   withExportPath,
@@ -104,6 +104,7 @@ struct SettingsExportImport {
   /** 面板展示状态（导出路径 / 试算计数 / 提示 / busy），写回后由 DataSection 逐字渲染。 */
   @State exportImport: ExportImportState = defaultExportImportState();
   @State ready: boolean = false;
+  @State importing: boolean = false;
 
   private disposed: boolean = false;
   private pageScroller: Scroller = new Scroller();
@@ -180,7 +181,7 @@ struct SettingsExportImport {
       this.exportImport = withExportPath(
         withPanelMessage(
           this.exportImport,
-          `已导出完整包：${result.days} 天 / ${result.records} 条记录 / ${result.media} 个媒体文件（${result.dirPath}）`,
+          `已导出完整包：${result.days} 天 / ${result.records} 条记录 / ${result.media} 个媒体文件`,
           false
         ),
         result.dirPath
@@ -194,15 +195,6 @@ struct SettingsExportImport {
       }
       this.exportImport = withPanelMessage(this.exportImport, `导出失败：${describeError(error)}`, false);
     }
-  }
-
-  /**
-   * 底部主操作「导出」：按今天日期导出一个真实完整包。
-   * 面板内的「导出完整包」仍可用来自选区间；这里是一步到位的默认路径，走同一条落盘链。
-   */
-  private quickExportToday(): void {
-    const today: string = todayText();
-    this.handleExport({ fromText: today, toText: today });
   }
 
   /** 导入第一步：选文件 → 试算统计（一个字节都不写），计划留到用户点「确认导入」。 */
@@ -234,7 +226,7 @@ struct SettingsExportImport {
         this.exportImport = this.withBundleDryRun(
           withImportFileName(this.exportImport, picked.fileName),
           bundled.plan,
-          `已选完整包（先试算，未写入）：${bundled.summary}`
+          `完整包预览（尚未写入）：${bundled.summary}`
         );
         return;
       }
@@ -251,7 +243,7 @@ struct SettingsExportImport {
       }
       this.pendingImport = planned.plan;
       const tip: string =
-        planned.plan.conflict > 0 ? '有冲突记录（同 id 且更新）：本机版本不会被覆盖，需人工决定' : '';
+        planned.plan.conflict > 0 ? '冲突记录将跳过，本机内容保持不变。' : '';
       this.exportImport = applyPlan(
         withImportFileName(withPanelMessage(this.exportImport, tip, false), picked.fileName),
         planned.plan
@@ -304,7 +296,7 @@ struct SettingsExportImport {
         return;
       }
       if (!applied.ok) {
-        this.exportImport = withPanelMessage(this.exportImport, `导入失败：${applied.reason}`, false);
+        this.exportImport = withPanelMessage(clearDryRun(this.exportImport), `导入失败：${applied.reason}`, false);
         return;
       }
       const done: string =
@@ -341,11 +333,14 @@ struct SettingsExportImport {
       if (this.disposed) {
         return;
       }
+      this.importing = false;
+      this.exportImport = withPanelMessage(this.exportImport, '路径已复制', false);
       promptAction.showToast({ message: '路径已复制', duration: toastMsFor(false) });
     } catch (error) {
       if (this.disposed) {
         return;
       }
+      this.importing = false;
       this.exportImport = withPanelMessage(
         this.exportImport,
         `复制路径失败：${describeError(error)}（可在面板里长按路径手动复制）`,
@@ -419,79 +414,89 @@ struct SettingsExportImport {
 
   /** 数据组正文：只装配 DataSection 一个组件（它内部再挂唯一的 ExportImportPanel）。 */
   @Builder
-  DataGroup() {
+  DataGroup()
+  {
     DataSection({
       exportImport: this.exportImport,
-      onExport: (request: ExportRequest): void => {
+      importing: this.importing,
+      onExport: (request: ExportRequest): void =>
+      {
+        this.importing = false;
         this.handleExport(request);
       },
-      onPickFile: (): void => {
+      onPickFile: (): void =>
+      {
+        this.importing = true;
+        this.pendingImport = null;
+        this.pendingV2Plan = null;
+        this.pendingV2BundleDir = '';
+        this.exportImport = clearDryRun(this.exportImport);
         this.handlePickImportFile();
       },
-      onConfirmImport: (): void => {
+      onConfirmImport: (): void =>
+      {
+        this.importing = true;
         this.handleConfirmImport();
       },
-      // loading 里的「取消」只停止等待（≠ 取消导入），不假装回滚。
-      onCancelWait: (): void => {
+
+      onCancelWait: (): void =>
+      {
         this.exportImport = withPanelMessage(this.exportImport, '已停止等待：文件可能已写出一部分', false);
       },
-      onCancel: (): void => {
+      onCancel: (): void =>
+      {
+        this.importing = true;
         this.handleCancelImport();
       },
-      onCopyPath: (): void => {
+      onCopyPath: (): void =>
+      {
         this.handleCopyPath();
       }
     })
   }
 
-  /** 本页唯一主操作：按今天日期导出完整包（面板内可另选区间）。 */
-  @Builder
-  PrimaryExportButton() {
-    Button('导出')
-      .width('100%')
-      .height(48)
-      .fontSize(FONT.body)
-      .backgroundColor($r('app.color.brand_solid'))
-      .fontColor($r('app.color.text_inverse'))
-      .borderRadius(RADIUS.sm)
-      .enabled(this.ready)
-      .onClick(() => {
-        this.quickExportToday();
-      })
-  }
 
-  build() {
-    Stack({ alignContent: Alignment.TopStart }) {
+  build()
+  {
+    Column()
+    {
       PageLayout({
         title: '数据导入导出',
         subtitle: '',
-        onBack: () => {
+        onBack: () =>
+        {
           router.back();
         }
-      }) {
-        // 一层 flex：内容 Scroll 吃余量 + 底部唯一「导出」；没有断点骨架 / 嵌套固定高度外壳。
-        Column({ space: SPACING.md }) {
-          Scroll(this.pageScroller) {
-            Column({ space: SPACING.xl }) {
+      })
+      {
+        Scroll(this.pageScroller)
+        {
+          Column({ space: SPACING.md })
+          {
+            if (this.ready)
+            {
               this.DataGroup()
             }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding({ bottom: SPACING.xl })
+            else
+            {
+              Text(this.exportImport.message.length > 0 ? this.exportImport.message : '正在读取日程…')
+                .fontSize(TYPE.body)
+                .lineHeight(LEADING.body)
+                .fontColor($r('app.color.text_primary'))
+                .width('100%')
+            }
           }
-          .layoutWeight(1)
           .width('100%')
-          .scrollBar(BarState.Off)
-          .align(Alignment.TopStart)
-
-          this.PrimaryExportButton()
+          .alignItems(HorizontalAlign.Start)
+          .padding({ bottom: SPACING.xl })
         }
         .width('100%')
         .height('100%')
+        .scrollBar(BarState.Auto)
+        .align(Alignment.TopStart)
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.page_background'))
   }
 }

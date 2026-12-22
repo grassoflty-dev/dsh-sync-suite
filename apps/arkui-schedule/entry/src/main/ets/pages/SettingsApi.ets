@@ -21,7 +21,8 @@ import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { nowIso } from '../common/date';
 import { toastMsFor } from '../common/copy';
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { DIVIDER, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import { normalizeDeviceId, settingsStore } from '../services/settingsStore';
 import type { ScheduleSettings, SettingsPatch } from '../services/settingsStore';
 import { describeError } from '../services/scheduleStore';
@@ -89,6 +90,7 @@ struct SettingsApi {
   /** 失败后的一行可操作建议（成功时为空，不占行）。 */
   @State aiTestHint: string = '';
   @State aiTestBusy: boolean = false;
+  private testRevision: number = 0;
 
   // ------------------------------------------------------------------ 模型列表在线拉取（mod-ai-models-fetch）
   /** 模型下拉当前选项：预设 → 上次成功缓存 → 在线列表（id 保持服务商返回值原样）。 */
@@ -352,6 +354,7 @@ struct SettingsApi {
   /** 切换服务：模型不在新源表里就回落到该源默认（模型只能通过下拉选，没有手输路径）。 */
   private pickProvider(id: string): void {
     const preset: AiProviderPreset = findProvider(id);
+    this.clearTestResult();
     this.aiProviderId = preset.id;
     let keep: boolean = false;
     for (const item of modelsOf(preset.id)) {
@@ -369,6 +372,7 @@ struct SettingsApi {
   }
 
   private pickModel(id: string): void {
+    this.clearTestResult();
     this.aiModel = id;
     this.panel = PANEL_NONE;
   }
@@ -440,7 +444,7 @@ struct SettingsApi {
       this.applySettings(saved);
       this.issuesSummary = '';
       this.firstIssueText = '';
-      this.saveHint = `设置已保存（${nowIso()}）`;
+      this.saveHint = '';
       promptAction.showToast({ message: '设置已保存', duration: toastMsFor(false) });
     } catch (error) {
       if (this.disposed) {
@@ -452,40 +456,63 @@ struct SettingsApi {
 
   // ------------------------------------------------------------------ 测试 AI
 
-  /** 「测试」：用最小 prompt 调一次当前源，结果只显示一行。 */
-  private async testAi(): Promise<void> {
-    if (this.aiTestBusy) {
+  /** 修改连接参数后，清除旧反馈并忽略仍在返回途中的结果。 */
+  private clearTestResult(): void
+  {
+    this.testRevision += 1;
+    this.aiTestText = '';
+    this.aiTestHint = '';
+  }
+
+  /** 只显示与当前服务、模型和密钥匹配的测试结果。 */
+  private async testAi(): Promise<void>
+  {
+    const revision: number = this.testRevision;
+
+    if (this.aiTestBusy)
+    {
+
       return;
     }
-    if (this.aiKey.trim().length === 0) {
+    if (this.aiKey.trim().length === 0)
+    {
       this.aiTestText = '失败：请先填写 API Key';
       this.aiTestHint = findProvider(this.aiProviderId).keyHint;
+
       return;
     }
     this.aiTestBusy = true;
     this.aiTestText = '正在测试…';
     this.aiTestHint = '';
-    try {
+    try
+    {
       const result: AiTestResult = await testAiConnection(
-        this.aiKey,
-        this.aiProviderId,
-        this.aiModel,
-        this.aiBaseURL
+        this.aiKey, this.aiProviderId, this.aiModel, this.aiBaseURL
       );
-      if (this.disposed) {
+      const tail: string = result.elapsedMs > 0 ? ` · ${result.elapsedMs} ms` : '';
+
+      if (this.disposed || revision !== this.testRevision)
+      {
+
         return;
       }
-      const tail: string = result.elapsedMs > 0 ? ` · ${result.elapsedMs}ms` : '';
-      this.aiTestText = result.ok ? `成功${tail}` : `${result.message}${tail}`;
+      this.aiTestText = result.ok ? `连接成功${tail}` : `${result.message}${tail}`;
       this.aiTestHint = result.ok ? '' : hintForProvider(this.aiProviderId, result.status);
-    } catch (error) {
-      if (this.disposed) {
+    }
+    catch (error)
+    {
+      if (this.disposed || revision !== this.testRevision)
+      {
+
         return;
       }
       this.aiTestText = `失败：${describeError(error)}`;
       this.aiTestHint = hintForProvider(this.aiProviderId, 0);
-    } finally {
-      if (!this.disposed) {
+    }
+    finally
+    {
+      if (!this.disposed)
+      {
         this.aiTestBusy = false;
       }
     }
@@ -618,19 +645,23 @@ struct SettingsApi {
 
   /** 保存失败时的顶部红色汇总。 */
   @Builder
-  IssuesBanner() {
-    if (this.issuesSummary.length > 0) {
-      Column({ space: SPACING.xs }) {
+  IssuesBanner()
+  {
+    if (this.issuesSummary.length > 0)
+    {
+      Column({ space: SPACING.xs })
+      {
         Text(this.issuesSummary)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.danger'))
           .width('100%')
           .textAlign(TextAlign.Start)
-        if (this.firstIssueText.length > 0) {
+        if (this.firstIssueText.length > 0)
+        {
           Text(this.firstIssueText)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
             .fontColor($r('app.color.danger'))
             .width('100%')
             .textAlign(TextAlign.Start)
@@ -638,45 +669,53 @@ struct SettingsApi {
       }
       .width('100%')
       .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
-      .backgroundColor($r('app.color.brand_soft'))
+      .backgroundColor($r('app.color.surface'))
+      .border({ width: DIVIDER, color: $r('app.color.danger') })
+      .borderRadius(CORNER.control)
       .alignItems(HorizontalAlign.Start)
     }
   }
 
   /** 本页唯一主操作：保存（与拆分前同一校验入口）。 */
   @Builder
-  SaveButton() {
+  SaveButton()
+  {
     Button('保存')
       .width('100%')
       .height(48)
-      .fontSize(FONT.body)
+      .fontSize(TYPE.body)
+      .fontWeight(FontWeight.Medium)
       .backgroundColor($r('app.color.brand_solid'))
       .fontColor($r('app.color.text_inverse'))
-      .borderRadius(RADIUS.sm)
+      .borderRadius(CORNER.control)
       .enabled(this.ready)
-      .onClick(() => {
+      .onClick(() =>
+      {
         this.saveSettings();
       })
   }
 
   /** 弹层标题行（服务 / 模型选择共用）。 */
   @Builder
-  SheetHeader(title: string) {
-    Row({ space: SPACING.sm }) {
+  SheetHeader(title: string)
+  {
+    Row({ space: SPACING.sm })
+    {
       Text(title)
-        .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
+        .fontSize(TYPE.section)
+        .lineHeight(LEADING.section)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
         .textAlign(TextAlign.Start)
       Text('关闭')
-        .fontSize(FONT.caption)
+        .fontSize(TYPE.label)
         .fontColor($r('app.color.text_secondary'))
         .height(TOUCH_MIN)
         .padding({ left: SPACING.md, right: SPACING.md })
         .textAlign(TextAlign.Center)
-        .onClick(() => {
+        .onClick(() =>
+        {
           this.panel = PANEL_NONE;
         })
     }
@@ -686,55 +725,68 @@ struct SettingsApi {
 
   /** 服务 / 模型选择弹层（每行 48vp，当前项打勾）。 */
   @Builder
-  PickerSheet() {
-    Column({ space: SPACING.sm }) {
-      this.SheetHeader(this.panel === PANEL_PROVIDER ? '选择服务' : '选择模型')
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-      if (this.panel === PANEL_PROVIDER) {
+  PickerSheet()
+  {
+    Column({ space: SPACING.sm })
+    {
+      if (this.panel === PANEL_PROVIDER)
+      {
         ForEach(
           AI_PROVIDERS,
-          (item: AiProviderPreset) => {
-            Row({ space: SPACING.sm }) {
+          (item: AiProviderPreset) =>
+          {
+            Row({ space: SPACING.sm })
+            {
               Text(item.label)
-                .fontSize(FONT.body)
-                .lineHeight(LINE_HEIGHT.body)
+                .fontSize(TYPE.body)
+                .lineHeight(LEADING.body)
                 .fontColor($r('app.color.text_primary'))
                 .layoutWeight(1)
                 .textAlign(TextAlign.Start)
               Text(item.id === this.aiProviderId ? '✓' : '')
-                .fontSize(FONT.caption)
+                .fontSize(TYPE.meta)
                 .fontColor($r('app.color.brand'))
             }
             .width('100%')
-            .height(SHEET_ROW)
+            .constraintSize({ minHeight: SHEET_ROW })
+            .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.sm, bottom: SPACING.sm })
+            .backgroundColor(item.id === this.aiProviderId ? $r('app.color.accent_soft') : $r('app.color.surface'))
+            .borderRadius(CORNER.control)
             .alignItems(VerticalAlign.Center)
-            .onClick(() => {
+            .onClick(() =>
+            {
               this.pickProvider(item.id);
             })
           },
           (item: AiProviderPreset) => item.id
         )
-      } else {
+      }
+      else
+      {
         ForEach(
           this.modelOptions(),
-          (item: AiModelOption) => {
-            Row({ space: SPACING.sm }) {
+          (item: AiModelOption) =>
+          {
+            Row({ space: SPACING.sm })
+            {
               Text(item.label)
-                .fontSize(FONT.body)
-                .lineHeight(LINE_HEIGHT.body)
+                .fontSize(TYPE.body)
+                .lineHeight(LEADING.body)
                 .fontColor($r('app.color.text_primary'))
                 .layoutWeight(1)
                 .textAlign(TextAlign.Start)
               Text(item.id === this.aiModel ? '✓' : '')
-                .fontSize(FONT.caption)
+                .fontSize(TYPE.meta)
                 .fontColor($r('app.color.brand'))
             }
             .width('100%')
-            .height(SHEET_ROW)
+            .constraintSize({ minHeight: SHEET_ROW })
+            .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.sm, bottom: SPACING.sm })
+            .backgroundColor(item.id === this.aiModel ? $r('app.color.accent_soft') : $r('app.color.surface'))
+            .borderRadius(CORNER.control)
             .alignItems(VerticalAlign.Center)
-            .onClick(() => {
+            .onClick(() =>
+            {
               this.pickModel(item.id);
             })
           },
@@ -747,29 +799,50 @@ struct SettingsApi {
   }
 
   @Builder
-  SheetBody() {
-    Column() {
-      this.PickerSheet()
+  SheetBody()
+  {
+    Column({ space: SPACING.sm })
+    {
+      this.SheetHeader(this.panel === PANEL_PROVIDER ? '选择服务' : '选择模型')
+      Divider()
+        .strokeWidth(DIVIDER)
+        .color($r('app.color.section_stroke'))
+      Scroll()
+      {
+        this.PickerSheet()
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Auto)
     }
+    .constraintSize({ maxWidth: 760 })
+    .height('76%')
     .width('100%')
     .padding(SPACING.lg)
     .backgroundColor($r('app.color.surface'))
-    .borderRadius({ topLeft: RADIUS.md, topRight: RADIUS.md })
+    .borderRadius({ topLeft: CORNER.panel, topRight: CORNER.panel })
   }
 
-  build() {
-    Stack({ alignContent: Alignment.TopStart }) {
+  build()
+  {
+    Stack({ alignContent: Alignment.TopStart })
+    {
       PageLayout({
         title: '模型',
-        subtitle: this.saveHint.length > 0 ? this.saveHint : '',
-        onBack: () => {
+        subtitle: '',
+        onBack: () =>
+        {
           router.back();
         }
-      }) {
-        // 一层 flex：内容 Scroll 吃余量 + 底部唯一「保存」；没有嵌套固定高度外壳。
-        Column({ space: SPACING.md }) {
-          Scroll(this.pageScroller) {
-            Column({ space: SPACING.xl }) {
+      })
+      {
+        Column({ space: SPACING.md })
+        {
+          Scroll(this.pageScroller)
+          {
+            Column({ space: SPACING.xl })
+            {
               this.IssuesBanner()
               AiSection({
                 aiKey: this.aiKey,
@@ -791,41 +864,55 @@ struct SettingsApi {
                 sources: this.aiFallbackSources,
                 maxAttempts: this.aiFallbackMaxAttempts,
                 diagnostics: this.aiFallbackDiagnostics,
-                onOpenProviderPanel: (): void => {
+                onOpenProviderPanel: (): void =>
+                {
                   this.panel = PANEL_PROVIDER;
                 },
-                onOpenModelPanel: (): void => {
+                onOpenModelPanel: (): void =>
+                {
                   this.panel = PANEL_MODEL;
                 },
-                onRefreshModels: (): void => {
+                onRefreshModels: (): void =>
+                {
                   this.refreshModels();
                 },
-                onChangeAiKey: (value: string): void => {
+                onChangeAiKey: (value: string): void =>
+                {
+                  this.clearTestResult();
                   this.aiKey = value;
                 },
-                onTestAi: (): void => {
+                onTestAi: (): void =>
+                {
                   this.testAi();
                 },
-                onChangeAiBaseURL: (value: string): void => {
+                onChangeAiBaseURL: (value: string): void =>
+                {
+                  this.clearTestResult();
                   this.aiBaseURL = value;
                   this.aiBaseUrlError = '';
                 },
-                onToggleFallback: (isOn: boolean): void => {
+                onToggleFallback: (isOn: boolean): void =>
+                {
                   this.aiFallbackEnabled = isOn;
                 },
-                onAddFallback: (): void => {
+                onAddFallback: (): void =>
+                {
                   this.addFallbackSource();
                 },
-                onRemoveFallback: (index: number): void => {
+                onRemoveFallback: (index: number): void =>
+                {
                   this.removeFallbackSource(index);
                 },
-                onMoveFallback: (index: number, offset: number): void => {
+                onMoveFallback: (index: number, offset: number): void =>
+                {
                   this.moveFallbackSource(index, offset);
                 },
-                onChangeFallback: (index: number, patch: FallbackSourcePatch): void => {
+                onChangeFallback: (index: number, patch: FallbackSourcePatch): void =>
+                {
                   this.patchFallbackSource(index, patch);
                 },
-                onMaxAttempts: (value: number): void => {
+                onMaxAttempts: (value: number): void =>
+                {
                   this.aiFallbackMaxAttempts = value;
                 }
               })
@@ -836,25 +923,37 @@ struct SettingsApi {
           }
           .layoutWeight(1)
           .width('100%')
-          .scrollBar(BarState.Off)
+          .scrollBar(BarState.Auto)
           .align(Alignment.TopStart)
 
+          if (this.saveHint.length > 0 && this.saveHint !== this.issuesSummary)
+          {
+            Text(this.saveHint)
+              .width('100%')
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor(this.saveHint.indexOf('失败') >= 0 ? $r('app.color.danger') : $r('app.color.text_primary'))
+              .textAlign(TextAlign.Start)
+          }
           this.SaveButton()
         }
         .width('100%')
         .height('100%')
+        .padding({ bottom: SPACING.md })
       }
 
-      // 服务 / 模型弹层：同一时刻只开一层，点 scrim 关闭。
-      if (this.panel !== PANEL_NONE) {
+      if (this.panel !== PANEL_NONE)
+      {
         Column()
           .width('100%')
           .height('100%')
           .backgroundColor($r('app.color.scrim'))
-          .onClick(() => {
+          .onClick(() =>
+          {
             this.panel = PANEL_NONE;
           })
-        Column() {
+        Column()
+        {
           Blank()
           this.SheetBody()
         }

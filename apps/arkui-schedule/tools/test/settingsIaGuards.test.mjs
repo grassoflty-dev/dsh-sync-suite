@@ -46,9 +46,9 @@ const ACTIONS = [
   {
     name: 'SettingsExportImport',
     read: readExportPage,
-    primary: "Button('导出')",
+    primary: null,
     own: [
-      'this.PrimaryExportButton()', 'quickExportToday()', "{ text: '确认导入'"
+      'DataSection({', 'this.handleExport(request)', 'this.handlePickImportFile()', "{ text: '确认导入'"
     ]
   },
   {

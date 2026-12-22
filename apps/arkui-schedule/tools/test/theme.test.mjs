@@ -668,13 +668,16 @@ describe('大字号：×1.0 与 ×1.5 下两条代表性页面行都不溢出', 
     assert.equal(flexible.flexibleWidth, 100);
   });
 
-  test('两条代表性页面的源码里确实写了 maxLines + 省略号', () => {
+  test('设置摘要允许完整换行，日程列表标题保留两行省略', () => {
     const row = readFileSync(join(ETS_ROOT, 'main', 'ets', 'components', 'RecordRow.ets'), 'utf8');
     const settings = join(ETS_ROOT, 'main', 'ets', 'components', 'settings');
     const menu = readFileSync(join(settings, 'MenuSummaryRow.ets'), 'utf8');
 
-    assert.match(menu, /\.maxLines\(1\)/);
-    assert.match(menu, /TextOverflow\.Ellipsis/);
+    const summary = menu.slice(menu.lastIndexOf('Text(this.summary)'), menu.lastIndexOf('Text(rowHintOf('));
+
+    assert.match(summary, /Text\(this\.summary\)[\s\S]*\.width\('100%'\)/);
+    assert.match(summary, /\.layoutWeight\(1\)/);
+    assert.doesNotMatch(summary, /\.maxLines\(|TextOverflow\.Ellipsis/);
     assert.match(row, /\.maxLines\(2\)/, 'Index 列表行标题必须 maxLines(2)');
     assert.match(row, /TextOverflow\.Ellipsis/, 'Index 列表行标题必须省略号收尾');
 

@@ -106,9 +106,9 @@ function assertOrdered(text, tokens, label) {
   }
 }
 
-const QUICK_ROW = bodyFrom(PANEL, 'QuickRangeRow() {');
-const BUILD = bodyFrom(PANEL, 'build() {');
-const ROOT_BUILD = bodyFrom(PAGE, 'build() {');
+const QUICK_ROW = bodyFrom(PANEL, 'QuickRangeRow()');
+const BUILD = bodyFrom(PANEL, 'build()');
+const ROOT_BUILD = bodyFrom(PAGE, 'build()');
 
 // ---------------------------------------------------------------------------
 // 面板：导出区间快捷 chip（D4）—— chip 只写本地输入态，没有静默禁用，也不散落 new Date()。
@@ -268,9 +268,9 @@ describe('B2 设置根页 Settings.ets（三行菜单）：行级路由跳转的
     const row = bodyFrom(readFileSync(
       new URL('../../entry/src/main/ets/components/settings/MenuSummaryRow.ets', import.meta.url),
       'utf8'
-    ).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''), 'build() {');
-    assert.match(row, /Row\(\{ space: SPACING\.sm \}\)/, '行必须是 Row');
-    assert.match(row, /\.onClick\(\(\) => \{\s*this\.onTap\(\);/, '点击必须经唯一出口 onTap()（页面决定重试/跳转）');
+    ).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''), 'build()');
+    assert.match(row, /Row\(\{ space: SPACING\.md \}\)/, '行必须是 Row');
+    assert.match(row, /\.onClick\(\(\) =>\s*\{\s*this\.onTap\(\);/, '点击必须经唯一出口 onTap()（页面决定重试/跳转）');
     // ArkTS RowAttribute has no .minHeight(); the ≥ TOUCH_MIN hit area is set via constraintSize.
     assert.match(row, /\.constraintSize\(\{\s*minHeight:\s*TOUCH_MIN \+ SPACING\.md\s*\}\)/,
       '命中区必须 ≥ TOUCH_MIN（用 constraintSize({ minHeight })）');

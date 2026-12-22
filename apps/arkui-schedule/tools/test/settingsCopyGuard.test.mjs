@@ -120,8 +120,9 @@ test('C2 中性区块标题 + 数据组只有一个导入/导出入口', () => {
   const exportPage = readExportPage();
   const data = readSettingsFile('components/settings/DataSection.ets');
   const panel = readSettingsFile('components/ExportImportPanel.ets');
-  assert.match(sync, /Text\('同步仓库'\)/, '同步组标题必须是自然的中文「同步仓库」');
-  assert.match(data, /Text\('数据'\)/, '数据组标题保持「数据」');
+  assert.match(sync, /Text\('连接私有仓库'\)/, '说明仓库必须私有');
+  assert.match(sync, /Text\('同步状态'\)/, '状态区与填写区分开');
+  assert.doesNotMatch(data, /Text\('数据'\)/, '避免在导入导出标题下重复数据标题');
   assert.match(panel, /this\.GroupTitle\('导出'\)/, '面板必须保留唯一的导出组');
   assert.match(panel, /this\.GroupTitle\('导入'\)/, '面板必须保留唯一的导入组');
   assert.match(panel, /label: '导出完整包'/, '主导出按钮必须产出含媒体的完整包');
@@ -165,7 +166,8 @@ test('C2 中性区块标题 + 数据组只有一个导入/导出入口', () => {
   // mod-settings-export-page（old→new，不替代上面的正文断言）：数据子页也是真页面，
   // 自己有页头 / 唯一「导出」/ 一层 Scroll / DataSection 装配；两者都锚定，避免只真了页头。
   assert.match(exportPage, /title: '数据导入导出'/, '真页面标题必须是「数据导入导出」');
-  assert.match(exportPage, /Button\('导出'\)/, '唯一主操作是「导出」');
+  assert.match(exportPage, /onExport:[\s\S]{0,150}this\.handleExport\(request\)/, '导出使用面板所选日期');
+  assert.doesNotMatch(exportPage, /quickExportToday|Button\('导出'\)/);
   assert.match(exportPage, /Scroll\(this\.pageScroller\)/, '自带唯一 Scroll');
   assert.match(exportPage, /DataSection\(\{/, '真页面装配 DataSection 正文');
   assert.equal(/SettingsHost\(\{/.test(exportPage), false, '不得再是复用宿主的薄壳');

@@ -25,7 +25,7 @@ export const ROW_OPEN = 'MenuSummaryRow({';
 export function rowBindingRe(title, summary, route) {
   return new RegExp(
     `MenuSummaryRow\\(\\{\\s*title: '${title}',\\s*summary: this\\.${summary},`
-    + `\\s*retryable: (?:this\\.\\w+|false|true),\\s*onTap: \\(\\) => \\{\\s*this\\.push\\(${route}\\);\\s*\\}\\s*\\}\\)`
+    + `\\s*retryable: (?:this\\.\\w+|false|true),\\s*onTap: \\(\\) =>\\s*\\{\\s*this\\.push\\(${route}\\);\\s*\\}\\s*\\}\\)`
   );
 }
 

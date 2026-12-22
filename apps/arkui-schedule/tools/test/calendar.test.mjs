@@ -416,13 +416,25 @@ test('MonthCalendar.ets：结构/令牌/回调齐全，且符合 ArkTS 严格模
   // 间距/圆角/字号走令牌，不硬编码
   assert.match(code, /from '\.\.\/common\/uiTokens'/)
   assert.match(code, /SPACING\./)
-  assert.match(code, /RADIUS\./)
-  assert.match(code, /FONT\./)
+  assert.match(code, /CORNER\./)
+  assert.match(code, /TYPE\./)
   // ArkTS 严格模式：不用 any、相对 import 不带 .js、不带 @crossplatform（ArkUI-X 26 不认识）
   assert.equal(/\bany\b/.test(code), false, 'ArkTS 严格模式禁止 any')
   assert.equal(/from '\.\.[^']*\.js'/.test(code), false, '相对 import 不能带 .js')
   assert.equal(/@crossplatform/.test(code), false)
   // 不该碰页面 / 服务层
   assert.equal(/pages\//.test(code), false, '组件不直接依赖页面')
-  assert.equal(/\$r\('app\.color\.(?!brand|brand_soft|surface|page_background|text_primary|text_secondary|divider|text_inverse|scrim|danger|warning)/.test(code), false, '颜色令牌必须存在于 resources')
+  for (const theme of ['base', 'dark'])
+  {
+    const url = new URL('../../entry/src/main/resources/' + theme + '/element/color.json', import.meta.url);
+    const palette = new Set(JSON.parse(readFileSync(url, 'utf8')).color.map(item => item.name));
+
+    for (const match of code.matchAll(/\$r\('app\.color\.(\w+)'\)/g))
+    {
+      assert.ok(palette.has(match[1]), theme + ' 缺少颜色 ' + match[1]);
+    }
+  }
+  assert.ok(code.includes('.accessibilityText(this.spokenDay(day))'));
+  assert.ok(code.includes('day.weekday === 0 || day.weekday === 6'));
+  assert.ok(code.includes('this.onPick(day.dateKey)'));
 })

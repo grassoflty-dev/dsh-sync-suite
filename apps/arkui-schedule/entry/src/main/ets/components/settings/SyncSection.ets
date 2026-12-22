@@ -12,7 +12,7 @@
  * - Git 用户名 / 设备标识 / 作者名不再有输入控件：用户名按地址推断、设备标识使用本机配置、
  *   作者名默认「我」，全部由软件静默安排；旧值仍可读于 settingsStore，只是不再上屏；
  * - Git 操作全部由 app 自动完成（冷启动 / 保存 / 下拉 / 前台恢复 / 网络恢复静默触发），
- *   本组件**没有**任何手动同步按钮；组头**唯一**的「更多」只留仓库地址帮助文案
+ *   本组件**没有**任何手动同步按钮；组头**唯一**的「填写说明」只留仓库地址帮助文案
  *   （弹层在页面，见 `pages/SettingsSync.ets`，mod-sync-silence-phase-b）；
  *   已保存的认证方式是 SSH 时
  *   本组件给一行只读警告 + 一个显式「改用 HTTPS 令牌」按钮（不是认证方式选择器；只切状态、
@@ -21,15 +21,16 @@
  *   所以是普通成员而不是 `@Prop`：`@Prop` 会深拷贝，代理就注册到副本上了）。
  *
  * A 批（`docs/STATE-UI.md` §4/§5）：
- * - 组头「更多」与 SSH 切换入口统一用 `ActionButton`（禁用也**可点**，点了给具体中文原因）；
+ * - 组头「填写说明」与 SSH 切换入口统一用 `ActionButton`（禁用也**可点**，点了给具体中文原因）；
  * - 同步中 → `LoadingState`（只读进度；取消等待的手动控制已删除，周期自行 settle）；
- * - 没填仓库地址 → `EmptyState`（「去填仓库地址」），只占状态行位置，**不藏表单**；
+ * - 没填仓库地址 → `EmptyState`（提示可以仅在本机使用），只占状态行位置，**不藏表单**；
  * - `lastSyncError` 非空 → `ErrorState`（三段式 + 诊断四要素；`onRetry` 为 null）。
  */
 import { webview } from '@kit.ArkWeb';
 import { loadingText } from '../../common/copy';
 import { APP_VERSION } from '../../common/version';
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { DIVIDER, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../../common/visual';
 import { AUTH_HTTPS, AUTH_SSH } from '../../model/settingsForm';
 import { canRetrySync, classifySyncError, redactSecrets } from '../../model/syncError';
 import { TEXT_RETRY_NEXT } from '../../model/syncFreshness';
@@ -49,8 +50,7 @@ import {
 
 /** 空态的标题 / 说明 / 动作（未配置仓库时占住「状态行」的位置）。 */
 const EMPTY_SYNC_TITLE: string = '还没有配置同步仓库';
-const EMPTY_SYNC_DETAIL: string = '填好仓库地址和 token 后，这里会显示同步状态';
-const EMPTY_SYNC_ACTION: string = '去填仓库地址';
+const EMPTY_SYNC_DETAIL: string = '只在本机记录可留空。需要多设备同步时，填写上方两项并保存。';
 
 /** 错误态的三段式标题与两条「下一步」（可重试 / 只能先改配置）。 */
 const SYNC_ERROR_WHAT: string = '同步失败';
@@ -95,9 +95,7 @@ export struct SyncSection {
   @Prop lastSyncError: string = '';
   /** 上一次同步的动作（`pull` / `push` / `status`；空串 = 还没同步过）——错误态判断「能不能重试」用。 */
   @Prop lastSyncAction: string = '';
-  @Prop saveHint: string = '';
   /** 保存校验的问题汇总：只用于决定 `saveHint` 用红字还是灰字。 */
-  @Prop issuesSummary: string = '';
 
   // ---------------------------------------------------------------- 页面只读派生（函数 props）
   /** 当前认证方式的阻塞原因（空串 = 可同步）。 */
@@ -106,7 +104,7 @@ export struct SyncSection {
   // ---------------------------------------------------------------- 回调（页面改状态）
   onChangeRepoUrl: (value: string) => void = () => {};
   onChangeToken: (value: string) => void = () => {};
-  /** 打开唯一的「更多」帮助弹层（组头「更多」与空态动作都走这里）。 */
+  /** 打开唯一的「更多」帮助弹层（组头「填写说明」与空态动作都走这里）。 */
   onOpenSyncMore: () => void = () => {};
   /** SSH 警告行的显式出口：页面切 authMode + toast；本组件不改状态、不自动保存。 */
   onSwitchToHttpsToken: () => void = () => {};
@@ -139,25 +137,28 @@ export struct SyncSection {
     HintLineBit(text)
   }
 
-  /** 组标题 + 右侧「更多」入口。 */
+  /** 帮助只保留一个入口，与填写区域并列。。 */
   @Builder
-  SyncHeader() {
-    Row({ space: SPACING.sm }) {
-      Text('同步仓库')
-        .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
+  SyncHeader()
+  {
+    Row({ space: SPACING.sm })
+    {
+      Text('连接私有仓库')
+        .fontSize(TYPE.section)
+        .lineHeight(LEADING.section)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
         .textAlign(TextAlign.Start)
       ActionButton({
-        label: '更多',
+        label: '填写说明',
         actionEnabled: true,
         disabledReason: '',
         busy: false,
         variant: 'ghost',
         block: false,
-        onTap: (): void => {
+        onTap: (): void =>
+        {
           this.onOpenSyncMore();
         },
         onBlockedTap: null
@@ -214,189 +215,195 @@ export struct SyncSection {
     return formatDiagnostics(input);
   }
 
-  /** 同步组：仓库地址 / 访问令牌（主表单两个控件 + 一行固定说明）+ 1 行诚实状态。 */
-  build() {
-    Column({ space: SPACING.md }) {
-      this.SyncHeader()
+  build()
+  {
+    Column({ space: SPACING.lg })
+    {
+      Column({ space: SPACING.sm })
+      {
+        this.SyncHeader()
+        this.HintLine(REPO_PRIVATE_RULE)
 
-      // mod-fix-sync-affordance：仓库地址行的 `?` 与组头「更多」曾打开同一个帮助弹层，
-      // 是同一入口的两次露脸。只保留组头「更多」：mod-sync-ui-silence Phase B 后它承载的
-      // 只是仓库地址帮助文案（弹层在页面，见 pages/SettingsSync.ets），手动同步动作已全部删除；
-      // 帮助文案并入同一个弹层；本行不再放第二个帮助按钮。
-      Text('仓库地址')
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
-        .fontColor($r('app.color.text_secondary'))
+        Text('仓库地址')
+          .fontSize(TYPE.label)
+          .lineHeight(LEADING.label)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
 
-      TextInput({ text: this.repoUrl, placeholder: repoUrlPlaceholderFor(this.gitPlatform, this.authMode) })
-        .width('100%')
-        .height(TOUCH_MIN + SPACING.xs)
-        .fontSize(FONT.body)
-        .backgroundColor($r('app.color.page_background'))
-        .borderRadius(RADIUS.none)
-        .padding({ left: 0, right: 0 })
-        .onChange((value: string) => {
-          this.onChangeRepoUrl(value);
+        TextInput({ text: this.repoUrl, placeholder: repoUrlPlaceholderFor(this.gitPlatform, this.authMode) })
+          .width('100%')
+          .height(TOUCH_MIN + SPACING.xs)
+          .fontSize(TYPE.body)
+          .backgroundColor($r('app.color.section_fill'))
+          .borderRadius(CORNER.control)
+          .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+          .fontColor($r('app.color.text_primary'))
+          .placeholderColor($r('app.color.text_secondary'))
+          .padding({ left: SPACING.md, right: SPACING.md })
+          .onChange((value: string) =>
+          {
+            this.onChangeRepoUrl(value);
+          })
+        if (this.repoUrlError.length > 0)
+        {
+          this.ErrorText(this.repoUrlError)
+        }
+        else
+        {
+          this.HintLine(SYNC_CAPTION)
+        }
+
+        this.FieldLabel('访问令牌（仅存本机）')
+        TextInput({
+          text: this.token,
+          placeholder: tokenPlaceholderFor(this.gitPlatform)
         })
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-      if (this.repoUrlError.length > 0) {
-        this.ErrorText(this.repoUrlError)
-      } else {
-        // 固定说明：平台按地址推断、分支固定 main（没有平台/分支选择控件）
-        this.HintLine(SYNC_CAPTION)
-      }
-      this.HintLine(REPO_PRIVATE_RULE)
+          .type(InputType.Password)
+          .width('100%')
+          .height(TOUCH_MIN + SPACING.xs)
+          .fontSize(TYPE.body)
+          .backgroundColor($r('app.color.section_fill'))
+          .borderRadius(CORNER.control)
+          .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+          .fontColor($r('app.color.text_primary'))
+          .placeholderColor($r('app.color.text_secondary'))
+          .padding({ left: SPACING.md, right: SPACING.md })
+          .onChange((value: string) =>
+          {
+            this.onChangeToken(value);
+          })
+        if (this.tokenError.length > 0)
+        {
+          this.ErrorText(this.tokenError)
+        }
 
-      this.FieldLabel('访问令牌（仅存本机）')
-      TextInput({
-        text: this.token,
-        placeholder: tokenPlaceholderFor(this.gitPlatform)
-      })
-        .type(InputType.Password)
-        .width('100%')
-        .height(TOUCH_MIN + SPACING.xs)
-        .fontSize(FONT.body)
-        .backgroundColor($r('app.color.page_background'))
-        .borderRadius(RADIUS.none)
-        .padding({ left: 0, right: 0 })
-        .onChange((value: string) => {
-          this.onChangeToken(value);
-        })
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-      if (this.tokenError.length > 0) {
-        this.ErrorText(this.tokenError)
+        if (this.authMode === AUTH_SSH)
+        {
+          Row({ space: SPACING.sm })
+          {
+            Text(SSH_STORED_WARNING)
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor($r('app.color.warning'))
+              .layoutWeight(1)
+              .textAlign(TextAlign.Start)
+            ActionButton({
+              label: '改用 HTTPS 令牌',
+              actionEnabled: true,
+              disabledReason: '',
+              busy: false,
+              variant: 'ghost',
+              block: false,
+              onTap: (): void =>
+              {
+                this.onSwitchToHttpsToken();
+              },
+              onBlockedTap: null
+            })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
       }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.lg)
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(CORNER.panel)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
 
-      // 已保存的是 SSH 方式时给一行只读警告 + 一个显式出口（不是认证方式选择器，也不自动迁移）
-      if (this.authMode === AUTH_SSH) {
-        Row({ space: SPACING.sm }) {
-          Text(SSH_STORED_WARNING)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.warning'))
-            .layoutWeight(1)
-            .textAlign(TextAlign.Start)
-          ActionButton({
-            label: '改用 HTTPS 令牌',
-            actionEnabled: true,
-            disabledReason: '',
-            busy: false,
-            variant: 'ghost',
-            block: false,
-            onTap: (): void => {
-              this.onSwitchToHttpsToken();
-            },
-            onBlockedTap: null
+      Column({ space: SPACING.sm })
+      {
+        Text('同步状态')
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .width('100%')
+          .textAlign(TextAlign.Start)
+        if (this.syncBusy)
+        {
+          LoadingState({
+            title: loadingText('同步'),
+            detail: this.loadingDetail(),
+            progress: -1,
+            compact: true,
+            onCancel: null
           })
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-      }
-
-      // ---- 主表单到此结束：只有「仓库地址 / 访问令牌」两个控件 ----
-      // ---- 加载态（`docs/STATE-UI.md` §5）：忙时在状态行上方给进度 ----
-      // mod-sync-silence-phase-b：取消等待也是手动同步控制，已移除；后台周期自行 settle。
-      if (this.syncBusy) {
-        LoadingState({
-          title: loadingText('同步'),
-          detail: this.loadingDetail(),
-          progress: -1,
-          compact: true,
-          onCancel: null
-        })
-      }
-
-      // 状态行位置：未配置仓库 → 空态（给出「去填仓库地址」这一步），否则显示最近一次结果
-      // （状态行只读：mod-sync-silence-phase-b 删除了点状态行重试的 onClick）
-      if (this.showEmptyState()) {
-        EmptyState({
-          title: EMPTY_SYNC_TITLE,
-          detail: EMPTY_SYNC_DETAIL,
-          actionLabel: EMPTY_SYNC_ACTION,
-          compact: true,
-          onAction: (): void => {
-            this.onOpenSyncMore();
-          }
-        })
-      } else {
-        Text(this.syncMessage)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          // 失败态含实时「失败：…」与启动/权威「上次失败 · HH:MM」两种同源文案，都要红色。
-          .fontColor(this.syncMessage.startsWith('失败：') || this.syncMessage.startsWith('上次失败 · ')
-            ? $r('app.color.danger') : $r('app.color.text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .textAlign(TextAlign.Start)
-      }
-
-      // 诊断区（mod-sync-silent-autoinit）：分支 / HEAD / 领先落后 / 本地改动 / 等待重试数
-      // 都是**只读排障事实**，不是用户下一步动作，更不是「先拉取才能继续」的死结；
-      // 「能不能推」这类可执行文案已从本区块移除，只留只读事实。
-      // 用户可见状态行始终只有三态。
-      if (this.statusLine.length > 0 && !this.showEmptyState()) {
-        Column({ space: SPACING.xs }) {
-          Text('诊断（仅排查用）')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.text_secondary'))
-            .width('100%')
-            .textAlign(TextAlign.Start)
-          Text(this.statusLine)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        else if (this.showEmptyState())
+        {
+          EmptyState({
+            title: EMPTY_SYNC_TITLE,
+            detail: EMPTY_SYNC_DETAIL,
+            showAction: false,
+            compact: true
+          })
+        }
+        else
+        {
+          Text(this.syncMessage)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
+            .fontColor(this.syncMessage.startsWith('失败：') || this.syncMessage.startsWith('上次失败 · ')
+              ? $r('app.color.danger') : $r('app.color.text_secondary'))
             .width('100%')
             .textAlign(TextAlign.Start)
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-      }
 
-      // 写入统一走日程目录；状态行只展示同步结果，不表达任何模式。
-      // 错误态（`docs/STATE-UI.md` §4.3）：发生了什么 / 为什么 / 下一步 + 可复制诊断；
-      // mod-sync-silence-phase-b：`onRetry` 置 null——失败由下一次自动周期自行恢复，用户点不到手动重试。
-      if (this.lastSyncError.length > 0) {
-        ErrorState({
-          what: SYNC_ERROR_WHAT,
-          why: this.errorReason(this.lastSyncError),
-          next: this.errorNext(),
-          diagnostics: this.errorDiagnostics(this.lastSyncError),
-          compact: false,
-          onRetry: null,
-          onOpenSettings: null
-        })
-      }
-
-      if (this.saveHint.length > 0) {
-        // 校验失败时这条也必须是红的：它在「保存」按钮正上方，用户一定看得到
-        Text(this.saveHint)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor(this.issuesSummary.length > 0 ? $r('app.color.danger') : $r('app.color.text_secondary'))
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.statusLine.length > 0 && !this.showEmptyState())
+        {
+          Column({ space: SPACING.xs })
+          {
+            Text('诊断（仅排查用）')
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .textAlign(TextAlign.Start)
+            Text(this.statusLine)
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .textAlign(TextAlign.Start)
+          }
           .width('100%')
-          .textAlign(TextAlign.Start)
-      }
+          .alignItems(HorizontalAlign.Start)
+        }
 
-      // 隐藏的 Git 运行环境：1x1、全透明，只用于执行 isomorphic-git（必须挂载）
-      Stack() {
+        if (this.lastSyncError.length > 0)
+        {
+          ErrorState({
+            what: SYNC_ERROR_WHAT,
+            why: this.errorReason(this.lastSyncError),
+            next: this.errorNext(),
+            diagnostics: this.errorDiagnostics(this.lastSyncError),
+            compact: false,
+            onRetry: null,
+            onOpenSettings: null
+          })
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.lg)
+      .backgroundColor($r('app.color.section_fill'))
+      .borderRadius(CORNER.panel)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+
+      Stack()
+      {
         Web({ src: $rawfile('git/index.html'), controller: this.gitController })
           .width(1)
           .height(1)
           .opacity(0)
-          .onPageEnd(() => {
+          .onPageEnd(() =>
+          {
             this.onWebReady();
           })
-          .onErrorReceive(() => {
+          .onErrorReceive(() =>
+          {
             this.onWebError();
           })
       }

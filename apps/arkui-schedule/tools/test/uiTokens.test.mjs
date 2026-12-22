@@ -171,7 +171,7 @@ test('Index 双栏骨架：左日期列（DateBlock/ModeTabs/新建）+ 右列�
   const start = INDEX.indexOf('WideBody() {')
   assert.notEqual(start, -1)
   const body = INDEX.slice(start, INDEX.indexOf('\n  }', start))
-  for (const piece of ['this.DateBlock()', 'this.ModeTabs()', 'this.SidebarAction()', 'this.RefreshableList()']) {
+  for (const piece of ['this.DateBlock()', 'this.ModeTabs()', 'this.PrimaryAction()', 'this.RefreshableList()']) {
     assert.ok(body.includes(piece), `WideBody 缺少 ${piece}`)
   }
   assert.match(body, /\.vertical\(true\)/, '两栏之间必须有竖分割线')
@@ -183,7 +183,7 @@ test('Index 双栏骨架：左日期列（DateBlock/ModeTabs/新建）+ 右列�
 test('首页只有一个创建入口：快捷记录行与其回车/失焦提交痕迹全部删除', () => {
   assert.equal(/QuickRecordBar|QuickRecordRow|quickBusy|submitQuickRecord|快速记一条|回车保存/.test(INDEX_CODE), false,
     '快捷记录行 / 回车 + 失焦提交必须从首页彻底删除')
-  for (const [builder, action] of [['CompactBody', 'PrimaryAction'], ['WideBody', 'SidebarAction']]) {
+  for (const [builder, action] of [['CompactBody', 'PrimaryAction'], ['WideBody', 'PrimaryAction']]) {
     const start = INDEX_CODE.indexOf(`${builder}() {`)
     assert.notEqual(start, -1)
     const body = INDEX_CODE.slice(start, INDEX_CODE.indexOf('\n  }', start))
@@ -191,9 +191,9 @@ test('首页只有一个创建入口：快捷记录行与其回车/失焦提交�
   }
 })
 
-test('宽屏视觉四条：页头不重复日期 / 空态居中 CTA / 列表最大 720vp / 左栏按钮 240vp', () => {
+test('宽屏视觉四条：页头不重复日期 / 空态居中 CTA / 列表最大 720vp / 底部按钮给同步状态留出空间', () => {
   assert.match(INDEX, /const LIST_MAX_WIDTH: number = 720;/, '列表最大宽必须被常量约束（720vp ≈ 45–50 字/行）')
-  assert.match(INDEX, /const SIDEBAR_ACTION_WIDTH: number = 240;/, '左栏主操作固定 240vp')
+  assert.match(INDEX, /const CREATE_WIDTH: number = 112;/, '新建与同步状态并排显示')
   assert.match(INDEX, /\.constraintSize\(\{ maxWidth: LIST_MAX_WIDTH \}\)/, '列表要居中限宽')
   assert.match(INDEX_CODE, /RecordRow\(\{[\s\S]{0,160}selected: this\.selectedId === item\.id/, '选中行要高亮')
   assert.match(INDEX_CODE, /showDialog\(/, '未保存冲突要弹确认框')
@@ -225,7 +225,7 @@ test('今日汇总块：持久化数据源（read/换日期 re-read/generate 失
 
 test('今日汇总块：是列表第一项，五态互斥，AI 汇总只从这里进入', () => {
   assert.match(INDEX_CODE, /this\.SummaryCard\(\)/, '汇总块必须被渲染');
-  assert.match(INDEX_CODE, /✨ 今日汇总/);
+  assert.match(INDEX_CODE, /今日 AI 汇总/);
   assert.match(INDEX_CODE, /actionLabel: '生成汇总'/, '无汇总时的生成入口走空态动作（A 批 STATE-UI §5）');
   assert.match(INDEX_CODE, /今天还没有日程/, '无日程要有灰字提示');
   assert.match(INDEX_CODE, /LoadingState\(\{/, '生成中要走 LoadingState（带进度与 3 秒后可取消）');
@@ -238,12 +238,12 @@ test('今日汇总块：是列表第一项，五态互斥，AI 汇总只从这�
   assert.doesNotMatch(INDEX_CODE, /重新生成/, 'SchedulePane.ets 代码视图不得出现「重新生成」');
   assert.doesNotMatch(INDEX_ETS, /重新生成/, 'Index.ets 全文（含注释与停止等待文案）不得出现「重新生成」');
   assert.doesNotMatch(INDEX_ETS_CODE, /重新生成/, 'Index.ets 代码视图不得出现「重新生成」');
-  const cardAt = INDEX_CODE.indexOf('SummaryCard() {');
+  const cardAt = INDEX_CODE.indexOf('SummaryCard()');
   assert.ok(cardAt >= 0, 'SchedulePane.ets 必须保留 SummaryCard 汇总块');
   const cardEnd = INDEX_CODE.indexOf('\n  }\n', cardAt);
   assert.ok(cardEnd > cardAt, 'SchedulePane.ets 的 SummaryCard 必须能定位到定义末尾');
   const cardCode = INDEX_CODE.slice(cardAt, cardEnd + 5);
-  assert.match(cardCode, /label: 'AI 汇总'/, '真 body 有汇总态动作标签必须是「AI 汇总」');
+  assert.match(cardCode, /label: '更新汇总'/, '已有汇总时提供更新入口');
   const idxCardAt = INDEX_ETS_CODE.indexOf('SummaryCard() {');
   assert.ok(idxCardAt >= 0, 'Index.ets 必须保留 SummaryCard 汇总块');
   const idxCardEnd = INDEX_ETS_CODE.indexOf('\n  }\n', idxCardAt);
@@ -497,7 +497,8 @@ test('U-S5 设置三行根页与三个子页都不新增设置入口（U-S4 仍�
   assert.match(data, /PageLayout\(\{[\s\S]{0,80}title: '数据导入导出'/, '数据子页页头标题必须是「数据导入导出」')
   assert.match(data, /DataSection\(\{/, '数据子页必须装配 DataSection 正文')
   assert.match(data, /Scroll\(this\.pageScroller\)/, '数据子页自带唯一 Scroll')
-  assert.match(data, /Button\('导出'\)/, '数据子页的唯一主操作是「导出」')
+  assert.match(data, /onExport:[\s\S]{0,150}this\.handleExport\(request\)/, '导出使用面板的所选日期')
+  assert.doesNotMatch(data, /quickExportToday|Button\('导出'\)/, '不得另挂忽略区间的导出按钮')
   // mod-settings-api-page（old→new，收紧，不是放宽）：API 子页也从薄壳变真页面。
   // 旧断言「SettingsHost({ section:'api', pageTitle:'API 配置' })」随实现删除，改成钉
   // 同一组真页面结构（标题 / 正文装配 / 自带 Scroll / 唯一「保存」/ 只 back 不 push）。

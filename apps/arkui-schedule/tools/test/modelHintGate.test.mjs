@@ -55,11 +55,12 @@ describe('mod-ai-drop-advanced：高级折叠区与手输模型名已删除', ()
   });
 
   test('自定义源接口地址仍在，且不再依赖高级折叠', () => {
-    assert.match(AI_SECTION, /if \(this\.customProvider\) \{/, '自定义源分支仍在');
+    const customAt = AI_SECTION.search(/if \(this\.customProvider\)\s*\{/);
+    const baseInputAt = AI_SECTION.indexOf('TextInput({ text: this.aiBaseURL', customAt);
+
+    assert.ok(customAt >= 0, '自定义源分支仍在');
     assert.match(AI_SECTION, /TextInput\(\{ text: this\.aiBaseURL/, '接口地址输入框仍在');
     assert.match(AI_SECTION, /this\.FieldLabel\('接口地址 baseURL'\)/, '接口地址字段名仍在');
-    const customAt = AI_SECTION.indexOf('if (this.customProvider) {');
-    const baseInputAt = AI_SECTION.indexOf('TextInput({ text: this.aiBaseURL', customAt);
     assert.ok(customAt >= 0 && baseInputAt > customAt, '接口地址必须直接渲染在自定义源分支里');
     assert.equal(/this\.advancedOpen/.test(AI_SECTION), false, '接口地址不能再被高级折叠包住');
   });
@@ -142,7 +143,7 @@ describe('mod-ai-models-fetch：模型下拉从服务商列表填充（旧断言
   test('refresh action exists and is reachable：按钮 → 回调 → 页面 handler，无后台定时器', () => {
     assert.match(section, /'刷新模型列表'/, '按钮存在');
     assert.match(section, /this\.onRefreshModels\(\)/, '按钮调用回调');
-    assert.match(page, /onRefreshModels: \(\): void => \{\s*this\.refreshModels\(\);/, '页面接上 handler');
+    assert.match(page, /onRefreshModels: \(\): void =>\s*\{\s*this\.refreshModels\(\);/, '页面接上 handler');
     assert.match(page, /supportsModelsList\(providerId\)/, '不支持的源走静态列表');
     assert.equal(/setInterval|setTimeout/.test(page + '\n' + section), false, '不得有后台自动刷新');
   });

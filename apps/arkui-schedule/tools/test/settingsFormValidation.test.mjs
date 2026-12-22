@@ -435,7 +435,7 @@ describe('同步组：三个字段的标题/说明/输入框已删除，静默�
     const bits = readSettingsFile('components/settings/SettingsBits.ets');
     const builder = bits.slice(bits.indexOf('FieldNote(text: string)'));
     assert.ok(builder.length > 0, 'SettingsBits 里必须能找到 FieldNote 的实现');
-    assert.match(builder, /FONT\.caption/, '说明字号必须是 caption');
+    assert.match(builder, /TYPE\.meta/, '说明采用辅助字号');
     assert.match(builder, /text_secondary/, '说明颜色必须是 text_secondary');
     assert.equal(/maxLines\(1\)/.test(builder), false, '字段语义说明不能被单行省略号截断');
   });
@@ -451,7 +451,7 @@ describe('数据边界（mod-settings-sync-min）：主表单只有两个控件�
   const page = readSettingsPage();
   const syncSection = readSettingsFile('components/settings/SyncSection.ets');
   /** 同步组根 builder（就是整个表单区）。 */
-  const mainForm = syncSection.slice(syncSection.indexOf('build() {'));
+  const mainForm = syncSection.slice(syncSection.search(/\bbuild\(\)\s*\{/));
 
   test('「高级」折叠区 / 开关 / 自动展开入口全部消失', () => {
     for (const gone of [
@@ -519,8 +519,8 @@ describe('F1（review P1）：SSH 警告行的显式出口（切换不落盘）'
   test('警告行恰好一个「改用 HTTPS 令牌」ActionButton；handler 只切状态 + toast，不保存/不下发', () => {
     // ① 警告行（SSH 分支 → 主表单结束标记）里恰好一个动作
     const row = syncSection.slice(
-      syncSection.indexOf('if (this.authMode === AUTH_SSH) {'),
-      syncSection.indexOf('// ---- 主表单到此结束')
+      syncSection.indexOf('if (this.authMode === AUTH_SSH)'),
+      syncSection.indexOf("Text('同步状态')")
     );
     assert.ok(row.length > 0, '找不到 SSH 警告行');
     assert.match(row, /Text\(SSH_STORED_WARNING\)/, '只读警告文案必须仍在');
@@ -529,7 +529,7 @@ describe('F1（review P1）：SSH 警告行的显式出口（切换不落盘）'
     const button = row.slice(actions[0].index);
     assert.match(button, /label: '改用 HTTPS 令牌'/, '按钮文案必须是「改用 HTTPS 令牌」');
     assert.match(button, /variant: '(ghost|secondary)'/, '沿用设置页既有按钮档位');
-    assert.match(button, /onTap: \(\): void => \{\s*this\.onSwitchToHttpsToken\(\);/, '点按交给页面 handler');
+    assert.match(button, /onTap: \(\): void =>\s*\{\s*this\.onSwitchToHttpsToken\(\);/, '点按交给页面 handler');
 
     // ② 页面 handler：只切 @State + 清过时红字 + 短 toast（@Prop 单向，不能只改组件副本）
     const at = page.indexOf('private switchToHttpsToken(): void {');
@@ -551,7 +551,7 @@ describe('F1（review P1）：SSH 警告行的显式出口（切换不落盘）'
     // ③ 装配：组件的回调 prop 必须接到页面 handler（少传 = 永远默认值，按钮白点）
     assert.match(
       page,
-      /onSwitchToHttpsToken: \(\): void => \{\s*this\.switchToHttpsToken\(\);/,
+      /onSwitchToHttpsToken: \(\): void =>\s*\{\s*this\.switchToHttpsToken\(\);/,
       'SyncGroup 必须把回调接到页面 handler'
     );
     assert.match(syncSection, /onSwitchToHttpsToken: \(\) => void = \(\) => \{\};/, '组件必须声明回调 prop');

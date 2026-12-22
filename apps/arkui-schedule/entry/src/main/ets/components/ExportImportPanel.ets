@@ -15,9 +15,6 @@
  * 2. 面板展示「将新增 N 条 / 跳过 M 条 / 冲突 K 条 / 非法 J 条」；**只有 `N>0 && J===0` 才能点
  *    「确认导入」**（有非法条目就 fail-closed，提示「先修正文件」），点确认才真正追加。
  *
- * 设计（`docs/UI-DESIGN.md`）：白底、无卡片/阴影；字号只用 `FONT` 三级；间距只用 `SPACING` 五档；
- * 颜色一律 `$r('app.color.*')`（深色模式自动跟随）；所有可点区域高度 ≥ `TOUCH_MIN`（40vp）。
- *
  * A 批（`docs/STATE-UI.md` §4/§5）：
  * - 五个动作按钮 + 三个文字入口统一换成 `ActionButton`：禁用时**仍可点**，点了给具体中文原因
  *   （不做「静默吞点击」的禁用——那正是 `docs/STATE-UI.md` §0 第 4 条要解决的问题）；
@@ -29,12 +26,13 @@
  * 不需要 pasteboard API、也不需要任何新权限；宿主若想要一个显式按钮，传 `onCopyPath` 即可
  * （此时才会渲染「复制路径」按钮）。
  */
-import { loadingText } from '../common/copy';
 import { APP_VERSION } from '../common/version';
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { DIVIDER, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import {
   EMPTY_EXPORT_IMPORT_STATE,
   QUICK_RANGE_OPTIONS,
+  QUICK_RANGE_TODAY,
   canConfirmImport,
   dryRunSummary,
   importBlockedTip,
@@ -51,20 +49,19 @@ import { ErrorState } from './state/ErrorState';
 import { LoadingState } from './state/LoadingState';
 
 /** 导出按钮忙碌时的原因。 */
-const EXPORT_BUSY_REASON: string = '导出还没结束';
+const EXPORT_BUSY_REASON: string = '请等待当前操作完成';
 
 /** 选文件 / 取消按钮忙碌时的原因。 */
-const IMPORT_BUSY_REASON: string = '导入还没结束，先等它读完文件';
+const IMPORT_BUSY_REASON: string = '请等待当前操作完成';
 
 /** 取消按钮在导入进行中的原因（与上一句同义，但这里是「取消」这个动作自己的口径）。 */
-const CANCEL_BUSY_REASON: string = '导入进行中，先等它结束';
+const CANCEL_BUSY_REASON: string = '请等待当前操作完成';
 
 /** 确认导入还没选文件时的原因（点了要知道下一步做什么）。 */
 const CONFIRM_NEED_FILE: string = '先选择文件（完整包 manifest 或兼容 JSON，会先试算、不写任何记录）';
 
 /** 错误态的三段式文案（面板拿不到设备号，诊断里的设备写「未登记」由 model 兜底）。 */
-const PANEL_ERROR_WHAT: string = '导出/导入失败';
-const PANEL_ERROR_NEXT: string = '检查日期区间与文件后重试';
+const PANEL_ERROR_NEXT: string = '检查日期区间后重试';
 
 /**
  * 失败文案的前缀。
@@ -78,6 +75,7 @@ const FAILURE_PREFIXES: string[] = ['导出失败', '导入失败', '选择文�
 @Component
 export struct ExportImportPanel {
   /** 展示状态（区间初值、dry-run 计数、导出路径、错误文案、忙碌标志）。 */
+  @Prop importing: boolean = false;
   @Prop state: ExportImportState = EMPTY_EXPORT_IMPORT_STATE;
   /**
    * 导出回调：把用户当前选的区间原样交回页面。
@@ -107,9 +105,15 @@ export struct ExportImportPanel {
   @State fromText: string = '';
   @State toText: string = '';
 
-  aboutToAppear(): void {
+  /** 默认显示今天，所有导出均使用用户实际看到的日期。 */
+  aboutToAppear(): void
+  {
     this.fromText = this.state.fromText;
     this.toText = this.state.toText;
+    if (!this.fromText && !this.toText)
+    {
+      this.applyQuickRange(QUICK_RANGE_TODAY);
+    }
   }
 
   /** 当前选择（回传给页面的导出请求）。 */
@@ -243,7 +247,7 @@ export struct ExportImportPanel {
    * 判定——否则「已导出 3 条」这种成功提示会被画成「导出/导入失败」。
    */
   private showErrorState(): boolean {
-    return this.isFailureMessage() && importBlockedTip(this.state).length === 0;
+    return this.isFailureMessage() && (!this.importing || importBlockedTip(this.state).length === 0);
   }
 
   /** 诊断单行：面板拿不到设备号（`deviceId: ''` → model 写「未登记」），错误码也不编。 */
@@ -274,7 +278,7 @@ export struct ExportImportPanel {
 
   /** 提示文案：dry-run 的阻塞提示优先于普通 message（阻塞提示更「近」，不能被别的话盖掉）。 */
   private tipText(): string {
-    const blocked: string = importBlockedTip(this.state);
+    const blocked: string = this.importing ? importBlockedTip(this.state) : '';
     if (blocked.length > 0) {
       return blocked;
     }
@@ -283,7 +287,8 @@ export struct ExportImportPanel {
 
   /** 提示颜色：非法条目用 danger，其余用 secondary。 */
   private tipColor(): Resource {
-    if (this.state.dryRunReady && this.state.dryRunInvalid > 0) {
+    if (this.importing && this.state.dryRunReady && this.state.dryRunInvalid > 0)
+    {
       return $r('app.color.danger');
     }
     return $r('app.color.text_secondary');
@@ -291,12 +296,12 @@ export struct ExportImportPanel {
 
   // ------------------------------------------------------------------ UI
 
-  /** 组标题（与设置页其它分组一致：正文级 + `text_primary`）。 */
   @Builder
-  GroupTitle(title: string) {
+  GroupTitle(title: string)
+  {
     Text(title)
-      .fontSize(FONT.body)
-      .lineHeight(LINE_HEIGHT.body)
+      .fontSize(TYPE.section)
+      .lineHeight(LEADING.section)
       .fontWeight(FontWeight.Medium)
       .fontColor($r('app.color.text_primary'))
       .width('100%')
@@ -305,105 +310,122 @@ export struct ExportImportPanel {
 
   /** 一行说明文字（辅助级）。 */
   @Builder
-  HintLine(text: string) {
+  HintLine(text: string)
+  {
     Text(text)
-      .fontSize(FONT.caption)
-      .lineHeight(LINE_HEIGHT.caption)
+      .fontSize(TYPE.meta)
+      .lineHeight(LEADING.meta)
       .fontColor($r('app.color.text_secondary'))
       .width('100%')
       .textAlign(TextAlign.Start)
   }
 
-  /** 开始日期输入框（高度 `TOUCH_MIN`，白底 + 1vp 下边线，不用圆角卡片）。 */
+  /** 开始日期输入框。 */
   @Builder
-  FromInput() {
-    TextInput({ text: this.fromText, placeholder: '开始日期 2026-11-01' })
-      .fontSize(FONT.body)
-      .height(TOUCH_MIN)
+  FromInput()
+  {
+    TextInput({ text: this.fromText, placeholder: 'YYYY-MM-DD' })
+      .fontSize(TYPE.body)
+      .height(TOUCH_MIN + SPACING.xs)
       .padding({ left: SPACING.sm, right: SPACING.sm })
-      .backgroundColor($r('app.color.surface'))
+      .backgroundColor($r('app.color.section_fill'))
       .fontColor($r('app.color.text_primary'))
       .placeholderColor($r('app.color.text_secondary'))
-      .borderRadius(RADIUS.none)
-      .border({ width: { bottom: DIVIDER }, color: { bottom: $r('app.color.divider') } })
-      .layoutWeight(1)
-      .onChange((text: string) => {
+      .borderRadius(CORNER.control)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+      .width('100%')
+      .onChange((text: string) =>
+      {
         this.fromText = text;
       })
   }
 
   /** 结束日期输入框（同上）。 */
   @Builder
-  ToInput() {
-    TextInput({ text: this.toText, placeholder: '结束日期 2026-11-30' })
-      .fontSize(FONT.body)
-      .height(TOUCH_MIN)
+  ToInput()
+  {
+    TextInput({ text: this.toText, placeholder: 'YYYY-MM-DD' })
+      .fontSize(TYPE.body)
+      .height(TOUCH_MIN + SPACING.xs)
       .padding({ left: SPACING.sm, right: SPACING.sm })
-      .backgroundColor($r('app.color.surface'))
+      .backgroundColor($r('app.color.section_fill'))
       .fontColor($r('app.color.text_primary'))
       .placeholderColor($r('app.color.text_secondary'))
-      .borderRadius(RADIUS.none)
-      .border({ width: { bottom: DIVIDER }, color: { bottom: $r('app.color.divider') } })
-      .layoutWeight(1)
-      .onChange((text: string) => {
+      .borderRadius(CORNER.control)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+      .width('100%')
+      .onChange((text: string) =>
+      {
         this.toText = text;
       })
   }
 
   /** 三个快捷 chip：点一下把 from/to 写成对应区间（不触发导出、不碰 IO）。 */
   @Builder
-  QuickRangeRow() {
-    Row({ space: SPACING.sm }) {
+  QuickRangeRow()
+  {
+    Flex({ wrap: FlexWrap.Wrap })
+    {
       ForEach(
         QUICK_RANGE_OPTIONS,
-        (option: QuickRangeOption) => {
-          ActionButton({
-            label: option.label,
-            actionEnabled: true,
-            disabledReason: '',
-            busy: false,
-            variant: this.isQuickActive(option.kind) ? 'primary' : 'ghost',
-            block: false,
-            onTap: (): void => {
-              this.applyQuickRange(option.kind);
-            },
-            onBlockedTap: null
-          })
+        (option: QuickRangeOption) =>
+        {
+          Column()
+          {
+            ActionButton({
+              label: option.label,
+              actionEnabled: true,
+              disabledReason: '',
+              busy: false,
+              variant: this.isQuickActive(option.kind) ? 'primary' : 'ghost',
+              block: false,
+              onTap: (): void =>
+              {
+                this.applyQuickRange(option.kind);
+              },
+              onBlockedTap: null
+            })
+          }
+          .margin({ right: SPACING.xs, bottom: SPACING.xs })
         },
         (option: QuickRangeOption) => option.kind
       )
     }
     .width('100%')
-    .alignItems(VerticalAlign.Center)
   }
 
   /** 最近一次导出的可读路径（长按复制）+ 可选的显式按钮。 */
   @Builder
-  ExportPathLine() {
-    Column({ space: SPACING.xs }) {
+  ExportPathLine()
+  {
+    Column({ space: SPACING.xs })
+    {
       Text(this.state.exportPath)
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
         .fontColor($r('app.color.text_primary'))
         .width('100%')
         .textAlign(TextAlign.Start)
         .copyOption(CopyOptions.LocalDevice)
-      Row({ space: SPACING.sm }) {
+      Row({ space: SPACING.sm })
+      {
         Text('长按路径可复制')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.text_secondary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Start)
-        if (this.onCopyPath !== null) {
+        if (this.onCopyPath !== null)
+        {
           ActionButton({
             label: '复制路径',
-            actionEnabled: true,
-            disabledReason: '',
+            actionEnabled: !this.state.busy,
+            disabledReason: this.busyReason(EXPORT_BUSY_REASON),
             busy: false,
             variant: 'ghost',
             block: false,
-            onTap: (): void => {
+            onTap: (): void =>
+            {
               this.emitCopyPath();
             },
             onBlockedTap: null
@@ -419,165 +441,239 @@ export struct ExportImportPanel {
 
   /** dry-run 统计块（选文件后出现）。 */
   @Builder
-  DryRunBlock() {
-    Column({ space: SPACING.xs }) {
+  DryRunBlock()
+  {
+    Column({ space: SPACING.xs })
+    {
       Text(dryRunSummary(this.state))
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
         .fontColor($r('app.color.text_primary'))
         .width('100%')
         .textAlign(TextAlign.Start)
-      if (isDryRunEmpty(this.state)) {
+      if (isDryRunEmpty(this.state))
+      {
         this.HintLine('没有可导入的记录')
       }
-      if (this.state.dryRunConflict > 0) {
-        this.HintLine('冲突的同 id 记录比本机更新，本机版本不会覆盖：需要的话请手工决定')
+      if (this.state.dryRunConflict > 0)
+      {
+        this.HintLine('冲突的记录会跳过，本机版本保留。')
       }
-      if (this.state.dryRunInvalid > 0) {
-        this.HintLine('先修正文件：一条非法记录就整批不写（不会写一半）')
+      if (this.state.dryRunInvalid > 0)
+      {
+        this.HintLine('请先修正文件中的错误。此次不会写入任何记录。')
       }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
 
-  build() {
-    Column({ space: SPACING.md }) {
-      this.GroupTitle('导出')
-      this.HintLine('按日期区间导出完整包（记录 + 媒体 + 账本，不改任何源文件）')
-      this.QuickRangeRow()
+  /** 重试导入时重新选文件，必须重新预览和确认，不自动写入。 */
+  private retryTask(): void
+  {
+    if (this.state.busy)
+    {
 
-      Row({ space: SPACING.sm }) {
-        this.FromInput()
-        Text('~')
-          .fontSize(FONT.body)
-          .fontColor($r('app.color.text_secondary'))
-        this.ToInput()
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
+      return;
+    }
+    if (this.importing)
+    {
+      this.emitPickFile();
+    }
+    else if (this.state.message.startsWith('复制路径失败'))
+    {
+      this.emitCopyPath();
+    }
+    else if (this.state.message.startsWith('导出失败') && this.exportBlockedReason().length === 0)
+    {
+      this.emitExport();
+    }
+  }
 
-      ActionButton({
-        label: '导出完整包',
-        actionEnabled: this.exportBlockedReason().length === 0,
-        disabledReason: this.exportBlockedReason(),
-        busy: this.state.busy,
-        variant: 'primary',
-        block: true,
-        onTap: (): void => {
-          this.emitExport();
-        },
-        onBlockedTap: null
+  @Builder
+  Feedback()
+  {
+    if (this.state.busy)
+    {
+      LoadingState({
+        title: this.importing ? '正在处理导入文件…' : '正在导出完整包…',
+        progress: -1,
+        compact: true,
+        onCancel: (): void =>
+        {
+          this.emitCancelWait();
+        }
       })
+    }
+    else if (this.showErrorState())
+    {
+      ErrorState({
+        what: this.importing ? '无法导入' : (this.state.message.startsWith('复制路径失败') ? '无法复制' : '无法导出'),
+        why: this.state.message,
+        next: this.importing ? '请重新选择文件并检查预览'
+          : (this.state.message.startsWith('复制路径失败') ? '可长按路径复制' : PANEL_ERROR_NEXT),
+        diagnostics: this.panelDiagnostics(),
+        compact: true,
+        onRetry: (): void =>
+        {
+          this.retryTask();
+        },
+        onOpenSettings: null
+      })
+    }
+    else if (this.tipText().length > 0)
+    {
+      Text(this.tipText())
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
+        .fontColor(this.tipColor())
+        .padding(SPACING.md)
+        .backgroundColor($r('app.color.section_fill'))
+        .borderRadius(CORNER.control)
+        .width('100%')
+        .textAlign(TextAlign.Start)
+    }
+  }
 
-      // 加载态：导出/导入进行中 → 进度 + 可取消（取消只停「等待」，不等于「已取消」）
-      if (this.state.busy) {
-        LoadingState({
-          title: loadingText('导出'),
-          progress: -1,
-          compact: true,
-          onCancel: (): void => {
-            this.emitCancelWait();
+  build()
+  {
+    Column({ space: SPACING.lg })
+    {
+      Column({ space: SPACING.md })
+      {
+        this.GroupTitle('导出')
+        this.HintLine('按日期区间导出完整包，包含日程、附件和变更记录。')
+        this.QuickRangeRow()
+        Row({ space: SPACING.sm })
+        {
+          Column({ space: SPACING.xs })
+          {
+            this.HintLine('开始日期')
+            this.FromInput()
           }
-        })
-      }
+          .layoutWeight(1)
+          Column({ space: SPACING.xs })
+          {
+            this.HintLine('结束日期')
+            this.ToInput()
+          }
+          .layoutWeight(1)
+        }
+        .width('100%')
 
-      if (this.state.exportPath.length > 0) {
-        this.ExportPathLine()
-      }
-
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-
-      this.GroupTitle('导入')
-      // 一个入口自动识别两种文件：完整包的 manifest.json（含媒体）或兼容 JSON（仅记录）。
-      this.HintLine('选完整包的 manifest.json 或兼容 JSON：只追加记录与媒体，冲突（同 id 且更新）不覆盖，非法记录整批不写')
-
-      ActionButton({
-        label: this.pickLabel(),
-        actionEnabled: !this.state.busy,
-        disabledReason: this.busyReason(IMPORT_BUSY_REASON),
-        busy: false,
-        variant: 'secondary',
-        block: true,
-        onTap: (): void => {
-          this.emitPickFile();
-        },
-        onBlockedTap: null
-      })
-
-      if (this.state.importFileName.length > 0) {
-        this.HintLine(`已选：${this.state.importFileName}`)
-      }
-
-      if (this.state.dryRunReady) {
-        this.DryRunBlock()
-      }
-
-      // 提示行：dry-run 的阻塞提示（非法 / 无可导入）与成功提示都走这里；
-      // 失败提示改由下面的 ErrorState 呈现（带诊断与重试）。
-      if (this.tipText().length > 0 && !this.showErrorState()) {
-        Text(this.tipText())
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor(this.tipColor())
-          .width('100%')
-          .textAlign(TextAlign.Start)
-      }
-
-      // 错误态：失败提示 + 诊断四要素 + 重试（重试 = 再导出一次，最常用的重放动作）
-      if (this.showErrorState()) {
-        ErrorState({
-          what: PANEL_ERROR_WHAT,
-          why: this.state.message,
-          next: PANEL_ERROR_NEXT,
-          diagnostics: this.panelDiagnostics(),
-          compact: true,
-          onRetry: (): void => {
+        ActionButton({
+          label: '导出完整包',
+          actionEnabled: this.exportBlockedReason().length === 0,
+          disabledReason: this.exportBlockedReason(),
+          busy: this.state.busy && !this.importing,
+          variant: 'primary',
+          block: true,
+          onTap: (): void =>
+          {
             this.emitExport();
           },
-          onOpenSettings: null
+          onBlockedTap: null
         })
-      }
 
-      Row({ space: SPACING.sm }) {
-        Column() {
-          ActionButton({
-            label: this.confirmLabel(),
-            actionEnabled: canConfirmImport(this.state),
-            disabledReason: this.confirmBlockedReason(),
-            busy: this.state.busy,
-            variant: 'primary',
-            block: true,
-            onTap: (): void => {
-              this.emitConfirmImport();
-            },
-            onBlockedTap: null
-          })
+        if (!this.importing)
+        {
+          this.Feedback()
         }
-        .layoutWeight(1)
-
-        Column() {
-          ActionButton({
-            label: '取消',
-            actionEnabled: !this.state.busy,
-            disabledReason: this.busyReason(CANCEL_BUSY_REASON),
-            busy: false,
-            variant: 'secondary',
-            block: true,
-            onTap: (): void => {
-              this.emitCancel();
-            },
-            onBlockedTap: null
-          })
+        if (this.state.exportPath.length > 0)
+        {
+          this.ExportPathLine()
         }
-        .layoutWeight(1)
       }
       .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.lg)
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(CORNER.panel)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+
+      Column({ space: SPACING.md })
+      {
+        this.GroupTitle('导入')
+        this.HintLine('选择完整包的 manifest.json 或兼容 JSON。预览后再确认导入，已有记录不会被覆盖。')
+        ActionButton({
+          label: this.pickLabel(),
+          actionEnabled: !this.state.busy,
+          disabledReason: this.busyReason(IMPORT_BUSY_REASON),
+          busy: false,
+          variant: 'secondary',
+          block: true,
+          onTap: (): void =>
+          {
+            this.emitPickFile();
+          },
+          onBlockedTap: null
+        })
+
+        if (this.state.importFileName.length > 0)
+        {
+          this.HintLine(`已选：${this.state.importFileName}`)
+        }
+
+        if (this.state.dryRunReady)
+        {
+          this.DryRunBlock()
+        }
+
+        if (this.importing)
+        {
+          this.Feedback()
+        }
+        if (this.state.dryRunReady)
+        {
+          Row({ space: SPACING.sm })
+          {
+            Column()
+            {
+              ActionButton({
+                label: this.confirmLabel(),
+                actionEnabled: canConfirmImport(this.state),
+                disabledReason: this.confirmBlockedReason(),
+                busy: this.state.busy && this.importing,
+                variant: 'primary',
+                block: true,
+                onTap: (): void =>
+                {
+                  this.emitConfirmImport();
+                },
+                onBlockedTap: null
+              })
+            }
+            .layoutWeight(1)
+
+            Column()
+            {
+              ActionButton({
+                label: '取消',
+                actionEnabled: !this.state.busy,
+                disabledReason: this.busyReason(CANCEL_BUSY_REASON),
+                busy: false,
+                variant: 'secondary',
+                block: true,
+                onTap: (): void =>
+                {
+                  this.emitCancel();
+                },
+                onBlockedTap: null
+              })
+            }
+            .layoutWeight(1)
+          }
+          .width('100%')
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.lg)
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(CORNER.panel)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .backgroundColor($r('app.color.page_background'))
   }
 }

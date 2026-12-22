@@ -4,7 +4,7 @@
  * 约束（必须保持）：
  * - **纯常量 + 纯函数**，不 import 任何 SDK / `$r()` / ArkUI 类型，因此可以被
  *   `tools/tsconfig.json` 编译成 JS 并由 Node 单测直接验证（`tools/test/uiTokens.test.mjs`）；
- * - 只有三个字号层级：标题 / 正文 / 辅助（`FONT`），不允许页面里再出现第四个字号；
+ * - 基础字号沿用 FONT，页面语义字号与行高见同目录 visual.ts。
  * - 只有五档间距：4 / 8 / 12 / 16 / 24（`SPACING`），不允许页面里写 5 / 10 / 14 / 20 这类值；
  * - 颜色不在这里：颜色必须走 `$r('app.color.*')` 资源（深色模式由 `resources/dark` 覆盖）。
  *

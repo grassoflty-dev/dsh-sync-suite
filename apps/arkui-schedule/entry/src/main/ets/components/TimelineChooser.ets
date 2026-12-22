@@ -1,4 +1,5 @@
-import { FONT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import type { TimelineGroup } from '../model/timelineGroups';
 import { timelineGroups } from '../services/timelineGroups';
 import { recordWriter } from '../services/recordWriter';
@@ -35,8 +36,29 @@ export struct TimelineChooser
       group.name.toLowerCase().includes(keyword));
   }
 
+  private exactMatches(): TimelineGroup[]
+  {
+    const name: string = this.query.trim();
+
+    return this.groups.filter((group: TimelineGroup): boolean => group.name === name);
+  }
+
   private create(): void
   {
+    const existing: TimelineGroup[] = this.exactMatches();
+
+    if (existing.length > 1)
+    {
+      this.errorText = '有多条同名时间线，请在下方按编号选择。';
+
+      return;
+    }
+    if (existing.length === 1)
+    {
+      this.onSelect(existing[0].id);
+
+      return;
+    }
     try
     {
       const group = timelineGroups.create(this.query.trim());
@@ -68,25 +90,26 @@ export struct TimelineChooser
       }
       .height(SPACING.xl)
       .width(SPACING.xs)
-      .borderRadius(RADIUS.sm)
-      .backgroundColor(group.id === this.selectedId ? $r('app.color.brand') : $r('app.color.selection_stroke'))
+      .borderRadius(CORNER.control)
+      .backgroundColor(group.id === this.selectedId ? $r('app.color.accent') : $r('app.color.selection_stroke'))
       Text(this.displayName(group))
-        .fontSize(FONT.body)
+        .fontSize(TYPE.body)
+        .lineHeight(LEADING.body)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       Text(group.id === this.selectedId ? '已选' : (this.allowClear ? '选择' : '查看'))
-        .fontSize(FONT.caption)
+        .fontSize(TYPE.meta)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.brand'))
     }
     .width('100%')
     .constraintSize({ minHeight: TOUCH_MIN + SPACING.sm })
     .padding({ left: SPACING.sm, right: SPACING.sm })
-    .backgroundColor(group.id === this.selectedId ? $r('app.color.brand_soft') : $r('app.color.surface'))
-    .borderRadius(RADIUS.sm)
+    .backgroundColor(group.id === this.selectedId ? $r('app.color.accent_soft') : $r('app.color.section_fill'))
+    .borderRadius(CORNER.control)
     .accessibilityGroup(true)
     .accessibilityText(this.displayName(group) + (group.id === this.selectedId ? '，已选' : ''))
     .onClick(() => this.onSelect(group.id))
@@ -101,10 +124,10 @@ export struct TimelineChooser
         TextInput({ text: this.query, placeholder: '搜索或新建时间线' })
           .layoutWeight(1)
           .height(TOUCH_MIN)
-          .fontSize(FONT.body)
+          .fontSize(TYPE.body)
           .fontColor($r('app.color.text_primary'))
           .backgroundColor($r('app.color.field_fill'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .placeholderColor($r('app.color.text_secondary'))
           .accessibilityText('时间线名称')
           .onChange((text: string): void =>
@@ -113,7 +136,7 @@ export struct TimelineChooser
             this.errorText = '';
           })
         ActionButton({
-          label: '新建',
+          label: this.exactMatches().length > 0 ? (this.allowClear ? '选择' : '查看') : '新建',
           actionEnabled: this.query.trim().length > 0,
           disabledReason: '请先输入时间线名称',
           onTap: (): void => this.create()
@@ -123,7 +146,7 @@ export struct TimelineChooser
       if (this.errorText.length > 0)
       {
         Text(this.errorText)
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .fontColor($r('app.color.danger'))
       }
       if (this.allowClear && this.selectedId.length > 0)
@@ -137,14 +160,14 @@ export struct TimelineChooser
       if (this.matches().length === 0 && this.errorText.length === 0)
       {
         Text(this.query.trim().length === 0 ? '输入名称，新建第一条时间线' : '没有匹配的时间线，可用此名称新建')
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .fontColor($r('app.color.text_secondary'))
           .padding(SPACING.sm)
       }
-      if (!this.allowClear && this.matches().length > 0)
+      if (this.matches().length > 0)
       {
         Text((this.query.trim().length > 0 ? '匹配 ' : '共 ') + this.matches().length + ' 条时间线')
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .fontColor($r('app.color.text_secondary'))
           .padding({ top: SPACING.sm, bottom: SPACING.xs })
       }

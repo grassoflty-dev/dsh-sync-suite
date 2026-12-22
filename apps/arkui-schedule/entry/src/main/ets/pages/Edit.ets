@@ -119,7 +119,7 @@ struct Edit {
     Stack({ alignContent: Alignment.TopStart }) {
       PageLayout({
         title: this.recordId.length > 0 ? '编辑日程' : '新建日程',
-        subtitle: this.defaultDate,
+        subtitle: '',
         onBack: () => {
           this.leave();
         }
@@ -134,9 +134,6 @@ struct Edit {
           onSaved: () => {
             this.leaving = true;
             router.back();
-          },
-          onCancel: () => {
-            this.leave();
           },
           onRegisterGuard: (probe: () => boolean, discard: () => void): void => {
             this.dirtyProbe = probe;

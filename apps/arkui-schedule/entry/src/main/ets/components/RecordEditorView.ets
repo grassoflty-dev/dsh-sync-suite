@@ -19,6 +19,7 @@
  */
 import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import { nowIso, localDateKey } from '../common/date';
 import { getFeatures } from '../common/features';
 import { handwritingPageRoute } from '../common/platformFeatures';
@@ -155,6 +156,10 @@ export struct RecordEditorView {
   /** 草稿写盘失败原因（空 = 正常）；非空时显示 danger 文案，内存态仍可编辑。 */
   @State draftError: string = '';
 
+  private originalAuthor: string = '';
+  private originalDone: boolean = false;
+  @State inkReturned: boolean = false;
+  @State needsTitle: boolean = false;
   private originalTitle: string = '';
   private originalBody: string = '';
   private originalTs: string = '';
@@ -344,6 +349,8 @@ export struct RecordEditorView {
         }
       }
       // 有草稿（同一条记录）就优先用草稿，覆盖刚读到的记录字段
+      this.originalAuthor = this.author;
+      this.originalDone = this.done;
       this.restoreDraft();
       if (this.timelineId.length > 0)
       {
@@ -376,6 +383,10 @@ export struct RecordEditorView {
     this.body = record.body;
     this.author = record.author.length > 0 ? record.author : this.author;
     this.done = record.done;
+    this.originalAuthor = this.author;
+    this.originalDone = this.done;
+    this.inkReturned = false;
+    this.needsTitle = false;
     this.originalTimelineId = record.timelineId === undefined ? '' : record.timelineId;
     this.timelineId = this.originalTimelineId;
     this.pageObjectsJson = record.pageObjects === undefined ? '' : record.pageObjects;
@@ -498,6 +509,10 @@ export struct RecordEditorView {
       // 回填后重算缩略图：新存的页截图/插图在共享媒体里可读，缺的仍显示占位
       this.refreshAttachmentThumbs();
     }
+    if (applied)
+    {
+      this.inkReturned = true;
+    }
     this.notifyDirty();
     // 手写板回填也是「刚从手写板回来」的未保存输入：立刻按去抖规则落盘，别等用户再敲键
     this.schedulePersist();
@@ -530,6 +545,7 @@ export struct RecordEditorView {
       return;
     }
     if (this.title.trim().length === 0) {
+      this.needsTitle = true;
       promptAction.showToast({ message: '手写内容已回填：先填标题，再点「保存日程」', duration: toastMsFor(false) });
       return;
     }
@@ -555,10 +571,16 @@ export struct RecordEditorView {
     return this.recordId.length === 0;
   }
 
-  /** 脏判定：新建时只要有内容就算脏；已有记录只看标题/正文（日期固定，不参与）。 */
+  /** 脏判定：保护文字、手写回填、归属、作者与完成状态等尚未保存的变化。 */
   private isDirty(): boolean {
+    if (this.inkReturned || (this.loaded && (this.author !== this.originalAuthor || this.done !== this.originalDone)))
+    {
+
+      return true;
+    }
     if (this.timelineId !== this.originalTimelineId)
     {
+
       return true;
     }
     if (this.recordId.length === 0) {
@@ -696,6 +718,7 @@ export struct RecordEditorView {
     this.draftError = '';
     this.lastPersistDraft = null;
     this.lastPersistAt = 0;
+    this.needsTitle = false;
     if (this.recordId.length > 0 && this.loaded) {
       this.loadRecord();
     } else {
@@ -752,6 +775,7 @@ export struct RecordEditorView {
     }
     const title = this.title.trim();
     if (title.length === 0) {
+      this.needsTitle = true;
       promptAction.showToast({ message: '请先填写标题' });
       return;
     }
@@ -810,6 +834,10 @@ export struct RecordEditorView {
       return;
     }
     this.saving = false;
+    this.originalAuthor = this.author;
+    this.originalDone = this.done;
+    this.inkReturned = false;
+    this.needsTitle = false;
     this.originalTitle = title;
     this.originalBody = this.body;
     this.originalTimelineId = this.timelineId;
@@ -859,9 +887,10 @@ export struct RecordEditorView {
   @Builder
   FieldLabel(text: string) {
     Text(text)
-      .fontSize(FONT.caption)
-      .lineHeight(LINE_HEIGHT.caption)
-      .fontColor($r('app.color.text_secondary'))
+      .fontSize(TYPE.label)
+      .fontWeight(FontWeight.Medium)
+      .lineHeight(LEADING.label)
+      .fontColor($r('app.color.text_primary'))
       .width('100%')
       .textAlign(TextAlign.Start)
   }
@@ -912,7 +941,7 @@ export struct RecordEditorView {
       .constraintSize({ minHeight: TOUCH_MIN })
       .padding({ left: SPACING.md, right: SPACING.md })
       .backgroundColor(this.timelineId.length > 0 ? $r('app.color.brand_soft') : $r('app.color.field_fill'))
-      .borderRadius(RADIUS.sm)
+      .borderRadius(CORNER.control)
       .accessibilityGroup(true)
       .accessibilityText('时间线，' + timelineLabel(this.groups, this.timelineId) + (this.showTimelines ? '，收起' : '，选择'))
       .width('100%')
@@ -937,7 +966,7 @@ export struct RecordEditorView {
           })
         }
         .width('100%')
-        .height(260)
+        .height(292)
       }
     }
     .width('100%')
@@ -946,7 +975,7 @@ export struct RecordEditorView {
   @Builder
   WritingEntry() {
     if (this.handwritingAvailable) {
-      Text('手写板')
+      Text('打开手写板')
         .fontSize(FONT.caption)
         .lineHeight(LINE_HEIGHT.caption)
         .fontColor($r('app.color.brand'))
@@ -955,7 +984,8 @@ export struct RecordEditorView {
         .textAlign(TextAlign.Center)
         .fontWeight(FontWeight.Medium)
         .backgroundColor($r('app.color.brand_soft'))
-        .borderRadius(RADIUS.sm)
+        .borderRadius(CORNER.control)
+        .accessibilityText('打开手写板，完成识别后返回日程')
         .onClick(() => this.openWritingBoard())
     }
   }
@@ -1073,163 +1103,222 @@ export struct RecordEditorView {
           // 顶部草稿提示：恢复提示（灰字 + 「丢弃草稿」）/ 写盘失败（danger 文案）
           this.DraftStatus()
 
-          Column({ space: SPACING.xs }) {
-            this.FieldLabel('标题')
-            TextInput({ text: this.title, placeholder: '例如：周三项目周会' })
-              .width('100%')
-              .height(INPUT_HEIGHT + SPACING.sm)
-              .fontSize(FONT.title)
-              .fontWeight(FontWeight.Medium)
-              .accessibilityText('日程标题，必填')
-              .backgroundColor($r('app.color.field_fill'))
-              .fontColor($r('app.color.text_primary'))
-              .placeholderColor($r('app.color.text_secondary'))
-              .borderRadius(RADIUS.sm)
-              .padding(SPACING.md)
-              // 纯组件属性、零新 API：仅「新建且标题未被草稿填入」时自动聚焦。
-              // 不用 focusControl.requestFocus / getUIContext()——本机无 DevEco/SDK，无法验证新增 import。
-              .defaultFocus(this.autoFocusTitle && this.recordId.length === 0 && this.title.trim().length === 0)
-              .onChange((value: string) => {
-                this.title = value;
-                this.notifyDirty();
-                this.schedulePersist();
-              })
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-
-          // 日期：仅新建可点整行展开日历（选项写进 formDate → ts）；已有记录只读，点行无动作
-          Column({ space: SPACING.xs }) {
-            Row({ space: SPACING.sm }) {
-              Text('日期')
-                .fontSize(FONT.caption)
-                .lineHeight(LINE_HEIGHT.caption)
-                .fontColor($r('app.color.text_secondary'))
-              Text(this.formDate)
-                .fontSize(FONT.body)
-                .lineHeight(LINE_HEIGHT.body)
-                .fontColor($r('app.color.text_primary'))
-              Blank()
-              if (this.dateEditable()) {
-                Text(this.showDatePicker ? '收起' : '选择')
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
-                  .fontColor($r('app.color.brand'))
-              }
-            }
-            .width('100%')
-            .height(TOUCH_MIN)
-            .alignItems(VerticalAlign.Center)
-            .onClick(() => {
-              if (!this.dateEditable()) {
-                return;
-              }
-              this.showDatePicker = !this.showDatePicker;
-            })
-
-            if (!this.dateEditable()) {
-              Text('创建时选定，不可改')
-                .fontSize(FONT.caption)
-                .lineHeight(LINE_HEIGHT.caption)
-                .fontColor($r('app.color.text_secondary'))
+          Column({ space: SPACING.md })
+          {
+            Column({ space: SPACING.xs }) {
+              this.FieldLabel('标题 · 必填')
+              TextInput({ text: this.title, placeholder: '例如：周三项目周会' })
                 .width('100%')
-                .textAlign(TextAlign.Start)
+                .height(INPUT_HEIGHT + SPACING.sm)
+                .fontSize(TYPE.heading)
+                .fontWeight(FontWeight.Medium)
+                .accessibilityText('日程标题，必填')
+                .backgroundColor($r('app.color.field_fill'))
+                .fontColor($r('app.color.text_primary'))
+                .placeholderColor($r('app.color.text_secondary'))
+                .borderRadius(CORNER.control)
+                .padding(SPACING.md)
+                // 纯组件属性、零新 API：仅「新建且标题未被草稿填入」时自动聚焦。
+                // 不用 focusControl.requestFocus / getUIContext()——本机无 DevEco/SDK，无法验证新增 import。
+                .defaultFocus(this.autoFocusTitle && this.recordId.length === 0 && this.title.trim().length === 0)
+                .onChange((value: string) => {
+                  this.title = value;
+                  this.needsTitle = this.needsTitle && value.trim().length === 0;
+                  this.notifyDirty();
+                  this.schedulePersist();
+                })
+              if (this.needsTitle)
+              {
+                Text('请填写标题，已输入的内容会保留在这里。')
+                  .fontSize(TYPE.meta)
+                  .fontColor($r('app.color.danger'))
+                  .lineHeight(LEADING.meta)
+              }
             }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
 
-            if (this.dateEditable() && this.showDatePicker) {
-              MonthCalendar({
-                value: this.formDate,
-                todayKey: localDateKey(new Date()),
-                onPick: (dateKey: string): void => this.applyPickedDate(dateKey),
-                onClose: (): void => {
-                  this.showDatePicker = false;
+            // 日期：仅新建可点整行展开日历（选项写进 formDate → ts）；已有记录只读，点行无动作
+            Column({ space: SPACING.xs }) {
+              Row({ space: SPACING.sm }) {
+                Text('日期')
+                  .fontSize(FONT.caption)
+                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontColor($r('app.color.text_secondary'))
+                Text(this.formDate)
+                  .fontSize(FONT.body)
+                  .lineHeight(LINE_HEIGHT.body)
+                  .fontColor($r('app.color.text_primary'))
+                Blank()
+                if (this.dateEditable()) {
+                  Text(this.showDatePicker ? '收起' : '选择')
+                    .fontSize(FONT.caption)
+                    .lineHeight(LINE_HEIGHT.caption)
+                    .fontColor($r('app.color.brand'))
                 }
+              }
+              .width('100%')
+              .height(TOUCH_MIN)
+              .alignItems(VerticalAlign.Center)
+              .accessibilityGroup(true)
+              .accessibilityText('日期 ' + this.formDate + (this.dateEditable() ? '，选择日期' : '，只读'))
+              .onClick(() => {
+                if (!this.dateEditable()) {
+                  return;
+                }
+                this.showTimelines = false;
+                this.showDatePicker = !this.showDatePicker;
               })
+
+              if (!this.dateEditable()) {
+                Text('创建时选定，不可改')
+                  .fontSize(FONT.caption)
+                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                  .textAlign(TextAlign.Start)
+              }
+
+              if (this.dateEditable() && this.showDatePicker) {
+                MonthCalendar({
+                  value: this.formDate,
+                  todayKey: localDateKey(new Date()),
+                  onPick: (dateKey: string): void => this.applyPickedDate(dateKey),
+                  onClose: (): void => {
+                    this.showDatePicker = false;
+                  }
+                })
+              }
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            this.TimelineField()
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(SPACING.md)
+          .backgroundColor($r('app.color.surface'))
+          .borderRadius(CORNER.panel)
+
+          Column({ space: SPACING.md })
+          {
+            Column({ space: SPACING.xs }) {
+              Row({ space: SPACING.sm }) {
+                Text('正文')
+                  .fontSize(TYPE.section)
+                  .fontWeight(FontWeight.Medium)
+                  .lineHeight(LEADING.section)
+                  .fontColor($r('app.color.text_primary'))
+                if (this.attachments.length > 0)
+                {
+                  Text(`媒体 ${this.attachments.length} 项`)
+                    .fontSize(TYPE.meta)
+                    .fontColor($r('app.color.accent'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                }
+                else
+                {
+                  Blank()
+                }
+                this.WritingEntry()
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              if (this.inkReturned)
+              {
+                Text('手写内容已加入，保存后可在详情中查看。')
+                  .fontSize(TYPE.meta)
+                  .fontColor($r('app.color.accent'))
+                  .lineHeight(LEADING.meta)
+              }
+              else if (this.handwritingAvailable)
+              {
+                Text(this.title.trim().length > 0 ? '手写识别成功后自动保存日程。' : '先填标题，手写识别成功后可自动保存。')
+                  .fontSize(TYPE.meta)
+                  .lineHeight(LEADING.meta)
+                  .fontColor($r('app.color.text_secondary'))
+              }
+              TextArea({ text: this.body, placeholder: this.handwritingAvailable ? '记录内容，也可用手写板补充' : '记录内容' })
+                .width('100%')
+                .height(BODY_HEIGHT)
+                .lineHeight(LEADING.body)
+                .accessibilityText('日程正文')
+                .fontSize(FONT.body)
+                .backgroundColor($r('app.color.field_fill'))
+                .fontColor($r('app.color.text_primary'))
+                .placeholderColor($r('app.color.text_secondary'))
+                .borderRadius(CORNER.control)
+                .padding(SPACING.md)
+                .onChange((value: string) => {
+                  this.body = value;
+                  this.notifyDirty();
+                  this.schedulePersist();
+                })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            if (this.attachments.length > 0)
+            {
+              this.AttachmentPreview()
             }
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
-          this.TimelineField()
+          .padding(SPACING.md)
+          .backgroundColor($r('app.color.surface'))
+          .borderRadius(CORNER.panel)
 
-          Column({ space: SPACING.xs }) {
+          Column({ space: SPACING.md })
+          {
+            Column({ space: SPACING.xs }) {
+              this.FieldLabel('记录者')
+              TextInput({ text: this.author, placeholder: '记录者姓名' })
+                .width('100%')
+                .height(INPUT_HEIGHT)
+                .fontSize(FONT.body)
+                .backgroundColor($r('app.color.field_fill'))
+                .fontColor($r('app.color.text_primary'))
+                .placeholderColor($r('app.color.text_secondary'))
+                .borderRadius(CORNER.control)
+                .padding(SPACING.md)
+                .onChange((value: string) => {
+                  this.author = value;
+                  this.notifyDirty();
+                })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+
             Row({ space: SPACING.sm }) {
-              Text('正文')
+              Text('完成情况')
                 .fontSize(FONT.caption)
                 .lineHeight(LINE_HEIGHT.caption)
                 .fontColor($r('app.color.text_secondary'))
-              // 完成后给明确反馈：「媒体 N 项」（用户报过「写完以为白写了」）
-              if (this.attachments.length > 0) {
-                Text(`媒体 ${this.attachments.length} 项`)
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.None })
-                  .fontColor($r('app.color.brand'))
-                  .margin({ left: SPACING.sm })
-              }
               Blank()
-              this.WritingEntry()
+              Text(this.done ? '已完成' : '未完成')
+                .fontSize(FONT.caption)
+                .lineHeight(LINE_HEIGHT.caption)
+                .fontColor($r('app.color.text_primary'))
+              Toggle({ type: ToggleType.Switch, isOn: this.done })
+                .selectedColor($r('app.color.brand_solid'))
+                .accessibilityText(this.done ? '日程已完成' : '日程未完成')
+                .onChange((isOn: boolean) => {
+                  this.done = isOn;
+                  this.notifyDirty();
+                })
             }
             .width('100%')
+            .constraintSize({ minHeight: TOUCH_MIN + SPACING.sm })
             .alignItems(VerticalAlign.Center)
-
-            TextArea({ text: this.body, placeholder: this.handwritingAvailable ? '记录内容，也可用手写板补充' : '记录内容' })
-              .width('100%')
-              .height(BODY_HEIGHT)
-              .accessibilityText('日程正文')
-              .fontSize(FONT.body)
-              .backgroundColor($r('app.color.field_fill'))
-              .fontColor($r('app.color.text_primary'))
-              .placeholderColor($r('app.color.text_secondary'))
-              .borderRadius(RADIUS.sm)
-              .padding(SPACING.md)
-              .onChange((value: string) => {
-                this.body = value;
-                this.notifyDirty();
-                this.schedulePersist();
-              })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
-
-          Column({ space: SPACING.xs }) {
-            this.FieldLabel('记录者')
-            TextInput({ text: this.author, placeholder: '记录者姓名' })
-              .width('100%')
-              .height(INPUT_HEIGHT)
-              .fontSize(FONT.body)
-              .backgroundColor($r('app.color.field_fill'))
-              .fontColor($r('app.color.text_primary'))
-              .placeholderColor($r('app.color.text_secondary'))
-              .borderRadius(RADIUS.sm)
-              .padding(SPACING.md)
-              .onChange((value: string) => {
-                this.author = value;
-              })
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-
-          Row({ space: SPACING.sm }) {
-            Text('完成情况')
-              .fontSize(FONT.caption)
-              .lineHeight(LINE_HEIGHT.caption)
-              .fontColor($r('app.color.text_secondary'))
-            Blank()
-            Text(this.done ? '已完成' : '未完成')
-              .fontSize(FONT.caption)
-              .lineHeight(LINE_HEIGHT.caption)
-              .fontColor($r('app.color.text_primary'))
-            Toggle({ type: ToggleType.Switch, isOn: this.done })
-              .selectedColor($r('app.color.brand_solid'))
-              .accessibilityText(this.done ? '日程已完成' : '日程未完成')
-              .onChange((isOn: boolean) => {
-                this.done = isOn;
-              })
-          }
-          .width('100%')
-          .height(TOUCH_MIN + SPACING.sm)
-          .alignItems(VerticalAlign.Center)
+          .padding(SPACING.md)
+          .backgroundColor($r('app.color.surface'))
+          .borderRadius(CORNER.panel)
 
           if (this.contentChanged() && this.originalAiProcessed) {
             Text('保存修改后，可重新生成 AI 汇总。')
@@ -1238,10 +1327,6 @@ export struct RecordEditorView {
               .fontColor($r('app.color.text_secondary'))
               .width('100%')
               .textAlign(TextAlign.Start)
-          }
-
-          if (this.attachments.length > 0) {
-            this.AttachmentPreview()
           }
 
           if (this.statusText.length > 0) {
@@ -1267,7 +1352,7 @@ export struct RecordEditorView {
       }
       .layoutWeight(1)
       .width('100%')
-      .scrollBar(BarState.Off)
+      .scrollBar(BarState.Auto)
       .align(Alignment.TopStart)
 
       Row({ space: SPACING.md }) {
@@ -1277,7 +1362,7 @@ export struct RecordEditorView {
             .fontSize(FONT.body)
             .backgroundColor($r('app.color.control_fill'))
             .fontColor($r('app.color.text_primary'))
-            .borderRadius(RADIUS.sm)
+            .borderRadius(CORNER.control)
             .onClick(() => {
               const handler: (() => void) | null = this.onCancel;
               if (handler !== null) {
@@ -1292,11 +1377,12 @@ export struct RecordEditorView {
           .fontWeight(FontWeight.Medium)
           .backgroundColor($r('app.color.brand_solid'))
           .fontColor($r('app.color.text_inverse'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .enabled(!this.saving)
           .onClick(() => this.save())
       }
       .width('100%')
+      .padding({ top: SPACING.sm, bottom: SPACING.xs })
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')

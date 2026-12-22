@@ -12,6 +12,7 @@
  */
 import { loadingText } from '../../common/copy';
 import { FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../../common/visual';
 import { CANCEL_AFTER_MS, canCancelLoading, progressText } from '../../model/stateView';
 
 /** 计时器步长（毫秒）：500ms 足够让「取消」在阈值附近出现，又不至于频繁重绘。 */
@@ -129,8 +130,8 @@ export struct LoadingState {
   @Builder
   TitleLine() {
     Text(this.titleText())
-      .fontSize(this.compact ? FONT.caption : FONT.body)
-      .lineHeight(this.compact ? LINE_HEIGHT.caption : LINE_HEIGHT.body)
+      .fontSize(this.compact ? TYPE.meta : TYPE.section)
+      .lineHeight(this.compact ? LEADING.meta : LEADING.section)
       .fontColor($r('app.color.text_secondary'))
       .width('100%')
       .textAlign(this.compact ? TextAlign.Start : TextAlign.Center)
@@ -203,5 +204,7 @@ export struct LoadingState {
       left: this.compact ? 0 : SPACING.lg,
       right: this.compact ? 0 : SPACING.lg
     })
+    .backgroundColor(this.compact ? $r('app.color.section_fill') : $r('app.color.surface'))
+    .borderRadius(this.compact ? RADIUS.none : CORNER.panel)
   }
 }

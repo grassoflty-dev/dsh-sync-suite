@@ -2,23 +2,23 @@
   "color": [
     {
       "name": "start_window_background",
-      "value": "#000000"
+      "value": "#0C141E"
     },
     {
       "name": "canvas",
-      "value": "#10141B"
+      "value": "#0C141E"
     },
     {
       "name": "page_background",
-      "value": "#10141B"
+      "value": "#0C141E"
     },
     {
       "name": "surface",
-      "value": "#171E28"
+      "value": "#162231"
     },
     {
       "name": "surface_raised",
-      "value": "#1C2532"
+      "value": "#1B2A3C"
     },
     {
       "name": "control_fill",
@@ -34,7 +34,7 @@
     },
     {
       "name": "brand",
-      "value": "#A9CAFF"
+      "value": "#A8CAFF"
     },
     {
       "name": "brand_solid",
@@ -54,11 +54,11 @@
     },
     {
       "name": "text_primary",
-      "value": "#F3F6FE"
+      "value": "#F1F6FF"
     },
     {
       "name": "text_secondary",
-      "value": "#BBC8D9"
+      "value": "#BACDE3"
     },
     {
       "name": "text_inverse",
@@ -131,6 +131,22 @@
     {
       "name": "ink_highlighter",
       "value": "#FFD54F"
+    },
+    {
+      "name": "section_fill",
+      "value": "#202D3F"
+    },
+    {
+      "name": "section_stroke",
+      "value": "#33465C"
+    },
+    {
+      "name": "accent",
+      "value": "#77E2C8"
+    },
+    {
+      "name": "accent_soft",
+      "value": "#153D37"
     }
   ]
 }

@@ -86,7 +86,7 @@ const REFRESH_QUERY = bodyFrom(INDEX, 'private refreshQuery()');
 const PENDING_SORTED = bodyFrom(INDEX, 'private pendingSorted()');
 const TODAY_COUNT_TEXT = bodyFrom(INDEX, 'private todayCountText(');
 const EMPTY_COPY = bodyFrom(INDEX, 'private emptyCopy()');
-const MODE_TABS = bodyFrom(INDEX, '\n  ModeTabs() {');
+const MODE_TABS = bodyFrom(INDEX, '\n  ModeTabs()');
 const SEARCH_BAR = bodyFrom(INDEX, '\n  SearchFilterBar() {');
 const TAB_EMPTY = bodyFrom(INDEX, '\n  TabEmpty() {');
 const RECORD_LIST = bodyFrom(INDEX, '\n  RecordList() {');
@@ -114,31 +114,60 @@ describe('首页三个标签保留各自范围，不增加完成状态开关', (
     assert.equal(INDEX.includes('@State ' + SHOW_DONE), false, '开关 @State 必须删除');
   });
 
-  test('全部、未完成和时间线各自绑定选中状态', () =>
+  test('横向菜单与左侧导航逐项对应，选中语义与点击路由保持一致', () =>
   {
-    const labels = [...MODE_TABS.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
+    const rail = bodyFrom(INDEX, '  NavigationRail()');
+    const destination = bodyFrom(INDEX, '  Destination(destination:');
+    const change = bodyFrom(INDEX, 'private changeDestination(');
+    const expected = [['today', '全部'], ['pending', '未完成'], ['timeline', '时间线']];
 
-    assert.deepEqual(labels, ['全部', '未完成', '时间线']);
-    assert.ok(MODE_TABS.includes("this.tab === 'today' ? 'primary' : 'ghost'"));
-    assert.ok(MODE_TABS.includes("this.tab === 'pending' ? 'primary' : 'ghost'"));
-    assert.ok(MODE_TABS.includes("this.tab === 'timeline' ? 'primary' : 'ghost'"));
-    assert.ok(MODE_TABS.includes("this.openTimeline('')"));
+    for (const menu of [MODE_TABS, rail])
+    {
+      const entries = [...menu.matchAll(/this\.Destination\('([^']+)', '([^']+)'/g)];
+
+      assert.deepEqual(entries.map(m => [m[1], m[2]]), expected);
+    }
+    assert.ok(destination.includes('this.MenuSymbol(destination)'));
+    assert.ok(destination.includes("this.tab === destination ? '，已选中'"));
+    assert.ok(destination.includes('this.changeDestination(destination)'));
+    assert.ok(change.includes("this.openTimeline('')"));
+    assert.ok(change.includes('this.tab = destination;'));
+    assert.ok(change.includes('this.reload()'));
   });
 
-  test('双栏与单栏都限制控件区高度，小窗内保留日程列表和新建入口', () =>
+  test('导航不随日期或筛选滚走，单栏与双栏都为列表保留空间', () =>
   {
-    for (const name of ['CompactBody', 'WideBody'])
-    {
-      const body = bodyFrom(INDEX, '  ' + name + '() {');
+    const compact = bodyFrom(INDEX, '  CompactBody() {');
+    const wide = bodyFrom(INDEX, '  WideBody() {');
 
-      assert.ok(body.indexOf('this.ModeTabs()') < body.indexOf('this.DateBlock()'));
-      assert.match(body, /if \(this\.tab === 'today'\)\s*\{\s*this\.DateBlock\(\)/);
-      assert.ok(body.includes("maxHeight: this.showDatePicker ? '72%' : '56%'"));
+    assert.match(compact, /if \(!this\.bottomNavigation\(\)\)\s*\{\s*this\.ModeTabs\(\)/);
+    assert.match(compact, /if \(this\.bottomNavigation\(\)\)\s*\{\s*this\.ModeTabs\(\)/);
+    assert.ok(compact.lastIndexOf('this.ModeTabs()') > compact.indexOf('this.PrimaryAction()'));
+    assert.match(wide, /if \(this\.railVisible\(\)\)\s*\{\s*this\.NavigationRail\(\)/);
+    assert.match(wide, /if \(!this\.railVisible\(\)\)\s*\{\s*this\.ModeTabs\(\)/);
+    for (const body of [compact, wide])
+    {
+      const scroll = bodyFrom(body, 'Scroll()');
+
+      assert.doesNotMatch(scroll, /this\.(ModeTabs|NavigationRail|PrimaryAction|SyncStatusRow)\(/);
+      assert.match(scroll, /if \(this\.tab === 'today'\)\s*\{\s*this\.DateBlock\(\)/);
+      assert.ok(body.includes("maxHeight: this.showDatePicker ? '66%' : '44%'"));
       assert.ok(body.indexOf('this.RefreshableList()') > body.indexOf('.constraintSize('));
     }
-    assert.equal((MODE_TABS.match(/spokenLabel:/g) ?? []).length, 3);
     assert.ok(SEARCH_BAR.includes('this.showAuthors && this.authorChips.length > 0'));
     assert.ok(SEARCH_BAR.includes('this.queryText.length > 0 || this.authorFilter.length > 0'));
+  });
+
+  test('窄屏使用底栏，中屏固定在上方，宽屏预留独立侧栏', () =>
+  {
+    const bottom = bodyFrom(INDEX, 'private bottomNavigation(');
+    const rail = bodyFrom(INDEX, 'private railVisible(');
+
+    assert.match(INDEX, /const NAV_TOP_THRESHOLD: number = 600;/);
+    assert.match(INDEX, /const NAV_RAIL_THRESHOLD: number = 1024;/);
+    assert.ok(bottom.includes('this.contentWidth < NAV_TOP_THRESHOLD'));
+    assert.ok(rail.includes('this.contentWidth >= NAV_RAIL_THRESHOLD'));
+    assert.ok(RECORD_LIST.indexOf("this.statusText.indexOf('失败')") < RECORD_LIST.indexOf('TimelineChooser('));
   });
 
   test('跨日列表保留日期，媒体与 AI 不挤占标题，操作使用可读标签', () =>
@@ -271,10 +300,11 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
   {
     assert.ok(EMPTY_COPY.includes("return '没有未完成的日程';"));
     assert.ok(EMPTY_COPY.includes("this.isToday() ? '今天还没有日程' : '当天还没有日程'"));
-    assert.ok(TAB_EMPTY.includes("Text('没有未完成的日程')"));
+    assert.ok(TAB_EMPTY.includes('this.emptyCopy()'));
     assert.equal(TAB_EMPTY.includes('this.records.length > 0'), false, '今日不再有「全已完成所以列表空」的空态');
-    assert.ok(INDEX.includes("this.isToday() ? '✨ 今日汇总' : '✨ 当日汇总'"));
-    assert.ok(bodyFrom(INDEX, '  SummaryCard() {').includes('this.emptyCopy()'));
+    assert.ok(INDEX.includes("this.isToday() ? '今日 AI 汇总' : '当日 AI 汇总'"));
+    assert.ok(!bodyFrom(INDEX, '  SummaryCard()').includes('this.emptyCopy()'));
+    assert.ok(!bodyFrom(INDEX, '  EmptyResults()').includes('this.resetFilters()'));
     assert.ok(RECORD_LIST.includes('this.TabEmpty()'));
     assert.ok(RECORD_LIST.includes('this.EmptyResults()'));
     assert.equal(INDEX.includes('所有日程都已完成'), false);
@@ -291,9 +321,9 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
         assert.ok(body.includes(piece), `${builderName} 仍须渲染 ${piece}`);
       }
       assert.ok(body.includes('this.SummaryCard()'), `${builderName} 仍须渲染今日汇总块`);
-      assert.ok(body.includes("if (this.tab === 'today' && !this.showDatePicker)"), `${builderName} 的汇总块必须按新 tab 名门控`);
+      assert.ok(body.includes("if (this.tab === 'today' && !this.showDatePicker && this.records.length > 0)"), `${builderName} 的汇总块必须按新 tab 名门控`);
       assert.equal(body.includes('this.ChatEntries()'), false, `${builderName} 不得再渲染对话双格条（导航轨取代）`);
-      const action = builderName === 'CompactBody' ? 'this.PrimaryAction()' : 'this.SidebarAction()';
+      const action = 'this.PrimaryAction()';
       const actionAt = body.indexOf(action);
       const listAt = body.indexOf('.layoutWeight(1)');
       assert.ok(listAt >= 0 && actionAt > listAt, `${builderName} 的主操作 ${action} 必须落在加权列表区之后`);

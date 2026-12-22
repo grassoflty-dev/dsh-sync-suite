@@ -1,7 +1,8 @@
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { APP_VERSION } from '../common/version';
-import { DIVIDER, FONT, LINE_HEIGHT, SPACING } from '../common/uiTokens';
+import { DIVIDER, SPACING } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import { settingsStore } from '../services/settingsStore';
 import type { ScheduleSettings } from '../services/settingsStore';
 import { findProvider, defaultModelOf, modelsOf } from '../model/aiProvider';
@@ -319,60 +320,100 @@ struct Settings {
     return false;
   }
 
-  build() {
-    Stack({ alignContent: Alignment.TopStart }) {
+  build()
+  {
+    Column()
+    {
       PageLayout({
         title: '设置',
         subtitle: '',
-        onBack: () => {
+        onBack: () =>
+        {
           router.back();
         }
-      }) {
+      })
+      {
         Scroll()
         {
-          Column({ space: SPACING.md })
+          Column({ space: SPACING.lg })
           {
-            MenuSummaryRow({
-              title: '同步仓库',
-              summary: this.repoSummary,
-              retryable: this.repoRetryable,
-              onTap: () => {
-                this.push(ROUTE_SYNC);
+            Column({ space: SPACING.sm })
+            {
+              Text('日程与数据')
+                .fontSize(TYPE.label)
+                .lineHeight(LEADING.label)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.accent'))
+                .padding({ left: SPACING.xs })
+              Column()
+              {
+                MenuSummaryRow({
+                  title: '同步仓库',
+                  summary: this.repoSummary,
+                  retryable: this.repoRetryable,
+                  onTap: () =>
+                  {
+                    this.push(ROUTE_SYNC);
+                  }
+                })
+                Divider()
+                  .strokeWidth(DIVIDER)
+                  .color($r('app.color.section_stroke'))
+                MenuSummaryRow({
+                  title: '数据导入导出',
+                  summary: this.dataSummary,
+                  retryable: false,
+                  onTap: () =>
+                  {
+                    this.push(ROUTE_DATA);
+                  }
+                })
               }
-            })
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
-            MenuSummaryRow({
-              title: '数据导入导出',
-              summary: this.dataSummary,
-              retryable: false,
-              onTap: () => {
-                this.push(ROUTE_DATA);
+              .width('100%')
+              .padding({ left: SPACING.lg, right: SPACING.lg })
+              .backgroundColor($r('app.color.surface'))
+              .borderRadius(CORNER.panel)
+              .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+
+            Column({ space: SPACING.sm })
+            {
+              Text('AI 汇总')
+                .fontSize(TYPE.label)
+                .lineHeight(LEADING.label)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.accent'))
+                .padding({ left: SPACING.xs })
+              Column()
+              {
+                MenuSummaryRow({
+                  title: '模型',
+                  summary: this.apiSummary,
+                  retryable: false,
+                  onTap: () =>
+                  {
+                    this.push(ROUTE_API);
+                  }
+                })
               }
-            })
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
-            MenuSummaryRow({
-              title: '模型',
-              summary: this.apiSummary,
-              retryable: false,
-              onTap: () => {
-                this.push(ROUTE_API);
-              }
-            })
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
+              .width('100%')
+              .padding({ left: SPACING.lg, right: SPACING.lg })
+              .backgroundColor($r('app.color.surface'))
+              .borderRadius(CORNER.panel)
+              .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
 
             Text(`关于 · v${APP_VERSION}`)
-              .fontSize(FONT.caption)
-              .lineHeight(LINE_HEIGHT.caption)
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
               .fontColor($r('app.color.text_secondary'))
               .width('100%')
               .textAlign(TextAlign.Center)
-              .padding({ top: SPACING.xl })
+              .padding({ top: SPACING.sm })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -380,12 +421,11 @@ struct Settings {
         }
         .width('100%')
         .height('100%')
-        .scrollBar(BarState.Off)
+        .scrollBar(BarState.Auto)
         .align(Alignment.TopStart)
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.page_background'))
   }
 }

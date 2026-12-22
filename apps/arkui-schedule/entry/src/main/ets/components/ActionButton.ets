@@ -23,7 +23,8 @@
  */
 import { promptAction } from '@kit.ArkUI';
 import { toastMsFor } from '../common/copy';
-import { FONT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { CORNER, TYPE } from '../common/visual';
+import { SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { blockedTapText, resolveButton } from '../model/actionButton';
 import type { ButtonState } from '../model/actionButton';
 
@@ -136,12 +137,12 @@ export struct ActionButton {
   InlineButton() {
     Button(this.displayLabel())
       .height(TOUCH_MIN)
-      .fontSize(FONT.body)
+      .fontSize(this.variant === VARIANT_PRIMARY ? TYPE.body : TYPE.label)
       .fontWeight(this.variant === VARIANT_PRIMARY ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.fontColor())
       .backgroundColor(this.buttonBackground())
-      .borderRadius(RADIUS.sm)
-      .padding({ left: SPACING.lg, right: SPACING.lg })
+      .borderRadius(CORNER.control)
+      .padding({ left: SPACING.md, right: SPACING.md })
       .opacity(this.buttonState().opacity)
       .accessibilityText(this.spokenLabel.length > 0 ? this.spokenLabel : this.displayLabel())
       .enabled(!this.hardDisabled)
@@ -154,11 +155,11 @@ export struct ActionButton {
     Row() {
       Button(this.displayLabel())
         .height(TOUCH_MIN)
-        .fontSize(FONT.body)
+        .fontSize(this.variant === VARIANT_PRIMARY ? TYPE.body : TYPE.label)
         .fontWeight(this.variant === VARIANT_PRIMARY ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.fontColor())
         .backgroundColor(this.buttonBackground())
-        .borderRadius(RADIUS.sm)
+        .borderRadius(CORNER.control)
         .padding({ left: SPACING.xs, right: SPACING.xs })
         .opacity(this.buttonState().opacity)
         .accessibilityText(this.spokenLabel.length > 0 ? this.spokenLabel : this.displayLabel())

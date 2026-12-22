@@ -116,7 +116,9 @@ describe('新建后即时可见：shell 的 show → reload → re-derive 链路
     assert.match(PANE, /ForEach\(\s*this\.visibleRecords/, '列表渲染的必须是派生后的 visibleRecords');
     // 旧 bug 形状：只有切 tab 才 reload。现在 show 链路也在，故切 tab 的 onTap 可以保留，
     // 但必须另有来自 Home tick 的非筛选触发源（HLR-01..03 已钉）。
-    assert.match(PANE, /label: '未完成'[\s\S]{0,400}this\.reload\(\)/, '切 tab 仍照旧 reload（语义不变）');
+    assert.ok(PANE.includes("this.Destination('pending', '未完成'"));
+    assert.ok(PANE.includes('this.changeDestination(destination)'));
+    assert.match(PANE, /this\.tab = destination;\s*this\.reload\(\)/);
   });
 });
 

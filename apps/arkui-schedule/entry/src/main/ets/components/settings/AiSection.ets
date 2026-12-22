@@ -14,7 +14,8 @@
  *   已配置但不在预设表里的旧模型名由 `modelLabel` 原样显示，不迁移、不丢失；
  * - 自定义源的接口地址（baseURL）在选到「自定义」时直接显示，不再有「高级」折叠区。
  */
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { DIVIDER, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../../common/visual';
 import { AiFallbackPanel } from '../AiFallbackPanel';
 import { DEFAULT_MAX_ATTEMPTS, normalizeMaxAttempts } from '../../model/aiFallback';
 import type { FallbackDiagnostic, FallbackSource, FallbackSourcePatch } from '../../model/aiFallback';
@@ -97,205 +98,245 @@ export struct AiSection {
     FieldNoteBit(text)
   }
 
-  /** AI 组：服务 / 模型 / API Key / 测试 / fallback + 自定义源的内联接口地址。 */
-  build() {
-    Column({ space: SPACING.md }) {
-      Text('AI 汇总')
-        .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-        .width('100%')
-        .textAlign(TextAlign.Start)
-
-      Row({ space: SPACING.sm }) {
-        Text('服务')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .width(72)
-          .textAlign(TextAlign.Start)
-        Text(this.providerLabel)
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+  build()
+  {
+    Column({ space: SPACING.lg })
+    {
+      Column({ space: SPACING.sm })
+      {
+        Text('连接 AI 服务')
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
+          .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-          .textAlign(TextAlign.End)
-        Text('▾')
-          .fontSize(FONT.caption)
-          .fontColor($r('app.color.text_secondary'))
-      }
-      .width('100%')
-      .height(TOUCH_MIN)
-      .alignItems(VerticalAlign.Center)
-      .onClick(() => {
-        this.onOpenProviderPanel();
-      })
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-
-      Row({ space: SPACING.sm }) {
-        Text('模型')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .width(72)
-          .textAlign(TextAlign.Start)
-        Text(this.modelLabel)
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
-          .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-          .textAlign(TextAlign.End)
-        Text('▾')
-          .fontSize(FONT.caption)
-          .fontColor($r('app.color.text_secondary'))
-      }
-      .width('100%')
-      .height(TOUCH_MIN)
-      .alignItems(VerticalAlign.Center)
-      .onClick(() => {
-        this.onOpenModelPanel();
-      })
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-
-      // 模型列表刷新：显式动作（无后台定时器）；失败时页面保留缓存并给出类型化中文文案。
-      Row({ space: SPACING.md }) {
-        Button(this.modelsBusy ? '刷新中…' : '刷新模型列表')
-          .height(TOUCH_MIN)
-          .fontSize(FONT.caption)
-          .backgroundColor($r('app.color.brand_soft'))
-          .fontColor($r('app.color.brand'))
-          .borderRadius(RADIUS.sm)
-          .enabled(!this.modelsBusy)
-          .onClick(() => {
-            this.onRefreshModels();
-          })
-        Text(this.modelsHint)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor(this.modelsStale ? $r('app.color.danger') : $r('app.color.text_secondary'))
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-          .textAlign(TextAlign.Start)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      this.FieldLabel('API Key（仅存本机）')
-      TextInput({ text: this.aiKey, placeholder: 'sk-…' })
-        .type(InputType.Password)
-        .width('100%')
-        .height(TOUCH_MIN + SPACING.xs)
-        .fontSize(FONT.body)
-        .backgroundColor($r('app.color.page_background'))
-        .borderRadius(RADIUS.none)
-        .padding({ left: 0, right: 0 })
-        .onChange((value: string) => {
-          this.onChangeAiKey(value);
-        })
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-      this.HintLine(this.providerKeyHint)
-
-      Row({ space: SPACING.md }) {
-        Button(this.aiTestBusy ? '测试中…' : '测试')
-          .height(TOUCH_MIN + SPACING.sm)
-          .fontSize(FONT.body)
-          .backgroundColor($r('app.color.brand_soft'))
-          .fontColor($r('app.color.brand'))
-          .borderRadius(RADIUS.sm)
-          .enabled(!this.aiTestBusy)
-          .onClick(() => {
-            this.onTestAi();
-          })
-        Text(this.aiTestText.length > 0 ? this.aiTestText : '未测试')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor(this.aiTestText.startsWith('失败') ? $r('app.color.danger') : $r('app.color.text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-          .textAlign(TextAlign.Start)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      // 失败才出现的「下一步做什么」；成功时不占行
-      if (this.aiTestHint.length > 0) {
-        Text(this.aiTestHint)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
           .textAlign(TextAlign.Start)
-      }
-
-      // 多源 fallback（`docs/AI-FALLBACK.md` §8 的挂载片段）：隐私决策不藏在折叠里，
-      // 组件自带开关 / 列表 / 次数 / 诊断，本页只接回调（改状态）与三个持久化键（保存时写回）。
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-
-      AiFallbackPanel({
-        fallbackEnabled: this.fallbackEnabled,
-        sources: this.sources,
-        maxAttempts: this.maxAttempts,
-        diagnostics: this.diagnostics,
-        primaryLabel: this.primarySourceLabel,
-        onToggle: (isOn: boolean): void => {
-          this.onToggleFallback(isOn);
-        },
-        onAdd: (): void => {
-          this.onAddFallback();
-        },
-        onRemove: (index: number): void => {
-          this.onRemoveFallback(index);
-        },
-        onMove: (index: number, offset: number): void => {
-          this.onMoveFallback(index, offset);
-        },
-        onChange: (index: number, patch: FallbackSourcePatch): void => {
-          this.onChangeFallback(index, patch);
-        },
-        onMaxAttempts: (value: number): void => {
-          this.onMaxAttempts(normalizeMaxAttempts(value));
+        Row({ space: SPACING.sm })
+        {
+          Text('服务')
+            .fontSize(TYPE.label)
+            .lineHeight(LEADING.label)
+            .fontColor($r('app.color.accent'))
+            .fontWeight(FontWeight.Medium)
+            .textAlign(TextAlign.Start)
+          Text(this.providerLabel)
+            .fontSize(TYPE.body)
+            .lineHeight(LEADING.body)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+            .textAlign(TextAlign.End)
+          Text('更换')
+            .fontSize(TYPE.label)
+            .fontColor($r('app.color.accent'))
         }
-      })
+        .width('100%')
+        .constraintSize({ minHeight: TOUCH_MIN + SPACING.sm })
+        .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.sm, bottom: SPACING.sm })
+        .backgroundColor($r('app.color.accent_soft'))
+        .borderRadius(CORNER.control)
+        .alignItems(VerticalAlign.Center)
+        .onClick(() =>
+        {
+          this.onOpenProviderPanel();
+        })
 
-      // 自定义源的接口地址：选到「自定义」时直接显示，不再有「高级」折叠区。
-      // 模型名不提供手输入口——服务 / 模型两个下拉就是唯一的模型配置路径；
-      // 存储里若已有手输的旧模型名，上面「模型」行由 modelLabel 原样显示，不迁移、不丢失。
-      if (this.customProvider) {
-        this.FieldLabel('接口地址 baseURL')
-        TextInput({ text: this.aiBaseURL, placeholder: 'https://api.example.com/v1' })
+        if (this.customProvider)
+        {
+          this.FieldLabel('接口地址 baseURL')
+          TextInput({ text: this.aiBaseURL, placeholder: 'https://api.example.com/v1' })
+            .width('100%')
+            .height(TOUCH_MIN + SPACING.xs)
+            .fontSize(TYPE.body)
+            .backgroundColor($r('app.color.section_fill'))
+            .borderRadius(CORNER.control)
+            .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+            .fontColor($r('app.color.text_primary'))
+            .placeholderColor($r('app.color.text_secondary'))
+            .padding({ left: SPACING.md, right: SPACING.md })
+            .onChange((value: string) =>
+            {
+              this.onChangeAiBaseURL(value);
+            })
+          if (this.aiBaseUrlError.length > 0)
+          {
+            this.ErrorText(this.aiBaseUrlError)
+          }
+        }
+        this.FieldLabel('API Key（仅存本机）')
+        TextInput({ text: this.aiKey, placeholder: 'sk-…' })
+          .type(InputType.Password)
           .width('100%')
           .height(TOUCH_MIN + SPACING.xs)
-          .fontSize(FONT.caption)
-          .backgroundColor($r('app.color.page_background'))
-          .borderRadius(RADIUS.none)
-          .padding({ left: 0, right: 0 })
-          .onChange((value: string) => {
-            this.onChangeAiBaseURL(value);
+          .fontSize(TYPE.body)
+          .backgroundColor($r('app.color.section_fill'))
+          .borderRadius(CORNER.control)
+          .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+          .fontColor($r('app.color.text_primary'))
+          .placeholderColor($r('app.color.text_secondary'))
+          .padding({ left: SPACING.md, right: SPACING.md })
+          .onChange((value: string) =>
+          {
+            this.onChangeAiKey(value);
           })
-        Divider()
-          .strokeWidth(DIVIDER)
-          .color($r('app.color.divider'))
-        if (this.aiBaseUrlError.length > 0) {
-          this.ErrorText(this.aiBaseUrlError)
+        this.HintLine(this.providerKeyHint)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.lg)
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(CORNER.panel)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+
+      Column({ space: SPACING.md })
+      {
+        Text('选择并测试模型')
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .width('100%')
+          .textAlign(TextAlign.Start)
+        Column({ space: SPACING.sm })
+        {
+          Button(this.modelsBusy ? '刷新中…' : '刷新模型列表')
+            .height(TOUCH_MIN + SPACING.xs)
+            .fontSize(TYPE.meta)
+            .width('100%')
+            .backgroundColor($r('app.color.brand_soft'))
+            .fontColor($r('app.color.brand'))
+            .borderRadius(CORNER.control)
+            .enabled(!this.modelsBusy)
+            .onClick(() =>
+            {
+              this.onRefreshModels();
+            })
+          Text(this.modelsHint)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
+            .fontColor(this.modelsStale ? $r('app.color.danger') : $r('app.color.text_secondary'))
+            .width('100%')
+            .textAlign(TextAlign.Start)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        Row({ space: SPACING.sm })
+        {
+          Text('模型')
+            .fontSize(TYPE.label)
+            .lineHeight(LEADING.label)
+            .fontColor($r('app.color.accent'))
+            .fontWeight(FontWeight.Medium)
+            .textAlign(TextAlign.Start)
+          Text(this.modelLabel)
+            .fontSize(TYPE.body)
+            .lineHeight(LEADING.body)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+            .textAlign(TextAlign.End)
+          Text('更换')
+            .fontSize(TYPE.label)
+            .fontColor($r('app.color.accent'))
+        }
+        .width('100%')
+        .constraintSize({ minHeight: TOUCH_MIN + SPACING.sm })
+        .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.sm, bottom: SPACING.sm })
+        .backgroundColor($r('app.color.accent_soft'))
+        .borderRadius(CORNER.control)
+        .alignItems(VerticalAlign.Center)
+        .onClick(() =>
+        {
+          this.onOpenModelPanel();
+        })
+
+        Column({ space: SPACING.sm })
+        {
+          Button(this.aiTestBusy ? '测试中…' : '测试连接')
+            .height(TOUCH_MIN + SPACING.sm)
+            .fontSize(TYPE.body)
+            .width('100%')
+            .backgroundColor($r('app.color.brand_soft'))
+            .fontColor($r('app.color.brand'))
+            .borderRadius(CORNER.control)
+            .enabled(!this.aiTestBusy)
+            .onClick(() =>
+            {
+              this.onTestAi();
+            })
+          if (!this.aiTestBusy && this.aiTestText.length > 0)
+          {
+            Text(this.aiTestText)
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor(this.aiTestText.startsWith('连接成功') ? $r('app.color.accent') : $r('app.color.danger'))
+              .width('100%')
+              .textAlign(TextAlign.Start)
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        if (this.aiTestHint.length > 0)
+        {
+          Text(this.aiTestHint)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+            .textAlign(TextAlign.Start)
         }
       }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.lg)
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(CORNER.panel)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+
+      Column({ space: SPACING.sm })
+      {
+        AiFallbackPanel({
+          fallbackEnabled: this.fallbackEnabled,
+          sources: this.sources,
+          maxAttempts: this.maxAttempts,
+          diagnostics: this.diagnostics,
+          primaryLabel: this.primarySourceLabel,
+          onToggle: (isOn: boolean): void =>
+          {
+            this.onToggleFallback(isOn);
+          },
+          onAdd: (): void =>
+          {
+            this.onAddFallback();
+          },
+          onRemove: (index: number): void =>
+          {
+            this.onRemoveFallback(index);
+          },
+          onMove: (index: number, offset: number): void =>
+          {
+            this.onMoveFallback(index, offset);
+          },
+          onChange: (index: number, patch: FallbackSourcePatch): void =>
+          {
+            this.onChangeFallback(index, patch);
+          },
+          onMaxAttempts: (value: number): void =>
+          {
+            this.onMaxAttempts(normalizeMaxAttempts(value));
+          }
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding(SPACING.lg)
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(CORNER.panel)
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

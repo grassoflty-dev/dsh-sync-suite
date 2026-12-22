@@ -18,7 +18,7 @@ const SYNC = readSettingsFile('components/settings/SyncSection.ets');
 const SOURCES = readSettingsSources();
 
 function buildBody(source) {
-  const start = source.indexOf('build() {');
+  const start = source.search(/\bbuild\(\)\s*\{/);
   assert.ok(start >= 0, '找不到同步组 build()');
   let depth = 0;
   for (let i = source.indexOf('{', start); i < source.length; i++) {

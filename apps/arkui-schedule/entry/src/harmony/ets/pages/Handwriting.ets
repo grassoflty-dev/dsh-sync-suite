@@ -90,6 +90,7 @@ import {
 } from '../model/draft';
 import type { DraftDoc, DraftPage } from '../model/draft';
 import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN, isLandscapeSize } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import { toolbarMetrics } from '../model/toolbarMetrics';
 import type { ToolbarMetrics } from '../model/toolbarMetrics';
 import type { RegionBox } from '../model/types';
@@ -1827,6 +1828,22 @@ struct Handwriting {
     }
   }
 
+  private toolName(id: string): string
+  {
+    if (id === CELL_EXIT)
+    {
+
+      return '退出手写板';
+    }
+    if (id === CELL_UNDO || id === CELL_REDO)
+    {
+
+      return id === CELL_UNDO ? '撤销上一步' : '重做上一步';
+    }
+
+    return this.cellLabel(id);
+  }
+
   /**
    * 工具条单元格（**所有按钮的唯一实现**，竖屏顶部条 / 横屏 rail 共用）。
    *
@@ -1838,7 +1855,8 @@ struct Handwriting {
    * `width` 只给「完成」用（竖屏 `finishWidth()` / 横屏 `railWidth()`），其余单元格传 0。
    */
   @Builder
-  buttonCell(id: string, layout: string, width: number) {
+  buttonCell(id: string, layout: string, width: number)
+  {
     if (id === CELL_FINISH) {
       // 「完成」是唯一主操作：实底品牌蓝 + 白字、不收缩。真机缺陷：rail 里 56vp 宽时
       // Button 内部 padding 会把 2 个字挤成「...」——宽度守 64 下限，并显式给 4vp 左右 padding。
@@ -1852,6 +1870,7 @@ struct Handwriting {
         .fontSize(this.toolbarFontSize())
         .backgroundColor($r('app.color.brand_solid'))
         .fontColor(Color.White)
+        .accessibilityText(this.busy ? '正在识别手写内容' : '完成手写并返回日程')
         .enabled(!this.busy)
         .flexShrink(0)
         .onClick(() => {
@@ -1870,6 +1889,8 @@ struct Handwriting {
       .justifyContent(FlexAlign.Center)
       .borderRadius(RADIUS.sm)
       .backgroundColor(this.cellBackground(id))
+      .accessibilityGroup(true)
+      .accessibilityText(this.toolName(id))
       .border({ width: this.cellBorderWidth(id), color: $r('app.color.brand') })
       .flexShrink(0)
       .onClick(() => {
@@ -2938,8 +2959,8 @@ struct Handwriting {
     Column() {
       Column({ space: SPACING.md }) {
         Text(this.confirmStage === CONFIRM_FIRST ? '删除这一页？' : '再次确认')
-          .fontSize(FONT.title)
-          .lineHeight(LINE_HEIGHT.title)
+          .fontSize(TYPE.heading)
+          .lineHeight(LEADING.heading)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
         Text(
@@ -2948,7 +2969,7 @@ struct Handwriting {
             : '再次确认：删除后无法恢复。'
         )
           .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+          .lineHeight(LEADING.body)
           .fontColor($r('app.color.text_secondary'))
         Row({ space: SPACING.sm }) {
           Button('取消')
@@ -2975,7 +2996,7 @@ struct Handwriting {
       }
       .width(this.dialogWidth())
       .padding(SPACING.lg)
-      .borderRadius(RADIUS.md)
+      .borderRadius(CORNER.panel)
       .backgroundColor($r('app.color.surface_raised'))
       .alignItems(HorizontalAlign.Start)
     }
@@ -2991,15 +3012,22 @@ struct Handwriting {
   tipDialog() {
     Column() {
       Column({ space: SPACING.md }) {
-        Text('手写板')
-          .fontSize(FONT.title)
-          .lineHeight(LINE_HEIGHT.title)
+        Text('手写与识别')
+          .fontSize(TYPE.heading)
+          .lineHeight(LEADING.heading)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
-        Text('全部写完后点「完成」，系统会把每页截图保存并统一识别；框选的内容只存原图、不做识别。')
+        Text('每页都会保留原图，框选区仅存图，不识别文字。')
           .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+          .lineHeight(LEADING.body)
           .fontColor($r('app.color.text_secondary'))
+        Text('点「完成」识别整份手写并返回日程。若还没有标题，可返回后补填并保存。')
+          .fontSize(TYPE.label)
+          .lineHeight(LEADING.label)
+          .fontColor($r('app.color.accent'))
+          .backgroundColor($r('app.color.accent_soft'))
+          .padding(SPACING.md)
+          .borderRadius(CORNER.control)
         Button('知道了')
           .width('100%')
           .height(TOUCH_MIN)
@@ -3012,7 +3040,7 @@ struct Handwriting {
       }
       .width(this.dialogWidth())
       .padding(SPACING.lg)
-      .borderRadius(RADIUS.md)
+      .borderRadius(CORNER.panel)
       .backgroundColor($r('app.color.surface_raised'))
       .alignItems(HorizontalAlign.Start)
     }

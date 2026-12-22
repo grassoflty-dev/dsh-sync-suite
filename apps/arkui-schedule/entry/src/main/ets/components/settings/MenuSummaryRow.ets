@@ -20,7 +20,8 @@
  *
  * 纯展示：不 import services、不读盘、不持有状态；点击只把事件交回页面（`onTap`）。
  */
-import { FONT, LINE_HEIGHT, SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { SPACING, TOUCH_MIN } from '../../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../../common/visual';
 import { rowHintOf } from '../../model/summaryResolve';
 
 @Component
@@ -33,23 +34,23 @@ export struct MenuSummaryRow {
   /** 点击回调：页面负责「失败态先重试、正常态才推子页」的语义。 */
   onTap: () => void = () => {};
 
-  build() {
-    Row({ space: SPACING.sm }) {
-      Column({ space: SPACING.xs }) {
+  build()
+  {
+    Row({ space: SPACING.md })
+    {
+      Column({ space: SPACING.xs })
+      {
         Text(this.title)
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
+          .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
           .textAlign(TextAlign.Start)
         Text(this.summary)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
+          .fontColor(this.retryable ? $r('app.color.danger') : $r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
       }
@@ -57,16 +58,21 @@ export struct MenuSummaryRow {
       .alignItems(HorizontalAlign.Start)
 
       Text(rowHintOf(this.retryable))
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
-        .fontColor($r('app.color.text_secondary'))
+        .fontSize(this.retryable ? TYPE.label : TYPE.heading)
+        .fontColor($r('app.color.accent'))
+        .constraintSize({ minWidth: TOUCH_MIN, minHeight: TOUCH_MIN })
+        .padding({ left: SPACING.sm, right: SPACING.sm })
+        .backgroundColor($r('app.color.accent_soft'))
+        .borderRadius(CORNER.pill)
         .flexShrink(0)
         .textAlign(TextAlign.Center)
     }
     .width('100%')
+    .padding({ top: SPACING.lg, bottom: SPACING.lg })
     .constraintSize({ minHeight: TOUCH_MIN + SPACING.md })
     .alignItems(VerticalAlign.Center)
-    .onClick(() => {
+    .onClick(() =>
+    {
       this.onTap();
     })
   }

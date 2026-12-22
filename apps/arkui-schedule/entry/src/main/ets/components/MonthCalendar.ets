@@ -1,24 +1,5 @@
-/**
- * 月视图日历面板：月视图 + 6×7 网格，替代系统 `DatePicker` 的「三列滚轮」交互。
- * 名字避开 ArkUI 内置日历组件（struct 与内置组件同名会编译失败）。
- *
- * 为什么不用 `DatePicker`：滚轮一次只能改一列，且要滚好几圈才能跳到「三个月前的某天」；
- * 月视图 + 固定 6×7 网格能一眼看到整月、点一下就跳过去，跨月补位格也是真实日期（直接可点）。
- * 网格数据全部来自纯逻辑 `model/calendar.ts`（Node 可单测），本组件只负责画与转发事件。
- *
- * 结构与交互：
- * - 头部：`‹  2026 年 11 月  ›` + 「今天」快捷按钮（四个可点区域都 ≥ `TOUCH_MIN`）；
- * - 星期表头：按 `weekStart` 排（默认周一为首列，中文习惯）；
- * - 网格：6 行 × 7 列，`@Builder dayCell(day)` 每格高 ≥ `TOUCH_MIN`；
- * - 选中态 = 品牌实底 + 反白字；今天 = 品牌描边 + 品牌字；非本月 = 次要色；
- * - 点日期 → `onPick(dateKey)`；点「关闭」→ `onClose()`；`closeOnBlank` 为 true 时点空白也关。
- *
- * 设计约束（`docs/UI-DESIGN.md`）：间距/圆角/字号全走 `uiTokens` 令牌，颜色全走
- * `$r('app.color.*')`（`resources/dark` 已覆盖同名色，深色模式自动跟随），不硬编码色值。
- *
- * 共享层组件：不含任何手写 / OCR / PixelMap 代码，Android 与 HarmonyOS 都能编译。
- */
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { DIVIDER, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import { formatDateKey, monthGrid, parseDateKey, shiftMonth, weekdayLabels } from '../model/calendar';
 import type { CalendarDay, CalendarMonth } from '../model/calendar';
 
@@ -132,18 +113,30 @@ export struct MonthCalendar {
     return day.isToday && !this.isSelected(day);
   }
 
-  /** 单元格文字色：选中 = 反白；今天 = 品牌色；本月 = 主文本；补位 = 次要文本。 */
-  private dayTextColor(day: CalendarDay): Resource {
-    if (this.isSelected(day)) {
+  private dayTextColor(day: CalendarDay): Resource
+  {
+    if (this.isSelected(day))
+    {
       return $r('app.color.text_inverse');
     }
-    if (day.isToday) {
+    if (day.isToday)
+    {
       return $r('app.color.brand');
     }
-    if (day.inMonth) {
-      return $r('app.color.text_primary');
+    if (!day.inMonth)
+    {
+      return $r('app.color.text_secondary');
     }
-    return $r('app.color.text_secondary');
+
+    return day.weekday === 0 || day.weekday === 6 ? $r('app.color.accent') : $r('app.color.text_primary');
+  }
+
+  private spokenDay(day: CalendarDay): string
+  {
+    const selected = this.isSelected(day) ? '，已选中' : '';
+    const today = day.isToday ? '，今天' : '';
+
+    return day.dateKey + today + selected;
   }
 
   /**
@@ -158,19 +151,22 @@ export struct MonthCalendar {
     return `${day.dateKey}|${today}|${selected}`;
   }
 
-  /** 整周的行键（行内 7 格的键由 `dayCellKey` 负责）。 */
-  private weekRowKey(week: CalendarDay[], rowIndex: number): string {
+  private weekRowKey(week: CalendarDay[], rowIndex: number): string
+  {
     const first = week.length > 0 ? week[0].dateKey : '';
-    return `${rowIndex}|${first}`;
+
+    return rowIndex.toString() + '|' + first + '|' + this.viewMonth.toString() + '|' + this.value;
   }
 
-  /** 头部：`‹  2026 年 11 月  ›` + 「今天」。 */
+  /** 头部切换月份，底部可返回今天。 */
   @Builder
   MonthNav() {
     Row({ space: SPACING.xs }) {
       Text('‹')
-        .fontSize(FONT.title)
-        .lineHeight(LINE_HEIGHT.title)
+        .fontSize(TYPE.display)
+        .lineHeight(LEADING.display)
+        .backgroundColor($r('app.color.section_fill'))
+        .borderRadius(CORNER.control)
         .fontColor($r('app.color.brand'))
         .width(TOUCH_MIN)
         .height(TOUCH_MIN)
@@ -181,9 +177,9 @@ export struct MonthCalendar {
         })
 
       Text(this.monthTitle.length > 0 ? this.monthTitle : '—')
-        .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
-        .fontWeight(FontWeight.Medium)
+        .fontSize(TYPE.section)
+        .lineHeight(LEADING.section)
+        .fontWeight(FontWeight.Bold)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
         .textAlign(TextAlign.Center)
@@ -191,8 +187,10 @@ export struct MonthCalendar {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
 
       Text('›')
-        .fontSize(FONT.title)
-        .lineHeight(LINE_HEIGHT.title)
+        .fontSize(TYPE.display)
+        .lineHeight(LEADING.display)
+        .backgroundColor($r('app.color.section_fill'))
+        .borderRadius(CORNER.control)
         .fontColor($r('app.color.brand'))
         .width(TOUCH_MIN)
         .height(TOUCH_MIN)
@@ -202,16 +200,6 @@ export struct MonthCalendar {
           this.shiftView(1);
         })
 
-      Text('今天')
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
-        .fontColor($r('app.color.brand'))
-        .height(TOUCH_MIN)
-        .padding({ left: SPACING.sm, right: SPACING.sm })
-        .textAlign(TextAlign.Center)
-        .onClick(() => {
-          this.pickToday();
-        })
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
@@ -225,9 +213,10 @@ export struct MonthCalendar {
         weekdayLabels(this.weekStart),
         (label: string) => {
           Text(label)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.text_secondary'))
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(label === '六' || label === '日' ? $r('app.color.accent') : $r('app.color.text_secondary'))
             .layoutWeight(1)
             .height(SPACING.xl)
             .textAlign(TextAlign.Center)
@@ -236,6 +225,8 @@ export struct MonthCalendar {
       )
     }
     .width('100%')
+    .backgroundColor($r('app.color.section_fill'))
+    .borderRadius(CORNER.control)
   }
 
   /** 单个日期格：高度 ≥ `TOUCH_MIN`，选中 = 品牌底反白，今天 = 品牌描边。 */
@@ -243,8 +234,9 @@ export struct MonthCalendar {
   dayCell(day: CalendarDay) {
     Column() {
       Text(`${day.day}`)
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.label)
+        .lineHeight(LEADING.label)
+        .fontWeight(this.isSelected(day) || day.isToday ? FontWeight.Bold : FontWeight.Normal)
         .fontColor(this.dayTextColor(day))
         .textAlign(TextAlign.Center)
         .maxLines(1)
@@ -253,8 +245,11 @@ export struct MonthCalendar {
     .height(TOUCH_MIN)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .borderRadius(RADIUS.sm)
-    .backgroundColor(this.isSelected(day) ? $r('app.color.brand_solid') : $r('app.color.surface'))
+    .accessibilityGroup(true)
+    .accessibilityText(this.spokenDay(day))
+    .borderRadius(CORNER.control)
+    .backgroundColor(this.isSelected(day) ? $r('app.color.brand_solid')
+      : (day.isToday ? $r('app.color.brand_soft') : $r('app.color.surface')))
     .border({
       width: this.needsTodayOutline(day) ? DIVIDER : 0,
       color: $r('app.color.brand')
@@ -288,23 +283,29 @@ export struct MonthCalendar {
     .width('100%')
   }
 
-  /** 底部：关闭（右对齐，触控高 40vp）。 */
   @Builder
-  Footer() {
-    Row() {
+  Footer()
+  {
+    Row()
+    {
+      Text('回到今天')
+        .fontSize(TYPE.label)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.brand'))
+        .height(TOUCH_MIN)
+        .padding({ left: SPACING.md, right: SPACING.md })
+        .onClick(() => this.pickToday())
+      Blank()
       Text('关闭')
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.label)
         .fontColor($r('app.color.text_secondary'))
         .height(TOUCH_MIN)
         .padding({ left: SPACING.md, right: SPACING.md })
-        .textAlign(TextAlign.Center)
-        .onClick(() => {
-          this.onClose();
-        })
+        .accessibilityText('关闭月历')
+        .onClick(() => this.onClose())
     }
     .width('100%')
-    .justifyContent(FlexAlign.End)
+    .border({ width: { top: DIVIDER }, color: $r('app.color.section_stroke') })
   }
 
   build() {
@@ -318,10 +319,10 @@ export struct MonthCalendar {
     }
     .width('100%')
     .constraintSize({ maxWidth: PANEL_MAX_WIDTH })
-    .padding(SPACING.lg)
+    .padding(SPACING.sm)
     .backgroundColor($r('app.color.surface'))
-    .borderRadius(RADIUS.md)
-    .border({ width: DIVIDER, color: $r('app.color.divider') })
+    .borderRadius(CORNER.panel)
+    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
     .onClick(() => {
       if (this.closeOnBlank) {
         this.onClose();

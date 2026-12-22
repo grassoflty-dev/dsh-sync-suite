@@ -50,7 +50,7 @@ export const THEME_MODE_KEY: string = 'themeMode';
  * 值 = `$r()` 要用的完整资源名。页面只允许通过 `colorToken(name)` 取，
  * 不允许在 `.ets` 里写 `'app.color.xxx'` 字符串（静态测试会扫）。
  *
- * `canvas` 与 `page_background` 是**同一档的别名**（浅色都 `#FFFFFF`、深色都 `#000000`）：
+ * `canvas` 与 `page_background` 是**同一档的别名**（同色资源见 base 与 dark 目录）：
  * 新代码一律用语义更准的 `canvas`；`page_background` 保留给历史调用点，不删以免漏改。
  */
 export const COLOR_TOKENS: Record<string, string> = {
@@ -67,6 +67,10 @@ export const COLOR_TOKENS: Record<string, string> = {
   field_fill: 'app.color.field_fill',
   // ---- 品牌与选中
   brand: 'app.color.brand',
+  section_fill: 'app.color.section_fill',
+  section_stroke: 'app.color.section_stroke',
+  accent: 'app.color.accent',
+  accent_soft: 'app.color.accent_soft',
   brand_solid: 'app.color.brand_solid',
   danger_solid: 'app.color.danger_solid',
   brand_soft: 'app.color.brand_soft',

@@ -19,16 +19,13 @@ import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
-import { nowIso } from '../common/date';
 import { toastMsFor } from '../common/copy';
 import {
   DIVIDER,
-  FONT,
-  LINE_HEIGHT,
-  RADIUS,
   SPACING,
   TOUCH_MIN
 } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import { normalizeDeviceId, settingsStore } from '../services/settingsStore';
 import type { ScheduleSettings, SettingsPatch } from '../services/settingsStore';
 import { describeError } from '../services/scheduleStore';
@@ -327,11 +324,11 @@ struct SettingsSync {
       this.firstIssueText = '';
       // 保存只写配置，不是一次同步：lastSyncAt / lastSyncError 一律不碰，
       // honestStatus() 因此保持不变，绝不出现「保存即已同步」的假成功。
-      let hint: string = `设置已保存（${nowIso()}）`;
+      let hint: string = '';
       if (repoEmpty) {
-        hint = `设置已保存（${nowIso()}）；仓库地址为空，同步前需要先填写`;
+        hint = '仅在本机记录。需要同步时请填写仓库地址。';
       } else if (isSshAuthMode(this.authMode)) {
-        hint = `设置已保存（${nowIso()}）；${SSH_UNSUPPORTED_SHORT}，请点「改用 HTTPS 令牌」后再同步`;
+        hint = `${SSH_UNSUPPORTED_SHORT}，请点「改用 HTTPS 令牌」后再同步`;
       }
       this.saveHint = hint;
       promptAction.showToast({ message: '设置已保存', duration: toastMsFor(false) });
@@ -560,19 +557,23 @@ struct SettingsSync {
 
   /** 保存失败时的顶部红色汇总。 */
   @Builder
-  IssuesBanner() {
-    if (this.issuesSummary.length > 0) {
-      Column({ space: SPACING.xs }) {
+  IssuesBanner()
+  {
+    if (this.issuesSummary.length > 0)
+    {
+      Column({ space: SPACING.xs })
+      {
         Text(this.issuesSummary)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.danger'))
           .width('100%')
           .textAlign(TextAlign.Start)
-        if (this.firstIssueText.length > 0) {
+        if (this.firstIssueText.length > 0)
+        {
           Text(this.firstIssueText)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
             .fontColor($r('app.color.danger'))
             .width('100%')
             .textAlign(TextAlign.Start)
@@ -580,59 +581,65 @@ struct SettingsSync {
       }
       .width('100%')
       .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.md, right: SPACING.md })
-      .backgroundColor($r('app.color.brand_soft'))
+      .backgroundColor($r('app.color.surface'))
+      .border({ width: DIVIDER, color: $r('app.color.danger') })
+      .borderRadius(CORNER.control)
       .alignItems(HorizontalAlign.Start)
     }
   }
 
-  /** 状态行已统一到 SyncSection 的 `syncMessage`（由 honestStatus() 提供），本页不再渲染第二行。 */
-
   /**
-   * 唯一的「更多」帮助弹层（mod-sync-silence-phase-b）：同步已全部由事件静默触发，
+   * 仓库填写说明（mod-sync-silence-phase-b）：同步已全部由事件静默触发，
    * 这里只保留仓库地址 / 平台 / token 的只读帮助文案，不再承载任何手动同步控制。
    * `testConnection()` 仍留在代码里供支持排障，
    * 但本页没有任何 UI 调用点（与 Phase A 的 `retrySync()` 同一模式）。
    */
   @Builder
-  SyncMoreSheet() {
-    Column({ space: SPACING.md }) {
-      Row({ space: SPACING.sm }) {
-        Text('更多')
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+  SyncMoreSheet()
+  {
+    Column({ space: SPACING.md })
+    {
+      Row({ space: SPACING.sm })
+      {
+        Text('填写说明')
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Start)
         Text('关闭')
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .fontColor($r('app.color.text_secondary'))
-          .height(TOUCH_MIN)
-          .onClick(() => {
+          .height(TOUCH_MIN + SPACING.xs)
+          .padding({ left: SPACING.sm, right: SPACING.sm })
+          .onClick(() =>
+          {
             this.panel = '';
           })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      // mod-sync-silence-phase-b：查看状态 / 测试连接 / 重试三个手动同步按钮已删除。
-      // 同步由冷启动、保存、下拉、前台恢复、网络恢复五个事件静默触发；能力方法保留为零 UI 调用点。
-
       Divider()
         .strokeWidth(DIVIDER)
         .color($r('app.color.divider'))
-      if (this.connectionText.length > 0) {
-        // 诊断区：连接探测的 HTTP 事实只在这里出现，不是提示也不是「先做什么」的死结。
+      if (this.connectionText.length > 0)
+      {
         Text('诊断（仅排查用）')
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
         this.HintLine(this.connectionText)
       }
-      this.HintLine('仓库地址可以先留空（只在本机记录日程）；留空时保存不报错，但同步与测试连接前必须先填写。')
+      this.FieldLabel('只在本机使用')
+      this.HintLine('仓库地址可以先留空。保存后仍能在本机记录日程。')
+      this.FieldLabel('多设备同步')
+      this.HintLine('填写私有仓库的 HTTPS 地址和具有读写权限的访问令牌，然后保存。')
       this.HintLine(`平台按仓库地址自动识别；分支固定 ${DEFAULT_BRANCH}。`)
-      this.HintLine('token 只保存在本机 preferences，不会写进同步仓库，也不会出现在日志里。')
+      this.FieldLabel('隐私与安全')
+      this.HintLine('访问令牌只保存在本机，不会写进同步仓库或日志。')
     }
     .width('100%')
     .padding(SPACING.lg)
@@ -641,33 +648,42 @@ struct SettingsSync {
 
   /** 本页唯一主操作：保存（与拆分前同一校验入口）。 */
   @Builder
-  SaveButton() {
+  SaveButton()
+  {
     Button('保存')
       .width('100%')
       .height(48)
-      .fontSize(FONT.body)
+      .fontSize(TYPE.body)
+      .fontWeight(FontWeight.Medium)
       .backgroundColor($r('app.color.brand_solid'))
       .fontColor($r('app.color.text_inverse'))
-      .borderRadius(RADIUS.sm)
+      .borderRadius(CORNER.control)
       .enabled(this.ready)
-      .onClick(() => {
+      .onClick(() =>
+      {
         this.saveSettings();
       })
   }
 
-  build() {
-    Stack({ alignContent: Alignment.TopStart }) {
+  build()
+  {
+    Stack({ alignContent: Alignment.TopStart })
+    {
       PageLayout({
         title: '同步仓库',
-        subtitle: this.saveHint.length > 0 ? this.saveHint : '',
-        onBack: () => {
+        subtitle: '',
+        onBack: () =>
+        {
           router.back();
         }
-      }) {
-        // 一层 flex：内容 Scroll 吃余量 + 底部唯一「保存」；没有断点骨架 / 嵌套固定高度外壳。
-        Column({ space: SPACING.md }) {
-          Scroll(this.pageScroller) {
-            Column({ space: SPACING.xl }) {
+      })
+      {
+        Column({ space: SPACING.md })
+        {
+          Scroll(this.pageScroller)
+          {
+            Column({ space: SPACING.xl })
+            {
               this.IssuesBanner()
               SyncSection({
                 gitPlatform: this.gitPlatform,
@@ -677,37 +693,43 @@ struct SettingsSync {
                 token: this.token,
                 tokenError: this.tokenError,
                 deviceId: this.deviceId,
-                // 唯一状态来源：honestStatus() 现算的三态/中性文案，直接喂给正文区的状态行。
+
                 syncMessage: this.honestStatus(),
                 syncBusy: this.syncBusy,
                 webReady: this.webReady,
                 statusLine: this.statusLine,
                 lastSyncError: this.lastSyncError,
                 lastSyncAction: this.lastSyncAction,
-                saveHint: this.saveHint,
-                issuesSummary: this.issuesSummary,
                 authBlocker: (): string => this.authBlocker(),
-                onChangeRepoUrl: (value: string): void => {
+                onChangeRepoUrl: (value: string): void =>
+                {
+                  this.saveHint = '';
                   this.repoUrl = value;
                   this.repoUrlError = '';
                 },
-                onChangeToken: (value: string): void => {
+                onChangeToken: (value: string): void =>
+                {
+                  this.saveHint = '';
                   this.token = value;
                   this.tokenError = '';
                 },
-                onOpenSyncMore: (): void => {
+                onOpenSyncMore: (): void =>
+                {
                   this.panel = 'more';
                 },
-                onSwitchToHttpsToken: (): void => {
+                onSwitchToHttpsToken: (): void =>
+                {
                   this.switchToHttpsToken();
                 },
                 gitController: this.gitController,
-                onWebReady: (): void => {
+                onWebReady: (): void =>
+                {
                   this.onWebReady();
                 },
-                onWebError: (): void => {
-                  if (!this.disposed) {
-                    // 内核加载失败是环境问题，不是同步结果：只写 saveHint。
+                onWebError: (): void =>
+                {
+                  if (!this.disposed)
+                  {
                     this.saveHint = '同步内核加载失败：rawfile/git/index.html 无法加载';
                   }
                 }
@@ -719,32 +741,46 @@ struct SettingsSync {
           }
           .layoutWeight(1)
           .width('100%')
-          .scrollBar(BarState.Off)
+          .scrollBar(BarState.Auto)
           .align(Alignment.TopStart)
 
+          if (this.saveHint.length > 0 && this.saveHint !== this.issuesSummary)
+          {
+            Text(this.saveHint)
+              .width('100%')
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor(this.saveHint.indexOf('失败') >= 0 ? $r('app.color.danger') : $r('app.color.text_primary'))
+              .textAlign(TextAlign.Start)
+          }
           this.SaveButton()
         }
         .width('100%')
         .height('100%')
+        .padding({ bottom: SPACING.md })
       }
 
-      // 唯一的「更多」帮助弹层（只有仓库地址 / 平台 / token 的只读帮助文案）；点 scrim 关闭。
-      if (this.panel.length > 0) {
+      if (this.panel.length > 0)
+      {
         Column()
           .width('100%')
           .height('100%')
           .backgroundColor($r('app.color.scrim'))
-          .onClick(() => {
+          .onClick(() =>
+          {
             this.panel = '';
           })
-        Column() {
+        Column()
+        {
           Blank()
-          Column() {
+          Scroll()
+          {
             this.SyncMoreSheet()
           }
+          .constraintSize({ maxHeight: '80%', maxWidth: 760 })
           .width('100%')
           .backgroundColor($r('app.color.surface'))
-          .borderRadius({ topLeft: RADIUS.md, topRight: RADIUS.md })
+          .borderRadius({ topLeft: CORNER.panel, topRight: CORNER.panel })
         }
         .width('100%')
         .height('100%')

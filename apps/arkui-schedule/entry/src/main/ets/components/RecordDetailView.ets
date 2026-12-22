@@ -26,7 +26,8 @@ import { MEDIA_PLACEHOLDER, mediaPlaceholderLineOf } from '../model/mediaView';
 import type { MediaViewState } from '../model/mediaView';
 import { deviceTimeZone, summarize } from '../services/deepseek';
 import { loadingText, toastMsFor } from '../common/copy';
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { DIVIDER, FONT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import { StateView } from './StateView';
 import { timelineGroups } from '../services/timelineGroups';
 import { timelineLabel } from './TimelineChooser';
@@ -331,8 +332,8 @@ export struct RecordDetailView {
   @Builder
   FieldLabel(text: string) {
     Text(text)
-      .fontSize(FONT.caption)
-      .lineHeight(LINE_HEIGHT.caption)
+      .fontSize(TYPE.meta)
+      .lineHeight(LEADING.meta)
       .fontColor($r('app.color.text_secondary'))
       .width('100%')
       .textAlign(TextAlign.Start)
@@ -342,31 +343,31 @@ export struct RecordDetailView {
   BodyBlock() {
     Column({ space: SPACING.sm }) {
       Text(this.title.length > 0 ? this.title : '(未命名日程)')
-        .fontSize(FONT.title)
-        .lineHeight(LINE_HEIGHT.title)
+        .fontSize(TYPE.heading)
+        .lineHeight(LEADING.heading)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .width('100%')
         .textAlign(TextAlign.Start)
       Text(this.metaLine())
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Start)
       if (this.timelineName.length > 0)
       {
         Text('时间线 · ' + this.timelineName)
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.brand'))
-          .backgroundColor($r('app.color.brand_soft'))
+          .fontColor($r('app.color.accent'))
+          .backgroundColor($r('app.color.accent_soft'))
           .padding({ left: SPACING.sm, right: SPACING.sm, top: SPACING.xs, bottom: SPACING.xs })
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
       }
       Text(this.body.length > 0 ? this.body : '暂无正文')
         .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
+        .lineHeight(LEADING.body)
         .fontColor(this.body.length > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Start)
@@ -381,15 +382,16 @@ export struct RecordDetailView {
     Column({ space: SPACING.sm }) {
       Row({ space: SPACING.sm }) {
         Text('AI 结构化')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
+          .fontSize(TYPE.section)
+          .fontWeight(FontWeight.Medium)
+          .lineHeight(LEADING.section)
+          .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
           .textAlign(TextAlign.Start)
         if (this.aiText.trim().length > 0) {
           Text(this.aiBusy ? '保存中…' : '保存')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
             .fontColor($r('app.color.brand'))
             .height(TOUCH_MIN)
             .padding({ left: SPACING.md, right: SPACING.md })
@@ -401,9 +403,9 @@ export struct RecordDetailView {
       .alignItems(VerticalAlign.Center)
 
       if (this.aiText.trim().length === 0) {
-        Text(this.aiBusy ? '正在整理…' : '尚未生成。点下方「AI 整理」生成，生成后可编辑并保存。')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+        Text(this.aiBusy ? '正在整理…' : '点「AI 整理」将正文及识别文本发给已配置的服务。结果可修改，保存后写入日程。')
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
@@ -413,7 +415,7 @@ export struct RecordDetailView {
           .height(AI_TEXT_HEIGHT)
           .fontSize(FONT.body)
           .backgroundColor($r('app.color.field_fill'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .fontColor($r('app.color.text_primary'))
           .padding(SPACING.md)
           .onChange((value: string) => {
@@ -434,7 +436,7 @@ export struct RecordDetailView {
       this.FieldLabel('原始识别文本（只读）')
       Text(this.ocrText.length > 0 ? this.ocrText : '（这条记录没有手写识别原文）')
         .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
+        .lineHeight(LEADING.body)
         .fontColor(this.ocrText.length > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Start)
@@ -448,8 +450,8 @@ export struct RecordDetailView {
   AttachmentStrip() {
     Column({ space: SPACING.sm }) {
       Text(`媒体（${this.attachments.length} 项）`)
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Start)
@@ -464,8 +466,8 @@ export struct RecordDetailView {
                   // 有类型化原因时点一下把原因说出来；解析完仍无原因时只说占位标题，不编原因。
                   Column() {
                     Text(MEDIA_PLACEHOLDER)
-                      .fontSize(FONT.caption)
-                      .lineHeight(LINE_HEIGHT.caption)
+                      .fontSize(TYPE.meta)
+                      .lineHeight(LEADING.meta)
                       .fontColor($r('app.color.text_secondary'))
                       .textAlign(TextAlign.Center)
                   }
@@ -494,8 +496,8 @@ export struct RecordDetailView {
                     })
                 }
                 Text(`第 ${item.pageIndex + 1} 页`)
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontSize(TYPE.meta)
+                  .lineHeight(LEADING.meta)
                   .fontColor($r('app.color.text_secondary'))
               }
             }
@@ -524,7 +526,7 @@ export struct RecordDetailView {
           .fontSize(FONT.body)
           .backgroundColor($r('app.color.brand_solid'))
           .fontColor($r('app.color.text_inverse'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .onClick(() => {
             const handler: (() => void) | null = this.onEdit;
             if (handler !== null) {
@@ -537,7 +539,7 @@ export struct RecordDetailView {
         .fontSize(FONT.body)
         .backgroundColor($r('app.color.brand_soft'))
         .fontColor($r('app.color.brand'))
-        .borderRadius(RADIUS.sm)
+        .borderRadius(CORNER.control)
         .enabled(!this.aiBusy)
         .onClick(() => {
           const handler: (() => void) | null = this.onAi;
@@ -553,7 +555,7 @@ export struct RecordDetailView {
           .fontSize(FONT.body)
           .backgroundColor($r('app.color.brand_soft'))
           .fontColor($r('app.color.danger'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .onClick(() => {
             const handler: (() => void) | null = this.onDelete;
             if (handler !== null) {
@@ -564,6 +566,7 @@ export struct RecordDetailView {
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
+    .padding({ top: SPACING.sm, bottom: SPACING.sm })
   }
 
   build() {
@@ -600,21 +603,40 @@ export struct RecordDetailView {
         } else {
           Scroll() {
             Column({ space: SPACING.lg }) {
-              this.BodyBlock()
-              Divider()
-                .strokeWidth(DIVIDER)
-                .color($r('app.color.divider'))
-              this.AiBlock()
-              Divider()
-                .strokeWidth(DIVIDER)
-                .color($r('app.color.divider'))
-              this.OcrBlock()
-              if (this.attachments.length > 0) {
-                Divider()
-                  .strokeWidth(DIVIDER)
-                  .color($r('app.color.divider'))
-                this.AttachmentStrip()
+              Column()
+              {
+                this.BodyBlock()
               }
+              .width('100%')
+              .padding(SPACING.lg)
+              .backgroundColor($r('app.color.surface'))
+              .borderRadius(CORNER.panel)
+              if (this.attachments.length > 0 || this.ocrText.length > 0)
+              {
+                Column({ space: SPACING.md })
+                {
+                  if (this.attachments.length > 0)
+                  {
+                    this.AttachmentStrip()
+                  }
+                  if (this.ocrText.length > 0)
+                  {
+                    this.OcrBlock()
+                  }
+                }
+                .width('100%')
+                .padding(SPACING.lg)
+                .backgroundColor($r('app.color.surface'))
+                .borderRadius(CORNER.panel)
+              }
+              Column()
+              {
+                this.AiBlock()
+              }
+              .width('100%')
+              .padding(SPACING.lg)
+              .backgroundColor($r('app.color.section_fill'))
+              .borderRadius(CORNER.panel)
               if (this.statusText.length > 0) {
                 // 已载入但仍有错误文案（例如二次读取失败）：行内错误条 + 重试，不再直接铺红字
                 StateView({
@@ -628,7 +650,6 @@ export struct RecordDetailView {
                   }
                 })
               }
-              this.Actions()
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
@@ -636,8 +657,9 @@ export struct RecordDetailView {
           }
           .layoutWeight(1)
           .width('100%')
-          .scrollBar(BarState.Off)
+          .scrollBar(BarState.Auto)
           .align(Alignment.TopStart)
+          this.Actions()
         }
       }
       .width('100%')
@@ -650,8 +672,8 @@ export struct RecordDetailView {
             .height('82%')
             .objectFit(ImageFit.Contain)
           Text('点击任意位置关闭')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
             .fontColor($r('app.color.text_inverse'))
             .margin({ top: SPACING.md })
         }

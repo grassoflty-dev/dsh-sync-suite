@@ -12,7 +12,8 @@
  * 视觉与旧 `components/StateView.ets` 的 empty 形态一致：白底、无卡片、居中（`compact` 时行内左对齐）。
  */
 import { emptyText } from '../../common/copy';
-import { FONT, LINE_HEIGHT, SPACING } from '../../common/uiTokens';
+import { FONT, LINE_HEIGHT, RADIUS, SPACING } from '../../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../../common/visual';
 import { ActionButton } from '../ActionButton';
 
 /** `actionLabel` 为空时的兜底按钮文字（空态必须有出路；显式 opt-out 不影响这个兜底）。 */
@@ -54,8 +55,8 @@ export struct EmptyState {
   @Builder
   TitleLine() {
     Text(this.titleText())
-      .fontSize(this.compact ? FONT.caption : FONT.body)
-      .lineHeight(this.compact ? LINE_HEIGHT.caption : LINE_HEIGHT.body)
+      .fontSize(this.compact ? TYPE.meta : TYPE.section)
+      .lineHeight(this.compact ? LEADING.meta : LEADING.section)
       .fontColor($r('app.color.text_primary'))
       .width('100%')
       .textAlign(this.compact ? TextAlign.Start : TextAlign.Center)
@@ -129,5 +130,7 @@ export struct EmptyState {
       left: this.compact ? 0 : SPACING.lg,
       right: this.compact ? 0 : SPACING.lg
     })
+    .backgroundColor(this.compact ? $r('app.color.section_fill') : $r('app.color.surface'))
+    .borderRadius(this.compact ? RADIUS.none : CORNER.panel)
   }
 }

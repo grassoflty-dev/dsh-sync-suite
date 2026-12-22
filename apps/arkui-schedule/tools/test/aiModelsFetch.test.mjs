@@ -332,7 +332,7 @@ describe('源码形状守卫：接线、缓存键、刷新入口、日志', () =
     assert.match(SECTION, /'刷新模型列表'/, '按钮文案逐字钉住');
     assert.match(SECTION, /this\.onRefreshModels\(\)/, '按钮必须调回调');
     assert.match(SECTION, /this\.modelsBusy \? '刷新中…' : '刷新模型列表'/, '忙碌态有明确文案');
-    assert.match(PAGE, /onRefreshModels: \(\): void => \{\s*this\.refreshModels\(\);/, '页面必须接回调');
+    assert.match(PAGE, /onRefreshModels: \(\): void =>\s*\{\s*this\.refreshModels\(\);/, '页面必须接回调');
     const code = stripComments(PAGE + '\n' + SECTION);
     assert.equal(/setInterval|setTimeout/.test(code), false, '不得引入后台定时器 / 自动刷新');
   });

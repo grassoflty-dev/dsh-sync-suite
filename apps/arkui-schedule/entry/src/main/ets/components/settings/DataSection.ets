@@ -8,7 +8,6 @@
  * 选文件 / dry-run 统计 / 确认 / 取消都在组件内部，这里再包一层控件就会变成两套语义。
  * 媒体能力走主导出/导入流程（完整包含 media.zip），没有独立的「备份」节或第二套回调。
  */
-import { FONT, LINE_HEIGHT, SPACING } from '../../common/uiTokens';
 import { ExportImportPanel } from '../ExportImportPanel';
 import { defaultExportImportState } from '../../model/exportImport';
 import type { ExportImportState, ExportRequest } from '../../model/exportImport';
@@ -16,6 +15,7 @@ import type { ExportImportState, ExportRequest } from '../../model/exportImport'
 @Component
 export struct DataSection {
   /** 导出 / 导入面板的展示状态（页面写回导出路径 / dry-run 计数 / 提示 / busy）。 */
+  @Prop importing: boolean = false;
   @Prop exportImport: ExportImportState = defaultExportImportState();
 
   // ---------------------------------------------------------------- 回调（页面做 IO 并写回状态）
@@ -31,40 +31,35 @@ export struct DataSection {
   onCancelWait: () => void = () => {};
   onCopyPath: () => void = () => {};
 
-  /** 数据组：唯一的导出 / 导入入口（排在「关于」之前）。 */
-  build() {
-    Column({ space: SPACING.md }) {
-      Text('数据')
-        .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-        .width('100%')
-        .textAlign(TextAlign.Start)
-
-      ExportImportPanel({
-        state: this.exportImport,
-        onExport: (request: ExportRequest): void => {
-          this.onExport(request);
-        },
-        onPickFile: (): void => {
-          this.onPickFile();
-        },
-        onConfirmImport: (): void => {
-          this.onConfirmImport();
-        },
-        onCancel: (): void => {
-          this.onCancel();
-        },
-        onCancelWait: (): void => {
-          this.onCancelWait();
-        },
-        onCopyPath: (): void => {
-          this.onCopyPath();
-        }
-      })
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
+  build()
+  {
+    ExportImportPanel({
+      state: this.exportImport,
+      importing: this.importing,
+      onExport: (request: ExportRequest): void =>
+      {
+        this.onExport(request);
+      },
+      onPickFile: (): void =>
+      {
+        this.onPickFile();
+      },
+      onConfirmImport: (): void =>
+      {
+        this.onConfirmImport();
+      },
+      onCancel: (): void =>
+      {
+        this.onCancel();
+      },
+      onCancelWait: (): void =>
+      {
+        this.onCancelWait();
+      },
+      onCopyPath: (): void =>
+      {
+        this.onCopyPath();
+      }
+    })
   }
 }

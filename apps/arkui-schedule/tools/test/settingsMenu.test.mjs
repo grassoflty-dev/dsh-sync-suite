@@ -142,14 +142,15 @@ test('M-08 数据子页渲染真实正文：三个 chip + 两个日期字段 + �
 
   // 页面自身：页头 / 唯一主操作 / 自带 Scroller / 一层 flex / 装配 DataSection，不再是薄壳。
   assert.match(page, /title: '数据导入导出'/, '页头标题');
-  assert.match(page, /Button\('导出'\)/, '唯一主操作「导出」');
+  assert.match(page, /this\.handleExport\(request\)/, '唯一导出入口接收用户所选区间');
+  assert.doesNotMatch(page, /quickExportToday|Button\('导出'\)/);
   assert.match(page, /Scroll\(this\.pageScroller\)/, '自带唯一 Scroll');
   assert.match(page, /DataSection\(\{/, '页面必须装配数据正文');
   assert.equal(/SettingsHost\(\{/.test(page), false, '数据子页不得再是复用宿主的薄壳');
   assert.equal(/SECTION_DATA|section: 'data'/.test(page), false, '数据子页不得残留 section 分支标识');
 
   // 正文（presentational body 保持在 DataSection / ExportImportPanel，锚点不搬走）。
-  assert.match(data, /Text\('数据'\)/, '数据组标题仍在 DataSection');
+  assert.match(data, /importing: this\.importing/, '进度反馈与操作类型绑定');
   assert.equal((data.match(/ExportImportPanel\(\{/g) ?? []).length, 1, '数据组只能装配一个面板');
   const labels = ["label: '今天'", "label: '本周'", "label: '近 7 天'"];
   let last = -1;
@@ -263,7 +264,7 @@ test('M-11 API 子页渲染真实正文：服务 / 模型 + 保存，无高级 /
   assert.match(section, /Text\('模型'\)/, '模型下拉行仍在 AiSection');
   assert.match(section, /TextInput\(\{ text: this\.aiKey, placeholder:/, 'Key 输入框仍在');
   assert.match(section, /\.type\(InputType\.Password\)/, 'Key 字段必须掩码');
-  assert.match(section, /if \(this\.customProvider\) \{/, '接口地址只在自定义源显示');
+  assert.match(section, /if \(this\.customProvider\)\s*\{/, '接口地址只在自定义源显示');
   assert.match(section, /this\.FieldLabel\('接口地址 baseURL'\)/, '接口地址字段名仍在');
 
   // 只扫可执行源码：注释里的「没有高级 / 没有手输」说明不算控件。

@@ -2,7 +2,7 @@
  * 设置页的「AI 多源 fallback」面板：**纯展示 + 回调**，不做任何 IO、不读写设置、不落盘。
  *
  * 设计约束（`docs/AI-FALLBACK.md` / `docs/UI-DESIGN.md`）：
- * - 白底、无卡片、无阴影；字号只用 `FONT` 三级，间距只用 `SPACING` 五档，颜色只走
+ * - 颜色只走
  *   `$r('app.color.*')` 资源（`resources/dark` 已覆盖，自动跟随深色模式）；
  * - 开关旁边**必须**写明「开启后，主源失败时会把**同样的内容**发给下面的备用源」——这是隐私红线，
  *   不能让用户以为 fallback 只是「换个地址取同样的结果」；
@@ -20,7 +20,8 @@
  *
  * 契约：共享层组件（Android 与 HarmonyOS 都能编译），不含任何鸿蒙专属模块，也不带 `@crossplatform`。
  */
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { DIVIDER, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 import {
   DEFAULT_MAX_ATTEMPTS,
   MAX_ATTEMPTS_LIMIT,
@@ -218,26 +219,30 @@ export struct AiFallbackPanel {
 
   /** 开关 + 隐私说明（说明里必须出现「同样的内容」）。 */
   @Builder
-  Header() {
-    Row({ space: SPACING.sm }) {
-      Column({ space: SPACING.xs }) {
-        Text('多源 fallback')
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+  Header()
+  {
+    Row({ space: SPACING.sm })
+    {
+      Column({ space: SPACING.xs })
+      {
+        Text('备用服务')
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .width('100%')
           .textAlign(TextAlign.Start)
-        Text(`开启后，主源失败时会把同样的内容发给下面的备用源（按顺序，最多 ${MAX_FALLBACK_SOURCES} 个）。`)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+        Text(`开启后，主服务失败时会把同样的内容发给备用服务（按顺序，最多 ${MAX_FALLBACK_SOURCES} 个）。`)
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
-        if (this.primaryLabel.length > 0) {
+        if (this.primaryLabel.length > 0)
+        {
           Text(`主源：${this.primaryLabel}（备用源里不要再选它）`)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
             .fontColor($r('app.color.text_secondary'))
             .width('100%')
             .textAlign(TextAlign.Start)
@@ -248,7 +253,8 @@ export struct AiFallbackPanel {
 
       Toggle({ type: ToggleType.Switch, isOn: this.fallbackEnabled })
         .selectedColor($r('app.color.brand'))
-        .onChange((isOn: boolean) => {
+        .onChange((isOn: boolean) =>
+        {
           this.emitToggle(isOn);
         })
     }
@@ -259,42 +265,52 @@ export struct AiFallbackPanel {
 
   /** 单个备用源行：序号 + 上移/下移/删除 + provider 下拉 + 模型输入（自定义源多一个地址）。 */
   @Builder
-  SourceRow(item: FallbackSource, index: number) {
-    Column({ space: SPACING.xs }) {
-      Row({ space: SPACING.sm }) {
-        Text(`备用源 ${index + 1}`)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .layoutWeight(1)
-          .textAlign(TextAlign.Start)
+  SourceRow(item: FallbackSource, index: number)
+  {
+    Column({ space: SPACING.xs })
+    {
+      Text(`备用源 ${index + 1}`)
+        .fontSize(TYPE.label)
+        .lineHeight(LEADING.label)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+        .textAlign(TextAlign.Start)
+      Row({ space: SPACING.sm })
+      {
         Button('上移')
+          .layoutWeight(1)
           .height(TOUCH_MIN)
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .backgroundColor($r('app.color.brand_soft'))
           .fontColor($r('app.color.brand'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .enabled(this.canMoveUp(index))
-          .onClick(() => {
+          .onClick(() =>
+          {
             this.emitMove(index, -1);
           })
         Button('下移')
+          .layoutWeight(1)
           .height(TOUCH_MIN)
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .backgroundColor($r('app.color.brand_soft'))
           .fontColor($r('app.color.brand'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .enabled(this.canMoveDown(index))
-          .onClick(() => {
+          .onClick(() =>
+          {
             this.emitMove(index, 1);
           })
         Button('删除')
+          .layoutWeight(1)
           .height(TOUCH_MIN)
-          .fontSize(FONT.caption)
+          .fontSize(TYPE.meta)
           .backgroundColor($r('app.color.brand_soft'))
           .fontColor($r('app.color.danger'))
-          .borderRadius(RADIUS.sm)
-          .onClick(() => {
+          .borderRadius(CORNER.control)
+          .onClick(() =>
+          {
             this.emitRemove(index);
           })
       }
@@ -304,35 +320,45 @@ export struct AiFallbackPanel {
       Select(this.providerOptions())
         .selected(this.providerIndex(item.providerId))
         .value(this.providerLabel(item.providerId))
-        .font({ size: FONT.body })
-        .optionFont({ size: FONT.body })
-        .selectedOptionFont({ size: FONT.body })
+        .font({ size: TYPE.body })
+        .optionFont({ size: TYPE.body })
+        .selectedOptionFont({ size: TYPE.body })
         .width('100%')
         .height(TOUCH_MIN + SPACING.xs)
-        .onSelect((optionIndex: number) => {
+        .onSelect((optionIndex: number) =>
+        {
           this.emitProvider(index, optionIndex);
         })
 
       TextInput({ text: item.modelId, placeholder: this.modelPlaceholder(item.providerId) })
         .width('100%')
         .height(TOUCH_MIN + SPACING.xs)
-        .fontSize(FONT.body)
-        .backgroundColor($r('app.color.page_background'))
-        .borderRadius(RADIUS.none)
-        .padding({ left: 0, right: 0 })
-        .onChange((value: string) => {
+        .fontSize(TYPE.body)
+        .backgroundColor($r('app.color.section_fill'))
+        .borderRadius(CORNER.control)
+        .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+        .fontColor($r('app.color.text_primary'))
+        .placeholderColor($r('app.color.text_secondary'))
+        .padding({ left: SPACING.md, right: SPACING.md })
+        .onChange((value: string) =>
+        {
           this.emitModel(index, value);
         })
 
-      if (this.isCustomProvider(item.providerId)) {
+      if (this.isCustomProvider(item.providerId))
+      {
         TextInput({ text: item.baseURL === undefined ? '' : item.baseURL, placeholder: 'https://api.example.com/v1' })
           .width('100%')
           .height(TOUCH_MIN + SPACING.xs)
-          .fontSize(FONT.caption)
-          .backgroundColor($r('app.color.page_background'))
-          .borderRadius(RADIUS.none)
-          .padding({ left: 0, right: 0 })
-          .onChange((value: string) => {
+          .fontSize(TYPE.meta)
+          .backgroundColor($r('app.color.section_fill'))
+          .borderRadius(CORNER.control)
+          .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+          .fontColor($r('app.color.text_primary'))
+          .placeholderColor($r('app.color.text_secondary'))
+          .padding({ left: SPACING.md, right: SPACING.md })
+          .onChange((value: string) =>
+          {
             this.emitBaseURL(index, value);
           })
       }
@@ -343,18 +369,23 @@ export struct AiFallbackPanel {
 
   /** 备用源列表（空态给一句说明，不放空卡片）。 */
   @Builder
-  SourceList() {
-    if (this.sources.length === 0) {
+  SourceList()
+  {
+    if (this.sources.length === 0)
+    {
       Text('还没有备用源：添加一个后，主源失败会按顺序自动重试。')
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Start)
-    } else {
+    }
+    else
+    {
       ForEach(
         this.sources,
-        (item: FallbackSource, index: number) => {
+        (item: FallbackSource, index: number) =>
+        {
           this.SourceRow(item, index)
         },
         (item: FallbackSource, index: number) => `${index}-${item.providerId}-${item.modelId}`
@@ -364,16 +395,19 @@ export struct AiFallbackPanel {
 
   /** 添加按钮（满 3 个禁用并说明原因）。 */
   @Builder
-  AddButton() {
-    Row({ space: SPACING.sm }) {
+  AddButton()
+  {
+    Row({ space: SPACING.sm })
+    {
       Button(this.isAddBlocked() ? `最多 ${MAX_FALLBACK_SOURCES} 个备用源` : '+ 添加备用源')
         .height(TOUCH_MIN)
-        .fontSize(FONT.body)
+        .fontSize(TYPE.body)
         .backgroundColor($r('app.color.brand_soft'))
         .fontColor($r('app.color.brand'))
-        .borderRadius(RADIUS.sm)
+        .borderRadius(CORNER.control)
         .enabled(!this.isAddBlocked())
-        .onClick(() => {
+        .onClick(() =>
+        {
           this.emitAdd();
         })
     }
@@ -383,18 +417,21 @@ export struct AiFallbackPanel {
 
   /** 最多尝试次数（含主源）：没有 `onMaxAttempts` 时只展示。 */
   @Builder
-  AttemptsRow() {
-    Row({ space: SPACING.sm }) {
-      Column({ space: SPACING.xs }) {
+  AttemptsRow()
+  {
+    Row({ space: SPACING.sm })
+    {
+      Column({ space: SPACING.xs })
+      {
         Text('最多尝试次数（含主源）')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
         Text(`当前：${this.maxAttempts} 次（上限 ${MAX_ATTEMPTS_LIMIT}）`)
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+          .fontSize(TYPE.body)
+          .lineHeight(LEADING.body)
           .fontColor($r('app.color.text_primary'))
           .width('100%')
           .textAlign(TextAlign.Start)
@@ -402,25 +439,28 @@ export struct AiFallbackPanel {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
 
-      if (this.onMaxAttempts !== null) {
+      if (this.onMaxAttempts !== null)
+      {
         Button('−')
           .height(TOUCH_MIN)
-          .fontSize(FONT.body)
+          .fontSize(TYPE.body)
           .backgroundColor($r('app.color.brand_soft'))
           .fontColor($r('app.color.brand'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .enabled(this.maxAttempts > 1)
-          .onClick(() => {
+          .onClick(() =>
+          {
             this.emitMaxAttempts(-1);
           })
         Button('+')
           .height(TOUCH_MIN)
-          .fontSize(FONT.body)
+          .fontSize(TYPE.body)
           .backgroundColor($r('app.color.brand_soft'))
           .fontColor($r('app.color.brand'))
-          .borderRadius(RADIUS.sm)
+          .borderRadius(CORNER.control)
           .enabled(this.maxAttempts < MAX_ATTEMPTS_LIMIT)
-          .onClick(() => {
+          .onClick(() =>
+          {
             this.emitMaxAttempts(1);
           })
       }
@@ -431,44 +471,52 @@ export struct AiFallbackPanel {
 
   /** 上次运行的诊断（只在组件内部显示，不落盘）。 */
   @Builder
-  DiagnosticsBlock() {
-    Column({ space: SPACING.xs }) {
+  DiagnosticsBlock()
+  {
+    Column({ space: SPACING.xs })
+    {
       Text('上次运行')
-        .fontSize(FONT.caption)
-        .lineHeight(LINE_HEIGHT.caption)
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .width('100%')
         .textAlign(TextAlign.Start)
 
-      if (this.diagnostics.length === 0) {
+      if (this.diagnostics.length === 0)
+      {
         Text('还没有运行记录：生成一次汇总后这里会显示每个源的尝试结果（源名 / 原因 / 耗时）。')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
-      } else {
+      }
+      else
+      {
         Text(this.summaryText())
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
           .fontColor($r('app.color.text_secondary'))
           .width('100%')
           .textAlign(TextAlign.Start)
         ForEach(
           this.diagnostics,
-          (item: FallbackDiagnostic) => {
-            Column({ space: SPACING.xs }) {
+          (item: FallbackDiagnostic) =>
+          {
+            Column({ space: SPACING.xs })
+            {
               Text(this.diagnosticTitle(item))
-                .fontSize(FONT.caption)
-                .lineHeight(LINE_HEIGHT.caption)
+                .fontSize(TYPE.meta)
+                .lineHeight(LEADING.meta)
                 .fontColor(this.outcomeColor(item.outcome))
                 .width('100%')
                 .textAlign(TextAlign.Start)
-              if (item.message.length > 0) {
+              if (item.message.length > 0)
+              {
                 Text(item.message)
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontSize(TYPE.meta)
+                  .lineHeight(LEADING.meta)
                   .fontColor($r('app.color.text_secondary'))
                   .maxLines(2)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -487,8 +535,10 @@ export struct AiFallbackPanel {
     .alignItems(HorizontalAlign.Start)
   }
 
-  build() {
-    Column({ space: SPACING.md }) {
+  build()
+  {
+    Column({ space: SPACING.md })
+    {
       this.Header()
       Divider()
         .strokeWidth(DIVIDER)

@@ -2,15 +2,15 @@
   "color": [
     {
       "name": "start_window_background",
-      "value": "#FFFFFF"
+      "value": "#EAF0F7"
     },
     {
       "name": "canvas",
-      "value": "#F5F7FB"
+      "value": "#EAF0F7"
     },
     {
       "name": "page_background",
-      "value": "#F5F7FB"
+      "value": "#EAF0F7"
     },
     {
       "name": "surface",
@@ -30,23 +30,23 @@
     },
     {
       "name": "field_fill",
-      "value": "#EEF2F8"
+      "value": "#EFF4FA"
     },
     {
       "name": "brand",
-      "value": "#134EB2"
+      "value": "#164BA8"
     },
     {
       "name": "brand_solid",
-      "value": "#1759C0"
+      "value": "#1856B8"
     },
     {
       "name": "brand_soft",
-      "value": "#E3EDFF"
+      "value": "#E1ECFF"
     },
     {
       "name": "selection_fill",
-      "value": "#E3EDFF"
+      "value": "#E1ECFF"
     },
     {
       "name": "selection_stroke",
@@ -54,11 +54,11 @@
     },
     {
       "name": "text_primary",
-      "value": "#152437"
+      "value": "#142942"
     },
     {
       "name": "text_secondary",
-      "value": "#465B71"
+      "value": "#42566D"
     },
     {
       "name": "text_inverse",
@@ -74,11 +74,11 @@
     },
     {
       "name": "grid_line",
-      "value": "#7D8999"
+      "value": "#758294"
     },
     {
       "name": "danger",
-      "value": "#C0392B"
+      "value": "#AC3127"
     },
     {
       "name": "danger_solid",
@@ -131,6 +131,22 @@
     {
       "name": "ink_highlighter",
       "value": "#F5B700"
+    },
+    {
+      "name": "section_fill",
+      "value": "#F4F7FC"
+    },
+    {
+      "name": "section_stroke",
+      "value": "#D3DEEC"
+    },
+    {
+      "name": "accent",
+      "value": "#006553"
+    },
+    {
+      "name": "accent_soft",
+      "value": "#D8F4EC"
     }
   ]
 }

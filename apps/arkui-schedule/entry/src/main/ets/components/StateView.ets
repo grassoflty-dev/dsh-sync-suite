@@ -2,7 +2,7 @@
  * 三态视图：loading / empty / error(+重试)，替代原来的 `EmptyState`（后者保留导出、内部转调本组件）。
  *
  * 设计（`docs/UI-DESIGN.md` + `docs/CONTRACT.md` §3.4）：
- * - **白底、无卡片、无阴影、无 emoji 大图标**；字号只用 `FONT` 三级，间距只用 `SPACING` 五档；
+ * - 整块状态使用独立底色，行内状态使用浅分区背景。
  * - 颜色一律走 `$r('app.color.*')` 资源（`resources/dark` 已覆盖，因此自动跟随深色模式）；
  * - 触控目标：动作按钮高度取 `TOUCH_MIN`（40vp），小于它就必须补 padding；
  * - 文案由 `common/copy.ts` 统一产出（`loadingText` / `emptyText` / `errorText`），
@@ -23,6 +23,7 @@
  */
 import { loadingText, retryText } from '../common/copy';
 import { FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 
 /**
  * 加载指示圈直径（vp）。
@@ -87,12 +88,12 @@ export struct StateView {
 
   /** 标题字号：紧凑行内用辅助级，整块用正文级（模板里没有第四级字号）。 */
   private titleFontSize(): number {
-    return this.compact ? FONT.caption : FONT.body;
+    return this.compact ? TYPE.meta : TYPE.section;
   }
 
   /** 标题行高：与 `titleFontSize()` 一一对应。 */
   private titleLineHeight(): number {
-    return this.compact ? LINE_HEIGHT.caption : LINE_HEIGHT.body;
+    return this.compact ? LEADING.meta : LEADING.section;
   }
 
   /** 标题字重：错误态加粗一档，让「出事了」在扫读时先被看到。 */
@@ -242,5 +243,7 @@ export struct StateView {
       left: this.compact ? 0 : SPACING.lg,
       right: this.compact ? 0 : SPACING.lg
     })
+    .backgroundColor(this.compact ? $r('app.color.section_fill') : $r('app.color.surface'))
+    .borderRadius(this.compact ? RADIUS.none : CORNER.panel)
   }
 }

@@ -158,7 +158,8 @@ test('R4 static: Settings → 同步仓库 has exactly ONE help/更多 entry, ca
   const page = src('pages/SettingsSync.ets');
 
   // 组头「更多」是唯一入口；仓库地址行的 `?` 与旧 HelpSheet 已删除。
-  assert.equal((section.match(/label: '更多'/g) || []).length, 1, 'exactly one 更多 entry');
+  assert.equal((section.match(/label: '填写说明'/g) || []).length, 1, '只允许一个填写说明入口');
+  assert.equal((section.match(/this\.onOpenSyncMore\(\)/g) || []).length, 1);
   assert.equal((section.match(/label: '\?'/g) || []).length, 0, 'no duplicate ? help entry');
   assert.equal((page.match(/label: '\?'/g) || []).length, 0, 'page has no ? help entry');
   assert.equal((page.match(/HelpSheet\(\)/g) || []).length, 0, 'old duplicate help sheet is gone');
@@ -168,7 +169,7 @@ test('R4 static: Settings → 同步仓库 has exactly ONE help/更多 entry, ca
   assert.doesNotMatch(page, /onOpenRepoHelp/);
 
   // 被保留的「更多」只留非同步帮助：标签扫描 + handler prop 扫描（复用 syncUiSilence 的写法）。
-  const sheet = /SyncMoreSheet\(\) \{([\s\S]*?)\n  \}/.exec(page);
+  const sheet = /SyncMoreSheet\(\)\s*\{([\s\S]*?)\n  \}/.exec(page);
   assert.ok(sheet, 'SyncMoreSheet builder not found');
   for (const action of ['查看状态', '测试连接', '重试', '立即同步', '推送']) {
     assert.doesNotMatch(sheet[1], new RegExp(`Text\\('${action}'\\)`), `更多 sheet 不得含 ${action}`);
@@ -177,7 +178,7 @@ test('R4 static: Settings → 同步仓库 has exactly ONE help/更多 entry, ca
   assert.doesNotMatch(sheet[1], /runAction\(|testConnection\(|retryFromStatus\(/,
     '帮助弹层不得挂任何同步方法调用');
   assert.match(sheet[1], /仓库地址可以先留空/, 'repo help folded into the single sheet');
-  assert.match(sheet[1], /token 只保存在本机 preferences/, 'token 帮助文案保留');
+  assert.match(sheet[1], /访问令牌只保存在本机，不会写进同步仓库或日志/, '令牌隐私说明保留');
 });
 
 // mod-sync-silence-phase-b（old→new，语义收紧）：能力方法保留给支持排障，但 UI 调用点清零；

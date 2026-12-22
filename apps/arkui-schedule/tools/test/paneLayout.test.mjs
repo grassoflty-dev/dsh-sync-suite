@@ -46,14 +46,21 @@ describe('日程面板布局与刷新', () =>
     assert.match(rows, /RecordRow\(\{/, '列表行装配 RecordRow');
   });
 
-  test('P-05 SummaryCard 是有界固定高度兄弟（wide 下 maxHeight），不与列表争高度', () => {
-    const card = blockAfter(schedule.source, '\n  SummaryCard() ');
-    assert.match(card, /Scroll\(\)\s*\{/, '汇总块自身可滚动');
-    assert.match(card, /\.constraintSize\(\{\s*maxHeight:/, '汇总块必须封顶，不再是列表区的竞争者');
-    assert.match(schedule.source, /SUMMARY_BOX_MAX_HEIGHT/, '封顶高度必须走命名常量');
-    // 封顶是根 Scroll 的属性链，不是另一个 layoutWeight 兄弟（块内标题的省略号不算切分）。
-    assert.match(card, /\.constraintSize\(\{\s*maxHeight:\s*this\.masterDetail \? SUMMARY_BOX_MAX_HEIGHT/,
-      '仅宽屏/横屏封顶；竖屏保持自然高');
+  test('P-05 日历和汇总共用限高滚动区，列表与操作栏独立', () =>
+  {
+    const card = blockAfter(schedule.source, '\n  SummaryCard()');
+
+    assert.doesNotMatch(card, /Scroll\(\)/);
+    for (const name of ['CompactBody', 'WideBody'])
+    {
+      const body = blockAfter(schedule.source, '\n  ' + name + '() ');
+      const tools = blockAfter(body, 'Scroll()');
+
+      assert.match(tools, /this\.SummaryCard\(\)/);
+      assert.match(tools, /this\.DateBlock\(\)/);
+      assert.doesNotMatch(tools, /this\.(PrimaryAction|RefreshableList)\(\)/);
+      assert.match(body, /maxHeight: this\.showDatePicker \? '66%' : '44%'/);
+    }
   });
 
   test('P-06 两个断点都经同一个共享 Refresh 包装，列表包在加权 Column 里，SummaryCard 永远是其兄弟', () => {

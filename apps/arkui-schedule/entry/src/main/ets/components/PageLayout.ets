@@ -1,20 +1,5 @@
-/**
- * 页面骨架：统一标题栏（标题 + 可选副标题 + 可选「更多」）+ 内容区。
- *
- * 设计约束（`docs/UI-DESIGN.md`）：
- * - 白底、无卡片、无阴影；标题栏下一条 1vp 细线；
- * - 标题 20fp / 副标题 14fp / 主操作 1 个（页面自己放，其余收进「更多」）；
- * - 触控目标 ≥ 40vp（返回、「更多」都是 40×40 起的点击区）；
- * - 断点在这里统一算：`onAreaChange` 拿宽度与方向，`resolveBreakpoint(width, landscape)`
- *   → `compact | medium | expanded`。页面**只**按 `breakpoint === 'compact'` 做粗粒度分支，
- *   不要在页面里再各写一套阈值。
- *
- * 为什么 `breakpoint` 既是对外 `@State` 又通过回调通知页面：
- * ArkUI 的父组件读不到子组件的 `@State`，而「单列 vs 双栏」的骨架属于页面。
- * 所以本组件持有权威断点（`@State breakpoint`），变化时通过 `onBreakpointChange`
- * 同步给页面；页面把它存进自己的 `@State`，状态只有一个来源，不会出现两套判断。
- */
-import { FONT, LINE_HEIGHT, SPACING, DIVIDER, TOUCH_MIN, RADIUS, resolveBreakpoint, isLandscapeSize } from '../common/uiTokens';
+import { SPACING, DIVIDER, TOUCH_MIN, resolveBreakpoint, isLandscapeSize } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER, PageMetrics, pageMetrics } from '../common/visual';
 
 @Component
 export struct PageLayout {
@@ -47,9 +32,12 @@ export struct PageLayout {
   /** 内容区宽度（vp），双栏页面用它算侧栏宽度。 */
   @State contentWidth: number = 0;
 
-  /** 内容区左右内边距：紧凑 16、宽屏 24（两档都来自令牌）。 */
-  private horizontalPadding(): number {
-    return this.breakpoint === 'compact' ? SPACING.lg : SPACING.xl;
+  @State metrics: PageMetrics = pageMetrics(0, 0);
+
+  private horizontalPadding(): number
+  {
+
+    return this.onBack === null ? this.metrics.inset : this.metrics.formInset;
   }
 
   /**
@@ -67,66 +55,109 @@ export struct PageLayout {
     return 0;
   }
 
-  /**
-   * 面积变化 → 重算断点。
-   *
-   * `breakpoint` 只在真的变了时才 setState（避免布局回路），但回调**每次都会带最新宽度**：
-   * 页面除了断点档，还要按内容宽判断「能不能走主从布局」（840vp 门槛），宽度必须实时。
-   */
-  private applyArea(area: Area): void {
+  private applyArea(area: Area): void
+  {
     const width: number = this.toVp(area.width);
     const height: number = this.toVp(area.height);
-    if (width <= 0 || height <= 0) {
+    const metrics: PageMetrics = pageMetrics(width, height);
+    const inset: number = this.onBack === null ? metrics.inset : metrics.formInset;
+    const usable: number = Math.max(0, width - 2 * inset);
+    const next: string = resolveBreakpoint(width, isLandscapeSize(width, height));
+
+    if (width <= 0 || height <= 0)
+    {
+
       return;
     }
-    if (this.contentWidth !== width) {
-      this.contentWidth = width;
+    if (this.contentWidth !== usable || this.metrics.shortWindow !== metrics.shortWindow ||
+      this.metrics.showMark !== metrics.showMark || this.metrics.formInset !== metrics.formInset)
+    {
+      this.metrics = metrics;
+      this.contentWidth = usable;
     }
-    const next: string = resolveBreakpoint(width, isLandscapeSize(width, height));
-    if (next !== this.breakpoint) {
+    if (next !== this.breakpoint)
+    {
       this.breakpoint = next;
     }
-    if (this.onBreakpointChange !== null) {
-      this.onBreakpointChange(this.breakpoint, width);
+    if (this.onBreakpointChange !== null)
+    {
+      this.onBreakpointChange(next, usable);
     }
   }
 
-  /** 标题栏：可选返回 + 标题/副标题 + 可选「更多」。 */
   @Builder
-  TitleBar() {
-    Row({ space: SPACING.sm }) {
-      if (this.onBack !== null) {
-        Text('‹')
-          .fontSize(FONT.title)
-          .lineHeight(LINE_HEIGHT.title)
-          .fontColor($r('app.color.text_primary'))
+  HeaderButton(label: string, action: (() => void) | null)
+  {
+    Button(label)
+      .height(TOUCH_MIN)
+      .padding({ left: SPACING.md, right: SPACING.md })
+      .fontSize(TYPE.label)
+      .fontWeight(FontWeight.Medium)
+      .fontColor($r('app.color.brand'))
+      .backgroundColor($r('app.color.brand_soft'))
+      .borderRadius(CORNER.control)
+      .accessibilityText(label)
+      .onClick(() =>
+      {
+        if (action !== null)
+        {
+          action();
+        }
+      })
+  }
+
+  @Builder
+  TitleBar()
+  {
+    Row({ space: SPACING.md })
+    {
+      if (this.onBack !== null)
+      {
+        Button('‹')
           .width(TOUCH_MIN)
           .height(TOUCH_MIN)
-          .textAlign(TextAlign.Center)
-          .borderRadius(RADIUS.none)
-          .onClick(() => {
+          .padding(0)
+          .fontSize(TYPE.display)
+          .fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.control_fill'))
+          .borderRadius(CORNER.control)
+          .accessibilityText('返回上一页')
+          .onClick(() =>
+          {
             const handler: (() => void) | null = this.onBack;
-            if (handler !== null) {
+
+            if (handler !== null)
+            {
               handler();
             }
           })
       }
-      Column({ space: SPACING.xs }) {
+      else if (this.metrics.showMark)
+      {
+        Image($r('app.media.icon'))
+          .width(TOUCH_MIN)
+          .height(TOUCH_MIN)
+          .borderRadius(CORNER.control)
+          .accessibilityLevel('no')
+      }
+      Column()
+      {
         Text(this.title)
-          .fontSize(FONT.title)
-          .lineHeight(LINE_HEIGHT.title)
-          .fontWeight(FontWeight.Medium)
+          .fontSize(this.metrics.shortWindow || this.onBack !== null ? TYPE.heading : TYPE.display)
+          .lineHeight(this.metrics.shortWindow || this.onBack !== null ? LEADING.heading : LEADING.display)
+          .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
           .textAlign(TextAlign.Start)
-        if (this.subtitle.length > 0) {
+        if (this.subtitle.length > 0)
+        {
           Text(this.subtitle)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
             .fontColor($r('app.color.text_secondary'))
-            .maxLines(2)
+            .maxLines(this.metrics.shortWindow ? 1 : 2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
             .textAlign(TextAlign.Start)
@@ -134,78 +165,56 @@ export struct PageLayout {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      .accessibilityGroup(true)
+      .accessibilityText(this.title + ' ' + this.subtitle)
 
-      // 明确的图标动作（替代语义含糊的「更多」）：标签为空则不渲染
-      if (this.headerActionOne.length > 0 && this.onHeaderActionOne !== null) {
-        Text(this.headerActionOne)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.brand'))
-          .height(TOUCH_MIN)
-          .padding({ left: SPACING.sm, right: SPACING.sm })
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            const handler: (() => void) | null = this.onHeaderActionOne;
-            if (handler !== null) {
-              handler();
-            }
-          })
+      if (this.headerActionOne.length > 0 && this.onHeaderActionOne !== null)
+      {
+        this.HeaderButton(this.headerActionOne, this.onHeaderActionOne)
       }
-      if (this.headerActionTwo.length > 0 && this.onHeaderActionTwo !== null) {
-        Text(this.headerActionTwo)
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.brand'))
-          .height(TOUCH_MIN)
-          .padding({ left: SPACING.sm, right: SPACING.sm })
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            const handler: (() => void) | null = this.onHeaderActionTwo;
-            if (handler !== null) {
-              handler();
-            }
-          })
+      if (this.headerActionTwo.length > 0 && this.onHeaderActionTwo !== null)
+      {
+        this.HeaderButton(this.headerActionTwo, this.onHeaderActionTwo)
       }
-
-      if (this.onMore !== null) {
-        Text('更多')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .height(TOUCH_MIN)
-          .padding({ left: SPACING.md, right: SPACING.md })
-          .textAlign(TextAlign.Center)
-          .borderRadius(RADIUS.none)
-          .onClick(() => {
-            const handler: (() => void) | null = this.onMore;
-            if (handler !== null) {
-              handler();
-            }
-          })
+      if (this.onMore !== null)
+      {
+        this.HeaderButton('更多', this.onMore)
       }
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
-    .padding({ left: SPACING.sm, right: SPACING.sm, top: SPACING.md, bottom: SPACING.md })
+    .backgroundColor($r('app.color.surface'))
+    .padding({
+      left: this.horizontalPadding(), right: this.horizontalPadding(),
+      top: this.metrics.headerInset, bottom: this.metrics.headerInset
+    })
   }
 
-  build() {
-    Column() {
+  build()
+  {
+    Column()
+    {
       this.TitleBar()
       Divider()
         .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-      Column() {
+        .color($r('app.color.section_stroke'))
+      Column()
+      {
         this.content()
       }
       .width('100%')
       .layoutWeight(1)
-      .padding({ left: this.horizontalPadding(), right: this.horizontalPadding(), top: SPACING.md })
+      .padding({
+        left: this.horizontalPadding(), right: this.horizontalPadding(),
+        top: this.metrics.shortWindow ? SPACING.xs : SPACING.md,
+        bottom: this.metrics.shortWindow ? SPACING.xs : SPACING.sm
+      })
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.page_background'))
-    .onAreaChange((_oldValue: Area, newValue: Area) => {
+    .onAreaChange((_oldValue: Area, newValue: Area) =>
+    {
       this.applyArea(newValue);
     })
   }

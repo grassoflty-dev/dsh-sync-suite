@@ -75,7 +75,7 @@ describe('日程面板契约（S3 已迁入 SchedulePane.ets）：AI 汇总图�
     // 数据源仍在：读 = summaryStore.read，生成 = summaryStore.generate
     assert.match(code, /summaryStore\.read\(this\.selectedDate\)/, '汇总必须从 summaryStore 读取');
     assert.match(code, /summaryStore\.generate\(/, '生成必须走 summaryStore（失败不覆盖旧文件）');
-    assert.match(code, /✨ 今日汇总/, '块标题文案仍在');
+    assert.match(code, /今日 AI 汇总/, '块标题文案仍在');
     // A 批（`docs/STATE-UI.md` §5）把「生成今日汇总」那一行改成空态：
     // 标题 + 说明 + 「生成汇总」动作（空态必须带下一步，不能再是一行可点文字）。
     assert.match(code, /actionLabel: '生成汇总'/, '块内「生成汇总」入口仍在（页头入口删除后这是唯一 AI 汇总入口）');
@@ -86,7 +86,7 @@ describe('日程面板契约（S3 已迁入 SchedulePane.ets）：AI 汇总图�
     // mod-ai-summarize-label（old→new，收紧）：旧文案把有汇总态钉成「重新生成」，现在钉成「AI 汇总」。
     // 真 body（SchedulePane.ets）与 fallback（Index.ets）两个日程源码都做全文禁用词绝迹 + 块内正向钉标签，
     // 避免只改 fallback 而用户实际看到的面板仍显示旧标签。上面的三入口与 actionLabel 断言原样保留。
-    assert.match(card, /label: 'AI 汇总'/, '真 body 有汇总态动作标签必须是「AI 汇总」');
+    assert.match(card, /label: '更新汇总'/, '已有汇总时提供更新入口');
     assert.equal(/重新生成/.test(source), false, 'SchedulePane.ets 全文（含注释与停止等待文案）不得出现「重新生成」');
     assert.equal(/重新生成/.test(code), false, 'SchedulePane.ets 代码视图不得出现「重新生成」');
     const idxCardAt = INDEX_ETS_CODE.indexOf('SummaryCard() {');

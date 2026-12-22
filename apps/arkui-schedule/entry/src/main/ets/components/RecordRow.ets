@@ -1,7 +1,8 @@
 import { formatClock } from '../common/date';
 import { recordDateKey } from '../model/jsonl';
 import type { ScheduleRecord } from '../model/types';
-import { DIVIDER, FONT, LINE_HEIGHT, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { DIVIDER, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { TYPE, LEADING, CORNER } from '../common/visual';
 
 @Component
 export struct RecordRow {
@@ -23,7 +24,6 @@ export struct RecordRow {
    * 删除回调（软删除 + 撤销由页面负责）；`null` = 不渲染删除按钮。
    */
   onDelete: ((id: string) => void) | null = null;
-  /** 是否选中（主从布局的左侧列表用：浅蓝底 + 2vp 品牌竖条）。 */
   @Prop selected: boolean = false;
   @Prop showDate: boolean = true;
 
@@ -106,9 +106,9 @@ export struct RecordRow {
         Column({ space: SPACING.xs })
         {
           Text(this.displayTitle())
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .fontWeight(this.record.done ? FontWeight.Normal : FontWeight.Medium)
+            .fontSize(TYPE.section)
+            .lineHeight(LEADING.section)
+            .fontWeight(this.record.done ? FontWeight.Normal : FontWeight.Bold)
             .fontColor(this.record.done ? $r('app.color.text_secondary') : $r('app.color.text_primary'))
             .decoration({
               type: this.record.done ? TextDecorationType.LineThrough : TextDecorationType.None,
@@ -120,9 +120,9 @@ export struct RecordRow {
             .textAlign(TextAlign.Start)
 
           Text(this.recordContext())
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.text_secondary'))
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
+            .fontColor(this.showDate && !this.record.done ? $r('app.color.brand') : $r('app.color.text_secondary'))
             .maxLines(this.showDate ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
@@ -130,12 +130,15 @@ export struct RecordRow {
           if (this.hasAi() || this.attachmentCount() > 0)
           {
             Text(this.extraInfo())
-              .fontSize(FONT.caption)
-              .fontColor($r('app.color.brand'))
+              .fontSize(TYPE.meta)
+              .fontColor($r('app.color.accent'))
               .fontWeight(FontWeight.Medium)
-              .lineHeight(LINE_HEIGHT.caption)
+              .lineHeight(LEADING.meta)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .padding({ left: SPACING.sm, right: SPACING.sm })
+              .backgroundColor($r('app.color.accent_soft'))
+              .borderRadius(CORNER.pill)
           }
         }
         .layoutWeight(1)
@@ -152,13 +155,15 @@ export struct RecordRow {
         if (this.onDelete !== null)
         {
           Text('删除')
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
             .fontColor($r('app.color.danger'))
             .height(TOUCH_MIN)
             .constraintSize({ minWidth: TOUCH_MIN })
             .accessibilityText('删除日程，' + this.displayTitle())
-            .padding({ left: SPACING.xs, right: SPACING.xs })
+            .padding({ left: SPACING.sm, right: SPACING.sm })
+            .backgroundColor($r('app.color.section_fill'))
+            .borderRadius(CORNER.control)
             .textAlign(TextAlign.Center)
             .flexShrink(0)
             .onClick(() =>
@@ -173,7 +178,7 @@ export struct RecordRow {
         }
       }
       .width('100%')
-      .padding({ top: SPACING.md, bottom: SPACING.md, left: SPACING.xs, right: SPACING.sm })
+      .padding({ top: SPACING.lg, bottom: SPACING.lg, left: SPACING.xs, right: SPACING.md })
       .alignItems(VerticalAlign.Center)
       .backgroundColor(this.selected ? $r('app.color.brand_soft') : $r('app.color.surface'))
       .border({
@@ -183,7 +188,7 @@ export struct RecordRow {
 
       Divider()
         .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
+        .color($r('app.color.section_stroke'))
     }
     .width('100%')
   }

@@ -124,7 +124,7 @@ import {
   isMasterDetailWidth,
   masterPaneWidth
 } from '../../common/uiTokens';
-
+import { TYPE, LEADING, CORNER } from '../../common/visual';
 /** `YYYY-MM-DD` → 本地 Date（避免 `new Date('2026-11-14')` 按 UTC 解析造成偏移）。 */
 function dateFromKey(key: string): Date {
   const parts = key.split('-');
@@ -140,16 +140,12 @@ function dateFromKey(key: string): Date {
   return new Date(year, month - 1, day);
 }
 
-/** 主操作按钮高度（> `TOUCH_MIN`，唯一强调色块）。 */
 const PRIMARY_HEIGHT: number = 48;
-
-/** 宽屏左栏「新建」按钮宽度（vp）：固定 240 左对齐，占满整列会显得笨重。 */
-const SIDEBAR_ACTION_WIDTH: number = 240;
-
-/** 宽屏列表最大宽度（vp）：超过后居中留白，避免单条记录横跨整个宽屏（720vp ≈ 14fp 下 45–50 字/行）。 */
+const CREATE_WIDTH: number = 112;
 const LIST_MAX_WIDTH: number = 720;
-const SUMMARY_BOX_MAX_HEIGHT: number = 80;
-const SUMMARY_COMPACT_MAX_HEIGHT: number = 104;
+const NAV_RAIL_THRESHOLD: number = 1024;
+const NAV_TOP_THRESHOLD: number = 600;
+const NAV_RAIL_WIDTH: number = 96;
 
 /** 两位补零（本地 HH:MM 展示用）。 */
 function two(value: number): string {
@@ -253,6 +249,7 @@ export struct SchedulePane {
   @State aiBusy: boolean = false;
   @State aiResultVisible: boolean = false;
   @State aiResultText: string = '';
+  @State batchResult: string = '';
 
   // 「今日汇总」块（列表第一项）的展示状态。
   // 单一数据源 = `summaryStore.read(date)`（v2-only：落盘在 timeline/<date>/summary.json），
@@ -906,8 +903,12 @@ export struct SchedulePane {
    *
    * 失败时**不清空**：重新 `read()` 一次旧汇总继续显示，块内只多一行错误 + 重试。
    */
-  private async generateSummary(): Promise<void> {
-    if (this.aiBusy || this.records.length === 0) {
+  private async generateSummary(): Promise<void>
+  {
+    const requestedDate: string = this.selectedDate;
+
+    if (this.aiBusy || this.records.length === 0)
+    {
       return;
     }
     this.summaryError = '';
@@ -928,22 +929,36 @@ export struct SchedulePane {
         this.summaryError = `读取设置失败：${describeError(error)}`;
         return;
       }
-      // 全量当天记录（含已处理），不要自己按 ai_processed 过滤；v2 唯一读路径
-      const dayRecords: ScheduleRecord[] = timelineStore.readDay(this.selectedDate);
+      if (requestedDate !== this.selectedDate)
+      {
+
+        return;
+      }
+      const dayRecords: ScheduleRecord[] = timelineStore.readDay(requestedDate);
       const saved: DailySummary = await summaryStore.generate(
         dayRecords,
-        this.selectedDate,
+        requestedDate,
         aiKey,
         providerId,
         model,
         baseURL
       );
+      if (requestedDate !== this.selectedDate)
+      {
+
+        return;
+      }
       this.applySummary(saved);
       // 结果真的回来了：清掉「已停止等待」的提示，否则块内会同时显示旧错误与新汇总
       this.summaryError = '';
       // 结果已经进块里了，不自动弹面板（要看全部点汇总块）
       this.aiResultVisible = false;
     } catch (error) {
+      if (requestedDate !== this.selectedDate)
+      {
+
+        return;
+      }
       // C2 抛中文 Error；旧汇总保持不变 → 重新读回来继续显示
       this.summaryError = describeError(error);
       try {
@@ -1226,7 +1241,18 @@ export struct SchedulePane {
     this.aiSelected = ids;
   }
 
-  private async runAi(): Promise<void> {
+  private async runAi(): Promise<void>
+  {
+    let aiKey: string = '';
+    let providerId: string = '';
+    let model: string = '';
+    let baseURL: string = '';
+
+    if (this.aiBusy)
+    {
+
+      return;
+    }
     if (this.aiSelected.length === 0) {
       promptAction.showToast({ message: '请至少选择一条记录' });
       return;
@@ -1245,27 +1271,33 @@ export struct SchedulePane {
       this.reload();
       return;
     }
-    let aiKey = '';
-    try {
+    this.aiBusy = true;
+    try
+    {
       const settings = await settingsStore.load(getContext(this) as common.UIAbilityContext);
+
       aiKey = settings.aiKey;
+      providerId = settings.aiProviderId;
+      model = settings.aiModel;
+      baseURL = settings.aiBaseURL;
     } catch (error) {
       // 面板还开着：除了 toast，把原因留在面板里（toast 5 秒后消失，面板里的可复读）
+      this.aiBusy = false;
       this.aiPanelError = `读取设置失败：${describeError(error)}`;
       promptAction.showToast({ message: `读取设置失败：${describeError(error)}` });
       return;
     }
     if (aiKey.trim().length === 0) {
       this.showAiPanel = false;
-      promptAction.showToast({ message: '请先在设置页填写 DeepSeek API Key', duration: 4000 });
+      this.aiBusy = false;
+      promptAction.showToast({ message: '请先在设置页填写 AI 密钥', duration: 4000 });
       return;
     }
 
     // 新一轮开始：上一次的失败原因作废（成功/失败分支会各自重新决定它）
     this.aiPanelError = '';
-    this.aiBusy = true;
     try {
-      const structured = await summarize(selected, aiKey, nowIso(), deviceTimeZone());
+      const structured = await summarize(selected, aiKey, nowIso(), deviceTimeZone(), model, providerId, baseURL);
       const structuredById: Record<string, string> = {};
       const processedIds: string[] = [];
       for (const item of selected.records) {
@@ -1279,7 +1311,7 @@ export struct SchedulePane {
           recordWriter.writeRecord(record);
         }
       }
-      this.aiResultText = structured;
+      this.batchResult = structured;
       this.aiPanelError = '';
       this.aiResultVisible = true;
       this.showAiPanel = false;
@@ -1306,21 +1338,21 @@ export struct SchedulePane {
           Text(this.selectedDate.slice(8))
             .width(PRIMARY_HEIGHT)
             .height(PRIMARY_HEIGHT)
-            .fontSize(FONT.title)
+            .fontSize(TYPE.display)
             .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.brand'))
+            .fontColor($r('app.color.text_inverse'))
             .textAlign(TextAlign.Center)
-            .borderRadius(RADIUS.md)
-            .backgroundColor($r('app.color.brand_soft'))
+            .borderRadius(CORNER.control)
+            .backgroundColor($r('app.color.brand_solid'))
           Column()
           {
             Text(this.weekdayLabel() + (this.showDatePicker ? ' ▴' : ' ▾'))
-              .fontSize(FONT.body)
+              .fontSize(TYPE.section)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'))
               .maxLines(1)
             Text(this.selectedDate.slice(0, 7))
-              .fontSize(FONT.caption)
+              .fontSize(TYPE.meta)
               .fontColor($r('app.color.text_secondary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1335,35 +1367,39 @@ export struct SchedulePane {
         {
           this.showDatePicker = !this.showDatePicker;
         })
-        Button('‹')
-          .width(TOUCH_MIN)
-          .height(TOUCH_MIN)
-          .padding(0)
-          .fontSize(FONT.title)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.control_fill'))
-          .borderRadius(RADIUS.sm)
-          .accessibilityText('前一天')
-          .onClick(() => this.shiftDate(-1))
-        Button('今天')
-          .height(TOUCH_MIN)
-          .padding({ left: SPACING.sm, right: SPACING.sm })
-          .fontSize(FONT.caption)
-          .fontColor($r('app.color.brand'))
-          .backgroundColor($r('app.color.brand_soft'))
-          .borderRadius(RADIUS.sm)
-          .accessibilityText('回到今天')
-          .onClick(() => this.goToday())
-        Button('›')
-          .width(TOUCH_MIN)
-          .height(TOUCH_MIN)
-          .padding(0)
-          .fontSize(FONT.title)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.control_fill'))
-          .borderRadius(RADIUS.sm)
-          .accessibilityText('后一天')
-          .onClick(() => this.shiftDate(1))
+        if (!this.showDatePicker)
+        {
+          Button('‹')
+            .width(TOUCH_MIN)
+            .height(TOUCH_MIN)
+            .padding(0)
+            .fontSize(TYPE.heading)
+            .fontColor($r('app.color.brand'))
+            .backgroundColor($r('app.color.section_fill'))
+            .borderRadius(CORNER.control)
+            .accessibilityText('前一天')
+            .onClick(() => this.shiftDate(-1))
+          Button('今天')
+            .height(TOUCH_MIN)
+            .padding({ left: SPACING.sm, right: SPACING.sm })
+            .fontSize(TYPE.label)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand'))
+            .backgroundColor($r('app.color.section_fill'))
+            .borderRadius(CORNER.control)
+            .accessibilityText('回到今天')
+            .onClick(() => this.goToday())
+          Button('›')
+            .width(TOUCH_MIN)
+            .height(TOUCH_MIN)
+            .padding(0)
+            .fontSize(TYPE.heading)
+            .fontColor($r('app.color.brand'))
+            .backgroundColor($r('app.color.section_fill'))
+            .borderRadius(CORNER.control)
+            .accessibilityText('后一天')
+            .onClick(() => this.shiftDate(1))
+        }
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -1378,6 +1414,10 @@ export struct SchedulePane {
       }
     }
     .width('100%')
+    .padding(SPACING.sm)
+    .backgroundColor($r('app.color.surface'))
+    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+    .borderRadius(CORNER.panel)
   }
 
   @Builder
@@ -1421,8 +1461,8 @@ export struct SchedulePane {
         })
         Text(timelineLabel(this.groups, this.timelineId))
           .layoutWeight(1)
-          .fontSize(FONT.body)
-          .fontWeight(FontWeight.Medium)
+          .fontSize(TYPE.section)
+          .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1434,236 +1474,314 @@ export struct SchedulePane {
       }
     }
     .width('100%')
+    .padding(SPACING.sm)
+    .backgroundColor($r('app.color.surface'))
+    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+    .borderRadius(CORNER.panel)
+  }
+
+  private railVisible(): boolean
+  {
+    return this.contentWidth >= NAV_RAIL_THRESHOLD;
+  }
+
+  private bottomNavigation(): boolean
+  {
+    return this.contentWidth < NAV_TOP_THRESHOLD;
+  }
+
+  private changeDestination(destination: HomeTab): void
+  {
+    this.showAuthors = false;
+    this.showDatePicker = false;
+    if (destination === 'timeline')
+    {
+      this.openTimeline('');
+
+      return;
+    }
+    this.tab = destination;
+    this.reload();
+    if (destination === 'today')
+    {
+      this.loadSummary();
+    }
+  }
+
+  private symbolColor(destination: HomeTab): Resource
+  {
+    return this.tab === destination ? $r('app.color.brand') : $r('app.color.text_secondary');
   }
 
   @Builder
-  ModeTabs() {
+  MenuSymbol(destination: HomeTab)
+  {
+    if (destination === 'today')
+    {
+      Column({ space: SPACING.xs })
+      {
+        Row()
+          .width('100%')
+          .height(2)
+          .backgroundColor(this.symbolColor(destination))
+        Row()
+          .width(SPACING.sm)
+          .height(SPACING.xs)
+          .borderRadius(SPACING.xs)
+          .backgroundColor(this.symbolColor(destination))
+      }
+      .width(22)
+      .height(20)
+      .padding({ top: SPACING.xs })
+      .borderRadius(SPACING.xs)
+      .border({ width: 2, color: this.symbolColor(destination) })
+    }
+    else if (destination === 'pending')
+    {
+      Column()
+      {
+        Column()
+          .width(2)
+          .height(6)
+          .backgroundColor(this.symbolColor(destination))
+        Row()
+          .width(6)
+          .height(2)
+          .backgroundColor(this.symbolColor(destination))
+      }
+      .width(20)
+      .height(20)
+      .padding({ top: SPACING.xs, left: SPACING.sm })
+      .alignItems(HorizontalAlign.Start)
+      .borderRadius(CORNER.pill)
+      .border({ width: 2, color: this.symbolColor(destination) })
+    }
+    else
+    {
+      Column({ space: SPACING.xs })
+      {
+        ForEach([0, 1, 2], (index: number) =>
+        {
+          Row({ space: SPACING.xs })
+          {
+            Row()
+              .width(SPACING.xs)
+              .height(SPACING.xs)
+              .borderRadius(SPACING.xs)
+              .backgroundColor(this.symbolColor(destination))
+            Row()
+              .width(index === 1 ? SPACING.sm : SPACING.md)
+              .height(2)
+              .backgroundColor(this.symbolColor(destination))
+          }
+        }, (index: number): string => destination + index.toString())
+      }
+      .alignItems(HorizontalAlign.Start)
+    }
+  }
+
+  @Builder
+  Destination(destination: HomeTab, label: string, scope: string)
+  {
+    Column({ space: SPACING.xs })
+    {
+      this.MenuSymbol(destination)
+      Text(label)
+        .fontSize(TYPE.label)
+        .lineHeight(LEADING.label)
+        .fontWeight(this.tab === destination ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.symbolColor(destination))
+        .maxLines(1)
+    }
+    .width('100%')
+    .padding({ top: SPACING.sm, bottom: SPACING.sm })
+    .borderRadius(CORNER.control)
+    .backgroundColor(this.tab === destination ? $r('app.color.brand_soft') : $r('app.color.surface'))
+    .focusable(true)
+    .accessibilityGroup(true)
+    .accessibilityText(label + '，' + scope + (this.tab === destination ? '，已选中' : ''))
+    .onClick(() => this.changeDestination(destination))
+  }
+
+  @Builder
+  ModeTabs()
+  {
     Row({ space: SPACING.xs })
     {
       Column()
       {
-        ActionButton({
-          label: '全部',
-          spokenLabel: this.tab === 'today' ? '全部，已选中' : '全部，所选日期',
-          variant: this.tab === 'today' ? 'primary' : 'ghost',
-          block: true,
-          onTap: (): void =>
-          {
-            this.tab = 'today';
-            this.reload();
-          }
-        })
+        this.Destination('today', '全部', '所选日期')
       }
       .layoutWeight(1)
       Column()
       {
-        ActionButton({
-          label: '未完成',
-          spokenLabel: this.tab === 'pending' ? '未完成，已选中' : '未完成，所有日期',
-          variant: this.tab === 'pending' ? 'primary' : 'ghost',
-          block: true,
-          onTap: (): void =>
-          {
-            this.tab = 'pending';
-            this.showDatePicker = false;
-            this.reload();
-          }
-        })
+        this.Destination('pending', '未完成', '所有日期')
       }
       .layoutWeight(1)
       Column()
       {
-        ActionButton({
-          label: '时间线',
-          spokenLabel: this.tab === 'timeline' ? '时间线，已选中' : '时间线，所有日期',
-          variant: this.tab === 'timeline' ? 'primary' : 'ghost',
-          block: true,
-          onTap: (): void => this.openTimeline('')
-        })
+        this.Destination('timeline', '时间线', '所有日期')
       }
       .layoutWeight(1)
     }
     .width('100%')
     .padding(SPACING.xs)
-    .borderRadius(RADIUS.md)
-    .backgroundColor($r('app.color.control_fill'))
+    .borderRadius(CORNER.panel)
+    .backgroundColor($r('app.color.surface'))
+    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
   }
 
-  /** 紧凑屏底部主操作：全宽（紧凑屏跳编辑页）。 */
   @Builder
-  PrimaryAction() {
-    Button('新建')
-      .width('100%')
-      .height(PRIMARY_HEIGHT)
-      .fontSize(FONT.body)
-      .fontWeight(FontWeight.Medium)
-      .backgroundColor($r('app.color.brand_solid'))
-      .fontColor($r('app.color.text_inverse'))
-      .borderRadius(RADIUS.md)
-      .accessibilityText(this.tab === 'timeline' ? '在当前时间线新建日程' : '新建日程')
-      .onClick(() => this.onNewTap())
-  }
-
-  /** 宽屏左栏的工具按钮：固定 240vp 左对齐（宽屏下右栏直接变编辑表单）。 */
-  @Builder
-  SidebarAction() {
-    Button('新建')
-      .width(SIDEBAR_ACTION_WIDTH)
-      .height(PRIMARY_HEIGHT)
-      .fontSize(FONT.body)
-      .fontWeight(FontWeight.Medium)
-      .backgroundColor($r('app.color.brand_solid'))
-      .fontColor($r('app.color.text_inverse'))
-      .borderRadius(RADIUS.md)
-      .accessibilityText(this.tab === 'timeline' ? '在当前时间线新建日程' : '新建日程')
-      .onClick(() => this.onNewTap())
-  }
-
-  /** 汇总操作与标题同排，长内容独立滚动，避免挤占日程列表。 */
-  @Builder
-  SummaryCard() {
-    Scroll()
+  NavigationRail()
+  {
+    Column({ space: SPACING.sm })
     {
-      Column({ space: SPACING.xs })
+      this.Destination('today', '全部', '所选日期')
+      this.Destination('pending', '未完成', '所有日期')
+      this.Destination('timeline', '时间线', '所有日期')
+    }
+    .width(NAV_RAIL_WIDTH)
+    .height('100%')
+    .padding(SPACING.sm)
+    .backgroundColor($r('app.color.surface'))
+    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+    .borderRadius(CORNER.panel)
+  }
+
+  @Builder
+  PrimaryAction()
+  {
+    Button('新建')
+      .width(CREATE_WIDTH)
+      .height(TOUCH_MIN)
+      .fontSize(TYPE.body)
+      .fontWeight(FontWeight.Bold)
+      .backgroundColor($r('app.color.brand_solid'))
+      .fontColor($r('app.color.text_inverse'))
+      .borderRadius(CORNER.control)
+      .accessibilityText(this.tab === 'timeline' ? '在当前时间线新建日程' : '新建日程')
+      .onClick(() => this.onNewTap())
+  }
+
+  /** 只显示当日汇总预览，完整内容通过查看全部打开。 */
+  @Builder
+  SummaryCard()
+  {
+    Column({ space: SPACING.xs })
+    {
+      if (this.aiBusy)
       {
-        if (this.records.length === 0)
-        {
-          Text(this.statusText.indexOf('失败') >= 0 ? this.statusText : this.emptyCopy())
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .fontColor($r('app.color.text_secondary'))
-            .width('100%')
-            .textAlign(TextAlign.Center)
-            .padding({ top: SPACING.sm, bottom: SPACING.sm })
-        }
-        else if (this.aiBusy)
-        {
-          LoadingState({
-            title: loadingText('AI 汇总'),
-            detail: '正在请求模型，可随时停止等待',
-            progress: -1,
-            compact: true,
-            onCancel: (): void =>
-            {
-              this.cancelAiWait();
-            }
-          })
-        }
-        else if (this.summaryError.length > 0)
-        {
-          ErrorState({
-            what: 'AI 汇总失败',
-            why: redactSecrets(this.summaryError),
-            next: '检查设置页的 AI Key / 服务是否可用后重试',
-            diagnostics: this.aiDiagnostics(),
-            compact: true,
-            onRetry: (): void =>
-            {
-              this.generateSummary();
-            },
-            onOpenSettings: null
-          })
-        }
-        else if (!this.hasSummary())
-        {
-          EmptyState({
-            compact: true,
-            title: this.isToday() ? '✨ 今日汇总' : '✨ 当日汇总',
-            detail: '',
-            actionLabel: '生成汇总',
-            onAction: (): void =>
-            {
-              this.generateSummary();
-            }
-          })
-        }
-        else
-        {
-          Row({ space: SPACING.xs })
+        LoadingState({
+          title: loadingText('AI 汇总'),
+          detail: '正在汇总所选日期的日程',
+          progress: -1,
+          compact: true,
+          onCancel: (): void => this.cancelAiWait()
+        })
+      }
+      else if (this.summaryError.length > 0)
+      {
+        ErrorState({
+          what: 'AI 汇总失败',
+          why: redactSecrets(this.summaryError),
+          next: '检查设置中的 AI 密钥和网络连接后重试',
+          diagnostics: this.aiDiagnostics(),
+          compact: true,
+          onRetry: (): void =>
           {
-            Column()
-            {
-              Text(this.isToday() ? '✨ 今日汇总' : '✨ 当日汇总')
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontSize(FONT.caption)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.brand'))
-              Text(`更新于 ${this.summaryUpdatedAt}`)
-                .fontSize(FONT.caption)
-                .fontColor($r('app.color.text_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-            ActionButton({
-              label: '查看全部',
-              spokenLabel: '查看全部汇总，' + this.summaryPointTotal.toString() + ' 条要点',
-              variant: 'ghost',
-              onTap: (): void =>
-              {
-                this.aiResultVisible = true;
-              }
-            })
-            ActionButton({
-              label: 'AI 汇总',
-              variant: 'ghost',
-              actionEnabled: !this.aiBusy,
-              disabledReason: 'AI 汇总正在生成，请稍候',
-              busy: this.aiBusy,
-              onTap: (): void =>
-              {
-                this.generateSummary();
-              }
-            })
+            this.generateSummary();
+          },
+          onOpenSettings: null
+        })
+      }
+      else if (!this.hasSummary())
+      {
+        EmptyState({
+          compact: true,
+          title: this.isToday() ? '今日 AI 汇总' : '当日 AI 汇总',
+          detail: '',
+          actionLabel: '生成汇总',
+          onAction: (): void =>
+          {
+            this.generateSummary();
           }
-          .width('100%')
+        })
+        Text('生成时会将当天日程文本发送给已配置的 AI 服务。')
+          .fontSize(TYPE.meta)
+          .lineHeight(LEADING.meta)
+          .fontColor($r('app.color.text_secondary'))
+      }
+      else
+      {
+        Row({ space: SPACING.sm })
+        {
+          Column()
+          {
+            Text(this.isToday() ? '今日 AI 汇总' : '当日 AI 汇总')
+              .fontSize(TYPE.label)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.accent'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(`更新于 ${this.summaryUpdatedAt}`)
+              .fontSize(TYPE.meta)
+              .fontColor($r('app.color.text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          ActionButton({
+            label: '更新汇总',
+            variant: 'ghost',
+            onTap: (): void =>
+            {
+              this.generateSummary();
+            }
+          })
+        }
+        .width('100%')
+        Row({ space: SPACING.sm })
+        {
           Column({ space: SPACING.xs })
           {
             Text(this.summaryHeadline)
-              .fontSize(FONT.body)
-              .lineHeight(LINE_HEIGHT.body)
+              .fontSize(TYPE.body)
+              .lineHeight(LEADING.body)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-              .textAlign(TextAlign.Start)
-            ForEach(
-              this.summaryPoints,
-              (item: string) =>
-              {
-                Text(`· ${item}`)
-                  .fontSize(FONT.caption)
-                  .lineHeight(LINE_HEIGHT.caption)
-                  .fontColor($r('app.color.text_secondary'))
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                  .textAlign(TextAlign.Start)
-              },
-              (item: string, index: number) => `point-${index}-${item}`
-            )
+            if (this.summaryPoints.length > 0)
+            {
+              Text(this.summaryPoints[0])
+                .fontSize(TYPE.meta)
+                .fontColor($r('app.color.text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
           }
-          .width('100%')
+          .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
-          .onClick(() =>
-          {
-            this.aiResultVisible = true;
-          })
+          Text('查看全部 ›')
+            .fontSize(TYPE.label)
+            .fontColor($r('app.color.accent'))
         }
+        .width('100%')
+        .padding({ top: SPACING.sm, bottom: SPACING.xs })
+        .constraintSize({ minHeight: TOUCH_MIN })
+        .border({ width: { top: DIVIDER }, color: $r('app.color.section_stroke') })
+        .accessibilityGroup(true)
+        .accessibilityText(this.summaryHeadline + '，查看全部 ' + this.summaryPointTotal.toString() + ' 条要点')
+        .onClick(() =>
+        {
+          this.batchResult = '';
+          this.aiResultVisible = true;
+        })
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-      .padding({ left: SPACING.sm, right: SPACING.sm })
-      .backgroundColor($r('app.color.control_fill_alt'))
-      .borderRadius(RADIUS.md)
     }
     .width('100%')
-    .constraintSize({ maxHeight: this.masterDetail ? SUMMARY_BOX_MAX_HEIGHT : SUMMARY_COMPACT_MAX_HEIGHT })
-    .scrollBar(BarState.Auto)
-    .align(Alignment.TopStart)
+    .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.xs, bottom: SPACING.xs })
+    .backgroundColor($r('app.color.accent_soft'))
+    .borderRadius(CORNER.panel)
   }
 
   // ------------------------------------------------------------------ 搜索 / 筛选 / 撤销（UI）
@@ -1673,15 +1791,16 @@ export struct SchedulePane {
   SearchFilterBar() {
     Column({ space: SPACING.sm }) {
       Row({ space: SPACING.sm }) {
-        TextInput({ text: this.queryText, placeholder: '搜索标题、正文、作者' })
+        TextInput({ text: this.queryText, placeholder: '搜索日程或作者' })
           .accessibilityText('搜索日程')
           .fontColor($r('app.color.text_primary'))
           .placeholderColor($r('app.color.text_secondary'))
-          .fontSize(FONT.body)
-          .placeholderFont({ size: FONT.caption })
+          .fontSize(TYPE.body)
+          .placeholderFont({ size: TYPE.meta })
           .height(TOUCH_MIN)
-          .backgroundColor($r('app.color.field_fill'))
-          .borderRadius(RADIUS.sm)
+          .backgroundColor($r('app.color.surface'))
+          .borderRadius(CORNER.control)
+          .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
           .padding({ left: SPACING.md, right: SPACING.md })
           .layoutWeight(1)
           .onChange((value: string) => {
@@ -1689,20 +1808,21 @@ export struct SchedulePane {
           })
         if (this.authorChips.length > 0)
         {
-          Text(this.authorFilter.length > 0 ? this.authorFilter : '作者')
+          Text(this.authorFilter.length > 0 ? this.authorFilter : (this.showAuthors ? '收起' : '作者 ▾'))
             .constraintSize({ minWidth: TOUCH_MIN, maxWidth: '27%' })
             .height(TOUCH_MIN)
             .maxLines(1)
-            .fontSize(FONT.caption)
+            .fontSize(TYPE.label)
             .fontColor($r('app.color.brand'))
             .fontWeight(FontWeight.Medium)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .textAlign(TextAlign.Center)
             .padding({ left: SPACING.sm, right: SPACING.sm })
             .backgroundColor(this.authorFilter.length > 0 || this.showAuthors
-              ? $r('app.color.brand_soft') : $r('app.color.control_fill'))
-            .borderRadius(RADIUS.sm)
-            .accessibilityText('筛选作者 ' + this.authorFilter)
+              ? $r('app.color.brand_soft') : $r('app.color.surface'))
+            .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+            .borderRadius(CORNER.control)
+            .accessibilityText((this.showAuthors ? '收起作者筛选 ' : '筛选作者 ') + this.authorFilter)
             .onClick(() =>
             {
               this.showAuthors = !this.showAuthors;
@@ -1763,61 +1883,22 @@ export struct SchedulePane {
     .alignItems(HorizontalAlign.Start)
   }
 
-  /**
-   * 空态文案：有搜索词 → 「没有匹配「xxx」的日程」+ 清空；只有筛选 → 「没有符合筛选条件的日程」+ 清空；
-   * 完全没有筛选条件时不渲染（沿用「今日汇总」块与底部「新建」表达的原有空态）。
-   */
   @Builder
-  EmptyResults() {
-    if (this.hasSearchWord) {
-      Column({ space: SPACING.sm }) {
-        Text(`没有匹配「${this.queryText.trim()}」的日程`)
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
-          .fontColor($r('app.color.text_secondary'))
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .textAlign(TextAlign.Start)
-        ActionButton({
-          label: '清空',
-          actionEnabled: true,
-          disabledReason: '',
-          busy: false,
-          variant: 'ghost',
-          block: false,
-          onTap: (): void => {
-            this.resetFilters();
-          }
-        })
-      }
-      .width('100%')
-      .padding({ top: SPACING.md })
-      .alignItems(HorizontalAlign.Start)
-    } else if (this.hasActiveFilter) {
-      Column({ space: SPACING.sm }) {
-        Text('没有符合筛选条件的日程')
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .textAlign(TextAlign.Start)
-        ActionButton({
-          label: '清空筛选',
-          actionEnabled: true,
-          disabledReason: '',
-          busy: false,
-          variant: 'ghost',
-          block: false,
-          onTap: (): void => {
-            this.resetFilters();
-          }
-        })
-      }
-      .width('100%')
-      .padding({ top: SPACING.md })
-      .alignItems(HorizontalAlign.Start)
+  EmptyResults()
+  {
+    Column({ space: SPACING.sm })
+    {
+      Text(this.hasSearchWord ? '未找到匹配的日程' : '筛选后没有日程')
+        .fontSize(TYPE.section)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+      Text('更换关键词或清空上方筛选条件')
+        .fontSize(TYPE.meta)
+        .fontColor($r('app.color.text_secondary'))
+        .textAlign(TextAlign.Center)
     }
+    .width('100%')
+    .padding(SPACING.xl)
   }
 
   /**
@@ -1865,16 +1946,16 @@ export struct SchedulePane {
   SyncStatusRow() {
     Row({ space: SPACING.xs }) {
       Text(this.syncStatus.text)
-        .fontSize(FONT.caption)
+        .fontSize(TYPE.meta)
         .lineHeight(LINE_HEIGHT.caption)
         .fontColor(this.syncStatus.state === 'synced'
-          ? $r('app.color.success')
+          ? $r('app.color.accent')
           : (this.syncStatus.state === 'failed' ? $r('app.color.danger') : $r('app.color.text_secondary')))
         .layoutWeight(1)
-        .maxLines(1)
+        .maxLines(this.syncStatus.state === 'failed' ? 2 : 1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .width('100%')
+    .layoutWeight(1)
     .constraintSize({ minHeight: LINE_HEIGHT.caption })
     .alignItems(VerticalAlign.Center)
   }
@@ -1911,36 +1992,56 @@ export struct SchedulePane {
     .scrollBar(BarState.Auto)
   }
 
-  /**
-   * tab 级空态（没有搜索/作者筛选时）：
-   * - 未完成 tab 一条都没有 → 「没有未完成的日程」；
-   * - 今日 tab 一条记录都没有 → 不在这里渲染，上方「✨ 今日汇总」块已有灰字「今天还没有日程」，避免同屏重复；
-   *   今日有记录时全部可见（已完成 + 未完成），不会再出现「当天全已完成所以列表空」的情况。
-   */
   @Builder
   TabEmpty() {
-    if (this.tab === 'pending') {
-      Text('没有未完成的日程')
-        .fontSize(FONT.body)
-        .lineHeight(LINE_HEIGHT.body)
-        .fontColor($r('app.color.text_secondary'))
-        .width('100%')
-        .textAlign(TextAlign.Start)
-        .padding({ top: SPACING.md })
-    }
-    else if (this.tab === 'timeline' && this.statusText.indexOf('失败') < 0)
+    Column({ space: SPACING.sm })
     {
-      Text('点下方「新建」，添加第一条日程')
-        .fontSize(FONT.body)
-        .fontColor($r('app.color.text_secondary'))
-        .padding({ top: SPACING.md })
+      if (this.statusText.indexOf('失败') >= 0)
+      {
+        Text('下拉刷新后再试')
+          .fontSize(TYPE.body)
+          .fontColor($r('app.color.text_secondary'))
+      }
+      else if (!this.ready)
+      {
+        Text(loadingText('日程'))
+          .fontSize(TYPE.body)
+          .fontColor($r('app.color.text_secondary'))
+      }
+      else
+      {
+        Column()
+        {
+          this.MenuSymbol(this.tab)
+        }
+        .width(PRIMARY_HEIGHT)
+        .height(PRIMARY_HEIGHT)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor($r('app.color.brand_soft'))
+        .borderRadius(CORNER.pill)
+        Text(this.tab === 'timeline' ? '这条时间线还没有日程' : this.emptyCopy())
+          .fontSize(TYPE.section)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .textAlign(TextAlign.Center)
+        Text(this.tab === 'pending' ? '切换到「全部」可查看已完成的日程' : '点下方「新建」添加日程')
+          .fontSize(TYPE.meta)
+          .fontColor($r('app.color.text_secondary'))
+          .textAlign(TextAlign.Center)
+      }
     }
+    .width('100%')
+    .padding(SPACING.xl)
   }
 
   /** 列表区：有结果渲染行；无结果时先看筛选空态，再看 tab 空态。 */
   @Builder
   RecordList() {
-    if (this.tab === 'timeline' && this.timelineId.length === 0)
+    if (!this.ready || this.statusText.indexOf('失败') >= 0)
+    {
+      this.TabEmpty()
+    }
+    else if (this.tab === 'timeline' && this.timelineId.length === 0)
     {
       TimelineChooser({
         groups: this.groups,
@@ -2049,78 +2150,21 @@ export struct SchedulePane {
     })
   }
 
-  /** 缩小窗口时上方控件可滚动，为列表与新建按钮留出空间。 */
+  /** 导航与底部操作固定，月历、筛选和汇总共用一个滚动区。 */
   @Builder
   CompactBody() {
     Column({ space: SPACING.sm })
     {
-      Scroll()
+      if (!this.bottomNavigation())
       {
-        Column({ space: SPACING.sm })
-        {
-          this.ModeTabs()
-          if (this.tab === 'today')
-          {
-            this.DateBlock()
-          }
-          if (this.tab !== 'timeline' && !this.showDatePicker)
-          {
-            this.SearchFilterBar()
-          }
-          else if (this.tab === 'timeline' && this.timelineId.length > 0)
-          {
-            this.TimelineHeader()
-          }
-          this.SyncStatusRow()
-          if (this.tab === 'today' && !this.showDatePicker)
-          {
-            this.SummaryCard()
-          }
-        }
-        .width('100%')
+        this.ModeTabs()
       }
-      .width('100%')
-      .constraintSize({ maxHeight: this.showDatePicker ? '72%' : '56%' })
-      .scrollBar(BarState.Auto)
-      .align(Alignment.TopStart)
-      Divider()
-        .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
-      Column()
-      {
-        Column() {
-          this.RefreshableList()
-        }
-        .width('100%')
-        .layoutWeight(1)
-        if (this.undoId.length > 0) {
-          this.UndoBar()
-        }
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      if (this.tab !== 'timeline' || this.timelineId.length > 0)
-      {
-        this.PrimaryAction()
-      }
-    }
-    .width('100%')
-    .padding({ bottom: SPACING.sm })
-    .height('100%')
-  }
-
-  /** 左侧浏览日程，右侧阅读或编辑当前记录。 */
-  @Builder
-  WideBody() {
-    Row({ space: SPACING.lg }) {
       Column({ space: SPACING.sm })
       {
         Scroll()
         {
           Column({ space: SPACING.sm })
           {
-            this.ModeTabs()
             if (this.tab === 'today')
             {
               this.DateBlock()
@@ -2133,8 +2177,7 @@ export struct SchedulePane {
             {
               this.TimelineHeader()
             }
-            this.SyncStatusRow()
-            if (this.tab === 'today' && !this.showDatePicker)
+            if (this.tab === 'today' && !this.showDatePicker && this.records.length > 0)
             {
               this.SummaryCard()
             }
@@ -2142,12 +2185,9 @@ export struct SchedulePane {
           .width('100%')
         }
         .width('100%')
-        .constraintSize({ maxHeight: this.showDatePicker ? '72%' : '56%' })
+        .constraintSize({ maxHeight: this.showDatePicker ? '66%' : '44%' })
         .scrollBar(BarState.Auto)
         .align(Alignment.TopStart)
-        Divider()
-          .strokeWidth(DIVIDER)
-          .color($r('app.color.divider'))
         Column()
         {
           Column() {
@@ -2155,36 +2195,135 @@ export struct SchedulePane {
           }
           .width('100%')
           .layoutWeight(1)
-          if (this.undoId.length > 0) {
+          if (this.undoId.length > 0)
+          {
             this.UndoBar()
           }
+          Row({ space: SPACING.sm })
+          {
+            this.SyncStatusRow()
+            if (this.tab !== 'timeline' || this.timelineId.length > 0)
+            {
+              this.PrimaryAction()
+            }
+          }
+          .width('100%')
+          .padding(SPACING.sm)
+          .backgroundColor($r('app.color.section_fill'))
+          .border({ width: { top: DIVIDER }, color: $r('app.color.section_stroke') })
         }
         .width('100%')
         .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-        if (this.tab !== 'timeline' || this.timelineId.length > 0)
+        .backgroundColor($r('app.color.surface'))
+        .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+        .borderRadius(CORNER.panel)
+        .clip(true)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      if (this.bottomNavigation())
+      {
+        this.ModeTabs()
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 宽屏给编辑栏保留操作空间，达到侧栏宽度后再把导航移到左侧。 */
+  @Builder
+  WideBody() {
+    Row({ space: SPACING.md })
+    {
+      if (this.railVisible())
+      {
+        this.NavigationRail()
+      }
+      Column({ space: SPACING.sm })
+      {
+        if (!this.railVisible())
         {
-          this.SidebarAction()
+          this.ModeTabs()
         }
+        Scroll()
+        {
+          Column({ space: SPACING.sm })
+          {
+            if (this.tab === 'today')
+            {
+              this.DateBlock()
+            }
+            if (this.tab !== 'timeline' && !this.showDatePicker)
+            {
+              this.SearchFilterBar()
+            }
+            else if (this.tab === 'timeline' && this.timelineId.length > 0)
+            {
+              this.TimelineHeader()
+            }
+            if (this.tab === 'today' && !this.showDatePicker && this.records.length > 0)
+            {
+              this.SummaryCard()
+            }
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: this.showDatePicker ? '66%' : '44%' })
+        .scrollBar(BarState.Auto)
+        .align(Alignment.TopStart)
+        Column()
+        {
+          Column() {
+            this.RefreshableList()
+          }
+          .width('100%')
+          .layoutWeight(1)
+          if (this.undoId.length > 0)
+          {
+            this.UndoBar()
+          }
+          Row({ space: SPACING.sm })
+          {
+            this.SyncStatusRow()
+            if (this.tab !== 'timeline' || this.timelineId.length > 0)
+            {
+              this.PrimaryAction()
+            }
+          }
+          .width('100%')
+          .padding(SPACING.sm)
+          .backgroundColor($r('app.color.section_fill'))
+          .border({ width: { top: DIVIDER }, color: $r('app.color.section_stroke') })
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .backgroundColor($r('app.color.surface'))
+        .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+        .borderRadius(CORNER.panel)
+        .clip(true)
       }
       .width(masterPaneWidth(this.contentWidth))
       .height('100%')
-      .padding({ bottom: SPACING.sm })
-      .alignItems(HorizontalAlign.Start)
 
       Divider()
         .vertical(true)
         .strokeWidth(DIVIDER)
-        .color($r('app.color.divider'))
+        .color($r('app.color.section_stroke'))
         .height('100%')
 
-      Column() {
+      Column()
+      {
         this.RightPane()
       }
       .layoutWeight(1)
       .height('100%')
       .constraintSize({ minWidth: 360 })
       .alignItems(HorizontalAlign.Center)
+      .padding(SPACING.md)
+      .backgroundColor($r('app.color.surface'))
+      .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+      .borderRadius(CORNER.panel)
     }
     .width('100%')
     .height('100%')
@@ -2196,13 +2335,14 @@ export struct SchedulePane {
   AiPanel() {
     Column({ space: SPACING.md }) {
       Row() {
-        Text('AI 汇总（可取消勾选）')
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+        Text('选择日程')
+          .layoutWeight(1)
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
-        Blank()
         ActionButton({
+          hardDisabled: this.aiBusy,
           label: this.aiSelected.length === this.aiCandidates.length ? '全不选' : '全选',
           actionEnabled: this.aiCandidates.length > 0,
           disabledReason: '没有可勾选的记录',
@@ -2224,22 +2364,36 @@ export struct SchedulePane {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
 
-      if (this.aiPanelError.length > 0) {
-        // 失败原因留在面板里（toast 会消失，这条可复读 + 带诊断 + 可重试）
-        ErrorState({
-          compact: true,
-          what: 'AI 生成失败',
-          why: redactSecrets(this.aiPanelError),
-          next: '检查设置页的 AI Key / 网络后重试',
-          diagnostics: this.aiDiagnostics(),
-          onRetry: (): void => {
-            this.runAi();
-          },
-          onOpenSettings: null
-        })
-      }
-
-      List({ space: SPACING.sm }) {
+      List({ space: SPACING.sm })
+      {
+        ListItem()
+        {
+          Text('仅发送勾选的日程文本。AI 返回后，同一份整理结果会写入每条所选日程。')
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
+            .fontColor($r('app.color.accent'))
+            .padding(SPACING.sm)
+            .backgroundColor($r('app.color.accent_soft'))
+            .borderRadius(CORNER.control)
+        }
+        if (this.aiPanelError.length > 0)
+        {
+          ListItem()
+          {
+            ErrorState({
+              compact: true,
+              what: 'AI 生成失败',
+              why: redactSecrets(this.aiPanelError),
+              next: '检查设置中的 AI 密钥和网络连接后重试',
+              diagnostics: this.aiDiagnostics(),
+              onRetry: (): void =>
+              {
+                this.runAi();
+              },
+              onOpenSettings: null
+            })
+          }
+        }
         ForEach(
           this.aiCandidates,
           (item: ScheduleRecord) => {
@@ -2247,6 +2401,8 @@ export struct SchedulePane {
               Row({ space: SPACING.sm }) {
                 Checkbox({ name: `ai-${item.id}` })
                   .select(this.isAiSelected(item.id))
+                  .enabled(!this.aiBusy)
+                  .accessibilityText(item.title.length > 0 ? item.title : '未命名日程')
                   .selectedColor($r('app.color.brand'))
                   .width(TOUCH_MIN)
                   .height(TOUCH_MIN)
@@ -2309,6 +2465,7 @@ export struct SchedulePane {
           .onClick(() => {
             this.showAiPanel = false;
           })
+          .enabled(!this.aiBusy)
         Column() {
           ActionButton({
             label: '开始汇总',
@@ -2327,17 +2484,18 @@ export struct SchedulePane {
       .width('100%')
 
       if (this.aiBusy) {
-        Text('正在调用 DeepSeek，请稍候…')
+        Text('正在整理已选日程…')
           .fontSize(FONT.caption)
           .lineHeight(LINE_HEIGHT.caption)
           .fontColor($r('app.color.brand'))
       }
     }
     .width('92%')
-    .height('70%')
+    .height('88%')
+    .constraintSize({ maxWidth: 680, maxHeight: 720 })
     .padding(SPACING.lg)
     .backgroundColor($r('app.color.surface'))
-    .borderRadius(RADIUS.md)
+    .borderRadius(CORNER.panel)
   }
 
   /** AI 结果面板。 */
@@ -2345,14 +2503,14 @@ export struct SchedulePane {
   AiResultPanel() {
     Column({ space: SPACING.md }) {
       Row() {
-        Text('AI 整理结果')
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+        Text(this.batchResult.length > 0 ? '批量整理' : '每日汇总')
+          .layoutWeight(1)
+          .fontSize(TYPE.section)
+          .lineHeight(LEADING.section)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
-        Blank()
         ActionButton({
-          label: '重选',
+          label: this.batchResult.length > 0 ? '重选' : '批量整理',
           actionEnabled: true,
           disabledReason: '',
           busy: false,
@@ -2379,9 +2537,10 @@ export struct SchedulePane {
       .width('100%')
 
       Scroll() {
-        Text(this.aiResultText)
-          .fontSize(FONT.body)
-          .lineHeight(LINE_HEIGHT.body)
+        Text(this.batchResult.length > 0 ? this.batchResult : this.aiResultText)
+          .fontSize(TYPE.body)
+          .lineHeight(LEADING.body)
+          .copyOption(CopyOptions.LocalDevice)
           .fontColor($r('app.color.text_primary'))
           .width('100%')
           .textAlign(TextAlign.Start)
@@ -2389,17 +2548,18 @@ export struct SchedulePane {
       .layoutWeight(1)
       .width('100%')
 
-      Text('结果已写入各条记录的 ai_structured，原始识别文本 ocr_text 保持不变')
+      Text(this.batchResult.length > 0 ? '整理结果已保存到所选日程，识别原文已保留。' : '每日汇总独立保存。批量整理可将结果写入所选日程。')
         .fontSize(FONT.caption)
         .lineHeight(LINE_HEIGHT.caption)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
     }
     .width('92%')
-    .height('70%')
+    .height('88%')
+    .constraintSize({ maxWidth: 680, maxHeight: 720 })
     .padding(SPACING.lg)
     .backgroundColor($r('app.color.surface'))
-    .borderRadius(RADIUS.md)
+    .borderRadius(CORNER.panel)
   }
 
   build() {
