@@ -1850,7 +1850,7 @@ struct Handwriting {
         // 横屏用 RADIUS.sm（与 rail 其它控件一致）；竖屏保持 Button 默认的胶囊圆角（= 高度的一半）
         .borderRadius(layout === LAYOUT_RAIL ? RADIUS.sm : this.itemSize() / 2)
         .fontSize(this.toolbarFontSize())
-        .backgroundColor($r('app.color.brand'))
+        .backgroundColor($r('app.color.brand_solid'))
         .fontColor(Color.White)
         .enabled(!this.busy)
         .flexShrink(0)
@@ -2965,7 +2965,7 @@ struct Handwriting {
             .layoutWeight(1)
             .height(TOUCH_MIN)
             .fontSize(FONT.body)
-            .backgroundColor($r('app.color.danger'))
+            .backgroundColor($r('app.color.danger_solid'))
             .fontColor($r('app.color.text_inverse'))
             .onClick(() => {
               this.confirmDelete();
@@ -3004,7 +3004,7 @@ struct Handwriting {
           .width('100%')
           .height(TOUCH_MIN)
           .fontSize(FONT.body)
-          .backgroundColor($r('app.color.brand'))
+          .backgroundColor($r('app.color.brand_solid'))
           .fontColor($r('app.color.text_inverse'))
           .onClick(() => {
             this.markTipShown();

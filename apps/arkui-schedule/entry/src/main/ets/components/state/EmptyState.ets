@@ -73,8 +73,36 @@ export struct EmptyState {
     }
   }
 
-  build() {
-    Column({ space: this.compact ? SPACING.xs : SPACING.sm }) {
+  build()
+  {
+    if (this.compact && this.showAction && this.detail.length === 0)
+    {
+      Row({ space: SPACING.sm })
+      {
+        Text(this.titleText())
+          .fontSize(FONT.caption)
+          .fontColor($r('app.color.text_secondary'))
+          .layoutWeight(1)
+        ActionButton({
+          label: this.actionText(),
+          variant: 'ghost',
+          onTap: (): void => this.invokeAction()
+        })
+      }
+      .alignItems(VerticalAlign.Center)
+      .width('100%')
+    }
+    else
+    {
+      this.StackedState()
+    }
+  }
+
+  @Builder
+  StackedState()
+  {
+    Column({ space: this.compact ? SPACING.xs : SPACING.sm })
+    {
       this.TitleLine()
       this.DetailLine()
       if (this.showAction) {

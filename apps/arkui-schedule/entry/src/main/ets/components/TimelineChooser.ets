@@ -50,26 +50,45 @@ export struct TimelineChooser
     }
   }
 
+  private displayName(group: TimelineGroup): string
+  {
+    const duplicate = this.groups.some((item: TimelineGroup): boolean =>
+      item.id !== group.id && item.name === group.name);
+
+    return duplicate ? group.name + ' · ' + group.id.slice(0, 6) : group.name;
+  }
+
   @Builder
   Choice(group: TimelineGroup)
   {
     Row({ space: SPACING.sm })
     {
-      Text(group.name)
+      Column()
+      {
+      }
+      .height(SPACING.xl)
+      .width(SPACING.xs)
+      .borderRadius(RADIUS.sm)
+      .backgroundColor(group.id === this.selectedId ? $r('app.color.brand') : $r('app.color.selection_stroke'))
+      Text(this.displayName(group))
         .fontSize(FONT.body)
+        .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(group.id === this.selectedId ? '已选' : '›')
-        .fontSize(FONT.body)
+      Text(group.id === this.selectedId ? '已选' : (this.allowClear ? '选择' : '查看'))
+        .fontSize(FONT.caption)
+        .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.brand'))
     }
     .width('100%')
-    .constraintSize({ minHeight: TOUCH_MIN })
+    .constraintSize({ minHeight: TOUCH_MIN + SPACING.sm })
     .padding({ left: SPACING.sm, right: SPACING.sm })
     .backgroundColor(group.id === this.selectedId ? $r('app.color.brand_soft') : $r('app.color.surface'))
     .borderRadius(RADIUS.sm)
+    .accessibilityGroup(true)
+    .accessibilityText(this.displayName(group) + (group.id === this.selectedId ? '，已选' : ''))
     .onClick(() => this.onSelect(group.id))
   }
 
@@ -79,12 +98,15 @@ export struct TimelineChooser
     {
       Row({ space: SPACING.sm })
       {
-        TextInput({ text: this.query, placeholder: '搜索或输入新名称' })
+        TextInput({ text: this.query, placeholder: '搜索或新建时间线' })
           .layoutWeight(1)
           .height(TOUCH_MIN)
           .fontSize(FONT.body)
           .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.control_fill'))
+          .backgroundColor($r('app.color.field_fill'))
+          .borderRadius(RADIUS.sm)
+          .placeholderColor($r('app.color.text_secondary'))
+          .accessibilityText('时间线名称')
           .onChange((text: string): void =>
           {
             this.query = text;
@@ -104,7 +126,7 @@ export struct TimelineChooser
           .fontSize(FONT.caption)
           .fontColor($r('app.color.danger'))
       }
-      if (this.allowClear)
+      if (this.allowClear && this.selectedId.length > 0)
       {
         ActionButton({
           label: '不关联时间线',
@@ -118,6 +140,13 @@ export struct TimelineChooser
           .fontSize(FONT.caption)
           .fontColor($r('app.color.text_secondary'))
           .padding(SPACING.sm)
+      }
+      if (!this.allowClear && this.matches().length > 0)
+      {
+        Text((this.query.trim().length > 0 ? '匹配 ' : '共 ') + this.matches().length + ' 条时间线')
+          .fontSize(FONT.caption)
+          .fontColor($r('app.color.text_secondary'))
+          .padding({ top: SPACING.sm, bottom: SPACING.xs })
       }
       List({ space: SPACING.xs })
       {

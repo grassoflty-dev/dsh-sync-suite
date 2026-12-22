@@ -85,3 +85,21 @@ Set-Location apps/arkui-schedule
 ```
 
 宿主公共逻辑在 `packages/schedule-core`，日期和日程算法直接来自平板源码。修改后运行 `pnpm build` 生成两个独立插件的运行文件。测试使用临时本地仓库，模拟推送并用本地 fetch 校验提交，不访问用户仓库。HarmonyOS 构建需要安装 DevEco Studio。
+
+### Android 调试包
+
+Android 沿用同一份 ArkTS 日程、时间线、Git 同步、AI 汇总和备份代码。新增手写与 OCR 识别只在鸿蒙启用。调试版面向 ARM64 设备，最低 Android 8.0（API 26），目标 API 33。使用 Android 本地调试证书签名，仅供本机测试。系统自动备份已关闭，应用内日程导入导出仍保留。
+
+使用安装了 ArkUI-X SDK 26、Android SDK 33、Build Tools 34 和 JDK 17 的开发环境。切换平台会改写构建配置，请在独立的源码副本中操作，先核对本机 SDK 路径和 ACE 配置。以下命令从副本的 `apps/arkui-schedule` 目录执行。
+
+```powershell
+New-Item -ItemType Directory -Force .arkui-x/ios/arkui-x/entry, .arkui-x/ios/arkui-x/entry_test
+node tools/set-build-mode.mjs --mode arkui-x
+ace build apk --debug
+$apk = '.arkui-x/android/app/build/outputs/apk/debug/app-debug.apk'
+node tools/verify-hap.mjs --apk $apk
+& "$env:ANDROID_HOME/build-tools/34.0.0/apksigner.bat" verify --verbose $apk
+& "$env:ANDROID_HOME/build-tools/34.0.0/aapt.exe" dump badging $apk
+```
+
+ACE 在编译失败后也可能返回退出码 0。交付前须确认日志含 `APK file built successfully`，并核对产物的签名、版本和平台库。

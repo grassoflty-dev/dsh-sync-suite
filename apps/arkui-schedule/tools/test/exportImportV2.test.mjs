@@ -21,6 +21,8 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -844,6 +846,46 @@ describe('源码级：v2 落点只经原子写、不碰 devices、UI flag-gated'
 });
 
 describe('mod-ui-drop-backup：完整包仍是唯一导入导出入口的一部分', () => {
+  test('备份复用首页的桥，未就绪时能重试，且保留媒体字节', async () =>
+  {
+    const source = SETTINGS.slice(SETTINGS.indexOf('class SettingsZipBridge'), SETTINGS.indexOf('@Entry'));
+    const js = ts.transpile(source, { target: ts.ScriptTarget.ES2021 });
+    const bytes = new Uint8Array([0, 127, 255]);
+    const entry = { name: '2026-11-19/' + FILE_1, bytes };
+    const archive = 'media.zip';
+    const written = new Map();
+    let service = null;
+    const syncController = { readyService: () => service };
+    const bridge = runInNewContext(js + '\nnew SettingsZipBridge()', { syncController });
+
+    assert.doesNotMatch(SETTINGS, /new (?:webview\.WebviewController|GitSyncService)\(/);
+    assert.equal(SETTINGS.match(/new SettingsZipBridge\(\)/g)?.length, 2);
+    await assert.rejects(bridge.zipWriteBundle(archive, []), /请稍后重试/);
+    await assert.rejects(bridge.zipRead(archive, entry.name), /请稍后重试/);
+    service =
+    {
+      async zipWriteBundle(path, entries)
+      {
+        assert.equal(path, archive);
+        for (const item of entries)
+        {
+          written.set(item.name, item.bytes);
+        }
+
+        return { entries: entries.length };
+      },
+      async zipRead(path, name)
+      {
+        assert.equal(path, archive);
+
+        return written.get(name) ?? null;
+      }
+    };
+    assert.equal((await bridge.zipWriteBundle(archive, [entry])).entries, 1);
+    assert.deepEqual(await bridge.zipRead(archive, entry.name), bytes);
+    assert.equal(await bridge.zipRead(archive, 'missing.jpg'), null);
+  });
+
   test('面板不渲染备份节；设置页主流程直接接线完整包导出 / 试算 / 确认', () => {
     // 注释里允许说明「已删除备份节」，只检查可执行源码里的残留。
     const code = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');

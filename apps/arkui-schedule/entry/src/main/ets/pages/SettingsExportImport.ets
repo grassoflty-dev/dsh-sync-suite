@@ -12,7 +12,6 @@
  * - 只写日程文件与 AppStorage 的导出/导入时刻，不碰 `settingsStore` 的配置键。
  */
 import { promptAction, router } from '@kit.ArkUI';
-import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { nowIso } from '../common/date';
@@ -21,6 +20,7 @@ import { FONT, RADIUS, SPACING } from '../common/uiTokens';
 import { settingsStore } from '../services/settingsStore';
 import { describeError, scheduleStore } from '../services/scheduleStore';
 import { GitSyncService } from '../services/GitSyncService';
+import { syncController } from '../services/syncController';
 import type { ZipWriteBundleInput } from '../services/GitSyncService';
 import {
   applyPlan,
@@ -61,28 +61,40 @@ import { timelineWriteStore } from '../services/timelineWriteStore';
 import { PageLayout } from '../components/PageLayout';
 import { DataSection } from '../components/settings/DataSection';
 
-/**
- * exportService 与 GitSyncService 之间的显式适配器（ArkTS 禁止结构化类型，不能直接把
- * GitSyncService 当 V2ZipBridge 用）。只做参数形状转换，不含任何 IO 决策。
- */
-class SettingsZipBridge implements V2ZipBridge {
-  private service: GitSyncService;
+class SettingsZipBridge implements V2ZipBridge
+{
+  /** 实际读写压缩包时再取首页绑定的桥，兼容无需媒体的旧格式导入。 */
+  private requireService(): GitSyncService
+  {
+    const service: GitSyncService | null = syncController.readyService();
 
-  constructor(service: GitSyncService) {
-    this.service = service;
+    if (service === null)
+    {
+      throw new Error('备份服务尚未就绪，请稍后重试');
+    }
+
+    return service;
   }
 
-  zipWriteBundle(archivePath: string, entries: V2ZipEntry[]): Promise<V2ZipWriteResult> {
+  async zipWriteBundle(archivePath: string, entries: V2ZipEntry[]): Promise<V2ZipWriteResult>
+  {
+    const service: GitSyncService = this.requireService();
     const inputs: ZipWriteBundleInput[] = [];
-    for (const entry of entries) {
+
+    for (const entry of entries)
+    {
       const input: ZipWriteBundleInput = { name: entry.name, bytes: entry.bytes };
+
       inputs.push(input);
     }
-    return this.service.zipWriteBundle(archivePath, inputs);
+
+    return service.zipWriteBundle(archivePath, inputs);
   }
 
-  zipRead(archivePath: string, entryName: string): Promise<Uint8Array | null> {
-    return this.service.zipRead(archivePath, entryName);
+  async zipRead(archivePath: string, entryName: string): Promise<Uint8Array | null>
+  {
+
+    return this.requireService().zipRead(archivePath, entryName);
   }
 }
 
@@ -94,8 +106,6 @@ struct SettingsExportImport {
   @State ready: boolean = false;
 
   private disposed: boolean = false;
-  private gitController: webview.WebviewController = new webview.WebviewController();
-  private sync: GitSyncService = new GitSyncService(this.gitController);
   private pageScroller: Scroller = new Scroller();
 
   /**
@@ -158,7 +168,7 @@ struct SettingsExportImport {
       to: request.toText
     };
     try {
-      const zip: V2ZipBridge = new SettingsZipBridge(this.sync);
+      const zip: V2ZipBridge = new SettingsZipBridge();
       const result: V2ExportResult = await exportV2Timeline(input, zip);
       if (this.disposed) {
         return;
@@ -378,7 +388,7 @@ struct SettingsExportImport {
         this.exportImport = withPanelMessage(this.exportImport, '已取消导入（本机记录没有任何改动）', false);
         return;
       }
-      const zip: V2ZipBridge = new SettingsZipBridge(this.sync);
+      const zip: V2ZipBridge = new SettingsZipBridge();
       const result: V2ApplyResult = await applyV2Import(plan, this.pendingV2BundleDir, zip);
       if (this.disposed) {
         return;
@@ -441,7 +451,7 @@ struct SettingsExportImport {
       .width('100%')
       .height(48)
       .fontSize(FONT.body)
-      .backgroundColor($r('app.color.brand'))
+      .backgroundColor($r('app.color.brand_solid'))
       .fontColor($r('app.color.text_inverse'))
       .borderRadius(RADIUS.sm)
       .enabled(this.ready)

@@ -6,19 +6,19 @@
     },
     {
       "name": "canvas",
-      "value": "#000000"
+      "value": "#10141B"
     },
     {
       "name": "page_background",
-      "value": "#000000"
+      "value": "#10141B"
     },
     {
       "name": "surface",
-      "value": "#16181A"
+      "value": "#171E28"
     },
     {
       "name": "surface_raised",
-      "value": "#1F2226"
+      "value": "#1C2532"
     },
     {
       "name": "control_fill",
@@ -30,31 +30,35 @@
     },
     {
       "name": "field_fill",
-      "value": "#262A2E"
+      "value": "#242F40"
     },
     {
       "name": "brand",
-      "value": "#3B82F6"
+      "value": "#A9CAFF"
+    },
+    {
+      "name": "brand_solid",
+      "value": "#205CC7"
     },
     {
       "name": "brand_soft",
-      "value": "#14304D"
+      "value": "#1D385C"
     },
     {
       "name": "selection_fill",
-      "value": "#14304D"
+      "value": "#1D385C"
     },
     {
       "name": "selection_stroke",
-      "value": "#4D9FFF"
+      "value": "#93BFFF"
     },
     {
       "name": "text_primary",
-      "value": "#E6E8EA"
+      "value": "#F3F6FE"
     },
     {
       "name": "text_secondary",
-      "value": "#99E6E8EA"
+      "value": "#BBC8D9"
     },
     {
       "name": "text_inverse",
@@ -62,19 +66,23 @@
     },
     {
       "name": "divider",
-      "value": "#33E6E8EA"
+      "value": "#303F53"
     },
     {
       "name": "border",
-      "value": "#3A3F45"
+      "value": "#4D617A"
     },
     {
       "name": "grid_line",
-      "value": "#6B7480"
+      "value": "#758193"
     },
     {
       "name": "danger",
       "value": "#FF6B5E"
+    },
+    {
+      "name": "danger_solid",
+      "value": "#AD3028"
     },
     {
       "name": "warning",

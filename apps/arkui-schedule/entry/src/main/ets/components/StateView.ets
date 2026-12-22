@@ -125,7 +125,7 @@ export struct StateView {
 
   /** 按钮背景：错误态用 `brand_soft`（次要动作），空态主操作直接用 `brand`。 */
   private actionBackground(): Resource {
-    return this.isError() ? $r('app.color.brand_soft') : $r('app.color.brand');
+    return this.isError() ? $r('app.color.brand_soft') : $r('app.color.brand_solid');
   }
 
   /** 按钮文字色：与背景配对（`brand` 底用 `text_inverse`）。 */

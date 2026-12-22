@@ -269,6 +269,7 @@ test('HSS-06 Home 拥有 proven pages/Index 桥接线：GitBridgeHost + ensureSt
   assert.match(build, /\.hitTestBehavior\(HitTestMode\.None\)/)
 
   const ready = memberBody(HOME, 'onBridgeReady')
+  assert.match(ready, /await settingsStore\.init\([^]*?await syncController\.ensureStarted\(controller\)/)
   assert.ok(ready.indexOf('syncController.ensureStarted(controller)') < ready.indexOf('homeStartupSync.onBridgeReady()'),
     '必须先把内核建好，再放行启动周期（就绪顺序）')
   assert.match(ready, /homeStartupSync\.onBridgeFail\(BRIDGE_NOT_READY_REASON\)/)

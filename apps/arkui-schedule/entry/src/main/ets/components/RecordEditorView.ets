@@ -48,7 +48,7 @@ import { MEDIA_PLACEHOLDER, mediaPlaceholderLineOf } from '../model/mediaView';
 import type { MediaViewState } from '../model/mediaView';
 import { draftStore } from '../services/draftStore';
 import { loadingText, toastMsFor } from '../common/copy';
-import { DIVIDER, FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
+import { FONT, LINE_HEIGHT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { ActionButton } from './ActionButton';
 import { MonthCalendar } from './MonthCalendar';
 import { TimelineChooser, timelineLabel } from './TimelineChooser';
@@ -903,12 +903,18 @@ export struct RecordEditorView {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontSize(FONT.body)
-          .fontColor($r('app.color.text_primary'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.timelineId.length > 0 ? $r('app.color.brand') : $r('app.color.text_secondary'))
         Text(this.showTimelines ? '收起' : '选择')
           .fontSize(FONT.body)
           .fontColor($r('app.color.brand'))
       }
       .constraintSize({ minHeight: TOUCH_MIN })
+      .padding({ left: SPACING.md, right: SPACING.md })
+      .backgroundColor(this.timelineId.length > 0 ? $r('app.color.brand_soft') : $r('app.color.field_fill'))
+      .borderRadius(RADIUS.sm)
+      .accessibilityGroup(true)
+      .accessibilityText('时间线，' + timelineLabel(this.groups, this.timelineId) + (this.showTimelines ? '，收起' : '，选择'))
       .width('100%')
       .onClick(() =>
       {
@@ -947,6 +953,9 @@ export struct RecordEditorView {
         .height(TOUCH_MIN)
         .padding({ left: SPACING.md, right: SPACING.md })
         .textAlign(TextAlign.Center)
+        .fontWeight(FontWeight.Medium)
+        .backgroundColor($r('app.color.brand_soft'))
+        .borderRadius(RADIUS.sm)
         .onClick(() => this.openWritingBoard())
     }
   }
@@ -1068,11 +1077,15 @@ export struct RecordEditorView {
             this.FieldLabel('标题')
             TextInput({ text: this.title, placeholder: '例如：周三项目周会' })
               .width('100%')
-              .height(INPUT_HEIGHT)
-              .fontSize(FONT.body)
-              .backgroundColor($r('app.color.page_background'))
-              .borderRadius(RADIUS.none)
-              .padding({ left: 0, right: 0 })
+              .height(INPUT_HEIGHT + SPACING.sm)
+              .fontSize(FONT.title)
+              .fontWeight(FontWeight.Medium)
+              .accessibilityText('日程标题，必填')
+              .backgroundColor($r('app.color.field_fill'))
+              .fontColor($r('app.color.text_primary'))
+              .placeholderColor($r('app.color.text_secondary'))
+              .borderRadius(RADIUS.sm)
+              .padding(SPACING.md)
               // 纯组件属性、零新 API：仅「新建且标题未被草稿填入」时自动聚焦。
               // 不用 focusControl.requestFocus / getUIContext()——本机无 DevEco/SDK，无法验证新增 import。
               .defaultFocus(this.autoFocusTitle && this.recordId.length === 0 && this.title.trim().length === 0)
@@ -1081,9 +1094,6 @@ export struct RecordEditorView {
                 this.notifyDirty();
                 this.schedulePersist();
               })
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1136,9 +1146,6 @@ export struct RecordEditorView {
                 }
               })
             }
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1166,21 +1173,21 @@ export struct RecordEditorView {
             .width('100%')
             .alignItems(VerticalAlign.Center)
 
-            TextArea({ text: this.body, placeholder: '记录内容；手写识别结果会追加到这里' })
+            TextArea({ text: this.body, placeholder: this.handwritingAvailable ? '记录内容，也可用手写板补充' : '记录内容' })
               .width('100%')
               .height(BODY_HEIGHT)
+              .accessibilityText('日程正文')
               .fontSize(FONT.body)
-              .backgroundColor($r('app.color.page_background'))
-              .borderRadius(RADIUS.none)
-              .padding({ left: 0, right: 0 })
+              .backgroundColor($r('app.color.field_fill'))
+              .fontColor($r('app.color.text_primary'))
+              .placeholderColor($r('app.color.text_secondary'))
+              .borderRadius(RADIUS.sm)
+              .padding(SPACING.md)
               .onChange((value: string) => {
                 this.body = value;
                 this.notifyDirty();
                 this.schedulePersist();
               })
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1191,15 +1198,14 @@ export struct RecordEditorView {
               .width('100%')
               .height(INPUT_HEIGHT)
               .fontSize(FONT.body)
-              .backgroundColor($r('app.color.page_background'))
-              .borderRadius(RADIUS.none)
-              .padding({ left: 0, right: 0 })
+              .backgroundColor($r('app.color.field_fill'))
+              .fontColor($r('app.color.text_primary'))
+              .placeholderColor($r('app.color.text_secondary'))
+              .borderRadius(RADIUS.sm)
+              .padding(SPACING.md)
               .onChange((value: string) => {
                 this.author = value;
               })
-            Divider()
-              .strokeWidth(DIVIDER)
-              .color($r('app.color.divider'))
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
@@ -1215,7 +1221,8 @@ export struct RecordEditorView {
               .lineHeight(LINE_HEIGHT.caption)
               .fontColor($r('app.color.text_primary'))
             Toggle({ type: ToggleType.Switch, isOn: this.done })
-              .selectedColor($r('app.color.brand'))
+              .selectedColor($r('app.color.brand_solid'))
+              .accessibilityText(this.done ? '日程已完成' : '日程未完成')
               .onChange((isOn: boolean) => {
                 this.done = isOn;
               })
@@ -1224,8 +1231,8 @@ export struct RecordEditorView {
           .height(TOUCH_MIN + SPACING.sm)
           .alignItems(VerticalAlign.Center)
 
-          if (this.contentChanged()) {
-            Text('标题或正文变更后需要重新「AI 汇总」：本次保存会重置 AI 处理标记。')
+          if (this.contentChanged() && this.originalAiProcessed) {
+            Text('保存修改后，可重新生成 AI 汇总。')
               .fontSize(FONT.caption)
               .lineHeight(LINE_HEIGHT.caption)
               .fontColor($r('app.color.text_secondary'))
@@ -1268,8 +1275,8 @@ export struct RecordEditorView {
           Button('取消')
             .height(PRIMARY_HEIGHT)
             .fontSize(FONT.body)
-            .backgroundColor($r('app.color.brand_soft'))
-            .fontColor($r('app.color.text_secondary'))
+            .backgroundColor($r('app.color.control_fill'))
+            .fontColor($r('app.color.text_primary'))
             .borderRadius(RADIUS.sm)
             .onClick(() => {
               const handler: (() => void) | null = this.onCancel;
@@ -1282,7 +1289,8 @@ export struct RecordEditorView {
           .layoutWeight(1)
           .height(PRIMARY_HEIGHT)
           .fontSize(FONT.body)
-          .backgroundColor($r('app.color.brand'))
+          .fontWeight(FontWeight.Medium)
+          .backgroundColor($r('app.color.brand_solid'))
           .fontColor($r('app.color.text_inverse'))
           .borderRadius(RADIUS.sm)
           .enabled(!this.saving)

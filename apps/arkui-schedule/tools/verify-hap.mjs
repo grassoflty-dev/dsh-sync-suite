@@ -112,6 +112,47 @@ const fail = (message) => {
   failures.push(message)
 }
 
+function verifySchedule()
+{
+  const prefix = mode === 'android' ? 'assets/arkui-x/entry/' : ''
+  const code = entries.get(prefix + 'ets/modules.abc')?.toString('latin1') ?? ''
+  const symbols = ['SchedulePane', 'ModeTabs', 'RecordEditorView', 'TimelineChooser',
+    'timelineId', 'SummaryCard', 'SettingsZipBridge', 'GitSyncService']
+  const files = ['git-bridge.js', 'isomorphic-git.js', 'jszip.min.js', 'index.html']
+  const missing = symbols.filter(symbol => !code.includes(symbol))
+
+  for (const file of files)
+  {
+    if (!entries.get(prefix + 'resources/rawfile/git/' + file)?.length)
+    {
+      missing.push(file)
+    }
+  }
+  if (mode === 'android')
+  {
+    const libs = ['libnet_connection', 'libnet_http', 'libfile_picker', 'libpasteboard',
+      'libweb_webview', 'libfile_fs', 'libdata_preferences', 'libutil', 'libarkui_android']
+
+    for (const lib of libs)
+    {
+      if (!entries.has('lib/arm64-v8a/' + lib + '.so'))
+      {
+        missing.push(lib)
+      }
+    }
+  }
+  if (missing.length > 0)
+  {
+    fail('缺少应用组件或运行库 ' + missing.join(', '))
+  }
+  else
+  {
+    ok('包含日程、时间线、编辑、汇总、备份与 Git 桥组件')
+  }
+}
+
+verifySchedule()
+
 if (mode === 'harmony') {
   const pages = entries.get('resources/base/profile/main_pages.json')
   const forbidden = /dsh-payload|libnode\.so|node[-_]bridge|rawfile\/boot\.html/i

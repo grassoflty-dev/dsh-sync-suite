@@ -546,9 +546,22 @@ describe('对比度：错误红字 / 网格线 / 选中框 / 二维码 / 纸面'
     }
   });
 
-  test('品牌按钮上的反白字 ≥ 3:1（大字号按钮的可读底线）', () => {
-    assert.ok(contrastOf(BASE, 'text_inverse', 'brand') >= 3.0);
-    assert.ok(contrastOf(DARK, 'text_inverse', 'brand') >= 3.0);
+  test('品牌及危险操作按钮、提示、输入与选中项文字在明暗主题下均满足 4.5:1', () =>
+  {
+    for (const palette of [BASE, DARK])
+    {
+      for (const fill of ['brand_solid', 'danger_solid'])
+      {
+        assert.ok(contrastOf(palette, 'text_inverse', fill) >= 4.5, fill);
+      }
+      for (const surface of ['surface', 'canvas', 'field_fill', 'brand_soft', 'control_fill'])
+      {
+        for (const text of ['text_primary', 'text_secondary', 'brand'])
+        {
+          assert.ok(contrastOf(palette, text, surface) >= 4.5, text + ' / ' + surface);
+        }
+      }
+    }
   });
 
   test('relativeLuminance / parseHexColor 的边界', () => {

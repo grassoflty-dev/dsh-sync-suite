@@ -254,7 +254,7 @@ export struct MonthCalendar {
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .borderRadius(RADIUS.sm)
-    .backgroundColor(this.isSelected(day) ? $r('app.color.brand') : $r('app.color.surface'))
+    .backgroundColor(this.isSelected(day) ? $r('app.color.brand_solid') : $r('app.color.surface'))
     .border({
       width: this.needsTodayOutline(day) ? DIVIDER : 0,
       color: $r('app.color.brand')

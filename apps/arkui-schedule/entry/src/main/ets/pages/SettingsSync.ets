@@ -646,7 +646,7 @@ struct SettingsSync {
       .width('100%')
       .height(48)
       .fontSize(FONT.body)
-      .backgroundColor($r('app.color.brand'))
+      .backgroundColor($r('app.color.brand_solid'))
       .fontColor($r('app.color.text_inverse'))
       .borderRadius(RADIUS.sm)
       .enabled(this.ready)

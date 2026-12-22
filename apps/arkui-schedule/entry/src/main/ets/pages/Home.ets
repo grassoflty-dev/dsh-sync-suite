@@ -267,6 +267,7 @@ struct Home {
    */
   private async onBridgeReady(controller: webview.WebviewController): Promise<void> {
     try {
+      await settingsStore.init(getContext(this) as common.UIAbilityContext);
       await syncController.ensureStarted(controller);
     } catch {
       homeStartupSync.onBridgeFail(BRIDGE_NOT_READY_REASON);

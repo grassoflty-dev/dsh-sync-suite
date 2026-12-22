@@ -352,7 +352,7 @@ describe('手写板工具条：宽度自适应与不截断', () => {
     const body = builderBody('buttonCell');
     const finish = body.slice(0, body.indexOf('} else {'));
     assert.ok(/Button\(this\.busy \? '识别中' : '完成'\)/.test(finish), '完成必须是 Button（识别中文案变「识别中」）');
-    assert.ok(/\.backgroundColor\(\$r\('app\.color\.brand'\)\)/.test(finish), '完成必须品牌蓝实底');
+    assert.ok(/\.backgroundColor\(\$r\('app\.color\.brand_solid'\)\)/.test(finish), '完成必须品牌蓝实底');
     assert.ok(/\.fontColor\(Color\.White\)/.test(finish), '完成必须白字');
     assert.ok(/\.flexShrink\(0\)/.test(finish), '完成不得被压缩');
     assert.ok(/constraintSize\(\{ minWidth: FINISH_MIN_WIDTH \}\)/.test(finish), '完成最小宽必须 ≥64');

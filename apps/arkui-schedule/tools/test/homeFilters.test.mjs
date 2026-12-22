@@ -125,6 +125,37 @@ describe('首页三个标签保留各自范围，不增加完成状态开关', (
     assert.ok(MODE_TABS.includes("this.openTimeline('')"));
   });
 
+  test('双栏与单栏都限制控件区高度，小窗内保留日程列表和新建入口', () =>
+  {
+    for (const name of ['CompactBody', 'WideBody'])
+    {
+      const body = bodyFrom(INDEX, '  ' + name + '() {');
+
+      assert.ok(body.indexOf('this.ModeTabs()') < body.indexOf('this.DateBlock()'));
+      assert.match(body, /if \(this\.tab === 'today'\)\s*\{\s*this\.DateBlock\(\)/);
+      assert.ok(body.includes("maxHeight: this.showDatePicker ? '72%' : '56%'"));
+      assert.ok(body.indexOf('this.RefreshableList()') > body.indexOf('.constraintSize('));
+    }
+    assert.equal((MODE_TABS.match(/spokenLabel:/g) ?? []).length, 3);
+    assert.ok(SEARCH_BAR.includes('this.showAuthors && this.authorChips.length > 0'));
+    assert.ok(SEARCH_BAR.includes('this.queryText.length > 0 || this.authorFilter.length > 0'));
+  });
+
+  test('跨日列表保留日期，媒体与 AI 不挤占标题，操作使用可读标签', () =>
+  {
+    const path = new URL('../../entry/src/main/ets/components/RecordRow.ets', import.meta.url);
+    const row = stripComments(readFileSync(path, 'utf8'));
+
+    assert.ok(LIST_ROWS.includes("showDate: this.tab !== 'today'"));
+    assert.ok(row.includes('this.showDate && date.length === 10'));
+    assert.ok(row.includes('Text(this.recordContext())'));
+    assert.ok(row.includes('Text(this.extraInfo())'));
+    assert.ok(row.includes('TextDecorationType.LineThrough'));
+    assert.ok(row.includes('标为已完成'));
+    assert.ok(row.includes('标为未完成'));
+    assert.ok(row.includes('删除日程，'));
+  });
+
   // mod-home-drop-quick：快捷记录行整条删除后的正向守卫（替代已删除的 quickRecordUi.test.mjs 跨文件断言）。
   test('首页没有快捷记录行：组件 / builder / 在途状态 / 提示文案均已删除', () => {
     const source = readFileSync(INDEX_PATH, 'utf8');
@@ -215,10 +246,15 @@ describe('mod-home-filters-2 · tab 取数、排序与今日全量', () => {
 });
 
 describe('mod-home-filters-2 · 计数、空态与不变量', () => {
-  test('今日计数 = 当天记录总数（tab 全量），不是未完成数、不是可见列表长度', () => {
+  test('当日总数和完成进度来自同一批日程，搜索结果只影响匹配数量', () =>
+  {
+    const subtitle = bodyFrom(INDEX, 'private subtitleText(');
+
     assert.match(RELOAD, /this.tab === 'today'\s*\? this.todayCountText\(\)/);
-    assert.ok(TODAY_COUNT_TEXT.includes('`当日全部日程 ${this.records.length} 条`'),
-      '当日全部日程 N 条 = 当天记录总数');
+    assert.ok(TODAY_COUNT_TEXT.includes('this.records.length.toString()'));
+    assert.ok(TODAY_COUNT_TEXT.includes('this.records.filter((item: ScheduleRecord): boolean => item.done).length'));
+    assert.ok(TODAY_COUNT_TEXT.includes('completed.toString()'));
+    assert.ok(subtitle.includes("this.visibleRecords.length.toString() + ' 条匹配"));
     assert.equal(TODAY_COUNT_TEXT.includes('pendingCountOf'), false, '不再按未完成数计数');
     assert.equal(TODAY_COUNT_TEXT.includes('visibleRecords.length'), false, '计数不取被过滤的可见列表');
   });
@@ -231,12 +267,14 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
     assert.equal(INDEX.includes('· 共 '), false, '首页所有副标题都无「· 共 M 条」后缀');
   });
 
-  test('空态文案：今日 → 今天还没有日程；未完成 → 没有未完成的日程；旧文案已删', () => {
-    assert.ok(EMPTY_COPY.includes("this.tab === 'pending' ? '没有未完成的日程' : '今天还没有日程'"));
+  test('当日空态区分今天和其他日期，跨日未完成单独提示', () =>
+  {
+    assert.ok(EMPTY_COPY.includes("return '没有未完成的日程';"));
+    assert.ok(EMPTY_COPY.includes("this.isToday() ? '今天还没有日程' : '当天还没有日程'"));
     assert.ok(TAB_EMPTY.includes("Text('没有未完成的日程')"));
     assert.equal(TAB_EMPTY.includes('this.records.length > 0'), false, '今日不再有「全已完成所以列表空」的空态');
-    assert.ok(INDEX.includes("Text('✨ 今日汇总')"));
-    assert.ok(INDEX.includes("Text('今天还没有日程')"), '今日汇总块的今日空态灰字保留');
+    assert.ok(INDEX.includes("this.isToday() ? '✨ 今日汇总' : '✨ 当日汇总'"));
+    assert.ok(bodyFrom(INDEX, '  SummaryCard() {').includes('this.emptyCopy()'));
     assert.ok(RECORD_LIST.includes('this.TabEmpty()'));
     assert.ok(RECORD_LIST.includes('this.EmptyResults()'));
     assert.equal(INDEX.includes('所有日程都已完成'), false);
@@ -253,7 +291,7 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
         assert.ok(body.includes(piece), `${builderName} 仍须渲染 ${piece}`);
       }
       assert.ok(body.includes('this.SummaryCard()'), `${builderName} 仍须渲染今日汇总块`);
-      assert.ok(body.includes("if (this.tab === 'today') {"), `${builderName} 的汇总块必须按新 tab 名门控`);
+      assert.ok(body.includes("if (this.tab === 'today' && !this.showDatePicker)"), `${builderName} 的汇总块必须按新 tab 名门控`);
       assert.equal(body.includes('this.ChatEntries()'), false, `${builderName} 不得再渲染对话双格条（导航轨取代）`);
       const action = builderName === 'CompactBody' ? 'this.PrimaryAction()' : 'this.SidebarAction()';
       const actionAt = body.indexOf(action);

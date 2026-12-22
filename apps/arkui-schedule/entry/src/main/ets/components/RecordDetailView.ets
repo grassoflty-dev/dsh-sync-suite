@@ -322,10 +322,6 @@ export struct RecordDetailView {
       parts.push(this.author);
     }
     parts.push(this.done ? '已完成' : '未完成');
-    if (this.timelineName.length > 0)
-    {
-      parts.push(this.timelineName);
-    }
 
     return parts.join(' · ');
   }
@@ -358,7 +354,17 @@ export struct RecordDetailView {
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
         .textAlign(TextAlign.Start)
-      Text(this.body.length > 0 ? this.body : '（空）')
+      if (this.timelineName.length > 0)
+      {
+        Text('时间线 · ' + this.timelineName)
+          .fontSize(FONT.caption)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.brand'))
+          .backgroundColor($r('app.color.brand_soft'))
+          .padding({ left: SPACING.sm, right: SPACING.sm, top: SPACING.xs, bottom: SPACING.xs })
+          .borderRadius(RADIUS.sm)
+      }
+      Text(this.body.length > 0 ? this.body : '暂无正文')
         .fontSize(FONT.body)
         .lineHeight(LINE_HEIGHT.body)
         .fontColor(this.body.length > 0 ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
@@ -406,9 +412,10 @@ export struct RecordDetailView {
           .width('100%')
           .height(AI_TEXT_HEIGHT)
           .fontSize(FONT.body)
-          .backgroundColor($r('app.color.page_background'))
-          .borderRadius(RADIUS.none)
-          .padding({ left: 0, right: 0 })
+          .backgroundColor($r('app.color.field_fill'))
+          .borderRadius(RADIUS.sm)
+          .fontColor($r('app.color.text_primary'))
+          .padding(SPACING.md)
           .onChange((value: string) => {
             this.aiText = value;
           })
@@ -511,9 +518,11 @@ export struct RecordDetailView {
     Row({ space: SPACING.md }) {
       if (this.onEdit !== null) {
         Button('编辑')
+          .layoutWeight(1)
+          .fontWeight(FontWeight.Medium)
           .height(PRIMARY_HEIGHT)
           .fontSize(FONT.body)
-          .backgroundColor($r('app.color.brand'))
+          .backgroundColor($r('app.color.brand_solid'))
           .fontColor($r('app.color.text_inverse'))
           .borderRadius(RADIUS.sm)
           .onClick(() => {

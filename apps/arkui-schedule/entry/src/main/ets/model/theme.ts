@@ -67,6 +67,8 @@ export const COLOR_TOKENS: Record<string, string> = {
   field_fill: 'app.color.field_fill',
   // ---- 品牌与选中
   brand: 'app.color.brand',
+  brand_solid: 'app.color.brand_solid',
+  danger_solid: 'app.color.danger_solid',
   brand_soft: 'app.color.brand_soft',
   selection_fill: 'app.color.selection_fill',
   selection_stroke: 'app.color.selection_stroke',

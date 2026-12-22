@@ -43,6 +43,7 @@ const VARIANT_DANGER: string = 'danger';
 export struct ActionButton {
   /** 按钮文字（忙碌时组件自动加「…」）。 */
   @Prop label: string = '';
+  @Prop spokenLabel: string = '';
   /** 业务上是否可用；`false` 时仍可点，点击给出 `disabledReason`。 */
   @Prop actionEnabled: boolean = true;
   /** 不可用原因（`enabled=false` 时显示；空则回落「当前不可用，请稍后再试」）。 */
@@ -82,12 +83,12 @@ export struct ActionButton {
       return $r('app.color.control_fill');
     }
     if (this.variant === VARIANT_DANGER) {
-      return $r('app.color.danger');
+      return $r('app.color.danger_solid');
     }
     if (this.variant === VARIANT_GHOST) {
       return $r('app.color.surface');
     }
-    return this.actionEnabled ? $r('app.color.brand') : $r('app.color.brand_soft');
+    return this.actionEnabled ? $r('app.color.brand_solid') : $r('app.color.brand_soft');
   }
 
   /** 文字色：与背景配对（品牌底/危险底用反白字；`brand_soft` 底用 `brand`）。 */
@@ -136,11 +137,13 @@ export struct ActionButton {
     Button(this.displayLabel())
       .height(TOUCH_MIN)
       .fontSize(FONT.body)
+      .fontWeight(this.variant === VARIANT_PRIMARY ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.fontColor())
       .backgroundColor(this.buttonBackground())
       .borderRadius(RADIUS.sm)
       .padding({ left: SPACING.lg, right: SPACING.lg })
       .opacity(this.buttonState().opacity)
+      .accessibilityText(this.spokenLabel.length > 0 ? this.spokenLabel : this.displayLabel())
       .enabled(!this.hardDisabled)
       .onClick(() => this.handleClick())
   }
@@ -152,11 +155,13 @@ export struct ActionButton {
       Button(this.displayLabel())
         .height(TOUCH_MIN)
         .fontSize(FONT.body)
+        .fontWeight(this.variant === VARIANT_PRIMARY ? FontWeight.Medium : FontWeight.Normal)
         .fontColor(this.fontColor())
         .backgroundColor(this.buttonBackground())
         .borderRadius(RADIUS.sm)
-        .padding({ left: SPACING.lg, right: SPACING.lg })
+        .padding({ left: SPACING.xs, right: SPACING.xs })
         .opacity(this.buttonState().opacity)
+        .accessibilityText(this.spokenLabel.length > 0 ? this.spokenLabel : this.displayLabel())
         .enabled(!this.hardDisabled)
         .width('100%')
         .onClick(() => this.handleClick())

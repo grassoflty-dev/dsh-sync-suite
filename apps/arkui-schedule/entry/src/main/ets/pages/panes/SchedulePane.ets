@@ -148,14 +148,8 @@ const SIDEBAR_ACTION_WIDTH: number = 240;
 
 /** 宽屏列表最大宽度（vp）：超过后居中留白，避免单条记录横跨整个宽屏（720vp ≈ 14fp 下 45–50 字/行）。 */
 const LIST_MAX_WIDTH: number = 720;
-
-/**
- * 宽屏/横屏左栏「今日汇总」块在列表区内的高度上限（vp）。
- * 2560×1600 横屏下左栏列表区总高只有约 125vp，汇总块自然高 ~119vp：不限高会把
- * 同区的日程列表挤成 0 高（docs/VERIFICATION.md §15.12 FAILED）。宽屏（masterDetail）
- * 下封顶并允许块内滚动，保证列表区永远可见；竖屏内容宽 <840vp 时不设上限，保持原样。
- */
 const SUMMARY_BOX_MAX_HEIGHT: number = 80;
+const SUMMARY_COMPACT_MAX_HEIGHT: number = 104;
 
 /** 两位补零（本地 HH:MM 展示用）。 */
 function two(value: number): string {
@@ -189,6 +183,7 @@ export struct SchedulePane {
   @State selectedDate: string = localDateKey(new Date());
   /** 是否展开日期选择器。 */
   @State showDatePicker: boolean = false;
+  @State showAuthors: boolean = false;
   @State tab: HomeTab = 'today';
   @State timelineId: string = '';
   @State groups: TimelineGroup[] = [];
@@ -572,7 +567,7 @@ export struct SchedulePane {
     if (this.timelineId.length === 0)
     {
       this.records = [];
-      this.statusText = '';
+      this.statusText = this.groups.length.toString() + ' 条时间线 · 所有日期';
 
       return;
     }
@@ -620,9 +615,11 @@ export struct SchedulePane {
     }
   }
 
-  /** 当日全部日程 tab 的计数文案：当天记录总数（已完成 + 未完成），不再区分完成状态、无「共 N 条」后缀。 */
-  private todayCountText(): string {
-    return `当日全部日程 ${this.records.length} 条`;
+  private todayCountText(): string
+  {
+    const completed = this.records.filter((item: ScheduleRecord): boolean => item.done).length;
+
+    return this.records.length.toString() + ' 条日程 · 已完成 ' + completed.toString() + ' 条';
   }
 
   /** 跨日未完成：按日期键、再按 ts 升序；返回新数组，不改动 store 的结果。 */
@@ -639,9 +636,19 @@ export struct SchedulePane {
     return pending;
   }
 
-  /** 两个 tab 的空态文案：今日 → 「今天还没有日程」；未完成 → 「没有未完成的日程」。 */
-  private emptyCopy(): string {
-    return this.tab === 'pending' ? '没有未完成的日程' : '今天还没有日程';
+  private isToday(): boolean
+  {
+    return this.selectedDate === localDateKey(new Date());
+  }
+
+  private emptyCopy(): string
+  {
+    if (this.tab === 'pending')
+    {
+      return '没有未完成的日程';
+    }
+
+    return this.isToday() ? '今天还没有日程' : '当天还没有日程';
   }
 
   /** 刷新后如果选中的记录已不在列表里（被删/换日期）→ 右栏回空态。 */
@@ -676,14 +683,20 @@ export struct SchedulePane {
 
   /** 页头副标题：只在有统计意义（或有错误）时显示；空态文案归列表，避免两处重复。 */
   private subtitleText(): string {
-    if (this.records.length > 0 || this.statusText.indexOf('失败') >= 0) {
-      // 有筛选条件时补一句「筛选出 K 条」，让「列表比 tab 计数少」有解释
-      if (this.hasActiveFilter && this.records.length > 0) {
-        return `${this.statusText} · 筛选出 ${this.visibleRecords.length} 条`;
-      }
+    if (!this.ready || this.statusText.indexOf('失败') >= 0 || this.tab === 'timeline')
+    {
       return this.statusText;
     }
-    return '';
+    if (this.hasActiveFilter && this.records.length > 0)
+    {
+      return this.visibleRecords.length.toString() + ' 条匹配 · ' + this.records.length.toString() + ' 条日程';
+    }
+    if (this.tab === 'pending')
+    {
+      return this.records.length.toString() + ' 条未完成 · 按日期升序';
+    }
+
+    return this.records.length === 0 ? '0 条日程' : this.statusText;
   }
 
   /** 星期几（辅助信息，跟着日期走）。 */
@@ -1039,6 +1052,7 @@ export struct SchedulePane {
   /** 作者 chip：再点一次同一个 author 取消筛选。 */
   private pickAuthor(author: string): void {
     this.authorFilter = this.authorFilter === author ? '' : author;
+    this.showAuthors = false;
     this.refreshQuery();
   }
 
@@ -1046,6 +1060,7 @@ export struct SchedulePane {
   private resetFilters(): void {
     this.queryText = '';
     this.authorFilter = '';
+    this.showAuthors = false;
     this.refreshQuery();
   }
 
@@ -1280,71 +1295,75 @@ export struct SchedulePane {
 
   // ------------------------------------------------------------------ UI
 
-  /** 日期条：‹ 日期/星期 › + 今天（三处点击区都 ≥ 40vp）；展开时内嵌 MonthCalendar（月视图，替代系统三列滚轮 DatePicker）。 */
+  /** 点击日期展开 MonthCalendar 月视图，左右按钮按天切换。 */
   @Builder
   DateBlock() {
     Column({ space: SPACING.sm }) {
-      Row({ space: SPACING.sm }) {
-        ActionButton({
-          label: '‹',
-          actionEnabled: true,
-          disabledReason: '',
-          busy: false,
-          variant: 'ghost',
-          block: false,
-          onTap: (): void => {
-            this.shiftDate(-1);
+      Row({ space: SPACING.xs })
+      {
+        Row({ space: SPACING.sm })
+        {
+          Text(this.selectedDate.slice(8))
+            .width(PRIMARY_HEIGHT)
+            .height(PRIMARY_HEIGHT)
+            .fontSize(FONT.title)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.brand'))
+            .textAlign(TextAlign.Center)
+            .borderRadius(RADIUS.md)
+            .backgroundColor($r('app.color.brand_soft'))
+          Column()
+          {
+            Text(this.weekdayLabel() + (this.showDatePicker ? ' ▴' : ' ▾'))
+              .fontSize(FONT.body)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'))
+              .maxLines(1)
+            Text(this.selectedDate.slice(0, 7))
+              .fontSize(FONT.caption)
+              .fontColor($r('app.color.text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
-        })
-
-        Column({ space: SPACING.xs }) {
-          Text(this.selectedDate)
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .textAlign(TextAlign.Start)
-          Text(this.weekdayLabel())
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .textAlign(TextAlign.Start)
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
         }
         .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-        .onClick(() => {
+        .accessibilityGroup(true)
+        .accessibilityText(this.selectedDate + ' ' + this.weekdayLabel() + (this.showDatePicker ? ' 收起月历' : ' 展开月历'))
+        .onClick(() =>
+        {
           this.showDatePicker = !this.showDatePicker;
         })
-
-        ActionButton({
-          label: '今天',
-          actionEnabled: true,
-          disabledReason: '',
-          busy: false,
-          variant: 'ghost',
-          block: false,
-          onTap: (): void => {
-            this.goToday();
-          }
-        })
-
-        ActionButton({
-          label: '›',
-          actionEnabled: true,
-          disabledReason: '',
-          busy: false,
-          variant: 'ghost',
-          block: false,
-          onTap: (): void => {
-            this.shiftDate(1);
-          }
-        })
+        Button('‹')
+          .width(TOUCH_MIN)
+          .height(TOUCH_MIN)
+          .padding(0)
+          .fontSize(FONT.title)
+          .fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.control_fill'))
+          .borderRadius(RADIUS.sm)
+          .accessibilityText('前一天')
+          .onClick(() => this.shiftDate(-1))
+        Button('今天')
+          .height(TOUCH_MIN)
+          .padding({ left: SPACING.sm, right: SPACING.sm })
+          .fontSize(FONT.caption)
+          .fontColor($r('app.color.brand'))
+          .backgroundColor($r('app.color.brand_soft'))
+          .borderRadius(RADIUS.sm)
+          .accessibilityText('回到今天')
+          .onClick(() => this.goToday())
+        Button('›')
+          .width(TOUCH_MIN)
+          .height(TOUCH_MIN)
+          .padding(0)
+          .fontSize(FONT.title)
+          .fontColor($r('app.color.text_primary'))
+          .backgroundColor($r('app.color.control_fill'))
+          .borderRadius(RADIUS.sm)
+          .accessibilityText('后一天')
+          .onClick(() => this.shiftDate(1))
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -1403,6 +1422,7 @@ export struct SchedulePane {
         Text(timelineLabel(this.groups, this.timelineId))
           .layoutWeight(1)
           .fontSize(FONT.body)
+          .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1418,55 +1438,55 @@ export struct SchedulePane {
 
   @Builder
   ModeTabs() {
-    Column({ space: SPACING.sm }) {
-      Row({ space: SPACING.sm }) {
-        Column() {
-          ActionButton({
-            label: '全部',
-            actionEnabled: true,
-            disabledReason: '',
-            busy: false,
-            variant: this.tab === 'today' ? 'primary' : 'ghost',
-            block: true,
-            onTap: (): void => {
-              this.tab = 'today';
-              this.reload();
-            }
-          })
-        }
-        .layoutWeight(1)
-
-        Column() {
-          ActionButton({
-            label: '未完成',
-            actionEnabled: true,
-            disabledReason: '',
-            busy: false,
-            variant: this.tab === 'pending' ? 'primary' : 'ghost',
-            block: true,
-            onTap: (): void => {
-              this.tab = 'pending';
-              this.showDatePicker = false;
-              this.reload();
-            }
-          })
-        }
-        .layoutWeight(1)
-
-        Column()
-        {
-          ActionButton({
-            label: '时间线',
-            variant: this.tab === 'timeline' ? 'primary' : 'ghost',
-            block: true,
-            onTap: (): void => this.openTimeline('')
-          })
-        }
-        .layoutWeight(1)
+    Row({ space: SPACING.xs })
+    {
+      Column()
+      {
+        ActionButton({
+          label: '全部',
+          spokenLabel: this.tab === 'today' ? '全部，已选中' : '全部，所选日期',
+          variant: this.tab === 'today' ? 'primary' : 'ghost',
+          block: true,
+          onTap: (): void =>
+          {
+            this.tab = 'today';
+            this.reload();
+          }
+        })
       }
-      .width('100%')
+      .layoutWeight(1)
+      Column()
+      {
+        ActionButton({
+          label: '未完成',
+          spokenLabel: this.tab === 'pending' ? '未完成，已选中' : '未完成，所有日期',
+          variant: this.tab === 'pending' ? 'primary' : 'ghost',
+          block: true,
+          onTap: (): void =>
+          {
+            this.tab = 'pending';
+            this.showDatePicker = false;
+            this.reload();
+          }
+        })
+      }
+      .layoutWeight(1)
+      Column()
+      {
+        ActionButton({
+          label: '时间线',
+          spokenLabel: this.tab === 'timeline' ? '时间线，已选中' : '时间线，所有日期',
+          variant: this.tab === 'timeline' ? 'primary' : 'ghost',
+          block: true,
+          onTap: (): void => this.openTimeline('')
+        })
+      }
+      .layoutWeight(1)
     }
     .width('100%')
+    .padding(SPACING.xs)
+    .borderRadius(RADIUS.md)
+    .backgroundColor($r('app.color.control_fill'))
   }
 
   /** 紧凑屏底部主操作：全宽（紧凑屏跳编辑页）。 */
@@ -1476,9 +1496,11 @@ export struct SchedulePane {
       .width('100%')
       .height(PRIMARY_HEIGHT)
       .fontSize(FONT.body)
-      .backgroundColor($r('app.color.brand'))
+      .fontWeight(FontWeight.Medium)
+      .backgroundColor($r('app.color.brand_solid'))
       .fontColor($r('app.color.text_inverse'))
-      .borderRadius(RADIUS.sm)
+      .borderRadius(RADIUS.md)
+      .accessibilityText(this.tab === 'timeline' ? '在当前时间线新建日程' : '新建日程')
       .onClick(() => this.onNewTap())
   }
 
@@ -1489,187 +1511,205 @@ export struct SchedulePane {
       .width(SIDEBAR_ACTION_WIDTH)
       .height(PRIMARY_HEIGHT)
       .fontSize(FONT.body)
-      .backgroundColor($r('app.color.brand'))
+      .fontWeight(FontWeight.Medium)
+      .backgroundColor($r('app.color.brand_solid'))
       .fontColor($r('app.color.text_inverse'))
-      .borderRadius(RADIUS.sm)
+      .borderRadius(RADIUS.md)
+      .accessibilityText(this.tab === 'timeline' ? '在当前时间线新建日程' : '新建日程')
       .onClick(() => this.onNewTap())
   }
 
-  /**
-   * 「今日汇总」块：今日日程列表的第一项。
-   *
-   * 五态（同一时刻只显示一态，互斥）：
-   * ① 今日无日程 → 灰字「今天还没有日程」（无按钮：没有记录时生成只会空转）
-   * ② 生成中     → `LoadingState`（3 秒后出现「取消」；取消只停止等待，结果真回来就用真结果）
-   * ③ 失败       → `ErrorState`（发生了什么 / 为什么 / 下一步 + 诊断 + 重试 / 去设置）
-   * ④ 无汇总     → `EmptyState`（一句说明 + 「生成汇总」；空态必须有下一步）
-   * ⑤ 有汇总     → 标题一行 + 要点 ≤3 条 +（>3 时「查看全部」）+ 「更新于 HH:MM · AI 汇总」（幂等，再点即重生成）
-   */
+  /** 汇总操作与标题同排，长内容独立滚动，避免挤占日程列表。 */
   @Builder
   SummaryCard() {
-    // 宽屏/横屏下封顶并允许块内滚动：汇总块不再吃掉整个列表区（列表必须拿到余量）。
-    // 竖屏（非 masterDetail）不设上限，行为与改前一致。
-    Scroll() {
-      Column({ space: SPACING.sm }) {
-        Row({ space: SPACING.sm }) {
-          Text('✨ 今日汇总')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.brand'))
-          .layoutWeight(1)
-          .textAlign(TextAlign.Start)
-        if (this.hasSummary() && this.summaryPointTotal > 3) {
-          ActionButton({
-            label: '查看全部',
-            actionEnabled: true,
-            disabledReason: '',
-            busy: false,
-            variant: 'ghost',
-            block: false,
-            onTap: (): void => {
-              this.aiResultVisible = true;
+    Scroll()
+    {
+      Column({ space: SPACING.xs })
+      {
+        if (this.records.length === 0)
+        {
+          Text(this.statusText.indexOf('失败') >= 0 ? this.statusText : this.emptyCopy())
+            .fontSize(FONT.body)
+            .lineHeight(LINE_HEIGHT.body)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding({ top: SPACING.sm, bottom: SPACING.sm })
+        }
+        else if (this.aiBusy)
+        {
+          LoadingState({
+            title: loadingText('AI 汇总'),
+            detail: '正在请求模型，可随时停止等待',
+            progress: -1,
+            compact: true,
+            onCancel: (): void =>
+            {
+              this.cancelAiWait();
             }
           })
         }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      if (this.records.length === 0) {
-        // ① 无日程：只给一句弱提示，不出现生成按钮（避免两个都显示）
-        Text('今天还没有日程')
-          .fontSize(FONT.caption)
-          .lineHeight(LINE_HEIGHT.caption)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .textAlign(TextAlign.Start)
-      } else if (this.aiBusy) {
-        // ② 生成中：可取消（取消只停止等待，不假装成功，也不说结果不会回来）
-        LoadingState({
-          title: loadingText('AI 汇总'),
-          detail: '正在请求模型，可随时停止等待',
-          progress: -1,
-          compact: true,
-          onCancel: (): void => {
-            this.cancelAiWait();
-          }
-        })
-      } else if (this.summaryError.length > 0) {
-        // ③ 失败：三段式 + 诊断 + 重试 / 去设置；旧汇总内容保持不变
-        ErrorState({
-          what: 'AI 汇总失败',
-          why: redactSecrets(this.summaryError),
-          next: '检查设置页的 AI Key / 服务是否可用后重试',
-          diagnostics: this.aiDiagnostics(),
-          compact: true,
-          onRetry: (): void => {
-            this.generateSummary();
-          },
-          onOpenSettings: null
-        })
-      } else if (!this.hasSummary() && this.summaryError.length === 0 && !this.aiBusy) {
-        // ④ 无汇总：空态（一句说明 + 下一步动作，不允许只留一句话）
-        EmptyState({
-          compact: true,
-          title: '今天还没有 AI 汇总',
-          detail: '有记录后点「生成」让模型总结今天的安排',
-          actionLabel: '生成汇总',
-          onAction: (): void => {
-            this.generateSummary();
-          }
-        })
-      } else {
-        // ⑤ 有汇总：标题 + 要点（点标题/要点 → 打开完整面板）
-        Column({ space: SPACING.xs }) {
-          Text(this.summaryHeadline)
-            .fontSize(FONT.body)
-            .lineHeight(LINE_HEIGHT.body)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .textAlign(TextAlign.Start)
-          ForEach(
-            this.summaryPoints,
-            (item: string) => {
-              Text(`· ${item}`)
-                .fontSize(FONT.caption)
-                .lineHeight(LINE_HEIGHT.caption)
-                .fontColor($r('app.color.text_secondary'))
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-                .textAlign(TextAlign.Start)
+        else if (this.summaryError.length > 0)
+        {
+          ErrorState({
+            what: 'AI 汇总失败',
+            why: redactSecrets(this.summaryError),
+            next: '检查设置页的 AI Key / 服务是否可用后重试',
+            diagnostics: this.aiDiagnostics(),
+            compact: true,
+            onRetry: (): void =>
+            {
+              this.generateSummary();
             },
-            (item: string, index: number) => `point-${index}-${item}`
-          )
+            onOpenSettings: null
+          })
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .onClick(() => {
-          this.aiResultVisible = true;
-        })
-
-        Row({ space: SPACING.sm }) {
-          Text(`更新于 ${this.summaryUpdatedAt}`)
-            .fontSize(FONT.caption)
-            .lineHeight(LINE_HEIGHT.caption)
-            .fontColor($r('app.color.text_secondary'))
-            .layoutWeight(1)
-            .textAlign(TextAlign.End)
-          ActionButton({
-            label: 'AI 汇总',
-            actionEnabled: !this.aiBusy,
-            disabledReason: 'AI 汇总正在生成，请稍候',
-            busy: this.aiBusy,
-            variant: 'ghost',
-            block: false,
-            onTap: (): void => {
+        else if (!this.hasSummary())
+        {
+          EmptyState({
+            compact: true,
+            title: this.isToday() ? '✨ 今日汇总' : '✨ 当日汇总',
+            detail: '',
+            actionLabel: '生成汇总',
+            onAction: (): void =>
+            {
               this.generateSummary();
             }
           })
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-      }
-
-        Divider()
-          .strokeWidth(DIVIDER)
-          .color($r('app.color.divider'))
+        else
+        {
+          Row({ space: SPACING.xs })
+          {
+            Column()
+            {
+              Text(this.isToday() ? '✨ 今日汇总' : '✨ 当日汇总')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontSize(FONT.caption)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.brand'))
+              Text(`更新于 ${this.summaryUpdatedAt}`)
+                .fontSize(FONT.caption)
+                .fontColor($r('app.color.text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            ActionButton({
+              label: '查看全部',
+              spokenLabel: '查看全部汇总，' + this.summaryPointTotal.toString() + ' 条要点',
+              variant: 'ghost',
+              onTap: (): void =>
+              {
+                this.aiResultVisible = true;
+              }
+            })
+            ActionButton({
+              label: 'AI 汇总',
+              variant: 'ghost',
+              actionEnabled: !this.aiBusy,
+              disabledReason: 'AI 汇总正在生成，请稍候',
+              busy: this.aiBusy,
+              onTap: (): void =>
+              {
+                this.generateSummary();
+              }
+            })
+          }
+          .width('100%')
+          Column({ space: SPACING.xs })
+          {
+            Text(this.summaryHeadline)
+              .fontSize(FONT.body)
+              .lineHeight(LINE_HEIGHT.body)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.text_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+              .textAlign(TextAlign.Start)
+            ForEach(
+              this.summaryPoints,
+              (item: string) =>
+              {
+                Text(`· ${item}`)
+                  .fontSize(FONT.caption)
+                  .lineHeight(LINE_HEIGHT.caption)
+                  .fontColor($r('app.color.text_secondary'))
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                  .textAlign(TextAlign.Start)
+              },
+              (item: string, index: number) => `point-${index}-${item}`
+            )
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .onClick(() =>
+          {
+            this.aiResultVisible = true;
+          })
+        }
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
+      .padding({ left: SPACING.sm, right: SPACING.sm })
+      .backgroundColor($r('app.color.control_fill_alt'))
+      .borderRadius(RADIUS.md)
     }
     .width('100%')
-    .constraintSize({ maxHeight: this.masterDetail ? SUMMARY_BOX_MAX_HEIGHT : undefined })
-    .scrollBar(BarState.Off)
+    .constraintSize({ maxHeight: this.masterDetail ? SUMMARY_BOX_MAX_HEIGHT : SUMMARY_COMPACT_MAX_HEIGHT })
+    .scrollBar(BarState.Auto)
     .align(Alignment.TopStart)
   }
 
   // ------------------------------------------------------------------ 搜索 / 筛选 / 撤销（UI）
 
-  /**
-   * 搜索框 + 作者 chips（状态 chips 与完成状态开关均已删除，完成状态只由行上勾选指示）。
-   *
-   * 两者互不干扰，任一变化都只重算 `visibleRecords`（不重读磁盘、不改 tab）。
-   */
+  /** 作者筛选按需展开，切换作者只重算可见列表。 */
   @Builder
   SearchFilterBar() {
     Column({ space: SPACING.sm }) {
       Row({ space: SPACING.sm }) {
-        TextInput({ text: this.queryText, placeholder: '搜索标题/正文/作者' })
+        TextInput({ text: this.queryText, placeholder: '搜索标题、正文、作者' })
+          .accessibilityText('搜索日程')
+          .fontColor($r('app.color.text_primary'))
+          .placeholderColor($r('app.color.text_secondary'))
           .fontSize(FONT.body)
           .placeholderFont({ size: FONT.caption })
           .height(TOUCH_MIN)
-          .backgroundColor($r('app.color.surface'))
+          .backgroundColor($r('app.color.field_fill'))
           .borderRadius(RADIUS.sm)
           .padding({ left: SPACING.md, right: SPACING.md })
           .layoutWeight(1)
           .onChange((value: string) => {
             this.onQueryTextChange(value);
           })
-        if (this.queryText.length > 0) {
+        if (this.authorChips.length > 0)
+        {
+          Text(this.authorFilter.length > 0 ? this.authorFilter : '作者')
+            .constraintSize({ minWidth: TOUCH_MIN, maxWidth: '27%' })
+            .height(TOUCH_MIN)
+            .maxLines(1)
+            .fontSize(FONT.caption)
+            .fontColor($r('app.color.brand'))
+            .fontWeight(FontWeight.Medium)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textAlign(TextAlign.Center)
+            .padding({ left: SPACING.sm, right: SPACING.sm })
+            .backgroundColor(this.authorFilter.length > 0 || this.showAuthors
+              ? $r('app.color.brand_soft') : $r('app.color.control_fill'))
+            .borderRadius(RADIUS.sm)
+            .accessibilityText('筛选作者 ' + this.authorFilter)
+            .onClick(() =>
+            {
+              this.showAuthors = !this.showAuthors;
+            })
+        }
+        if (this.queryText.length > 0 || this.authorFilter.length > 0)
+        {
           ActionButton({
             label: '清空',
             actionEnabled: true,
@@ -1686,7 +1726,8 @@ export struct SchedulePane {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      if (this.authorChips.length > 0) {
+      if (this.showAuthors && this.authorChips.length > 0)
+      {
         Scroll() {
           Row({ space: SPACING.sm }) {
             ForEach(
@@ -1834,7 +1875,7 @@ export struct SchedulePane {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .height(TOUCH_MIN)
+    .constraintSize({ minHeight: LINE_HEIGHT.caption })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -1849,6 +1890,7 @@ export struct SchedulePane {
             RecordRow({
               record: item,
               selected: this.selectedId === item.id,
+              showDate: this.tab !== 'today',
               onToggle: (id: string, done: boolean) => {
                 this.toggleDone(id, done);
               },
@@ -1866,7 +1908,7 @@ export struct SchedulePane {
     }
     .width('100%')
     .layoutWeight(1)
-    .scrollBar(BarState.Off)
+    .scrollBar(BarState.Auto)
   }
 
   /**
@@ -2007,33 +2049,45 @@ export struct SchedulePane {
     })
   }
 
-  /** 紧凑屏：日期条 → 模式 → 搜索/筛选 → 今日汇总块（列表第一项）→ 列表 → 撤销条 → 新建。 */
+  /** 缩小窗口时上方控件可滚动，为列表与新建按钮留出空间。 */
   @Builder
   CompactBody() {
-    Column({ space: SPACING.md }) {
-      if (this.tab !== 'timeline')
+    Column({ space: SPACING.sm })
+    {
+      Scroll()
       {
-        this.DateBlock()
+        Column({ space: SPACING.sm })
+        {
+          this.ModeTabs()
+          if (this.tab === 'today')
+          {
+            this.DateBlock()
+          }
+          if (this.tab !== 'timeline' && !this.showDatePicker)
+          {
+            this.SearchFilterBar()
+          }
+          else if (this.tab === 'timeline' && this.timelineId.length > 0)
+          {
+            this.TimelineHeader()
+          }
+          this.SyncStatusRow()
+          if (this.tab === 'today' && !this.showDatePicker)
+          {
+            this.SummaryCard()
+          }
+        }
+        .width('100%')
       }
-      this.ModeTabs()
-      if (this.tab !== 'timeline')
-      {
-        this.SearchFilterBar()
-      }
-      else if (this.timelineId.length > 0)
-      {
-        this.TimelineHeader()
-      }
-      this.SyncStatusRow()
+      .width('100%')
+      .constraintSize({ maxHeight: this.showDatePicker ? '72%' : '56%' })
+      .scrollBar(BarState.Auto)
+      .align(Alignment.TopStart)
       Divider()
         .strokeWidth(DIVIDER)
         .color($r('app.color.divider'))
-      Column() {
-        if (this.tab === 'today') {
-          this.SummaryCard()
-        }
-        // 列表区：唯一吃余量的加权兄弟；下拉刷新统一走 RefreshableList()（与横屏同一条代码路径）。
-        // 汇总块已封顶（宽屏）或自然高（竖屏），无论哪种都不会把这里挤成 0 高。
+      Column()
+      {
         Column() {
           this.RefreshableList()
         }
@@ -2052,42 +2106,50 @@ export struct SchedulePane {
       }
     }
     .width('100%')
+    .padding({ bottom: SPACING.sm })
     .height('100%')
   }
 
-  /**
-   * 宽屏/横屏：左右主从。
-   * 左栏（`masterPaneWidth` 360–420vp）= 日期条 + 模式 + 搜索/筛选 + 汇总块 + 列表 + 撤销条 + 新建；
-   * 右栏 = 详情 / 编辑 / 空态（点行切右栏内容，点「新建」右栏直接变表单）。
-   */
+  /** 左侧浏览日程，右侧阅读或编辑当前记录。 */
   @Builder
   WideBody() {
     Row({ space: SPACING.lg }) {
-      Column({ space: SPACING.md }) {
-        if (this.tab !== 'timeline')
+      Column({ space: SPACING.sm })
+      {
+        Scroll()
         {
-          this.DateBlock()
+          Column({ space: SPACING.sm })
+          {
+            this.ModeTabs()
+            if (this.tab === 'today')
+            {
+              this.DateBlock()
+            }
+            if (this.tab !== 'timeline' && !this.showDatePicker)
+            {
+              this.SearchFilterBar()
+            }
+            else if (this.tab === 'timeline' && this.timelineId.length > 0)
+            {
+              this.TimelineHeader()
+            }
+            this.SyncStatusRow()
+            if (this.tab === 'today' && !this.showDatePicker)
+            {
+              this.SummaryCard()
+            }
+          }
+          .width('100%')
         }
-        this.ModeTabs()
-        if (this.tab !== 'timeline')
-        {
-          this.SearchFilterBar()
-        }
-        else if (this.timelineId.length > 0)
-        {
-          this.TimelineHeader()
-        }
-        this.SyncStatusRow()
-          Divider()
+        .width('100%')
+        .constraintSize({ maxHeight: this.showDatePicker ? '72%' : '56%' })
+        .scrollBar(BarState.Auto)
+        .align(Alignment.TopStart)
+        Divider()
           .strokeWidth(DIVIDER)
           .color($r('app.color.divider'))
-        Column() {
-          if (this.tab === 'today') {
-            this.SummaryCard()
-          }
-          // 列表区：唯一吃余量的加权兄弟；汇总块是封顶的固定高度兄弟，不再与列表争高度。
-          // 横屏/宽屏与竖屏共用 RefreshableList()：同一套 git 周期、同一处 spinner 复位；
-          // 外层布局不变：仍然只有这一层 .layoutWeight(1)，不加固定高度（横屏列表压成 0 高的 bug 类）。
+        Column()
+        {
           Column() {
             this.RefreshableList()
           }
@@ -2107,6 +2169,7 @@ export struct SchedulePane {
       }
       .width(masterPaneWidth(this.contentWidth))
       .height('100%')
+      .padding({ bottom: SPACING.sm })
       .alignItems(HorizontalAlign.Start)
 
       Divider()
