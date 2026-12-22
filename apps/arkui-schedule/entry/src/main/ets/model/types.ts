@@ -57,6 +57,13 @@ export interface ScheduleRecord {
   ocr_time?: string;
 }
 
+export interface CompletionChange
+{
+  id: string;
+  done: boolean;
+  ts: string;
+}
+
 /** 每日 AI 汇总请求载荷。 */
 export interface AiPayload {
   date: string;

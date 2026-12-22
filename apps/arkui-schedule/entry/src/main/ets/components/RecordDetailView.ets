@@ -14,7 +14,7 @@ import { common } from '@kit.AbilityKit';
 import { formatClock, nextTsSameDate, nowIso } from '../common/date';
 import { recordDateKey } from '../model/jsonl';
 import { buildAiPayload } from '../model/aiPayload';
-import type { Attachment, ScheduleRecord } from '../model/types';
+import type { Attachment, CompletionChange, ScheduleRecord } from '../model/types';
 import { cloneRecord } from '../model/types';
 import { describeError, scheduleStore } from '../services/scheduleStore';
 // mod-app-record-open-v2：v2 时间线是唯一写入路径，详情页必须先从它读记录，再退回 v1 设备目录。
@@ -42,6 +42,7 @@ export struct RecordDetailView {
   @Prop recordId: string = '';
   /** 容器在保存/切页后 +1，触发重新读记录。 */
   @Prop @Watch('onRefreshTick') refreshTick: number = 0;
+  @Prop @Watch('onListCompletion') listCompletion: CompletionChange = { id: '', done: false, ts: '' };
   /** 「编辑」动作：由容器决定（跳页面或切右栏）；为 null 时不渲染该按钮。 */
   onEdit: (() => void) | null = null;
   /** 「AI 整理」动作：默认组件内直接跑；容器传了就交给容器。 */
@@ -96,6 +97,23 @@ export struct RecordDetailView {
   /** 容器刷新（保存 / 切选中行）时重读。 */
   onRefreshTick(): void {
     this.load();
+  }
+
+  /** 列表勾选时只更新当前详情的完成状态及保存基线，保留尚未保存的 AI 文本。 */
+  onListCompletion(): void
+  {
+    const change: CompletionChange = this.listCompletion;
+    const base: ScheduleRecord | null = this.raw;
+
+    if (base === null || base.id !== change.id || this.recordId !== change.id)
+    {
+
+      return;
+    }
+    base.ts = change.ts;
+    base.done = change.done;
+    this.ts = change.ts;
+    this.done = change.done;
   }
 
   /**

@@ -73,7 +73,7 @@ import { loadingText, toastMsFor } from '../../common/copy';
 import { localDateKey, nextTsSameDate, nowIso } from '../../common/date';
 import { APP_VERSION } from '../../common/version';
 import { applyAiResult, buildAiPayload } from '../../model/aiPayload';
-import type { AiPayload, ScheduleRecord } from '../../model/types';
+import type { AiPayload, CompletionChange, ScheduleRecord } from '../../model/types';
 import { cloneRecord } from '../../model/types';
 import { groupRecords } from '../../model/timelineGroups';
 import type { TimelineGroup } from '../../model/timelineGroups';
@@ -188,6 +188,8 @@ export struct SchedulePane {
   private renameRevision: string = '';
   @State editorTimelineId: string = '';
   @State editorSession: number = 0;
+  @State listCompletion: CompletionChange = { id: '', done: false, ts: '' };
+  @State rowReset: number = 0;
   private discardEditor: () => void = (): void => {};
   /** 列表数据（每次操作后重读存储，保证追加语义一致）。 */
   @State records: ScheduleRecord[] = [];
@@ -1004,26 +1006,28 @@ export struct SchedulePane {
     });
   }
 
-  /** 勾选完成：追加一条同 id、新 ts 的记录（事件溯源，不改历史行）。 */
-  private toggleDone(id: string, done: boolean): void {
-    let target: ScheduleRecord | null = null;
-    for (const record of this.records) {
-      if (record.id === id) {
-        target = record;
-        break;
-      }
-    }
-    if (target === null) {
-      this.reload();
+  /** 所有列表共用一次状态写入。只把落盘成功的变化送到右栏，失败时还原原生勾选状态。 */
+  private toggleDone(id: string, done: boolean): void
+  {
+    const target: ScheduleRecord | null = this.findRecordById(id);
+    let next: ScheduleRecord;
+
+    if (target === null || target.done === done)
+    {
+
       return;
     }
-    const next: ScheduleRecord = cloneRecord(target);
-    // 保留原记录日期（不迁到当天），时刻严格大于原 ts，保证折叠取到新版本
+    next = cloneRecord(target);
     next.ts = nextTsSameDate(target.ts);
     next.done = done;
-    try {
+    try
+    {
       recordWriter.writeRecord(next);
-    } catch (error) {
+      this.listCompletion = { id: id, done: done, ts: next.ts };
+    }
+    catch (error)
+    {
+      this.rowReset += 1;
       promptAction.showToast({ message: `保存失败：${describeError(error)}` });
     }
     this.reload();
@@ -1972,7 +1976,8 @@ export struct SchedulePane {
               record: item,
               selected: this.selectedId === item.id,
               showDate: this.tab !== 'today',
-              onToggle: (id: string, done: boolean) => {
+              onToggle: (id: string, done: boolean) =>
+              {
                 this.toggleDone(id, done);
               },
               onOpen: (id: string) => {
@@ -1984,7 +1989,7 @@ export struct SchedulePane {
             })
           }
         },
-        (item: ScheduleRecord) => `${item.id}|${item.ts}|${item.done ? '1' : '0'}`
+        (item: ScheduleRecord) => `${item.id}|${item.ts}|${item.done ? '1' : '0'}|${this.rowReset}`
       )
     }
     .width('100%')
@@ -2094,6 +2099,7 @@ export struct SchedulePane {
           {
             RecordEditorView({
               defaultTimelineId: this.editorTimelineId,
+              listCompletion: this.listCompletion,
               onRegisterGuard: (probe: () => boolean, discard: () => void): void =>
               {
                 this.discardEditor = discard;
@@ -2114,6 +2120,7 @@ export struct SchedulePane {
           }, (session: number): string => session.toString())
         } else {
           RecordDetailView({
+            listCompletion: this.listCompletion,
             recordId: this.paneMode === 'detail' ? this.selectedId : '',
             refreshTick: this.paneTick,
             onEdit: () => {

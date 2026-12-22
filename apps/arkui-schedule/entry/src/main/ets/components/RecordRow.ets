@@ -57,7 +57,13 @@ export struct RecordRow {
 
   private recordContext(): string
   {
-    const parts: string[] = [this.timeLabel()];
+    const parts: string[] = [];
+
+    if (this.record.done)
+    {
+      parts.push('已完成');
+    }
+    parts.push(this.timeLabel());
 
     if (this.record.author.length > 0)
     {
@@ -145,7 +151,7 @@ export struct RecordRow {
         .alignItems(HorizontalAlign.Start)
         .constraintSize({ minHeight: TOUCH_MIN })
         .accessibilityGroup(true)
-        .accessibilityText(this.displayTitle() + (this.record.done ? '，已完成，' : '，未完成，') +
+        .accessibilityText(this.displayTitle() + (this.record.done ? '，' : '，未完成，') +
           this.recordContext() + ' ' + this.extraInfo())
         .onClick(() =>
         {

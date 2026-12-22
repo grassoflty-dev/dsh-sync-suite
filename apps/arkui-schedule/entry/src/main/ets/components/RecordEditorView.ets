@@ -26,7 +26,7 @@ import { handwritingPageRoute } from '../common/platformFeatures';
 import { parseDateKey } from '../model/calendar';
 import { resolveSaveTs } from '../model/recordSaveTs';
 import type { SaveTsPlan } from '../model/recordSaveTs';
-import type { Attachment, ScheduleRecord } from '../model/types';
+import type { Attachment, CompletionChange, ScheduleRecord } from '../model/types';
 import {
   EDITOR_DRAFT_MIN_INTERVAL_MS,
   describeRestore,
@@ -109,6 +109,7 @@ export struct RecordEditorView {
   @Prop autoFocusTitle: boolean = false;
   /** 容器在页面 `onPageShow` 时 +1（手写板返回后回填）。 */
   @Prop @Watch('onRefreshTick') refreshTick: number = 0;
+  @Prop @Watch('onListCompletion') listCompletion: CompletionChange = { id: '', done: false, ts: '' };
   /** 保存成功回调：带上刚追加的记录。 */
   onSaved: (record: ScheduleRecord) => void = () => {};
   /** 取消回调；为 null 时不渲染「取消」。 */
@@ -298,6 +299,22 @@ export struct RecordEditorView {
   onRefreshTick(): void {
     const applied: boolean = this.applyPendingInkResult();
     this.maybeAutoSaveAfterInk(applied);
+  }
+
+  /** 左栏已保存的完成状态同步进入表单，不重载正文、手写或其他草稿。 */
+  onListCompletion(): void
+  {
+    const change: CompletionChange = this.listCompletion;
+
+    if (!this.loaded || this.recordId.length === 0 || this.recordId !== change.id)
+    {
+
+      return;
+    }
+    this.originalTs = change.ts;
+    this.originalDone = change.done;
+    this.done = change.done;
+    this.notifyDirty();
   }
 
   /**
