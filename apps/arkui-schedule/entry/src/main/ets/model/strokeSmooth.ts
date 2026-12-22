@@ -104,3 +104,39 @@ export function smoothPath(points: StrokePoint[], iterations?: number): StrokePo
   }
   return result;
 }
+
+/** 只用相邻的三个已知点决定当前控制点，不等待下一帧，也不需要抬笔补线。 */
+export function strokeControl(before: StrokePoint, start: StrokePoint, end: StrokePoint): StrokePoint
+{
+  const dx: number = end.x - start.x;
+  const dy: number = end.y - start.y;
+  const ux: number = start.x - before.x;
+  const uy: number = start.y - before.y;
+  const length: number = Math.sqrt(dx * dx + dy * dy);
+  const prior: number = Math.sqrt(ux * ux + uy * uy);
+  const weight: number = Math.min(length, prior) * 0.24;
+  const center: StrokePoint = { x: start.x + dx / 2, y: start.y + dy / 2 };
+
+  if (prior > 0 && length > 0 && dx * ux + dy * uy > 0)
+  {
+    center.x += weight * (ux / prior - dx / length);
+    center.y += weight * (uy / prior - dy / length);
+  }
+
+  return center;
+}
+
+/** 按移动距离限制粗细变化，防止极短的重复采样或抬笔压力归零产生突兀的圆头。 */
+export function filterWidth(previous: number, next: number, distance: number): number
+{
+  const gain: number = Math.min(0.72, distance / (distance + 2));
+  const change: number = Math.min(distance * 0.22, previous * 0.48);
+
+  if (previous <= 0)
+  {
+
+    return next;
+  }
+
+  return previous + Math.max(-change, Math.min(change, (next - previous) * gain));
+}

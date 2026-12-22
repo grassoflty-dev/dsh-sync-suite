@@ -1,6 +1,6 @@
 import { contrastRatio } from '../.build/model/theme.js';
-import { BRUSHES, brushSpec } from '../.build/model/brush.js';
-import { PEN_COLORS, PEN_WIDTHS } from '../.build/model/strokeHistory.js';
+import { BRUSHES, brushSpec, paintFor } from '../.build/model/brush.js';
+import { PEN_COLORS, PEN_WIDTHS, DEFAULT_ERASER_INDEX, ERASER_BASES } from '../.build/model/strokeHistory.js';
 import { fixture } from './pageFixture.mjs';
 import { writingLayout } from '../.build/model/toolbarMetrics.js';
 import { isLandscapeSize, SPACING } from '../.build/common/uiTokens.js';
@@ -463,21 +463,24 @@ describe('仅手写笔输入', () =>
 
 
 /** 运行原页面动作和尺寸方法，用内存页替代设备输入与系统存储。 */
-function writingBoard()
+function writingBoard(overrides = {})
 {
   const events = [];
   const names = [...code.matchAll(/^const ((?:CELL|PANEL|CONFIRM)_\w+): \w+ = ('\w+'|\d+);/gm)];
   const values = Object.fromEntries(names.map(([, name, value]) =>
     [name, value.startsWith("'") ? value.slice(1, -1) : Number(value)]));
   const context = {
-    ...values, PEN_COLORS, brushSpec, COLOR_LABELS: ['黑', '红', '蓝', '绿', '橙'],
+    ...values, PEN_COLORS, brushSpec, paintFor, ERASER_LABELS: ['小', '中', '大'], ERASER_BASES,
+    COLOR_LABELS: ['黑', '红', '蓝', '绿', '橙'],
     HW_TOOL_SELECT: 'select', HW_TOOL_BRUSH: 'pen', HW_TOOL_ERASER: 'erase',
     SPACING, INK_PANEL_MIN_WIDTH: 260, MENU_MIN_WIDTH: 140,
     removePageObjects: (objects, id) => objects.filter(item => item !== id),
-    console: { info() {} }, promptAction: { showToast: item => events.push(item.message) }
+    console: { info() {} }, promptAction: { showToast: item => events.push(item.message) },
+    DEFAULT_ERASER_INDEX, TIP_STORE: "handwriting", ERASER_KEY: "handwriting.eraserIndex",
+    getContext: () => ({}), ...overrides
   };
   const view = fixture(code, [
-    'toolName', 'inkSummary', 'currentBrushLabel', 'currentColorLabel', 'pickBrush', 'pickWidth', 'pickColor',
+    'loadEraser', 'pickEraser', 'eraserDiameter', 'toolName', 'inkSummary', 'currentBrushLabel', 'currentColorLabel', 'pickBrush', 'pickWidth', 'pickColor',
     'onCellTap', 'toolsReady', 'onHistoryTap', 'historyAvailable', 'cellSelected', 'cellLabel',
     'togglePanel', 'closeOverlays', 'toggleTool', 'onBackPress', 'pageTotal', 'pageIndex',
     'canPrevPage', 'canNextPage', 'goPrevPage', 'goNextPage', 'insertPage', 'startDeletePage',
@@ -485,7 +488,7 @@ function writingBoard()
     'railTotalWidth', 'topBarTotalHeight', 'panelTop', 'panelLeft', 'panelHeight', 'panelWidth'
   ], context);
   const pagerState = {
-    current: 0, pageIds: ['p1'], tool: 'pen', undoSteps: 0, redoAvailable: false,
+    current: 0, eraserIndex: DEFAULT_ERASER_INDEX, pageIds: ['p1'], tool: 'pen', undoSteps: 0, redoAvailable: false,
     get pages()
     {
 
@@ -724,4 +727,59 @@ test('读屏摘要跟随笔形、粗细、笔色与仅笔输入开关，不丢�
   view.onCellTap('eraser');
   assert.doesNotMatch(view.toolName('ink'), /已选中/);
   assert.match(view.toolName('eraser'), /已选中/);
+});
+
+test('橡皮初次启用提示再点选大小，选中即收起并记住，单击笔迹切回画笔', async () =>
+{
+  const store = new Map();
+  const prefs = {
+    getSync: (key, fallback) => store.get(key) ?? fallback,
+    putSync: (key, value) => store.set(key, value), flush: async () => {}
+  };
+  const preferences = { getPreferencesSync: () => prefs };
+  const { view, pagerState, events } = writingBoard({ preferences });
+  const next = writingBoard({ preferences });
+  const panel = builderBody('eraserPanel');
+
+  assert.match(panel, /\.onClick\([\s\S]+this\.pickEraser\(index\)/);
+  assert.match(panel, /\.accessibilityText\('橡皮' \+ label[\s\S]+已选中/);
+  view.eraserHintShown = false;
+  view.loadEraser();
+  pagerState.penColor = '#000000';
+  assert.equal(pagerState.eraserIndex, 1);
+  view.onCellTap('eraser');
+  assert.deepEqual(events, ['再点橡皮可调大小']);
+  assert.equal(view.panel, '');
+  for (const [index, diameter] of [8, 14, 28].entries())
+  {
+    view.onCellTap('eraser');
+    assert.equal(view.panel, 'eraser');
+    assert.equal(view.eraserDiameter(index), diameter);
+    await view.pickEraser(index);
+    assert.equal(view.panel, '');
+    assert.equal(pagerState.eraserIndex, index);
+    assert.equal(view.cellSelected('eraser'), true);
+    assert.ok(view.toolName('eraser').includes(['小', '中', '大'][index]));
+  }
+  view.onCellTap('ink');
+  assert.equal(view.cellSelected('ink'), true);
+  next.view.loadEraser();
+  assert.equal(next.pagerState.eraserIndex, 2);
+  next.view.onCellTap('eraser');
+  next.view.onCellTap('eraser');
+  next.view.busy = true;
+  await next.view.pickEraser(0);
+  assert.equal(next.pagerState.eraserIndex, 2);
+  next.view.busy = false;
+  prefs.flush = async () => Promise.reject(new Error('synthetic error'));
+  await next.view.pickEraser(0);
+  assert.equal(next.pagerState.eraserIndex, 0);
+  assert.match(next.events.at(-1), /仅本次生效/);
+  store.set('handwriting.eraserIndex', 17);
+  {
+    const fallback = writingBoard({ preferences });
+
+    fallback.view.loadEraser();
+    assert.equal(fallback.pagerState.eraserIndex, 1);
+  }
 });

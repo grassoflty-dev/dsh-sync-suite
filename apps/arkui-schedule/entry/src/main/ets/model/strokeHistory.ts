@@ -23,8 +23,8 @@ export interface StrokePoint {
 export interface Stroke {
   /** 采样点，按绘制顺序。 */
   points: StrokePoint[];
-  /** 笔宽（vp）；橡皮用 `ERASER_WIDTH`。 */
   width: number;
+  segmentWidths?: number[];
   /** 颜色 `'#RRGGBB'`；橡皮忽略颜色。 */
   color: string;
   /** `true` = 橡皮（`destination-out` 擦除）。 */
@@ -47,6 +47,8 @@ export const DEFAULT_PEN_COLOR: string = '#1A1A1A';
 
 /** 橡皮宽度（vp）：明显比最粗的笔还宽，才擦得干净。 */
 export const ERASER_WIDTH: number = 20;
+export const ERASER_BASES: number[] = [2, DEFAULT_PEN_WIDTH, 7];
+export const DEFAULT_ERASER_INDEX: number = 1;
 
 /** 撤销深度保证（至少 20 步）。 */
 export const MIN_UNDO_DEPTH: number = 20;
@@ -73,6 +75,10 @@ function clonePoint(point: StrokePoint): StrokePoint {
 /** 深拷贝一笔（点数组逐点复制；`erase` 归一化为布尔，`brush` 原样保留）。 */
 function cloneStroke(stroke: Stroke): Stroke {
   const points: StrokePoint[] = [];
+  const result: Stroke = {
+    points: points, width: stroke.width, color: stroke.color, erase: stroke.erase === true, brush: stroke.brush
+  };
+
   if (Array.isArray(stroke.points)) {
     for (let index = 0; index < stroke.points.length; index++) {
       const point: StrokePoint = stroke.points[index];
@@ -81,13 +87,12 @@ function cloneStroke(stroke: Stroke): Stroke {
       }
     }
   }
-  return {
-    points: points,
-    width: stroke.width,
-    color: stroke.color,
-    erase: stroke.erase === true,
-    brush: stroke.brush
-  };
+  if (stroke.segmentWidths && stroke.segmentWidths.length === points.length - 1)
+  {
+    result.segmentWidths = stroke.segmentWidths.slice();
+  }
+
+  return result;
 }
 
 /** 深拷贝一组笔迹。 */

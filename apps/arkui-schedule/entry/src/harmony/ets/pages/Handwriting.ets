@@ -22,9 +22,9 @@ import { draftStore } from '../services/draftStore';
 import { settingsStore } from '../services/settingsStore';
 import { localDateKey } from '../common/date';
 import { describeError, scheduleStore } from '../services/scheduleStore';
-import { BRUSHES, brushSpec } from '../model/brush';
+import { BRUSHES, brushSpec, paintFor } from '../model/brush';
 import type { BrushKind, BrushSpec } from '../model/brush';
-import { PEN_WIDTHS, PEN_COLORS } from '../model/strokeHistory';
+import { PEN_WIDTHS, PEN_COLORS, DEFAULT_ERASER_INDEX, ERASER_BASES } from '../model/strokeHistory';
 import { CANVAS_PAINTS } from '../model/theme';
 import type { Stroke } from '../model/strokeHistory';
 import {
@@ -77,6 +77,9 @@ const COLOR_LABELS: string[] = ['黑', '红', '蓝', '绿', '橙'];
 /** 「笔迹设置」面板：笔形 + 粗细合在一个浮层里（用户需求：合并成一个二级菜单）。 */
 const PANEL_INK: string = 'ink';
 /** 「插入」二级菜单：图片 / 表格（不为它们各加一个 rail 按钮）。 */
+const PANEL_ERASER: string = 'eraser';
+const ERASER_LABELS: string[] = ['小', '中', '大'];
+const ERASER_KEY: string = 'handwriting.eraserIndex';
 const PANEL_INSERT: string = 'insert';
 /** 笔迹设置面板最小宽度（vp）——用户定版 ≥260（三段：笔形 / 粗细 / 颜色）。 */
 const INK_PANEL_MIN_WIDTH: number = 260;
@@ -180,6 +183,7 @@ struct Handwriting {
   /** 上一次打印过的「撤销/重做可用性」组合（只在变化时打日志 + 触发重建）。 */
   private lastHistoryKey: string = '';
   private manager: OcrBatchManager | null = null;
+  private eraserHintShown: boolean = false;
   private tipLoaded: boolean = false;
   /** 草稿键：编辑已有记录 = recordId，新建 = new-<时间戳>（由 Edit 页路由参数传入）。 */
   private draftKey: string = DRAFT_KEY_DEFAULT;
@@ -229,6 +233,7 @@ struct Handwriting {
 
   aboutToAppear(): void {
     this.draftKey = this.resolveDraftKey();
+    this.loadEraser();
     this.loadTipFlag();
     // 「仅手写笔输入」：从 settingsStore 读一次（笔迹面板里改，退出重进也保持）
     this.loadPenOnlyInput();
@@ -823,6 +828,55 @@ struct Handwriting {
 
   // ------------------------------------------------------------------ 首次引导（只弹一次）
 
+  private loadEraser(): void
+  {
+    try
+    {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const prefs: preferences.Preferences = preferences.getPreferencesSync(context, { name: TIP_STORE });
+      const index: preferences.ValueType = prefs.getSync(ERASER_KEY, -1);
+
+      if (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < ERASER_BASES.length)
+      {
+        this.eraserHintShown = true;
+        this.pagerState.eraserIndex = index;
+      }
+    }
+    catch
+    {
+      this.pagerState.eraserIndex = DEFAULT_ERASER_INDEX;
+    }
+  }
+
+  private async pickEraser(index: number): Promise<void>
+  {
+    if (!this.toolsReady() || this.pagerState.tool !== HW_TOOL_ERASER)
+    {
+
+      return;
+    }
+    this.pagerState.eraserIndex = index;
+    this.closeOverlays();
+    try
+    {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const prefs: preferences.Preferences = preferences.getPreferencesSync(context, { name: TIP_STORE });
+
+      prefs.putSync(ERASER_KEY, index);
+      await prefs.flush();
+    }
+    catch
+    {
+      promptAction.showToast({ message: '橡皮大小已切换，仅本次生效' });
+    }
+  }
+
+  private eraserDiameter(index: number): number
+  {
+
+    return paintFor('pen', this.pagerState.penColor, ERASER_BASES[index], true).lineWidth;
+  }
+
   /** 读 `handwriting.tipShown`：读不到/出错都**不弹**（宁可少弹，也不要每次进来都骚扰）。 */
   private async loadTipFlag(): Promise<void> {
     if (this.tipLoaded) {
@@ -1156,7 +1210,7 @@ struct Handwriting {
     );
   }
 
-  /** 橡皮 / 手动框：点一下进该模式，**再点一次回到画笔**（定版语义），与画笔互斥。 */
+  /** 工具互斥，点笔迹可从橡皮或框选切回画笔。 */
   private toggleTool(tool: string): void {
     this.panel = '';
     this.confirmStage = CONFIRM_NONE;
@@ -1588,6 +1642,11 @@ struct Handwriting {
 
       return '笔迹，' + this.inkSummary() + selected + (this.penOnlyInput ? '，仅手写笔输入' : '');
     }
+    if (id === CELL_ERASER)
+    {
+
+      return '橡皮，' + ERASER_LABELS[this.pagerState.eraserIndex] + selected + '，选中后再点调大小';
+    }
     if (id === CELL_INSERT)
     {
 
@@ -1634,7 +1693,19 @@ struct Handwriting {
         }
         break;
       case CELL_ERASER:
-        this.toggleTool(HW_TOOL_ERASER);
+        if (this.pagerState.tool === HW_TOOL_ERASER)
+        {
+          this.togglePanel(PANEL_ERASER);
+        }
+        else
+        {
+          this.toggleTool(HW_TOOL_ERASER);
+          if (this.eraserHintShown === false)
+          {
+            this.eraserHintShown = true;
+            promptAction.showToast({ message: '再点橡皮可调大小' });
+          }
+        }
         break;
       case CELL_SELECT:
         this.toggleTool(HW_TOOL_SELECT);
@@ -1671,6 +1742,20 @@ struct Handwriting {
           .backgroundColor(this.pagerState.penColor)
           .border({ width: 1, color: $r('app.color.surface') })
           .translate({ x: 3, y: 2 })
+      }
+      else if (id === CELL_ERASER && this.pagerState.tool === HW_TOOL_ERASER)
+      {
+        Text(ERASER_LABELS[this.pagerState.eraserIndex])
+          .fontSize(FONT.caption)
+          .fontWeight(FontWeight.Bold)
+          .maxFontScale(1)
+          .textAlign(TextAlign.Center)
+          .width(16)
+          .height(16)
+          .borderRadius(8)
+          .backgroundColor($r('app.color.brand_solid'))
+          .fontColor($r('app.color.text_inverse'))
+          .translate({ x: 5, y: 2 })
       }
     }
   }
@@ -2247,7 +2332,7 @@ struct Handwriting {
     const tools: number = this.layout.toolWidth * 5 + this.layout.toolsGap * 4;
     const anchor: number = this.layout.inline ? this.layout.backWidth + this.layout.gutter :
       (this.pageW - tools) / 2;
-    const position: number = this.panel === PANEL_INK ? anchor : anchor + tools - this.panelWidth();
+    const position: number = this.panel === PANEL_INSERT ? anchor + tools - this.panelWidth() : anchor;
 
     return this.layout.rail ? left : Math.max(left, Math.min(right, position));
   }
@@ -2266,7 +2351,7 @@ struct Handwriting {
 
   private panelWidth(): number
   {
-    const target: number = this.panel === PANEL_INK ? INK_PANEL_MIN_WIDTH + 2 * SPACING.sm : 316;
+    const target: number = this.panel === PANEL_INSERT ? 316 : INK_PANEL_MIN_WIDTH + 2 * SPACING.sm;
 
     return Math.min(target, Math.max(MENU_MIN_WIDTH, this.pageW - this.railTotalWidth() - 2 * SPACING.sm));
   }
@@ -2322,6 +2407,52 @@ struct Handwriting {
   }
 
   /** 按笔迹和更多两组展示设置，短窗可纵向滚动，避免挤压画布。 */
+  @Builder
+  eraserPanel()
+  {
+    Text('橡皮大小')
+      .fontSize(TYPE.heading)
+      .fontWeight(FontWeight.Bold)
+      .fontColor($r('app.color.text_primary'))
+    Row({ space: SPACING.xs })
+    {
+      ForEach(ERASER_LABELS, (label: string, index: number) =>
+      {
+        Column({ space: SPACING.xs })
+        {
+          Stack()
+          {
+            Text('')
+              .width(this.eraserDiameter(index))
+              .height(this.eraserDiameter(index))
+              .borderRadius(this.eraserDiameter(index) / 2)
+              .backgroundColor($r('app.color.text_primary'))
+          }
+          .height(32)
+          Text((this.pagerState.eraserIndex === index ? '✓ ' : '') + label)
+            .fontSize(TYPE.section)
+            .maxFontScale(1.2)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
+        }
+        .layoutWeight(1)
+        .height(76)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(this.rowBackground(this.pagerState.eraserIndex === index))
+        .borderRadius(CORNER.control)
+        .border({ width: this.pagerState.eraserIndex === index ? 1 : 0, color: $r('app.color.brand') })
+        .accessibilityGroup(true)
+        .accessibilityText('橡皮' + label + (this.pagerState.eraserIndex === index ? '，已选中' : ''))
+        .focusable(true)
+        .onClick(() =>
+        {
+          this.pickEraser(index);
+        })
+      }, (label: string) => label)
+    }
+    .width('100%')
+  }
+
   @Builder
   overlayPanel()
   {
@@ -2520,6 +2651,10 @@ struct Handwriting {
           .width('100%')
           .height(CHIP_HEIGHT)
 
+        }
+        else if (this.panel === PANEL_ERASER)
+        {
+          this.eraserPanel()
         }
         else if (this.panel === PANEL_INSERT)
         {

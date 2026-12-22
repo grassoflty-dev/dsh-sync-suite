@@ -48,11 +48,11 @@ import { promptAction } from '@kit.ArkUI';
 import { PageBook, MAX_HANDWRITING_PAGES } from '../model/pageBook';
 import { MIN_REGION_SIDE, regionsToMaskRects, sanitizeRegion } from '../model/regions';
 import type { MaskRect } from '../model/regions';
-import { StrokeHistory, DEFAULT_PEN_WIDTH, DEFAULT_PEN_COLOR } from '../model/strokeHistory';
+import { StrokeHistory, DEFAULT_PEN_WIDTH, DEFAULT_PEN_COLOR, ERASER_BASES, DEFAULT_ERASER_INDEX } from '../model/strokeHistory';
 import type { Stroke, StrokePoint } from '../model/strokeHistory';
 import { DEFAULT_BRUSH, paintFor, pressureWidth, speedWidthScaleFor, jitterPoint } from '../model/brush';
 import type { BrushKind, BrushPaint } from '../model/brush';
-import { smoothPath } from '../model/strokeSmooth';
+import { strokeControl, filterWidth } from '../model/strokeSmooth';
 import { FINGER_TOOL, fingerRejectNoticeOnBoard, shouldAcceptTouch, shouldShowRejectNotice } from '../model/penInput';
 import { StylusAssist } from './StylusAssist';
 import type { RegionBox } from '../model/types';
@@ -129,6 +129,7 @@ export class HandwritingPagerState {
   brush: BrushKind = DEFAULT_BRUSH;
   /** 粗细档（vp）。 */
   penWidth: number = DEFAULT_PEN_WIDTH;
+  eraserIndex: number = DEFAULT_ERASER_INDEX;
   /** 颜色 `#RRGGBB`。 */
   penColor: string = DEFAULT_PEN_COLOR;
   /** 撤销可用步数（父页面用它控制撤销按钮）。 */
@@ -477,6 +478,7 @@ interface StrokeSample {
   x: number;
   y: number;
   pressure: number;
+  stamp: number;
 }
 
 @Component
@@ -503,6 +505,14 @@ export struct HandwritingPager {
   private lastX: number = 0;
   private lastY: number = 0;
   private lastMoveMs: number = 0;
+  private pointerId: number = -1;
+  private sampleStamp: number = 0;
+  private lastPressure: number = -1;
+  private lastWidth: number = 0;
+  private lengthDrawn: number = 0;
+  private baseWidth: number = DEFAULT_PEN_WIDTH;
+  private wash: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
+  private washVisible: boolean = false;
 
   /** 画布可视尺寸（vp；归一化坐标换算用）。 */
   @State canvasW: number = 0;
@@ -698,24 +708,85 @@ export struct HandwritingPager {
     context.fill();
   }
 
-  /**
-   * 重放一笔（撤销/重做、删页重绘都用它）。
-   * 铅笔抖动的点已经存在 `points` 里，这里**不做二次抖动**，保证与实时绘制一致。
-   */
-  private drawStroke(context: CanvasRenderingContext2D, stroke: Stroke): void {
-    if (stroke.points.length === 0) {
-      return;
+  /** 半透明笔迹在独立的临时画布上连续预览，整笔只合成一次，避免圆帽相交处变黑。 */
+  private isWash(stroke: Stroke): boolean
+  {
+
+    return !stroke.erase && (stroke.brush === 'marker' || stroke.brush === 'highlighter');
+  }
+
+  private clearWash(): void
+  {
+    if (this.washVisible)
+    {
+      this.wash.clearRect(0, 0, this.wash.width, this.wash.height);
+      this.washVisible = false;
     }
-    if (stroke.points.length === 1) {
-      this.drawDot(context, stroke);
-      return;
+  }
+
+  /** 实时绘制与回放都直接到达本次采样位置，不另画末端半段。 */
+  private tracePoint(context: CanvasRenderingContext2D, stroke: Stroke, index: number): void
+  {
+    const points: StrokePoint[] = stroke.points;
+    const point: StrokePoint = points[index];
+
+    if (index < 2 || stroke.erase || stroke.brush === 'pencil')
+    {
+      context.lineTo(point.x, point.y);
     }
+    else
+    {
+      const control: StrokePoint = strokeControl(points[index - 2], points[index - 1], point);
+
+      context.quadraticCurveTo(control.x, control.y, point.x, point.y);
+    }
+  }
+
+  private drawSegment(context: CanvasRenderingContext2D, stroke: Stroke, index: number): void
+  {
+    const start: StrokePoint = stroke.points[index - 1];
+
+    if (stroke.segmentWidths && stroke.segmentWidths.length >= index)
+    {
+      context.lineWidth = stroke.segmentWidths[index - 1];
+    }
+    context.beginPath();
+    context.moveTo(start.x, start.y);
+    this.tracePoint(context, stroke, index);
+    context.stroke();
+  }
+
+  /** 会话内复用逐段线宽，旧版及重新打开的文档按单笔宽度绘制。 */
+  private drawStroke(context: CanvasRenderingContext2D, stroke: Stroke): void
+  {
     const paint: BrushPaint = paintFor(stroke.brush, stroke.color, stroke.width, stroke.erase);
+
+    if (stroke.points.length === 0)
+    {
+
+      return;
+    }
+    if (stroke.points.length === 1)
+    {
+      this.drawDot(context, stroke);
+
+      return;
+    }
     this.applyPaint(context, paint);
+    if (stroke.segmentWidths || stroke.erase)
+    {
+      for (let index = 1; index < stroke.points.length; index++)
+      {
+        this.drawSegment(context, stroke, index);
+      }
+
+      return;
+    }
     context.beginPath();
     context.moveTo(stroke.points[0].x, stroke.points[0].y);
-    for (let index = 1; index < stroke.points.length; index++) {
-      context.lineTo(stroke.points[index].x, stroke.points[index].y);
+    for (let index = 1; index < stroke.points.length; index++)
+    {
+      this.tracePoint(context, stroke, index);
     }
     context.stroke();
   }
@@ -746,6 +817,8 @@ export struct HandwritingPager {
     }
     this.drawingPageId = '';
     this.activeStroke = null;
+    this.pointerId = -1;
+    this.clearWash();
     this.refreshStats();
   }
 
@@ -764,225 +837,264 @@ export struct HandwritingPager {
     context.lineJoin = 'round';
   }
 
-  /** 本笔的绘制参数（橡皮走 erase=true，其余按笔刷）。 */
-  private paintForActiveStroke(): BrushPaint {
-    return paintFor(this.state.brush, this.state.penColor, this.state.penWidth, this.isEraseMode());
-  }
-
-  // ------------------------------------------------------------------ 触摸输入
-
-  /** 取本次事件的主触摸点（`Up` 时 `touches` 可能已空，退到 `changedTouches`）。 */
-  private primaryTouch(event: TouchEvent): TouchObject | null {
-    const touches: TouchObject[] = event.touches;
-    if (touches !== undefined && touches !== null && touches.length > 0) {
-      return touches[0];
-    }
+  /** 抬笔时以变化触点为准，避免用仍然按住屏幕的另一根手指来延长笔迹。 */
+  private primaryTouch(event: TouchEvent): TouchObject | null
+  {
     const changed: TouchObject[] = event.changedTouches;
-    if (changed !== undefined && changed !== null && changed.length > 0) {
-      return changed[0];
+    const touches: TouchObject[] = changed && changed.length > 0 ? changed : event.touches;
+
+    if (!touches || touches.length === 0)
+    {
+
+      return null;
     }
+    for (const touch of touches)
+    {
+      if (this.pointerId < 0 || touch.id === this.pointerId)
+      {
+
+        return touch;
+      }
+    }
+
     return null;
   }
 
-  /** 读当前触摸点的压感：缺失/0/非有限 → `-1`（= 没有压感信息，线宽不缩放）。 */
-  private readPressure(touch: TouchObject): number {
+  private readPressure(touch: TouchObject): number
+  {
     const raw: number | undefined = touch.pressure;
-    if (raw === undefined || !Number.isFinite(raw) || raw <= 0) {
-      return -1;
-    }
-    return raw;
+
+    return raw !== undefined && Number.isFinite(raw) && raw > 0 ? raw : -1;
   }
 
-  /**
-   * 单点 + 历史点 → 采样序列。
-   *
-   * `TouchEvent.getHistoricalPoints()`（API 10+）返回**同一帧内**硬件上报的其余点：
-   * 高倍速书写一帧可能有多个点，只取 `touches[0]` 会把笔画画成折线。
-   * 预置/部分设备取不到历史点 → 退化成「只有一个当前点」，不影响书写。
-   */
-  private collectSamples(event: TouchEvent, x: number, y: number, pressure: number): StrokeSample[] {
+  /** 历史点和当前点共用触点编号和时间域。无历史点的设备仍然可书写。 */
+  private collectSamples(event: TouchEvent, touch: TouchObject | null): StrokeSample[]
+  {
     const samples: StrokeSample[] = [];
-    try {
-      const history: HistoricalPoint[] = event.getHistoricalPoints();
-      if (history !== undefined && history !== null) {
-        for (let index = 0; index < history.length; index++) {
-          const point: HistoricalPoint = history[index];
-          const touch: TouchObject = point.touchObject;
-          if (touch === undefined || touch === null) {
-            continue;
-          }
-          let historyPressure: number = -1;
-          if (touch.pressure !== undefined) {
-            historyPressure = touch.pressure;
-          } else if (point.force > 0) {
-            historyPressure = point.force;
-          }
-          samples.push({ x: touch.x, y: touch.y, pressure: historyPressure });
+    let history: HistoricalPoint[] = [];
+
+    try
+    {
+      history = event.getHistoricalPoints();
+    }
+    catch
+    {
+      history = [];
+    }
+    if (history)
+    {
+      for (const point of history)
+      {
+        const prior: TouchObject = point.touchObject;
+
+        if (prior && prior.id === this.pointerId &&
+          (!(point.timestamp > 0) || point.timestamp > this.sampleStamp))
+        {
+          const pressure: number = this.readPressure(prior);
+
+          samples.push({
+            x: prior.x, y: prior.y, pressure: pressure > 0 ? pressure : point.force,
+            stamp: point.timestamp
+          });
         }
       }
-    } catch {
-      // 没有历史点：忽略（当前点照常入账）
     }
-    samples.push({ x: x, y: y, pressure: pressure });
+    if (touch)
+    {
+      samples.push({ x: touch.x, y: touch.y, pressure: this.readPressure(touch), stamp: event.timestamp });
+    }
+
     return samples;
   }
 
-  /**
-   * 把一个采样点画到画布上并记进 `stroke.points`。
-   *
-   * 线宽 = 笔刷线宽 × 速度系数 × 压感系数（只影响「这一笔内」的粗细）：
-   * `Stroke.width` 仍记基础线宽，撤销/重放按基础线宽还原，模型里不存每点宽度。
-   * 绘制用二次贝塞尔（起点=前两点中点、控制点=前一点、终点=前一点与当前点中点），
-   * 比逐点 `lineTo` 平滑，且**不需要回看未来点**（可以流式绘制）。
-   */
-  private appendSample(
-    context: CanvasRenderingContext2D,
-    stroke: Stroke,
-    paint: BrushPaint,
-    sample: StrokeSample,
-    elapsedPerSample: number
-  ): void {
-    let px: number = sample.x;
-    let py: number = sample.y;
-    if (paint.jitter > 0) {
-      // 铅笔：抖动后的点才是真正画上去的点（也存进 points，撤销重绘可 1:1 还原）
-      const jittered: StrokePoint = jitterPoint({ x: sample.x, y: sample.y }, paint.jitter);
-      px = jittered.x;
-      py = jittered.y;
+  /** 逐段压感只保留在撤销栈，文档沿用单笔宽度，按距离加权以免密集收笔改变整笔粗细。 */
+  private sampleWidth(stroke: Stroke, sample: StrokeSample, distance: number,
+    elapsedMs: number, release: boolean): number
+  {
+    const speed: number = distance / Math.max(1, elapsedMs);
+    const base: number = this.baseWidth * speedWidthScaleFor(stroke.brush, speed);
+    let width: number = this.lastWidth;
+
+    if (sample.pressure > 0 && Number.isFinite(sample.pressure))
+    {
+      this.lastPressure = sample.pressure;
     }
-    const dx: number = px - this.lastX;
-    const dy: number = py - this.lastY;
-    const distance: number = Math.sqrt(dx * dx + dy * dy);
-    let width: number = paint.lineWidth;
-    if (!stroke.erase) {
-      const speed: number = elapsedPerSample > 0 ? distance / elapsedPerSample : 0;
-      width = width * speedWidthScaleFor(stroke.brush, speed);
-      if (sample.pressure > 0) {
-        // 压感只在「同一笔内」变粗细，不改笔刷的基准宽度
-        width = pressureWidth(width, sample.pressure);
-      }
+    if (!release || width <= 0)
+    {
+      const target: number = this.lastPressure > 0 ? pressureWidth(base, this.lastPressure) : base;
+
+      width = filterWidth(width, target, distance);
     }
-    context.lineWidth = width;
-    const points: StrokePoint[] = stroke.points;
-    const previous: StrokePoint = points[points.length - 1];
-    points.push({ x: px, y: py });
-    context.beginPath();
-    if (points.length >= 3) {
-      const before: StrokePoint = points[points.length - 3];
-      context.moveTo((before.x + previous.x) / 2, (before.y + previous.y) / 2);
-      context.quadraticCurveTo(previous.x, previous.y, (previous.x + px) / 2, (previous.y + py) / 2);
-    } else {
-      context.moveTo(previous.x, previous.y);
-      context.lineTo(px, py);
-    }
-    context.stroke();
-    this.lastX = px;
-    this.lastY = py;
+    this.lengthDrawn += distance;
+    stroke.width += (width - stroke.width) * distance / this.lengthDrawn;
+    this.lastWidth = width;
+
+    return width;
   }
 
-  /** 收笔：把平滑曲线补到真实的最后一点（贝塞尔只画到「中点」，还差半段）。 */
-  private finishStrokeTail(context: CanvasRenderingContext2D, stroke: Stroke): void {
-    const points: StrokePoint[] = stroke.points;
-    if (points.length < 2 || stroke.erase) {
+  private appendSample(context: CanvasRenderingContext2D, stroke: Stroke, paint: BrushPaint,
+    sample: StrokeSample, fallbackMs: number, release: boolean): void
+  {
+    const dx: number = sample.x - this.lastX;
+    const dy: number = sample.y - this.lastY;
+    const distance: number = Math.sqrt(dx * dx + dy * dy);
+    const delta: number = (sample.stamp - this.sampleStamp) / 1000000;
+    const elapsed: number = this.sampleStamp > 0 && delta > 0 ? delta : fallbackMs;
+    const raw: StrokePoint = { x: sample.x, y: sample.y };
+    const index: number = stroke.points.length;
+
+    if (!Number.isFinite(distance) || distance < 0.2 ||
+      (sample.stamp > 0 && sample.stamp < this.sampleStamp))
+    {
+
       return;
     }
-    const last: StrokePoint = points[points.length - 1];
-    const previous: StrokePoint = points[points.length - 2];
-    this.applyPaint(context, paintFor(stroke.brush, stroke.color, stroke.width, false));
-    context.beginPath();
-    context.moveTo((previous.x + last.x) / 2, (previous.y + last.y) / 2);
-    context.lineTo(last.x, last.y);
-    context.stroke();
+    if (!stroke.erase)
+    {
+      const width: number = this.sampleWidth(stroke, sample, distance, elapsed, release);
+
+      if (stroke.segmentWidths)
+      {
+        stroke.segmentWidths.push(width);
+      }
+    }
+    stroke.points.push(paint.jitter > 0 ? jitterPoint(raw, paint.jitter) : raw);
+    if (this.isWash(stroke))
+    {
+      this.tracePoint(this.wash, stroke, index);
+    }
+    else
+    {
+      this.drawSegment(context, stroke, index);
+    }
+    this.lastX = sample.x;
+    this.lastY = sample.y;
+    this.sampleStamp = sample.stamp;
+  }
+
+  private beginStroke(pageId: string, context: CanvasRenderingContext2D,
+    touch: TouchObject, stamp: number): void
+  {
+    const erase: boolean = this.isEraseMode();
+    const base: number = erase ? ERASER_BASES[this.state.eraserIndex] : this.state.penWidth;
+    const stroke: Stroke = {
+      points: [{ x: touch.x, y: touch.y }], width: base, color: this.state.penColor,
+      erase: erase, brush: this.state.brush
+    };
+    const paint: BrushPaint = paintFor(stroke.brush, stroke.color, stroke.width, erase);
+
+    this.clearWash();
+    if (this.isWash(stroke))
+    {
+      this.applyPaint(this.wash, paint);
+      this.wash.beginPath();
+      this.wash.moveTo(touch.x, touch.y);
+    }
+    else if (!erase)
+    {
+      stroke.segmentWidths = [];
+    }
+    this.activeStroke = stroke;
+    this.drawingPageId = pageId;
+    this.pointerId = touch.id;
+    this.sampleStamp = stamp;
+    this.lastX = touch.x;
+    this.lastY = touch.y;
+    this.baseWidth = base;
+    this.lastPressure = this.readPressure(touch);
+    this.lastWidth = 0;
+    this.lengthDrawn = 0;
+    this.lastMoveMs = Date.now();
+    this.applyPaint(context, paint);
+    StylusAssist.boostFrame(0);
   }
 
   private handleTouch(pageId: string, event: TouchEvent): void
   {
+    const end: boolean = event.type === TouchType.Up || event.type === TouchType.Cancel;
+    const stroke: Stroke | null = this.activeStroke;
+    let touch: TouchObject | null;
+    let context: CanvasRenderingContext2D;
+
     if (this.state.inputBlocked || this.state.readyPageId !== pageId)
     {
+
       return;
     }
-    // 缺陷 1：「仅手写笔输入」必须在这里判（画布触摸的**唯一**入口）——被拒的触摸
-    // 直接 return：不落笔、不进橡皮、不进框选、不动撤销栈（也不写草稿）。
-    // 只有触摸起点（Down）计入「连续拒绝次数」，Move/Up 跟着被丢但不重复计数。
-    if (!this.penInputAllowedFor(Number(event.sourceTool), event.type === TouchType.Down)) {
+    if (!this.penInputAllowedFor(Number(event.sourceTool), event.type === TouchType.Down))
+    {
+
       return;
     }
-    // 框选模式下画布不落笔（触摸交给 overlay 层建框）
-    if (this.isSelectMode()) {
+    if (this.isSelectMode() || pageId !== this.currentPageId())
+    {
+
       return;
     }
-    if (pageId !== this.currentPageId()) {
-      return;
-    }
-    const touch: TouchObject | null = this.primaryTouch(event);
-    if (touch === null) {
-      return;
-    }
-    const context: CanvasRenderingContext2D = this.contextFor(pageId);
-    const x: number = touch.x;
-    const y: number = touch.y;
-    if (event.type === TouchType.Down) {
-      const stroke: Stroke = {
-        points: [{ x: x, y: y }],
-        width: this.state.penWidth,
-        color: this.state.penColor,
-        erase: this.isEraseMode(),
-        brush: this.state.brush
-      };
-      this.activeStroke = stroke;
-      this.drawingPageId = pageId;
-      this.applyPaint(context, this.paintForActiveStroke());
-      this.lastX = x;
-      this.lastY = y;
-      this.lastMoveMs = Date.now();
-      context.beginPath();
-      context.moveTo(x, y);
-      // 手写笔：请求提高书写帧率（无权限/能力不可用会在内部永久禁用，不影响书写）
-      StylusAssist.boostFrame(0);
-      return;
-    }
-    if (event.type === TouchType.Move) {
-      const stroke: Stroke | null = this.activeStroke;
-      if (this.drawingPageId !== pageId || stroke === null) {
-        return;
+    touch = this.primaryTouch(event);
+    context = this.contextFor(pageId);
+
+    if (event.type === TouchType.Down)
+    {
+      if (stroke === null && touch && Number.isFinite(touch.x) && Number.isFinite(touch.y))
+      {
+        this.beginStroke(pageId, context, touch, event.timestamp);
       }
-      const paint: BrushPaint = paintFor(stroke.brush, stroke.color, stroke.width, stroke.erase);
-      const samples: StrokeSample[] = this.collectSamples(event, x, y, this.readPressure(touch));
-      const now: number = Date.now();
-      const elapsedTotal: number = now - this.lastMoveMs;
-      const elapsedPerSample: number = samples.length > 0 ? elapsedTotal / samples.length : 0;
-      this.applyPaint(context, paint);
-      for (let index = 0; index < samples.length; index++) {
-        this.appendSample(context, stroke, paint, samples[index], elapsedPerSample);
+
+      return;
+    }
+    if (!stroke || pageId !== this.drawingPageId || (!end && event.type !== TouchType.Move))
+    {
+
+      return;
+    }
+    if (!touch && (!end || (event.changedTouches && event.changedTouches.length > 0)))
+    {
+
+      return;
+    }
+    this.continueStroke(context, stroke, event, touch, end);
+  }
+
+  private continueStroke(context: CanvasRenderingContext2D, stroke: Stroke, event: TouchEvent,
+    touch: TouchObject | null, end: boolean): void
+  {
+    const samples: StrokeSample[] = this.collectSamples(event, event.type === TouchType.Cancel ? null : touch);
+    const now: number = Date.now();
+    const fallbackMs: number = Math.max(1, (now - this.lastMoveMs) / Math.max(1, samples.length));
+    const paint: BrushPaint = paintFor(stroke.brush, stroke.color, this.baseWidth, stroke.erase);
+
+    for (let index = 0; index < samples.length; index++)
+    {
+      this.appendSample(context, stroke, paint, samples[index], fallbackMs,
+        end && index === samples.length - 1);
+    }
+    this.lastMoveMs = now;
+    if (!end)
+    {
+      if (this.isWash(stroke) && stroke.points.length > 1)
+      {
+        this.clearWash();
+        this.wash.lineWidth = paintFor(stroke.brush, stroke.color, stroke.width, false).lineWidth;
+        this.wash.stroke();
+        this.washVisible = true;
       }
-      this.lastMoveMs = now;
       StylusAssist.boostFrame(2);
+
       return;
     }
-    if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-      const stroke: Stroke | null = this.activeStroke;
-      this.drawingPageId = '';
-      this.activeStroke = null;
-      StylusAssist.boostFrame(1);
-      if (stroke === null) {
-        return;
-      }
-      if (stroke.points.length === 1) {
-        // 只按了一下：补一个实心点，否则用户点不出痕迹
-        this.drawDot(context, stroke);
-      } else {
-        this.finishStrokeTail(context, stroke);
-        // 平滑并固化点序列（二次 B 样条：点数不变、首尾不动）。
-        // 铅笔保留抖动纹理、橡皮保留原始擦除轨迹，都不参与平滑。
-        if (!stroke.erase && stroke.brush !== 'pencil') {
-          stroke.points = smoothPath(stroke.points);
-        }
-      }
-      this.state.pushStroke(this.state.current, stroke);
-      this.refreshStats();
-      // 抬笔：内容脏了 → 父页面防抖 2s 存草稿（防杀进程丢稿）
-      this.state.notifyDirty();
+    this.clearWash();
+    this.drawingPageId = '';
+    this.activeStroke = null;
+    this.pointerId = -1;
+    StylusAssist.boostFrame(1);
+    if (stroke.points.length === 1 || this.isWash(stroke))
+    {
+      this.drawStroke(context, stroke);
     }
+    this.state.pushStroke(this.state.current, stroke);
+    this.refreshStats();
+    this.state.notifyDirty();
   }
 
   // ------------------------------------------------------------------ 撤销 / 重做
@@ -1231,6 +1343,8 @@ export struct HandwritingPager {
   private resetGestureState(): void {
     this.drawingPageId = '';
     this.activeStroke = null;
+    this.pointerId = -1;
+    this.clearWash();
     this.dragMode = DRAG_NONE;
     this.dragging = false;
   }
@@ -1268,6 +1382,11 @@ export struct HandwritingPager {
         },
         (pageId: string) => `page-id-${pageId}`
       )
+
+      Canvas(this.wash)
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.None)
 
       // ---- 框选 overlay：与笔迹 Canvas **兄弟节点**，永远不会进入 componentSnapshot 截图。
       // 关键字里带几何值：几何一变组件就重建，保证拖动/改大小每帧都能看到新位置；
