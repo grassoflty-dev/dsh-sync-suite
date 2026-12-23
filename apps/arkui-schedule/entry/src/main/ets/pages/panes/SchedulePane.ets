@@ -2258,7 +2258,7 @@ export struct SchedulePane {
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: TOUCH_MIN + SPACING.xs })
+    .constraintSize({ minHeight: this.tab === 'timeline' ? LEADING.label + SPACING.sm : TOUCH_MIN })
     .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.xs, bottom: SPACING.xs })
     .backgroundColor(section.day === this.referenceDay ? $r('app.color.brand_soft') : $r('app.color.section_fill'))
     .accessibilityGroup(true)
@@ -2296,7 +2296,7 @@ export struct SchedulePane {
                 occurrenceDay: this.listDays[index]?.day || '',
                 timelineName: this.listDays[index]?.timeline || '',
                 today: this.referenceDay,
-                expandedPreview: !this.masterDetail && this.contentWidth >= NAV_TOP_THRESHOLD,
+                listWidth: this.masterDetail ? masterPaneWidth(this.contentWidth) : this.contentWidth,
                 onTimeline: (id: string): void =>
                 {
                   this.openTimeline(id);

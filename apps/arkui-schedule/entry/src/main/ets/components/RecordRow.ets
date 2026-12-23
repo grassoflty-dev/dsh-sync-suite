@@ -30,7 +30,7 @@ export struct RecordRow {
   onDelete: ((id: string) => void) | null = null;
   @Prop occurrenceDay: string = '';
   @Prop timelineName: string = '';
-  @Prop expandedPreview: boolean = false;
+  @Prop listWidth: number = 0;
   @Prop today: string = localDateKey(new Date());
   onTimeline: ((id: string) => void) | null = null;
   @Prop selected: boolean = false;
@@ -52,6 +52,17 @@ export struct RecordRow {
   {
 
     return bodyPreview(this.record);
+  }
+
+  /** 依据列表实际列宽为两侧控件和摘要留位，长标题仍用完整一行宽度。 */
+  private inlinePreview(): boolean
+  {
+    const controls: number = ROW_HIT + SPACING.xl + 2 * SPACING.sm + 4 * SPACING.xs + 2 * DIVIDER;
+    const usable: number = this.listWidth - controls;
+    const titleWidth: number = this.displayTitle().length * TYPE.body;
+    const previewWidth: number = SPACING.sm + 7 * TYPE.label;
+
+    return this.preview().length > 0 && titleWidth <= usable * 0.55 && usable - titleWidth >= previewWidth;
   }
 
   private timeLabel(): string
@@ -204,7 +215,7 @@ export struct RecordRow {
   {
     Column()
     {
-      Row({ space: SPACING.sm })
+      Row({ space: SPACING.xs })
       {
         Checkbox({ name: `record-${this.record.id}-${this.occurrenceDay}` })
           .select(this.record.done)
@@ -212,7 +223,7 @@ export struct RecordRow {
           .accessibilityText((this.record.done ? '标为未完成，' : '标为已完成，') + this.displayTitle())
           .width(SPACING.xl)
           .height(SPACING.xl)
-          .margin({ left: SPACING.sm, right: SPACING.xs, top: SPACING.xs })
+          .margin({ left: SPACING.sm, right: SPACING.sm })
           .responseRegion({ x: -10, y: -10, width: ROW_HIT, height: ROW_HIT })
           .focusable(true)
           .onChange((value: boolean) =>
@@ -223,29 +234,46 @@ export struct RecordRow {
             }
           })
 
-        Column({ space: SPACING.xs })
+        Column()
         {
-          Text(this.displayTitle())
-            .fontSize(TYPE.section)
-            .lineHeight(LEADING.section)
-            .fontWeight(this.record.done ? FontWeight.Normal : FontWeight.Bold)
-            .fontColor(this.record.done ? $r('app.color.text_secondary') : $r('app.color.text_primary'))
-            .decoration({
-              type: this.record.done ? TextDecorationType.LineThrough : TextDecorationType.None,
-              color: $r('app.color.text_secondary')
-            })
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .textAlign(TextAlign.Start)
+          Row({ space: SPACING.sm })
+          {
+            Text(this.displayTitle())
+              .fontSize(TYPE.body)
+              .lineHeight(LEADING.label)
+              .fontWeight(this.record.done ? FontWeight.Normal : FontWeight.Bold)
+              .fontColor(this.record.done ? $r('app.color.text_secondary') : $r('app.color.text_primary'))
+              .decoration({
+                type: this.record.done ? TextDecorationType.LineThrough : TextDecorationType.None,
+                color: $r('app.color.text_secondary')
+              })
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: this.inlinePreview() ? '55%' : '100%' })
+              .textAlign(TextAlign.Start)
 
-          if (this.preview())
+            if (this.inlinePreview())
+            {
+              Text(this.preview())
+                .layoutWeight(1)
+                .fontSize(TYPE.label)
+                .lineHeight(LEADING.label)
+                .fontColor($r('app.color.text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Start)
+          .alignItems(VerticalAlign.Top)
+
+          if (!this.inlinePreview() && this.preview())
           {
             Text(this.preview())
               .fontSize(TYPE.label)
               .lineHeight(LEADING.label)
               .fontColor($r('app.color.text_secondary'))
-              .maxLines(this.expandedPreview ? 2 : 1)
+              .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           }
@@ -299,8 +327,8 @@ export struct RecordRow {
         }
       }
       .width('100%')
-      .padding({ top: SPACING.sm, bottom: SPACING.sm, left: SPACING.xs, right: SPACING.xs })
-      .alignItems(VerticalAlign.Top)
+      .padding({ top: SPACING.xs, bottom: SPACING.xs, left: SPACING.xs })
+      .alignItems(VerticalAlign.Center)
       .backgroundColor(this.selected ? $r('app.color.field_fill') : $r('app.color.surface'))
       .border({
         width: { left: SPACING.xs },

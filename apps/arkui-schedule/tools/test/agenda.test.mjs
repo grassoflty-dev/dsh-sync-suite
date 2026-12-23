@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { formatClock } from '../.build/common/date.js';
+import { SPACING, TOUCH_MIN, masterPaneWidth } from '../.build/common/uiTokens.js';
+import { TYPE, LEADING } from '../.build/common/visual.js';
 import { contrastRatio } from '../.build/model/theme.js';
 import { fixture, source } from './pageFixture.mjs';
 
@@ -28,9 +30,9 @@ hooks.deregister();
 
 function row(record, extra = {}, bindings = {})
 {
-  const view = fixture(code, ['attachmentCount', 'displayTitle', 'preview', 'timeLabel', 'statusColor',
+  const view = fixture(code, ['attachmentCount', 'displayTitle', 'preview', 'inlinePreview', 'timeLabel', 'statusColor',
     'hasAi', 'recordContext', 'extraInfo', 'dateDescription', 'moreActions'],
-  { ...agenda, recordDateKey, formatClock, $r: name => name.slice(10), ...bindings });
+  { ...agenda, TYPE, SPACING, ROW_HIT: 44, DIVIDER: 1, recordDateKey, formatClock, $r: name => name.slice(10), ...bindings });
 
   return Object.assign(view, { record, today, occurrenceDay: today, timelineName: '', showDate: false, ...extra });
 }
@@ -142,4 +144,43 @@ test('浅深色正文与到期状态在普通和选中表面保持可读对比�
       }
     }
   }
+});
+
+test('摘要跟随列表列宽，短标题并排，窄窗和长标题保留独立摘要', () =>
+{
+  const view = row(item, { listWidth: masterPaneWidth(1280) });
+  const long = row({ ...item, title: '改型件设计会审与生产样机首轮试装评估及修改' }, { listWidth: 420 });
+  const medium = row({ ...item, title: '核对装配计划与设计排期' }, { listWidth: 328 });
+
+  assert.ok(view.inlinePreview());
+  assert.ok(row(item, { listWidth: 320 }).inlinePreview());
+  assert.equal(row(item, { listWidth: 270 }).inlinePreview(), false);
+  assert.equal(row({ ...item, body: item.title }, { listWidth: 720 }).inlinePreview(), false);
+  assert.equal(medium.inlinePreview(), false);
+  medium.listWidth = 720;
+  assert.ok(medium.inlinePreview());
+  assert.equal(long.inlinePreview(), false);
+  assert.match(pane, /listWidth: this.masterDetail \? masterPaneWidth\(this.contentWidth\) : this.contentWidth/);
+  assert.match(code, /if \(this.inlinePreview\(\)\)[\s\S]*?Text\(this.preview\(\)\)[\s\S]*?\.layoutWeight\(1\)/);
+  assert.match(code, /if \(!this.inlinePreview\(\) && this.preview\(\)\)[\s\S]*?Text\(this.preview\(\)\)/);
+  assert.match(code, /Text\(this.displayTitle\(\)\)[\s\S]*?\.maxLines\(2\)/);
+});
+
+test('两行常规事项的高度下限与三个独立触控区域，日期跳转区仍达到触控标准', () =>
+{
+  const hit = Number(code.match(/const ROW_HIT: number = (\d+);/)[1]);
+  const height = Math.max(hit, LEADING.label + LEADING.meta) + SPACING.xs * 2 + 1;
+  const old = LEADING.section + LEADING.label + LEADING.meta + SPACING.xs * 2 + SPACING.sm * 2 + 1;
+  const space = (SPACING.xl - hit) / 2 + SPACING.sm + SPACING.xs;
+
+  assert.equal(hit, 44);
+  assert.ok(space >= 0);
+  assert.equal(height, 53);
+  assert.equal(old, 95);
+  assert.ok(Math.floor((420 - TOUCH_MIN) / height) > Math.floor((420 - 44) / old));
+  assert.match(code, /Text\(this.displayTitle\(\)\)\s*\.fontSize\(TYPE.body\)\s*\.lineHeight\(LEADING.label\)/);
+  assert.match(code, /\.padding\(\{ top: SPACING.xs, bottom: SPACING.xs, left: SPACING.xs \}\)\s*\.alignItems\(VerticalAlign.Center\)/);
+  assert.match(code, /\.constraintSize\(\{ minHeight: ROW_HIT \}\)/);
+  assert.match(code, /Button\('⋯'\)\s*\.width\(ROW_HIT\)\s*\.height\(ROW_HIT\)/);
+  assert.match(pane, /this.tab === 'timeline' \? LEADING.label \+ SPACING.sm : TOUCH_MIN/);
 });

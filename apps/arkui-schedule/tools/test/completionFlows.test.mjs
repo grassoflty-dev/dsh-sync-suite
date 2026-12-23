@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fixture, source } from './pageFixture.mjs';
 import { requireOverlayRestored } from './guard.mjs';
+import { masterPaneWidth } from '../.build/common/uiTokens.js';
 import { nextTsSameDate } from '../.build/common/date.js';
 import { cloneRecord } from '../.build/model/types.js';
 import { groupRecords } from '../.build/model/timelineGroups.js';
@@ -47,7 +48,7 @@ function wire(home)
   const open = row.match(/\.onClick\((\(\) =>\s*\{\s*this\.onOpen\(this\.record\.id\);\s*\})\)/)[1];
   const code = '  bind(item: ScheduleRecord, index: number)\n  {\n    return ' + options + ';\n  }\n' +
     '  events()\n  {\n    return { change: ' + change + ', open: ' + open + ' };\n  }';
-  const bindings = fixture(code, ['bind', 'events'], { NAV_TOP_THRESHOLD: 600 });
+  const bindings = fixture(code, ['bind', 'events'], { masterPaneWidth });
   const target = home.visibleRecords.find(item => item.id === original.id);
   const props = bindings.bind.call(home, target, home.visibleRecords.indexOf(target));
 
