@@ -220,7 +220,7 @@ test('今日汇总块：持久化数据源（read/换日期 re-read/generate 失
   assert.ok(loadSummaryCalls >= 4, `初始加载 + 换日期/回今天/返回前台都要重读，实际 ${loadSummaryCalls} 处`);
   assert.match(INDEX_CODE, /summaryStore\.ensureReady\(/, '初始化要与 scheduleStore 同款幂等 ready');
   // 失败分支必须重新 read 旧汇总，不能用空值覆盖 UI
-  assert.match(INDEX_CODE, /this\.summaryError = describeError\(error\);\s*\n?\s*try \{\s*\n?\s*this\.applySummary\(summaryStore\.read\(this\.selectedDate\)\);/);
+  assert.match(INDEX_CODE, /this\.summaryError = describeError\(error\);\s*\n?\s*try \{\s*\n?\s*this\.applySummary\(summaryStore\.read\(this\.selectedDate, this\.spaceId\)\);/);
 });
 
 test('今日汇总块：是列表第一项，五态互斥，AI 汇总只从这里进入', () => {
@@ -251,7 +251,7 @@ test('今日汇总块：是列表第一项，五态互斥，AI 汇总只从这�
   const idxCard = INDEX_ETS_CODE.slice(idxCardAt, idxCardEnd + 5);
   assert.match(idxCard, /label: 'AI 汇总'/, 'fallback 有汇总态动作标签必须是「AI 汇总」');
   assert.match(INDEX_CODE, /查看全部/, '要点超过 3 条要有「查看全部」');
-  assert.match(INDEX_CODE, /summaryStore\.read\(this\.selectedDate\)/, '汇总必须从持久化存储读取');
+  assert.match(INDEX_CODE, /summaryStore\.read\(this\.selectedDate, this\.spaceId\)/, '汇总必须从持久化存储读取');
   assert.match(INDEX_CODE, /summaryStore\.generate\(/, '生成必须走 summaryStore（内部保证失败不覆盖）');
   assert.match(INDEX_CODE, /truncateSummaryForDisplay\(summary, SUMMARY_MAX_POINTS\)/, '块内最多展示 3 条要点');
   assert.equal(/applySummaryFromAiText/.test(INDEX_CODE), false, '旧的「解析自由文本」通道应已退休');

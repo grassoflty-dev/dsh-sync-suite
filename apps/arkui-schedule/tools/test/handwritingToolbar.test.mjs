@@ -321,7 +321,8 @@ describe('完成流程：对象遮罩、占位符与完成反馈', () => {
     const open = editor.slice(editor.indexOf('private openWritingBoard()'), editor.indexOf('private save()'));
     assert.match(open, /'draftKey': this\.writingDraftKey\(\)/, '必须用每会话唯一的 draftKey 进入手写板');
     const keyFn = editor.slice(editor.indexOf('private writingDraftKey()'), editor.indexOf('private openWritingBoard()'));
-    assert.match(keyFn, /this\.recordId\.length > 0[\s\S]{0,60}return this\.recordId/, '已有记录用 recordId 作键');
+    assert.match(keyFn, /this\.recordId\.length > 0[\s\S]{0,60}return spaceDraftKey\(this\.recordId, this\.spaceId\)/,
+      '已有记录按空间和记录标识取草稿');
     assert.match(keyFn, /new-\$\{Date\.now\(\)\.toString\(\)\}/, '新建记录用 new-<时间戳> 独立键');
   });
 });

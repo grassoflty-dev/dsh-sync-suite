@@ -500,6 +500,7 @@ struct Handwriting {
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
     let local: DraftParseResult;
     let source: DraftParseResult;
+    let owner: string | undefined;
 
     try
     {
@@ -510,7 +511,9 @@ struct Handwriting {
         return;
       }
       local = parseDraft(draftStore.readDraftSync(this.draftKey), this.draftKey);
-      source = parseDraft(AppStorage.get<string>('handwriting.sourceDraft'), this.draftKey);
+      owner = AppStorage.get<string>('handwriting.owner');
+      source = owner === this.draftKey ? parseDraft(AppStorage.get<string>('handwriting.sourceDraft'), this.draftKey) :
+        parseDraft('', this.draftKey);
 
       if ((!local.ok && local.reason !== 'empty') || (!source.ok && source.reason !== 'empty' && !local.ok))
       {
@@ -822,7 +825,12 @@ struct Handwriting {
       return;
     }
     this.draftClosed = true;
-    AppStorage.setOrCreate<string>('handwriting.autosave', '');
+    if (AppStorage.get<string>('handwriting.owner') === this.draftKey)
+    {
+      AppStorage.setOrCreate<string>('handwriting.autosave', '');
+      AppStorage.setOrCreate<string>('handwriting.sourceDraft', '');
+      AppStorage.setOrCreate<string>('handwriting.owner', '');
+    }
     router.back();
   }
 
@@ -1381,6 +1389,12 @@ struct Handwriting {
     }
     try
     {
+      if (AppStorage.get<string>('handwriting.owner') !== this.draftKey)
+      {
+        promptAction.showToast({ message: '编辑对象已更换，笔迹已保留在本机草稿。' });
+
+        return;
+      }
       AppStorage.setOrCreate<string>('handwriting.savedDraft', this.stagedDraft);
       AppStorage.setOrCreate<string>('handwriting.attachments', JSON.stringify(this.stagedRefs));
       AppStorage.setOrCreate<string>('handwriting.pageObjects', this.stagedObjects);

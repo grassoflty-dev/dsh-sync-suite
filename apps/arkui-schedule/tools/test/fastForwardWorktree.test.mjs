@@ -154,11 +154,11 @@ function remoteFile(remote, revPath) {
   });
 }
 
-test('时间线分组事件可独立快进和提交，不能覆盖或删除已有修订', async () =>
+async function verifyCatalogEvents(directory)
 {
   const fx = makeFixture();
   const call = bridgeOf(fx.tablet);
-  const folder = 'timeline/groups/' + '1'.repeat(32);
+  const folder = 'timeline/' + directory + '/' + '1'.repeat(32);
   const local = folder + '/' + '2'.repeat(32) + '.json';
   const remote = folder + '/' + '3'.repeat(32) + '.json';
   const invalid = local + '.tmp-1';
@@ -204,6 +204,16 @@ test('时间线分组事件可独立快进和提交，不能覆盖或删除已�
   rmSync(join(fx.tablet, local));
   assert.equal((await call('v2Git', request)).ok, false);
   assert.equal(g(['show', 'HEAD:' + local], fx.tablet), '{"name":"平板"}');
+}
+
+test('时间线分组事件可独立快进和提交，不能覆盖或删除已有修订', async () =>
+{
+  await verifyCatalogEvents('groups');
+});
+
+test('空间事件可独立快进和提交，不能覆盖或删除已有修订', async () =>
+{
+  await verifyCatalogEvents('spaces');
 });
 
 describe('b39 / D-1：快进同时对齐 index + 工作树（真桥 + 真仓库）', () => {

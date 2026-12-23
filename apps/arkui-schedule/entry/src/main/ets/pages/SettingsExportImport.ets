@@ -259,11 +259,13 @@ struct SettingsExportImport {
 
   /** 完整包试算计数写回同一个 ExportImportState，让「确认导入」的可用性与兼容 JSON 共用一套规则。 */
   private withBundleDryRun(state: ExportImportState, plan: V2ImportPlan, message: string): ExportImportState {
+    const count: number = plan.manifest?.spaces?.length || 0;
     const next: ExportImportState = {
       fromText: state.fromText,
       toText: state.toText,
       importFileName: state.importFileName,
-      dryRunReady: plan.ok && plan.totals.records > 0,
+      dryRunReady: plan.ok && (plan.totals.records > 0 || count > 0),
+      dryRunSpaces: count,
       dryRunAdded: plan.totals.records,
       dryRunSkipped: 0,
       dryRunConflict: 0,
@@ -370,7 +372,7 @@ struct SettingsExportImport {
         title: '确认导入完整包',
         message:
           `将按试算计划写入日程：${v2PlanSummary(plan)}。` +
-          '只追加记录与媒体，不覆盖更晚版本、不删除任何历史；点「取消」本机零改动。',
+          '同时恢复空间目录和事项关联，保留更新的版本与历史记录。取消不会写入数据。',
         buttons: [
           { text: '取消', color: $r('app.color.text_secondary') },
           { text: '确认导入', color: $r('app.color.brand') }

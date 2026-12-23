@@ -181,6 +181,11 @@ export struct ExportImportPanel {
     if (this.state.dryRunInvalid > 0) {
       return '请先修正文件';
     }
+    if (this.state.dryRunReady && this.state.dryRunSpaces && this.state.dryRunAdded === 0)
+    {
+
+      return '恢复空间目录';
+    }
     if (this.state.dryRunReady && this.state.dryRunAdded === 0) {
       return '无可导入记录';
     }
@@ -542,7 +547,7 @@ export struct ExportImportPanel {
       Column({ space: SPACING.md })
       {
         this.GroupTitle('导出')
-        this.HintLine('按日期区间导出完整包，包含日程、附件和变更记录。')
+        this.HintLine('按日期区间导出完整包，包含全部空间的日程、附件、汇总和变更记录。')
         this.QuickRangeRow()
         Row({ space: SPACING.sm })
         {

@@ -17,12 +17,14 @@
  * - 非法输入**不抛异常**（返回 `ok:false` / `invalid` / 兜底值）；
  *   只有「导出区间非法 / 缺 deviceId」这类**调用方编程错误**才抛中文 Error（区间必须先过 `parseDateRange`）。
  */
-import { TimelineEvent, groupPath, parseGroupEvent } from './timelineGroups';
+import {
+  DEFAULT_SPACE, TimelineEvent, groupPath, parseGroupEvent, parseSpaceEvent, spaceOf, spacePath
+} from './timelineGroups';
 import { localDateKey } from '../common/date';
 import { formatDateKey, parseDateKey } from './calendar';
 import { encodeRecord, recordDateKey, sortRecords } from './jsonl';
 import type { ScheduleRecord } from './types';
-import { buildRecordsText } from './timelineWrite';
+import { buildRecordsText, isNewerSummaryText } from './timelineWrite';
 import { parseTimelineDay } from './timeline';
 import type { TimelineMedia, TimelineRecord } from './timeline';
 import { sha256Hex } from './sha256';
@@ -151,6 +153,7 @@ export interface ExportImportState {
   /** 是否已有一次 dry-run 结果（false 时统计行不渲染）。 */
   dryRunReady: boolean;
   dryRunAdded: number;
+  dryRunSpaces?: number;
   dryRunSkipped: number;
   dryRunConflict: number;
   dryRunInvalid: number;
@@ -929,6 +932,7 @@ export function copyExportImportState(source: ExportImportState): ExportImportSt
     importFileName: source.importFileName,
     dryRunReady: source.dryRunReady,
     dryRunAdded: source.dryRunAdded,
+    dryRunSpaces: source.dryRunSpaces,
     dryRunSkipped: source.dryRunSkipped,
     dryRunConflict: source.dryRunConflict,
     dryRunInvalid: source.dryRunInvalid,
@@ -1029,6 +1033,7 @@ export function applyPlan(state: ExportImportState, plan: ImportPlan): ExportImp
   const next = copyExportImportState(state);
   next.dryRunReady = true;
   next.dryRunAdded = plan.added;
+  next.dryRunSpaces = 0;
   next.dryRunSkipped = plan.skipped;
   next.dryRunConflict = plan.conflict;
   next.dryRunInvalid = plan.invalid;
@@ -1063,6 +1068,7 @@ export function clearDryRun(state: ExportImportState): ExportImportState {
   const next = copyExportImportState(state);
   next.dryRunReady = false;
   next.dryRunAdded = 0;
+  next.dryRunSpaces = 0;
   next.dryRunSkipped = 0;
   next.dryRunConflict = 0;
   next.dryRunInvalid = 0;
@@ -1081,7 +1087,7 @@ export function dryRunSummary(state: ExportImportState): string {
 
 /** dry-run 是否什么都没算出来（四类全 0）。 */
 export function isDryRunEmpty(state: ExportImportState): boolean {
-  return state.dryRunAdded + state.dryRunSkipped + state.dryRunConflict + state.dryRunInvalid === 0;
+  return (state.dryRunSpaces || 0) + state.dryRunAdded + state.dryRunSkipped + state.dryRunConflict + state.dryRunInvalid === 0;
 }
 
 /**
@@ -1093,7 +1099,7 @@ export function canConfirmImport(state: ExportImportState): boolean {
   if (state.busy || !state.dryRunReady) {
     return false;
   }
-  return state.dryRunAdded > 0 && state.dryRunInvalid === 0;
+  return (state.dryRunAdded > 0 || (state.dryRunSpaces || 0) > 0) && state.dryRunInvalid === 0;
 }
 
 /** dry-run 之后的提示文案（空串 = 不需要提示）。 */
@@ -1104,7 +1110,8 @@ export function importBlockedTip(state: ExportImportState): string {
   if (state.dryRunInvalid > 0) {
     return `文件里有 ${state.dryRunInvalid} 条非法记录：请先修正文件再导入（一条非法就整批不写）`;
   }
-  if (state.dryRunAdded === 0) {
+  if (state.dryRunAdded === 0 && !state.dryRunSpaces)
+  {
     return NO_IMPORTABLE_TEXT;
   }
   return '';
@@ -1201,6 +1208,7 @@ export interface V2BundleDay {
   date: string;
   recordCount: number;
   hasSummary: boolean;
+  summarySpaces?: string[];
   /** 该日 media/ 下的裸文件名（sha16.jpg），按文件名升序。 */
   media: string[];
   /** 该日三本账本的字节数声明（bundleVersion>=2 恒有 3 项；旧 bundle 可缺席）。 */
@@ -1225,6 +1233,7 @@ export interface V2MediaArchive {
 
 /** v2 manifest 的逐字结构（键序即契约；bundleVersion 为最外层版本门槛）。 */
 export interface V2Manifest {
+  spaces?: TimelineEvent[];
   timelines?: TimelineEvent[];
   bundleVersion: number;
   schemaVersion: number;
@@ -1240,6 +1249,7 @@ export interface V2Manifest {
 
 /** `buildV2Manifest` 入参。 */
 export interface V2ManifestInput {
+  spaces?: TimelineEvent[];
   timelines?: TimelineEvent[];
   from: string;
   to: string;
@@ -1313,6 +1323,12 @@ function copyV2BundleDay(day: V2BundleDay, withLedgers: boolean = true): V2Bundl
     media: media,
     ledgers: withLedgers ? copyV2LedgerMetas(day) : undefined
   };
+
+  if (day.summarySpaces && day.summarySpaces.length > 0)
+  {
+    out.summarySpaces = day.summarySpaces.slice().sort();
+  }
+
   return out;
 }
 
@@ -1375,6 +1391,10 @@ export function buildV2Manifest(input: V2ManifestInput): string {
     media: media,
     mediaArchive: archive
   };
+  if (input.spaces && input.spaces.length > 0)
+  {
+    doc.spaces = input.spaces;
+  }
   if (input.timelines && input.timelines.length > 0)
   {
     doc.timelines = input.timelines;
@@ -1521,6 +1541,17 @@ export function parseV2Manifest(text: string): V2ManifestResult {
       media: mediaNames,
       ledgers: ledgerMetas
     };
+    if (dayDoc.summarySpaces !== undefined)
+    {
+      if (!Array.isArray(dayDoc.summarySpaces) ||
+        dayDoc.summarySpaces.some((id: unknown): boolean => typeof id !== 'string' ||
+          !/^[0-9a-f]{32}$/.test(id) || id === DEFAULT_SPACE))
+      {
+
+        return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '空间汇总标识无效');
+      }
+      day.summarySpaces = dayDoc.summarySpaces as string[];
+    }
     days.push(copyV2BundleDay(day, true));
   }
   const media: V2BundleMedia[] = [];
@@ -1584,40 +1615,73 @@ export function parseV2Manifest(text: string): V2ManifestResult {
     media: media,
     mediaArchive: archive
   };
-  if (doc.timelines !== undefined)
+  try
   {
-    const groups: TimelineEvent[] = [];
-    const seen: Set<string> = new Set<string>();
+    const spaces: Set<string> = new Set<string>([DEFAULT_SPACE]);
 
-    if (!Array.isArray(doc.timelines))
+    if (doc.spaces !== undefined)
     {
-
-      return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线目录格式错误');
-    }
-    try
-    {
-      for (const item of doc.timelines as TimelineEvent[])
+      result.spaces = parseCatalog(doc.spaces, true);
+      for (const space of result.spaces)
       {
-        const entry = parseGroupEvent(JSON.stringify(item), groupPath(item));
-
-        if (seen.has(entry.id))
-        {
-
-          return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线目录重复');
-        }
-        seen.add(entry.id);
-        groups.push(entry);
+        spaces.add(space.id);
       }
     }
-    catch
+    if (doc.timelines !== undefined)
     {
+      result.timelines = parseCatalog(doc.timelines, false);
+      for (const group of result.timelines)
+      {
+        if (!spaces.has(spaceOf(group)))
+        {
 
-      return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线目录损坏');
+          return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线引用了未声明的空间');
+        }
+      }
     }
-    result.timelines = groups;
+    for (const day of days)
+    {
+      const ids: string[] = day.summarySpaces ?? [];
+
+      if (new Set<string>(ids).size !== ids.length || ids.some((id: string): boolean => !spaces.has(id)))
+      {
+
+        return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '空间汇总目录重复或未声明');
+      }
+    }
+  }
+  catch
+  {
+
+    return v2ManifestFailure(V2_REFUSAL_BUNDLE_CORRUPT, '时间线或空间目录损坏');
   }
   const ok: V2ManifestResult = { ok: true, code: '', reason: '', manifest: result };
   return ok;
+}
+
+function parseCatalog(raw: unknown, space: boolean): TimelineEvent[]
+{
+  const result: TimelineEvent[] = [];
+  const seen: Set<string> = new Set<string>();
+
+  if (!Array.isArray(raw))
+  {
+    throw new Error('目录格式错误');
+  }
+  for (const item of raw as TimelineEvent[])
+  {
+    const text: string = JSON.stringify(item);
+    const entry: TimelineEvent = space ? parseSpaceEvent(text, spacePath(item)) : parseGroupEvent(text, groupPath(item));
+
+    if (seen.has(entry.id))
+    {
+      throw new Error('目录重复');
+    }
+    seen.add(entry.id);
+    result.push(entry);
+  }
+
+  return result;
 }
 
 /** 从一条 v1 形状记录构造 v2 记录（导出 bundle 时用，全部字段显式搬运）。 */
@@ -1722,11 +1786,18 @@ export interface V2LedgerInput {
   text: string;
 }
 
+export interface SpaceSummaryInput
+{
+  spaceId: string;
+  text: string;
+}
+
 /** 从 v2 bundle 目录读入的一日原文。 */
 export interface V2BundleDayInput {
   date: string;
   recordsText: string;
   summaryText: string;
+  spaceSummaries?: SpaceSummaryInput[];
   /** 该日 media/ 目录里实际存在的文件名（裸名）。 */
   mediaFiles: string[];
   /** 该日三本账本原文（bundleVersion>=2 才有；旧 bundle 缺席=空数组）。 */
@@ -1749,6 +1820,7 @@ export interface V2ValidatedDay {
   date: string;
   records: TimelineRecord[];
   summaryText: string;
+  spaceSummaries?: SpaceSummaryInput[];
   mediaFiles: string[];
   /** 已通过字节数校验的账本原文（旧 bundle 为空数组）。 */
   ledgers: V2LedgerInput[];
@@ -1785,6 +1857,17 @@ export function validateV2Bundle(bundle: V2BundleInput): V2ValidationResult {
     return v2ValidationFailure(parsed.code, parsed.reason, null);
   }
   const manifest = parsed.manifest;
+  const spaces: Set<string> = new Set<string>([DEFAULT_SPACE]);
+  const groups: Map<string, string> = new Map<string, string>();
+
+  for (const space of manifest.spaces ?? [])
+  {
+    spaces.add(space.id);
+  }
+  for (const group of manifest.timelines ?? [])
+  {
+    groups.set(group.id, spaceOf(group));
+  }
   // 归档级 sha256：整包先校验，坏包在逐张校验之前就 typed 拒绝（read 不到由服务层抛错归一）。
   if (manifest.mediaArchive !== undefined && bundle.mediaArchiveBytes !== undefined) {
     const archiveBytes: Uint8Array = bundle.mediaArchiveBytes;
@@ -1836,6 +1919,27 @@ export function validateV2Bundle(bundle: V2BundleInput): V2ValidationResult {
       );
     }
     const records = dayParse.day.allRecords;
+    const ids: string[] = declared.summarySpaces ?? [];
+    const summaries: SpaceSummaryInput[] = input.spaceSummaries ?? [];
+
+    if (!Array.isArray(summaries) || summaries.length !== ids.length ||
+      summaries.some((item: SpaceSummaryInput, index: number): boolean =>
+        !item || item.spaceId !== ids[index] || !isNewerSummaryText('', item.text)))
+    {
+
+      return v2ValidationFailure(V2_REFUSAL_BUNDLE_CORRUPT, '空间汇总与目录不符或内容无效', manifest);
+    }
+    for (const record of records)
+    {
+      const spaceId: string = spaceOf(record);
+      const groupSpace: string | undefined = groups.get(record.timelineId || '');
+
+      if (!spaces.has(spaceId) || (groupSpace !== undefined && groupSpace !== spaceId))
+      {
+
+        return v2ValidationFailure(V2_REFUSAL_BUNDLE_CORRUPT, '记录的空间与目录不符', manifest);
+      }
+    }
     if (records.length !== declared.recordCount) {
       return v2ValidationFailure(
         V2_REFUSAL_BUNDLE_CORRUPT,
@@ -1891,6 +1995,10 @@ export function validateV2Bundle(bundle: V2BundleInput): V2ValidationResult {
       mediaFiles: input.mediaFiles.slice(),
       ledgers: ledgers
     };
+    if (summaries.length > 0)
+    {
+      valid.spaceSummaries = summaries;
+    }
     days.push(valid);
   }
   const ok: V2ValidationResult = { ok: true, code: '', reason: '', manifest: manifest, days: days };
@@ -2254,7 +2362,7 @@ export function v2PlanSummary(plan: V2ImportPlan): string {
     `将导入 ${plan.totals.days} 天 / ${plan.totals.records} 条记录 / ` +
     `${plan.totals.media} 个媒体文件（共 ${plan.totals.bytes} 字节）`
   );
-  return head;
+  return plan.manifest?.spaces?.length ? head + '，含 ' + plan.manifest.spaces.length.toString() + ' 个空间配置' : head;
 }
 
 /** 各类型化拒绝原因对应的「下一步」文案（面板错误态用，未登记的类型给通用文案）。 */

@@ -56,7 +56,7 @@ const imageId = 'a'.repeat(64);
 function fixture(failure = '')
 {
   const calls = { active: 0, max: 0, init: 0, recognized: [], saved: [], errors: [], back: 0 };
-  const slots = new Map();
+  const slots = new Map([['handwriting.owner', 'book']]);
   const kit = {};
   const page = {};
   const draftStore = {
@@ -271,4 +271,17 @@ test('损坏的暂存文件原样保留并阻止覆盖', async () =>
   assert.equal(slots.get('book'), '{');
   assert.equal(board.restoring, true);
   assert.match(board.restoreProblem, /损坏/);
+});
+
+test('返回目标已经切换时不覆盖另一个编辑器的内容，保留本机手写草稿', async () =>
+{
+  const { board, slots, calls } = fixture();
+
+  slots.set('handwriting.owner', 'other');
+  slots.set('handwriting.savedDraft', '其他草稿');
+  await board.finish();
+  assert.ok(slots.get('book'));
+  assert.equal(slots.get('handwriting.savedDraft'), '其他草稿');
+  assert.equal(slots.has('handwriting.autosave'), false);
+  assert.equal(calls.back, 0);
 });

@@ -30,6 +30,7 @@ import { loadingText, toastMsFor } from '../common/copy';
 import { DIVIDER, FONT, RADIUS, SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { TYPE, LEADING, CORNER } from '../common/visual';
 import { StateView } from './StateView';
+import { DEFAULT_SPACE, spaceOf } from '../model/timelineGroups';
 import { timelineGroups } from '../services/timelineGroups';
 import { timelineLabel } from './TimelineChooser';
 
@@ -40,6 +41,7 @@ const AI_TEXT_HEIGHT: number = 160;
 @Component
 export struct RecordDetailView {
   /** 要展示的记录 id；空串 = 空态（「从左侧选一条日程查看」）。 */
+  @Prop spaceId: string = DEFAULT_SPACE;
   @Prop recordId: string = '';
   /** 容器在保存/切页后 +1，触发重新读记录。 */
   @Prop @Watch('onRefreshTick') refreshTick: number = 0;
@@ -160,13 +162,18 @@ export struct RecordDetailView {
       if (record === null) {
         record = scheduleStore.findByIdAny(this.recordId);
       }
+      if (record && spaceOf(record) !== this.spaceId)
+      {
+        record = null;
+      }
     } catch (error) {
       this.raw = null;
       this.loaded = false;
       this.statusText = `读取记录失败：${describeError(error)}`;
       return;
     }
-    if (record === null) {
+    if (record === null)
+    {
       this.raw = null;
       this.loaded = false;
       this.statusText = '记录不存在：可能已被其他设备改写';
@@ -179,7 +186,7 @@ export struct RecordDetailView {
     {
       try
       {
-        this.timelineName = timelineLabel(timelineGroups.list(), record.timelineId);
+        this.timelineName = timelineLabel(timelineGroups.list(this.spaceId), record.timelineId);
       }
       catch (error)
       {
@@ -211,18 +218,27 @@ export struct RecordDetailView {
    * 类型化占位 `媒体待迁移`（REVIEW-b25 §C P2-3）。现在：可读才写 URI，不可读写类型化原因，
    * 由 `AttachmentStrip()` 渲染占位并通过点击把原因说出来。
    */
-  private async resolveImages(): Promise<void> {
+  private async resolveImages(): Promise<void>
+  {
+    const base = this.raw;
+    const uris: string[] = [];
+    const reasons: string[] = [];
+    const day: string = recordDateKey(this.ts);
+
     this.mediaResolved = false;
     // 先清空上一轮结果（与编辑页同一形状）：否则重载/换记录期间旧原因会把这一刻可读的媒体标成「媒体待迁移」，
     // 旧 URI 也可能指向已经消失的文件（REVIEW-b30-r3 N6）。
     this.imageUris = [];
     this.imageReasons = [];
-    const uris: string[] = [];
-    const reasons: string[] = [];
-    const day: string = recordDateKey(this.ts);
     for (let index = 0; index < this.attachments.length; index++) {
       const item: Attachment = this.attachments[index];
       const state: MediaViewState = await attachmentStore.openMedia(item, day);
+
+      if (!base || this.raw !== base || this.recordId !== base.id || this.spaceId !== spaceOf(base))
+      {
+
+        return;
+      }
       uris.push(state.ok ? state.uri : '');
       reasons.push(state.ok ? '' : state.reason);
       if (!state.ok) {
@@ -277,7 +293,15 @@ export struct RecordDetailView {
     next.ts = nextTsSameDate(base.ts);
     next.ai_structured = text;
     next.ai_processed = true;
-    try {
+    try
+    {
+      const current = timelineStore.findById(base.id) ?? scheduleStore.findByIdAny(base.id);
+
+      if (!current || spaceOf(current) !== this.spaceId || current.ts !== base.ts ||
+        base.id !== this.recordId || spaceOf(base) !== this.spaceId)
+      {
+        throw new Error('日程已更新或移至其他空间，请返回列表刷新后再编辑');
+      }
       recordWriter.writeRecord(next);
     } catch (error) {
       promptAction.showToast({ message: `保存失败：${describeError(error)}`, duration: toastMsFor(true) });
@@ -312,6 +336,11 @@ export struct RecordDetailView {
       promptAction.showToast({ message: '请先在设置页填写 AI Key', duration: toastMsFor(true) });
       return;
     }
+    if (base !== this.raw || spaceOf(base) !== this.spaceId || base.id !== this.recordId)
+    {
+
+      return;
+    }
     const candidate: ScheduleRecord = cloneRecord(base);
     candidate.ai_processed = false;
     const payload = buildAiPayload(recordDateKey(candidate.ts), [candidate]);
@@ -322,6 +351,11 @@ export struct RecordDetailView {
     this.aiBusy = true;
     try {
       const text = await summarize(payload, aiKey, nowIso(), deviceTimeZone(), model, providerId, baseURL);
+      if (base !== this.raw || spaceOf(base) !== this.spaceId || base.id !== this.recordId)
+      {
+
+        return;
+      }
       this.aiText = text;
       promptAction.showToast({ message: 'AI 结果已填入，点「保存」写入记录', duration: toastMsFor(false) });
     } catch (error) {

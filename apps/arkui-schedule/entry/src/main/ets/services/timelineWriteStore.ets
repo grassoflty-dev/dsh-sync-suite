@@ -1,3 +1,5 @@
+import { summaryFile } from '../model/spaceScope';
+import { DEFAULT_SPACE } from '../model/timelineGroups';
 /**
  * v2 单时间线**写入**服务（mod-drop-v1：空仓库即正常起点）。
  * 缺 `timeline/schema.json` 不再拒绝：首用时建仓库骨架（schema 标记），写第一条记录时
@@ -67,7 +69,6 @@ const RECORDS_FILE_NAME: string = 'records.json';
 const DELETED_FILE_NAME: string = 'deleted.jsonl';
 const RESTORE_FILE_NAME: string = 'restore.jsonl';
 const CONFLICTS_FILE_NAME: string = 'conflicts.jsonl';
-const SUMMARY_FILE_NAME: string = 'summary.json';
 const SCHEMA_FILE_NAME: string = 'schema.json';
 const TMP_INFIX: string = '.tmp-';
 const BAK_INFIX: string = '.bak-';
@@ -270,15 +271,16 @@ export class TimelineWriteStore {
   }
 
   /** 每日汇总：generatedAt 较新者胜，相等 / 更旧 / 坏候选保留现有文件字节（§8）。 */
-  appendSummary(date: string, text: string): void {
+  appendSummary(date: string, text: string, spaceId: string = DEFAULT_SPACE): void
+  {
     this.requireReady();
     this.requireSchema();
     const dir: string = this.dayDir(date);
-    const existing: string = this.readText(`${dir}/${SUMMARY_FILE_NAME}`);
+    const existing: string = this.readText(`${dir}/${summaryFile(spaceId)}`);
     if (!isNewerSummaryText(existing, text)) {
       return;
     }
-    this.atomicWriteIn(dir, SUMMARY_FILE_NAME, text);
+    this.atomicWriteIn(dir, summaryFile(spaceId), text);
   }
 
   // ------------------------------------------------------------------ 门禁与路径

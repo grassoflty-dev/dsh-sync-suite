@@ -5,6 +5,8 @@ import { TYPE, LEADING, CORNER, PageMetrics, pageMetrics } from '../common/visua
 export struct PageLayout {
   /** 页面标题（一级字号）。 */
   @Prop homeHeader: boolean = false;
+  @Prop homeSpace: string = '';
+  onSpace: () => void = (): void => {};
   @Prop title: string = '';
   /** 副标题：一句统计 / 一句说明（辅助字号，可空）。 */
   @Prop subtitle: string = '';
@@ -157,7 +159,7 @@ export struct PageLayout {
             }
           })
       }
-      else if (this.metrics.showMark)
+      else if (this.metrics.showMark && (!this.homeSpace || this.contentWidth >= 440))
       {
         Image($r('app.media.icon'))
           .width(this.headerMarkSize())
@@ -223,6 +225,31 @@ export struct PageLayout {
         .accessibilityText(this.title + ' ' + this.subtitle)
       }
 
+      if (this.homeHeader && this.homeSpace.length > 0)
+      {
+        Button()
+        {
+          Row({ space: SPACING.xs })
+          {
+            Text(this.homeSpace)
+              .fontSize(TYPE.label)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.brand'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: this.contentWidth >= 600 ? 128 : 64 })
+            Text('▾')
+              .fontSize(TYPE.meta)
+              .fontColor($r('app.color.brand'))
+          }
+          .padding({ left: SPACING.sm, right: SPACING.sm })
+        }
+        .height(this.headerHitSize())
+        .borderRadius(CORNER.control)
+        .backgroundColor($r('app.color.brand_soft'))
+        .accessibilityText('当前空间 ' + this.homeSpace + '，切换或管理空间')
+        .onClick(() => this.onSpace())
+      }
       if (this.headerActionOne.length > 0 && this.onHeaderActionOne !== null)
       {
         this.HeaderButton(this.headerActionOne, this.onHeaderActionOne)

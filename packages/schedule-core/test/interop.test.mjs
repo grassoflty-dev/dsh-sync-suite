@@ -90,6 +90,7 @@ function mcp(params)
   assert.equal(replies[0].result.protocolVersion, '2025-06-18')
   assert.deepEqual(replies[1].result.tools.map(tool => tool.name).sort(),
     ['schedule_add', 'schedule_edit', 'schedule_list', 'schedule_open_settings',
+      'space_create', 'space_list', 'space_rename',
       'timeline_create', 'timeline_list', 'timeline_rename', 'timeline_view'])
 
   return replies[2].result
@@ -325,7 +326,7 @@ test('DSH 与 Codex 的时间线共用原日程，跨日排序、完成、改名
   let cleared
 
   apply({ tools: { register: tool => registry.set(tool.name, tool) } })
-  assert.equal(registry.size, 7)
+  assert.equal(registry.size, 10)
   assert.equal(timeline.name, '旅行')
   assert.equal(renamed.timeline.id, timelineId)
   assert.equal(view.timeline.name, '新名称')
@@ -345,4 +346,38 @@ test('DSH 与 Codex 的时间线共用原日程，跨日排序、完成、改名
   assert.equal((await dsh('timeline_view', { timelineId: other.timeline.id })).records.length, 0)
   assert.equal((await dsh('schedule_list', { date })).records[0].title, '结束')
   assert.equal(git(bare, 'ls-tree', '-r', '--name-only', 'main', '--', 'timeline/groups').split('\n').length, 3)
+})
+
+test('两个宿主共享空间目录，同日旧事项只在默认空间出现，移动仍是一条记录', async t =>
+{
+  const { bare } = setup(t)
+  const call = (host, name, args) => host(name, args, undefined, transport)
+  const old = (await call(dsh, 'schedule_add', { date, title: '默认项' })).record
+  const start = (await codex('space_list', {})).spaces[0]
+  const space = (await call(codex, 'space_create', { name: '旅行' })).space
+  const spaceId = space.id
+  const group = (await call(dsh, 'timeline_create', { name: '同行', spaceId })).timeline
+  const timelineId = group.id
+  const entry = (await call(codex, 'schedule_add', { date, title: '计划', spaceId, timelineId })).record
+  const action = { id: entry.id, date, revision: entry.revision, moveToSpaceId: start.id }
+  const rename = { spaceId: start.id, revision: start.revision, name: '生活' }
+  let moved
+
+  assert.equal(start.name, '默认')
+  assert.equal(start.id, old.spaceId)
+  assert.deepEqual((await dsh('schedule_list', { date })).records, [old])
+  assert.deepEqual((await codex('schedule_list', { date, spaceId })).records, [entry])
+  assert.equal((await call(dsh, 'space_rename', rename)).space.id, start.id)
+  await assert.rejects(call(codex, 'space_rename', rename), /变化/)
+  await assert.rejects(call(codex, 'schedule_edit', action), /变化/)
+  await assert.rejects(codex('timeline_view', { timelineId }), /不存在/)
+  assert.deepEqual((await dsh('timeline_view', { timelineId, spaceId })).records, [entry])
+  await assert.rejects(call(dsh, 'schedule_edit', { ...action, spaceId, timelineId }), /不存在/)
+  moved = (await call(dsh, 'schedule_edit', { ...action, spaceId })).record
+  assert.equal(moved.timelineId, '')
+  assert.equal(moved.spaceId, start.id)
+  assert.equal(moved.id, entry.id)
+  assert.equal((await codex('schedule_list', { date })).records.length, 2)
+  assert.equal((await dsh('schedule_list', { date, spaceId })).records.length, 0)
+  assert.equal(git(bare, 'ls-tree', '-r', '--name-only', 'main', '--', 'timeline/spaces').split('\n').length, 2)
 })

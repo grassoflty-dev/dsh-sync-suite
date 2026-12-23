@@ -2,7 +2,10 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { parseSchemaMarker } from '../model/timeline';
 import { FRESH_SCHEMA_TEXT } from '../model/freshStart';
-import { TimelineEvent, currentGroups, groupPath, isGroupPath, nextGroup, parseGroupEvent } from '../model/timelineGroups';
+import {
+  DEFAULT_SPACE, TimelineEvent, currentGroups, currentSpaces, groupPath, isCatalogPath,
+  nextGroup, nextSpace, parseGroupEvent, parseSpaceEvent, spaceOf, spacePath
+} from '../model/timelineGroups';
 
 function identifier(): string
 {
@@ -53,10 +56,11 @@ function saveOnce(path: string, text: string): void
   fs.renameSync(temp, path);
 }
 
-function events(root: string): TimelineEvent[]
+function events(root: string, space: boolean): TimelineEvent[]
 {
   const result: TimelineEvent[] = [];
-  const base: string = root + '/timeline/groups/';
+  const prefix: string = space ? 'timeline/spaces/' : 'timeline/groups/';
+  const base: string = root + '/' + prefix;
 
   for (const id of directory(base))
   {
@@ -66,11 +70,13 @@ function events(root: string): TimelineEvent[]
     }
     for (const file of directory(base + id))
     {
-      const relative: string = 'timeline/groups/' + id + '/' + file;
+      const relative: string = prefix + id + '/' + file;
 
-      if (isGroupPath(relative))
+      if (isCatalogPath(relative))
       {
-        result.push(parseGroupEvent(fs.readTextSync(root + '/' + relative), relative));
+        const text: string = fs.readTextSync(root + '/' + relative);
+
+        result.push(space ? parseSpaceEvent(text, relative) : parseGroupEvent(text, relative));
       }
     }
   }
@@ -112,25 +118,61 @@ class TimelineGroups
     }
   }
 
-  list(): TimelineEvent[]
+  all(): TimelineEvent[]
   {
     this.checkSchema(false);
 
-    return currentGroups(events(this.root).concat(events(this.journal)));
+    return currentGroups(events(this.root, false).concat(events(this.journal, false)));
   }
 
-  create(name: string): TimelineEvent
+  list(spaceId: string = DEFAULT_SPACE): TimelineEvent[]
   {
-    const item: TimelineEvent = nextGroup(this.list(), identifier(), name, '', identifier());
+
+    return this.all().filter((item: TimelineEvent): boolean => spaceOf(item) === spaceId);
+  }
+
+  spaces(): TimelineEvent[]
+  {
+    this.checkSchema(false);
+
+    return currentSpaces(events(this.root, true).concat(events(this.journal, true)));
+  }
+
+  createSpace(name: string): TimelineEvent
+  {
+    const item: TimelineEvent = nextSpace(this.spaces(), identifier(), name, '', identifier());
+
+    this.restore([], [item]);
+
+    return item;
+  }
+
+  renameSpace(id: string, name: string, expected: string): TimelineEvent
+  {
+    const spaces: TimelineEvent[] = this.spaces();
+    const item: TimelineEvent = nextSpace(spaces, id, name, expected, identifier());
+
+    if (!spaces.some((space: TimelineEvent): boolean => space.id === id))
+    {
+      throw new Error('空间不存在');
+    }
+    this.restore([], [item]);
+
+    return item;
+  }
+
+  create(name: string, spaceId: string = DEFAULT_SPACE): TimelineEvent
+  {
+    const item: TimelineEvent = nextGroup(this.all(), identifier(), name, '', identifier(), spaceId);
 
     this.restore([item]);
 
     return item;
   }
 
-  rename(id: string, name: string, revision: string): TimelineEvent
+  rename(id: string, name: string, revision: string, spaceId: string = DEFAULT_SPACE): TimelineEvent
   {
-    const item: TimelineEvent = nextGroup(this.list(), id, name, revision, identifier());
+    const item: TimelineEvent = nextGroup(this.all(), id, name, revision, identifier(), spaceId);
 
     if (!revision)
     {
@@ -141,38 +183,72 @@ class TimelineGroups
     return item;
   }
 
-  /** 先将离线意图写在工作树外，避免同步重置吞掉刚创建的分组。 */
-  restore(items: TimelineEvent[]): void
+  /** 同一批先检查全部归属和不可变文件，再写仓库外日志，防止拒推重置丢失改动。 */
+  restore(items: TimelineEvent[], spaces: TimelineEvent[] = []): void
   {
-    this.checkSchema(true);
+    const known: TimelineEvent[] = currentSpaces(this.spaces().concat(spaces));
+    const files: Map<string, string> = new Map<string, string>();
+
+    currentGroups(this.all().concat(items));
+    for (const space of spaces)
+    {
+      const path: string = spacePath(space);
+      const text: string = JSON.stringify(space) + '\n';
+
+      parseSpaceEvent(text, path);
+      files.set(path, text);
+    }
     for (const item of items)
     {
       const path: string = groupPath(item);
-      const event: TimelineEvent = parseGroupEvent(JSON.stringify(item), path);
-      const text: string = JSON.stringify(event) + '\n';
+      const text: string = JSON.stringify(item) + '\n';
 
+      parseGroupEvent(text, path);
+      if (!known.some((space: TimelineEvent): boolean => space.id === spaceOf(item)))
+      {
+        throw new Error('时间线所属空间不存在');
+      }
+      files.set(path, text);
+    }
+    if (files.size !== spaces.length + items.length)
+    {
+      throw new Error('空间或时间线修订重复');
+    }
+    files.forEach((text: string, path: string): void =>
+    {
+      for (const root of [this.root, this.journal])
+      {
+        const file: string = root + '/' + path;
+
+        if (fs.accessSync(file) && fs.readTextSync(file) !== text)
+        {
+          throw new Error('空间或时间线修订内容冲突');
+        }
+      }
+    });
+    this.checkSchema(true);
+    files.forEach((text: string, path: string): void =>
+    {
       saveOnce(this.journal + '/' + path, text);
       saveOnce(this.root + '/' + path, text);
-    }
+    });
   }
 
   replay(): string[]
   {
     const paths: string[] = [];
-    let queued: TimelineEvent[];
 
     this.checkSchema(false);
-    queued = events(this.journal);
-    if (queued.length)
+    for (const space of [true, false])
     {
-      this.checkSchema(true);
-    }
-    for (const item of queued)
-    {
-      const path: string = groupPath(item);
+      for (const item of events(this.journal, space))
+      {
+        const path: string = space ? spacePath(item) : groupPath(item);
 
-      saveOnce(this.root + '/' + path, JSON.stringify(item) + '\n');
-      paths.push(path);
+        this.checkSchema(true);
+        saveOnce(this.root + '/' + path, JSON.stringify(item) + '\n');
+        paths.push(path);
+      }
     }
 
     return paths;
@@ -182,7 +258,7 @@ class TimelineGroups
   {
     for (const path of paths)
     {
-      if (this.journal && isGroupPath(path) && fs.accessSync(this.journal + '/' + path))
+      if (this.journal && isCatalogPath(path) && fs.accessSync(this.journal + '/' + path))
       {
         fs.unlinkSync(this.journal + '/' + path);
       }

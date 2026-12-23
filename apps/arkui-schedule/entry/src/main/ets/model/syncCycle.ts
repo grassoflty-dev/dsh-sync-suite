@@ -26,7 +26,7 @@ import { parseSchemaMarker, parseTimelineDay } from './timeline';
 import { decideFreshStart } from './freshStart';
 import type { FreshStartDecision } from './freshStart';
 import { stagePathsForCycle, daysInStageSet } from './syncUploadScope';
-import { isGroupPath } from './timelineGroups';
+import { isCatalogPath } from './timelineGroups';
 import { isPushStage } from './gitCommitLock';
 
 /**
@@ -997,7 +997,7 @@ export async function runCyclePure(
       // 崩溃发生在下一次推送前也不会把预算重置为 0（不是周期末尾才写一次）。
       current = bumpAttempts(current, lastPushError);
       await persistOutbox(write, current);
-      if (stagePaths.some(isGroupPath))
+      if (stagePaths.some(isCatalogPath))
       {
         try
         {

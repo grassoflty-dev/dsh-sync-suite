@@ -32,6 +32,7 @@ export struct RecordRow {
   @Prop timelineName: string = '';
   @Prop listWidth: number = 0;
   @Prop today: string = localDateKey(new Date());
+  onMove: ((id: string) => void) | null = null;
   onTimeline: ((id: string) => void) | null = null;
   @Prop selected: boolean = false;
   @Prop showDate: boolean = true;
@@ -167,6 +168,7 @@ export struct RecordRow {
     const timelineId: string = this.record.timelineId || '';
     const openGroup: ((id: string) => void) | null = this.onTimeline;
     const remove: ((id: string) => void) | null = this.onDelete;
+    const move: ((id: string) => void) | null = this.onMove;
     const group: boolean = this.timelineName.length > 0 && openGroup !== null && timelineId.length > 0;
     const buttons: promptAction.Button[] = [
       { text: '查看详情', color: $r('app.color.brand') }
@@ -176,30 +178,41 @@ export struct RecordRow {
     {
       buttons.push({ text: '查看时间线', color: $r('app.color.brand') });
     }
+    if (move)
+    {
+      buttons.push({ text: '移动到空间', color: $r('app.color.brand') });
+    }
     buttons.push({ text: '删除事项', color: $r('app.color.danger') });
     try
     {
-      const result: promptAction.ShowDialogSuccessResponse = await promptAction.showDialog({
-        title: this.displayTitle(),
-        message: this.dateDescription() + (this.record.dueDate && this.record.dueDate > recordDateKey(this.record.ts) ?
-          '\n删除将移除所有日期中的同一事项。' : ''),
-        buttons: buttons
-      });
+      const note: string = this.dateDescription() +
+        (this.record.dueDate && this.record.dueDate > recordDateKey(this.record.ts) ?
+          '\n删除将移除所有日期中的同一事项。' : '');
+      const selected: number = buttons.length === 4 ?
+        (await promptAction.showActionMenu({
+          title: this.displayTitle() + '\n' + note,
+          buttons: [buttons[0], buttons[1], buttons[2], buttons[3]]
+        })).index :
+        (await promptAction.showDialog({ title: this.displayTitle(), message: note, buttons: buttons })).index;
 
       if (this.record.id !== id)
       {
 
         return;
       }
-      if (result.index === 0)
+      if (selected === 0)
       {
         this.onOpen(id);
       }
-      else if (result.index === 1 && group && openGroup !== null)
+      else if (selected === 1 && group && openGroup !== null)
       {
         openGroup(timelineId);
       }
-      else if (result.index === buttons.length - 1 && remove !== null)
+      else if (move && selected === buttons.length - 2)
+      {
+        move(id);
+      }
+      else if (selected === buttons.length - 1 && remove !== null)
       {
         remove(id);
       }

@@ -853,3 +853,15 @@ test('24 remoteLayout throws E_SYNC_UNAVAILABLE → typed readiness code, not E_
   assert.equal(fake.fetchCount, 0);
   assert.deepEqual(result.resultOutbox, [intent], '意图原样留在 outbox');
 });
+
+test('空间事件与分组共用上传流程，空间汇总按日提交，拒绝路径别名', () =>
+{
+  const space = LOCAL_EVENT.replace('groups/', 'spaces/')
+  const summary = 'timeline/' + DAY + '/summary-' + 'c'.repeat(32) + '.json'
+  const dirty = [space, summary, './' + space, space + '.tmp', space.replace('spaces/', 'spaces//'),
+    space.replace('/ccc', '/Ccc'), summary + '.tmp', summary.replace('ccc', 'Ccc'), './' + summary]
+
+  assert.deepEqual(stagePathsForCycle([], dirty, []), [space])
+  assert.deepEqual(stagePathsForCycle([], dirty, [DAY]), [space, summary])
+  assert.equal(daysInStageSet([space, summary]), 1)
+})

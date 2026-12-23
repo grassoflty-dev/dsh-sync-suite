@@ -50,6 +50,7 @@
 
 /** 一条 v2 记录；未知字段通过索引签名原样保留。 */
 export interface TimelineRecord {
+  spaceId?: string;
   timelineId?: string;
   dueDate?: string;
   id: string;
@@ -338,6 +339,11 @@ function describeRecordProblem(value: unknown): string | null {
     return '记录必须是 JSON 对象';
   }
   const record = value as Record<string, unknown>;
+  if (record.spaceId !== undefined && (typeof record.spaceId !== 'string' || !/^[0-9a-f]{32}$/.test(record.spaceId)))
+  {
+
+    return '空间标识无效';
+  }
   if (typeof record.id !== 'string' || record.id.trim().length === 0) {
     return '缺少字段 id（非空字符串）';
   }

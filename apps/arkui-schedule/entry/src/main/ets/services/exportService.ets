@@ -60,6 +60,7 @@ import type {
   ImportPlan,
   JsonExportInput,
   ReconcileResult,
+  SpaceSummaryInput,
   V2BundleDay,
   V2BundleDayInput,
   V2BundleMedia,
@@ -77,7 +78,8 @@ import type { ScheduleRecord } from '../model/types';
 import type { TimelineMedia } from '../model/timeline';
 import { describeError, resolveRecordDate, scheduleStore } from './scheduleStore';
 import { timelineStore } from './timelineStore';
-import { TimelineEvent } from '../model/timelineGroups';
+import { DEFAULT_SPACE, TimelineEvent, spaceOf } from '../model/timelineGroups';
+import { summaryFile } from '../model/spaceScope';
 import { timelineGroups } from './timelineGroups';
 import { timelineWriteStore } from './timelineWriteStore';
 
@@ -649,6 +651,7 @@ interface V2PreparedDay {
   date: string;
   recordsText: string;
   summaryText: string;
+  spaceSummaries: SpaceSummaryInput[];
   mediaNames: string[];
   /** 三本账本原文（逐字节搬运，空账本为空串但仍在 bundle 里建文件）。 */
   ledgers: V2LedgerInput[];
@@ -859,6 +862,8 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
     }
   }
   const bound: Set<string> = new Set<string>();
+  const knownSpaces: Set<string> = new Set<string>([DEFAULT_SPACE]);
+  let spaces: TimelineEvent[] = [];
   const prepared: V2PreparedDay[] = [];
   const dayEntries: V2BundleDay[] = [];
   const mediaEntries: V2BundleMedia[] = [];
@@ -868,6 +873,11 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
   let totalBytes: number = 0;
   const repoRoot = `${scheduleStore.getFilesDir()}/${V2_REPO_RELATIVE}`;
   try {
+    spaces = timelineGroups.spaces().filter((space: TimelineEvent): boolean => space.version > 0);
+    for (const space of spaces)
+    {
+      knownSpaces.add(space.id);
+    }
     for (const date of dates) {
       const records: ScheduleRecord[] = timelineStore.readDay(date);
       const recordsText: string = buildV2RecordsText(date, records);
@@ -876,9 +886,26 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
       }
       const summaryText: string = timelineStore.readSummaryText(date);
       const shaByFile = new Map<string, string>();
+      const summaries: SpaceSummaryInput[] = [];
+      const summarySpaces: string[] = [];
+
+      for (const space of spaces)
+      {
+        const text: string = space.id === DEFAULT_SPACE ? '' : timelineStore.readSummaryText(date, space.id);
+
+        if (text.length > 0)
+        {
+          summaries.push({ spaceId: space.id, text: text });
+          summarySpaces.push(space.id);
+        }
+      }
       for (const record of records) {
         const at: number = Date.parse(record.ts);
 
+        if (!knownSpaces.has(spaceOf(record)))
+        {
+          throw new Error('记录所属空间不存在，请同步后重试');
+        }
         if (record.timelineId)
         {
           bound.add(record.timelineId);
@@ -920,9 +947,12 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
       totalRecords += records.length;
       dayEntries.push({
         date: date, recordCount: records.length, hasSummary: summaryText.length > 0,
-        media: mediaNames, ledgers: ledgerMetas
+        summarySpaces: summarySpaces, media: mediaNames, ledgers: ledgerMetas
       });
-      prepared.push({ date: date, recordsText: recordsText, summaryText: summaryText, mediaNames: mediaNames, ledgers: ledgers });
+      prepared.push({
+        date: date, recordsText: recordsText, summaryText: summaryText,
+        mediaNames: mediaNames, ledgers: ledgers, spaceSummaries: summaries
+      });
     }
   } catch (error) {
     return failed('', `读取 v2 时间线失败：${describeError(error)}`);
@@ -950,7 +980,8 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
     const manifestText: string = buildV2Manifest({
       from: range.from, to: range.to, exportedAt: latestTs, days: dayEntries, media: mediaEntries,
       mediaArchive: archive,
-      timelines: timelineGroups.list().filter((item: TimelineEvent): boolean => bound.has(item.id))
+      spaces: spaces,
+      timelines: timelineGroups.all().filter((item: TimelineEvent): boolean => bound.has(item.id))
     });
     writeTextFile(`${dir}/${V2_MANIFEST_FILE}`, manifestText);
     for (const day of prepared) {
@@ -959,6 +990,10 @@ export async function exportV2Timeline(request: ExportRequestInput, zip: V2ZipBr
       writeTextFile(`${dayDir}/${V2_RECORDS_FILE}`, day.recordsText);
       if (day.summaryText.length > 0) {
         writeTextFile(`${dayDir}/${V2_SUMMARY_FILE}`, day.summaryText);
+      }
+      for (const summary of day.spaceSummaries)
+      {
+        writeTextFile(dayDir + '/' + summaryFile(summary.spaceId), summary.text);
       }
       // 三本账本恒写出（空账本为空文件），字节与 manifest 声明逐字对应；媒体只进 media.zip。
       for (const ledger of day.ledgers) {
@@ -1004,12 +1039,18 @@ export function planV2ImportFromPicked(text: string, uri: string): V2ImportPlanR
       const recordsText: string = readTextFromUri(`${dayDir}/${V2_RECORDS_FILE}`);
       const summaryText: string = day.hasSummary ? readTextFromUri(`${dayDir}/${V2_SUMMARY_FILE}`) : '';
       const ledgers: V2LedgerInput[] = [];
+      const summaries: SpaceSummaryInput[] = [];
+
+      for (const id of day.summarySpaces ?? [])
+      {
+        summaries.push({ spaceId: id, text: readTextFromUri(dayDir + '/' + summaryFile(id)) });
+      }
       for (const name of V2_LEDGER_FILES) {
         ledgers.push({ name: name, text: v2ReadLedgerText(`${dayDir}/${name}`) });
       }
       dayInputs.push({
         date: day.date, recordsText: recordsText, summaryText: summaryText,
-        mediaFiles: day.media.slice(),
+        spaceSummaries: summaries, mediaFiles: day.media.slice(),
         ledgers: ledgers
       });
     }
@@ -1125,16 +1166,16 @@ function applyV2ImportOnce(
     return v2ApplyFailure(mediaCheck.code, mediaCheck.reason);
   }
 
-  if (plan.manifest && plan.manifest.timelines)
+  if (plan.manifest && (plan.manifest.timelines || plan.manifest.spaces))
   {
     try
     {
-      timelineGroups.restore(plan.manifest.timelines);
+      timelineGroups.restore(plan.manifest.timelines ?? [], plan.manifest.spaces ?? []);
     }
     catch (error)
     {
 
-      return v2ApplyFailure('', '恢复时间线失败：' + describeError(error));
+      return v2ApplyFailure('', '恢复时间线或空间失败：' + describeError(error));
     }
   }
   for (const day of plan.days) {
@@ -1197,6 +1238,18 @@ function applyV2ImportOnce(
         timelineWriteStore.appendSummary(day.date, day.summaryText);
       } catch (error) {
         return v2ApplyFailure('', `写入 ${day.date} 的汇总失败：${describeError(error)}`);
+      }
+    }
+    for (const summary of day.spaceSummaries ?? [])
+    {
+      try
+      {
+        timelineWriteStore.appendSummary(day.date, summary.text, summary.spaceId);
+      }
+      catch (error)
+      {
+
+        return v2ApplyFailure('', '写入 ' + day.date + ' 的空间汇总失败：' + describeError(error));
       }
     }
     // 账本并集：目标旧字节恒为新字节前缀，只追加备份里没有的新行。

@@ -1,6 +1,7 @@
 import { SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { TYPE, LEADING, CORNER } from '../common/visual';
 import type { TimelineGroup } from '../model/timelineGroups';
+import { DEFAULT_SPACE, spaceOf } from '../model/timelineGroups';
 import { timelineGroups } from '../services/timelineGroups';
 import { recordWriter } from '../services/recordWriter';
 import { describeError } from '../services/scheduleStore';
@@ -21,6 +22,7 @@ export function timelineLabel(groups: TimelineGroup[], id: string): string
 @Component
 export struct TimelineChooser
 {
+  @Prop spaceId: string = DEFAULT_SPACE;
   @Prop groups: TimelineGroup[] = [];
   @Prop overview: boolean = false;
   @Prop progress: Record<string, string> = {};
@@ -35,14 +37,14 @@ export struct TimelineChooser
     const keyword = this.query.trim().toLowerCase();
 
     return this.groups.filter((group: TimelineGroup): boolean =>
-      group.name.toLowerCase().includes(keyword));
+      spaceOf(group) === this.spaceId && group.name.toLowerCase().includes(keyword));
   }
 
   private exactMatches(): TimelineGroup[]
   {
     const name: string = this.query.trim();
 
-    return this.groups.filter((group: TimelineGroup): boolean => group.name === name);
+    return this.groups.filter((group: TimelineGroup): boolean => spaceOf(group) === this.spaceId && group.name === name);
   }
 
   private create(): void
@@ -63,7 +65,7 @@ export struct TimelineChooser
     }
     try
     {
-      const group = timelineGroups.create(this.query.trim());
+      const group = timelineGroups.create(this.query.trim(), this.spaceId);
 
       recordWriter.triggerSync();
       this.onSelect(group.id);
@@ -77,7 +79,7 @@ export struct TimelineChooser
   private displayName(group: TimelineGroup): string
   {
     const duplicate = this.groups.some((item: TimelineGroup): boolean =>
-      item.id !== group.id && item.name === group.name);
+      spaceOf(item) === this.spaceId && item.id !== group.id && item.name === group.name);
 
     return duplicate ? group.name + ' · ' + group.id.slice(0, 6) : group.name;
   }

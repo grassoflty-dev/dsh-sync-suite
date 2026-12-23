@@ -747,19 +747,25 @@
     }
   }
 
-  /** 时间线分组目录只允许由分组标识和修订标识组成的不可变事件。 */
-  function isGroupPath(path)
+  /** 时间线与空间目录只允许由实体标识和修订标识组成的不可变事件。 */
+  function isCatalogPath(path)
   {
 
-    return /^timeline\/groups\/[0-9a-f]{32}\/[0-9a-f]{32}\.json$/.test(path);
+    return /^timeline\/(?:groups|spaces)\/[0-9a-f]{32}\/[0-9a-f]{32}\.json$/.test(path);
   }
 
   function isTimelineFile(path)
   {
-    if (typeof path === 'string' && /^timeline\/groups(?:\/|$)/.test(path))
+    if (typeof path === 'string' && /^timeline\/(?:groups|spaces)(?:\/|$)/.test(path))
     {
 
-      return isGroupPath(path);
+      return isCatalogPath(path);
+    }
+
+    if (typeof path === 'string' && /^timeline\/[^/]+\/summary-/.test(path))
+    {
+
+      return /^timeline\/\d{4}-\d{2}-\d{2}\/summary-[0-9a-f]{32}\.json$/.test(path);
     }
 
     return typeof path === 'string' && path.startsWith('timeline/') &&
@@ -2534,9 +2540,9 @@
         var tracked = row ? (row[1] === 1 || row[3] !== 0) : false;
         var stageAsRemoval;
 
-        if (isGroupPath(stagePath) && (workdir === 0 || (row[1] === 1 && workdir !== 1)))
+        if (isCatalogPath(stagePath) && (workdir === 0 || (row[1] === 1 && workdir !== 1)))
         {
-          throw bridgeError('E_GIT', '不可覆盖或删除已提交的时间线分组事件：' + stagePath);
+          throw bridgeError('E_GIT', '不可覆盖或删除已提交的时间线或空间事件：' + stagePath);
         }
         if (workdir !== 0) {
           stageAsRemoval = false; // 文件在磁盘上：普通 staging，与旧行为逐字一致

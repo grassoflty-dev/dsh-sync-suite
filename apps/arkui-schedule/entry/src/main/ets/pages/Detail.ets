@@ -5,12 +5,14 @@
  * 避免两套 UI 漂移。行为不变：AI 结构化可编辑保存、原始 OCR 只读、附件缩略/全屏、编辑入口。
  */
 import { router } from '@kit.ArkUI';
+import { DEFAULT_SPACE } from '../model/timelineGroups';
 import { PageLayout } from '../components/PageLayout';
 import { RecordDetailView } from '../components/RecordDetailView';
 
 @Entry
 @Component
 struct Detail {
+  @State spaceId: string = DEFAULT_SPACE;
   @State recordId: string = '';
   /** 子组件重读触发器（编辑页返回后 +1）。 */
   @State tick: number = 0;
@@ -20,6 +22,12 @@ struct Detail {
       const params = router.getParams() as Record<string, string>;
       if (params !== undefined && params !== null) {
         const id = params['id'];
+        const space = params['spaceId'];
+
+        if (typeof space === 'string' && /^[0-9a-f]{32}$/.test(space))
+        {
+          this.spaceId = space;
+        }
         if (id !== undefined && id.length > 0) {
           this.recordId = id;
         }
@@ -38,7 +46,7 @@ struct Detail {
     if (this.recordId.length === 0) {
       return;
     }
-    const params: Record<string, string> = { 'id': this.recordId };
+    const params: Record<string, string> = { 'id': this.recordId, 'spaceId': this.spaceId };
     router.pushUrl({ url: 'pages/Edit', params: params }).catch(() => {
       // 打不开编辑页时保持当前页，不弹错（详情仍可读）
     });
@@ -55,6 +63,7 @@ struct Detail {
       }) {
         RecordDetailView({
           recordId: this.recordId,
+          spaceId: this.spaceId,
           refreshTick: this.tick,
           onEdit: () => {
             this.openEdit();

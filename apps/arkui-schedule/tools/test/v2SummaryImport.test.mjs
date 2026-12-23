@@ -106,7 +106,7 @@ test('S1 summaryStore 是薄 v2 适配器：唯一读口 timelineStore、唯一�
     /summariesPath\(/, /summaryRepoPath/, /fileIo/, /\bfs\./, /OpenMode\.TRUNC/]) {
     assert.doesNotMatch(text, forbidden, `汇总路径残留 v1 写入能力：${forbidden}`);
   }
-  assert.match(methodBody(text, 'read'), /timelineStore\.readSummaryText\(date\)/,
+  assert.match(methodBody(text, 'read'), /timelineStore\.readSummaryText\(date, spaceId\)/,
     'read() 必须读 timeline/<date>/summary.json');
   assert.doesNotMatch(methodBody(text, 'read'), /scheduleStore\./, 'read() 不再依赖任何 v1 存储');
 });
@@ -115,12 +115,12 @@ test('S3 appendSummary 落点由 writer 路径常量钉死为 git-repo/timeline/
   const text = code(WRITE_STORE);
   for (const needle of [
     "ROOT_DIR_NAME: string = 'git-repo'", "TIMELINE_DIR_NAME: string = 'timeline'",
-    "SUMMARY_FILE_NAME: string = 'summary.json'", 'return `${this.timelineRoot()}/${date}`',
+    "import { summaryFile } from '../model/spaceScope'", 'return `${this.timelineRoot()}/${date}`',
     'return `${this.filesDir}/${ROOT_DIR_NAME}/${TIMELINE_DIR_NAME}`'
   ]) {
     assert.ok(text.includes(needle), `writer 路径常量缺失：${needle}`);
   }
-  assert.match(methodBody(text, 'appendSummary'), /atomicWriteIn\(dir, SUMMARY_FILE_NAME, text\)/,
+  assert.match(methodBody(text, 'appendSummary'), /atomicWriteIn\(dir, summaryFile\(spaceId\), text\)/,
     '汇总必须是原子替换，不能追加 / 截断');
 });
 

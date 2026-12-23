@@ -382,7 +382,7 @@ test('31 service reuses the pure read/write model and never touches v1 paths', (
 test('32 summary.json delegates newer-wins to the pure model; bad candidate never overwrites', () => {
   const summary = methodBody(SERVICE_CODE, 'appendSummary');
   assert.match(summary, /if \(!isNewerSummaryText\(existing, text\)\) \{\s*return;\s*\}/);
-  assert.match(summary, /atomicWriteIn\(dir, SUMMARY_FILE_NAME, text\)/);
+  assert.match(summary, /atomicWriteIn\(dir, summaryFile\(spaceId\), text\)/);
   assert.doesNotMatch(SERVICE_CODE, /private isNewerSummary\(/);
   assert.doesNotMatch(SERVICE_CODE, /private summaryMillis\(/);
 });

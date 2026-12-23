@@ -73,7 +73,7 @@ describe('日程面板契约（S3 已迁入 SchedulePane.ets）：AI 汇总图�
     }
     assert.equal((code.match(/this\.SummaryCard\(\)/g) ?? []).length, 2, '单列与双栏各渲染一次汇总块');
     // 数据源仍在：读 = summaryStore.read，生成 = summaryStore.generate
-    assert.match(code, /summaryStore\.read\(this\.selectedDate\)/, '汇总必须从 summaryStore 读取');
+    assert.match(code, /summaryStore\.read\(this\.selectedDate, this\.spaceId\)/, '汇总必须从 summaryStore 读取');
     assert.match(code, /summaryStore\.generate\(/, '生成必须走 summaryStore（失败不覆盖旧文件）');
     assert.match(code, /今日 AI 汇总/, '块标题文案仍在');
     // A 批（`docs/STATE-UI.md` §5）把「生成今日汇总」那一行改成空态：

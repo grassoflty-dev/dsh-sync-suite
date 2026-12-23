@@ -14,6 +14,7 @@ const hooks = registerHooks({
     return next(local && !specifier.endsWith('.js') ? specifier + '.js' : specifier, context);
   }
 });
+const { DEFAULT_SPACE, spaceOf } = await import('../.build/model/timelineGroups.js');
 const drafts = await import('../.build/model/editorDraft.js');
 const { parseDateKey } = await import('../.build/model/calendar.js');
 const { resolveSaveTs } = await import('../.build/model/recordSaveTs.js');
@@ -31,7 +32,7 @@ const saved = {
 };
 
 /** 使用内存替身，执行编辑器的加载、选择、草稿、回填后保存与写入转换。 */
-function openEditor(record = null, disk = new Map())
+function openEditor(record = null, disk = new Map(), spaceId = DEFAULT_SPACE, groups = [])
 {
   const memory = new Map();
   const messages = [];
@@ -42,7 +43,8 @@ function openEditor(record = null, disk = new Map())
     'restoreDraft', 'readMemoryDraft', 'pickNewerDraft', 'recoverInkReceipt', 'dismissInk',
     'save', 'maybeAutoSaveAfterInk'
   ], {
-    ...drafts, validDueDate, resolveSaveTs, parseDateKey, DRAFT_MIN_INTERVAL_MS: 0,
+    ...drafts, DEFAULT_SPACE, spaceOf, describeError: String,
+    timelineGroups: { list: space => groups.filter(item => spaceOf(item) === space) }, validDueDate, resolveSaveTs, parseDateKey, DRAFT_MIN_INTERVAL_MS: 0,
     AppStorage: { get: key => memory.get(key), setOrCreate: (key, value) => memory.set(key, value) },
     draftStore: {
       readTextSync: key => disk.get(key), saveTextSync: (key, value) => disk.set(key, value),
@@ -55,12 +57,12 @@ function openEditor(record = null, disk = new Map())
   });
 
   Object.assign(view, {
-    recordId: record?.id || '', defaultTimelineId: '', timelineId: '', originalTimelineId: '',
+    spaceId, recordId: record?.id || '', defaultTimelineId: '', timelineId: '', originalTimelineId: '',
     formDate: '2028-02-28', dueDate: '', originalDueDate: '', title: '', originalTitle: '',
     body: '', originalBody: '', originalTs: '', author: '测试', originalAuthor: '测试',
     done: false, originalDone: false, originalOcrTime: '', originalAiStructured: '',
     inkDocument: '', pageObjectsJson: '', writingDraftKeyValue: '', ocrText: '', attachments: [],
-    ready: true, loaded: true, onDirtyChange: null, notifyDirty: () => undefined,
+    ready: true, loaded: !record, onDirtyChange: null, notifyDirty: () => undefined,
     clearPersistTimer: () => undefined, refreshAttachmentThumbs: () => undefined,
     onSaved: () => undefined, savedMarkerOf: row => row.id
   });
@@ -186,4 +188,88 @@ test('只改期限或清空也触发草稿更新，详情未设置时不显示�
   assert.doesNotMatch(detail.metaLine(), /截止/);
   detail.dueDate = '2028-02-27';
   assert.doesNotMatch(detail.metaLine(), /截止/);
+});
+
+test('新建草稿按空间分开，时间线只接受当前空间，保存或丢弃不会清除另一份草稿', () =>
+{
+  const left = '1'.repeat(32);
+  const right = '2'.repeat(32);
+  const groups = [{ id: saved.timelineId, spaceId: left }];
+  const disk = new Map();
+  const first = openEditor(null, disk, left, groups);
+  const second = openEditor(null, disk, right, groups);
+  const restored = openEditor(null, disk, left, groups);
+  const legacy = openEditor(null, disk);
+
+  first.view.title = '第一份';
+  first.view.timelineId = saved.timelineId;
+  first.view.aboutToDisappear();
+  assert.equal(second.view.restoreDraft(), false);
+  second.view.title = '第二份';
+  second.view.timelineId = saved.timelineId;
+  second.view.save();
+  assert.equal(second.rows.length, 0);
+  assert.match(second.messages.at(-1), /时间线/);
+  second.view.timelineId = '';
+  second.view.aboutToDisappear();
+  assert.equal(legacy.view.restoreDraft(), false);
+  assert.equal(restored.view.restoreDraft(), true);
+  assert.equal(restored.view.title, '第一份');
+  restored.view.save();
+  assert.equal(restored.rows[0].spaceId, left);
+  assert.equal(restored.rows[0].timelineId, saved.timelineId);
+  assert.equal(disk.size, 1);
+  assert.equal(second.view.restoreDraft(), true);
+  assert.equal(second.view.title, '第二份');
+  second.view.discardDraft();
+  assert.equal(disk.size, 0);
+});
+
+test('已有日程保留空间、日期和手写，拒绝跨空间读取或覆盖已移动的日程', () =>
+{
+  const left = '1'.repeat(32);
+  const right = '2'.repeat(32);
+  const record = { ...saved, spaceId: left };
+  const wrong = openEditor(record, new Map(), right);
+  const current = openEditor(record, new Map(), left);
+
+  assert.equal(wrong.view.loaded, false);
+  assert.equal(wrong.view.title, '');
+  current.view.save();
+  assert.deepEqual({ ...current.rows[0], ts: saved.ts }, record);
+  assert.equal(current.rows[0].ts.slice(0, 10), saved.ts.slice(0, 10));
+  record.ts = current.rows[0].ts;
+  record.spaceId = right;
+  current.view.save();
+  assert.equal(current.rows.length, 1);
+  assert.match(current.messages.at(-1), /空间/);
+});
+
+test('详情不展示其他空间日程，待保存的摘要不会覆盖已移走的记录', () =>
+{
+  const spaceId = '1'.repeat(32);
+  const rows = [];
+  const base = { ...saved, spaceId };
+  let current = base;
+  const detail = fixture(source('components/RecordDetailView'), ['load', 'saveAiText'], {
+    timelineStore: { findById: () => current }, scheduleStore: { isReady: () => true },
+    timelineGroups: { list: space => [{ id: saved.timelineId, spaceId: space }] },
+    timelineLabel: groups => groups[0].spaceId, spaceOf, cloneRecord, nextTsSameDate: ts => ts,
+    recordWriter: { writeRecord: item => rows.push(item) }, promptAction: { showToast() {} },
+    toastMsFor: () => 0, describeError: String
+  });
+
+  Object.assign(detail, { recordId: base.id, spaceId: DEFAULT_SPACE, resolveImages: async () => {} });
+  detail.load();
+  assert.equal(detail.loaded, false);
+  assert.equal(detail.raw, null);
+  detail.spaceId = spaceId;
+  detail.load();
+  assert.equal(detail.timelineName, spaceId);
+  detail.aiText = '修改摘要';
+  detail.saveAiText();
+  assert.equal(rows[0].spaceId, spaceId);
+  current = { ...base, spaceId: DEFAULT_SPACE };
+  detail.saveAiText();
+  assert.equal(rows.length, 1);
 });

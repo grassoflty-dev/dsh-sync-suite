@@ -1,3 +1,5 @@
+import { DEFAULT_SPACE } from '../model/timelineGroups';
+import { summaryScope, inSpace } from '../model/spaceScope';
 /**
  * 每日 AI 汇总的服务适配层（mod-v2-only：v2 是唯一读写路径）。
  *
@@ -44,8 +46,24 @@ export class SummaryStore {
   }
 
   /** 读某天的 v2 汇总；空仓库 / 没有 / 损坏都返回 null（不抛，页面据此显示「还没有汇总」）。 */
-  read(date: string): DailySummary | null {
-    return parseSummary(timelineStore.readSummaryText(date)).summary;
+  read(date: string, spaceId: string = DEFAULT_SPACE): DailySummary | null
+  {
+    const summary: DailySummary | null = parseSummary(timelineStore.readSummaryText(date, spaceId)).summary;
+    let records: ScheduleRecord[];
+
+    if (!summary || summary.date !== date)
+    {
+
+      return null;
+    }
+    records = timelineStore.readDay(date);
+    if (summary.sourceScope)
+    {
+
+      return summaryScope(records, spaceId) === summary.sourceScope ? summary : null;
+    }
+
+    return spaceId === DEFAULT_SPACE && inSpace(records, spaceId).length === records.length ? summary : null;
   }
 
   /**
@@ -63,13 +81,18 @@ export class SummaryStore {
     apiKey: string,
     providerId: string,
     model: string,
-    baseURL: string
-  ): Promise<DailySummary> {
+    baseURL: string,
+    spaceId: string = DEFAULT_SPACE
+  ): Promise<DailySummary>
+  {
+    const scoped: ScheduleRecord[] = inSpace(records, spaceId);
+    const sourceScope: string = summaryScope(scoped, spaceId);
+
     if (!this.isReady()) {
       throw new Error('汇总存储尚未初始化：请先调用 summaryStore.ensureReady(context)');
     }
     // ① 先 AI：失败直接抛，一个字节都不写，上一次成功汇总保持原样。
-    const input: SummaryRequestInput = buildSummaryPayload(records, date, deviceTimeZone());
+    const input: SummaryRequestInput = buildSummaryPayload(scoped, date, deviceTimeZone());
     if (input.recordCount === 0) {
       throw new Error('当天还没有记录，先写一条再生成汇总');
     }
@@ -85,11 +108,17 @@ export class SummaryStore {
     };
     const draft: DailySummary = summaryFromReply(reply, meta);
     // ③ 序列化候选：合法字节由纯模型保证；appendSummary 内部按 generatedAt 判 newer-wins。
+    draft.sourceScope = sourceScope;
+    if (sourceScope !== summaryScope(timelineStore.readDay(date), spaceId))
+    {
+      throw new Error('空间内的事项已变化，请重新汇总');
+    }
     const text: string = serializeSummary(draft);
     // ④ 唯一落盘口：timeline/<date>/summary.json 原子替换；未就绪由 write store 再守一次。
-    timelineWriteStore.appendSummary(date, text);
+    timelineWriteStore.appendSummary(date, text, spaceId);
     // ⑤ 回读实际生效的汇总（可能被同日更新的汇总胜出），界面展示的就是仓库里的真值。
-    const effective: DailySummary | null = parseSummary(timelineStore.readSummaryText(date)).summary;
+    const effective: DailySummary | null = this.read(date, spaceId);
+
     return effective !== null ? effective : draft;
   }
 }

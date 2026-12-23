@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { source, fixture } from './pageFixture.mjs';
 import { requireOverlayRestored } from './guard.mjs';
 import { TYPE, LEADING, pageMetrics } from '../.build/common/visual.js';
+import { DEFAULT_SPACE, spaceOf } from '../.build/model/timelineGroups.js';
 import { contrastRatio } from '../.build/model/theme.js';
 import {
   resolveBreakpoint, isLandscapeSize, isMasterDetailWidth, masterPaneWidth,
@@ -132,9 +133,18 @@ test('跨日浏览不改日历日期，从时间线创建时预填归属，返�
 test('选择、创建和清除时间线，遇到同名条目不自动归类或重复写入', () =>
 {
   const events = [];
-  const groups = [{ id: 'a', name: '计划' }];
+  const spaceId = 'e'.repeat(32);
+  const groups = [{ id: 'a', name: '计划', spaceId }, { id: 'old', name: '计划' }, { id: 'other', name: '新任务' }];
   const picker = fixture(chooser, ['matches', 'exactMatches', 'create'], {
-    timelineGroups: { create: name => ({ id: 'b', name }) },
+    spaceOf,
+    timelineGroups: {
+      create(name, owner)
+      {
+        assert.equal(owner, spaceId);
+
+        return { id: 'b', name, spaceId: owner };
+      }
+    },
     recordWriter: { triggerSync: () => events.push('sync') }
   });
   const form = fixture(editor, ['selectTimeline', 'dateEditable', 'applyPickedDate'], {});
@@ -144,6 +154,7 @@ test('选择、创建和清除时间线，遇到同名条目不自动归类或�
   form.schedulePersist = () => events.push(form.timelineId);
   form.recordId = '';
   form.showTimelines = true;
+  picker.spaceId = spaceId;
   picker.groups = groups;
   picker.onSelect = id => form.selectTimeline(id);
   picker.query = ' 计划 ';
@@ -151,7 +162,7 @@ test('选择、创建和清除时间线，遇到同名条目不自动归类或�
   assert.equal(form.showTimelines, false);
   picker.query = '新任务';
   picker.create();
-  groups.push({ id: 'c', name: '计划' });
+  groups.push({ id: 'c', name: '计划', spaceId });
   picker.query = '计划';
   picker.create();
   assert.equal(picker.matches().length, 2);
@@ -238,6 +249,7 @@ test('AI 日汇总的迟到回复不覆盖新日期，批量整理只发送选�
 
       return {};
     } },
+    inSpace: (records, id) => records.filter(item => spaceOf(item) === id),
     timelineStore: { readDay: () => rows },
     buildAiPayload: (date, records) => ({ date, records }),
     summarize: async (payload, key, now, zone, model, provider, url) =>
@@ -250,6 +262,8 @@ test('AI 日汇总的迟到回复不覆盖新日期，批量整理只发送选�
     recordWriter: { writeRecord: row => events.push(row.id) }
   });
 
+  home.aiRequest = 0;
+  home.spaceId = DEFAULT_SPACE;
   home.records = rows;
   home.selectedDate = '2027-05-05';
   home.applySummary = () => events.push('stale');

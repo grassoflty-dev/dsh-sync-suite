@@ -209,7 +209,7 @@ test('Index 导入 timelineStore，并在 bootstrap 中于 scheduleStore 之后 
 test('reload 无条件读 v2：未完成 tab 走 pendingSorted，今日 tab 走 readDay', () => {
   const body = methodBody(INDEX_CODE, 'reload');
   assert.match(body, /this\.tab === 'pending'\s*\n\s*\? this\.pendingSorted\(\)/);
-  assert.match(body, /: timelineStore\.readDay\(this\.selectedDate\)/);
+  assert.match(body, /: inSpace\(timelineStore\.readDay\(this\.selectedDate\), DEFAULT_SPACE\)/);
   assert.doesNotMatch(body, /scheduleStore\.readDay|openIndexStore\.pendingRecords|timelineStore\.useV2\(\)/);
 });
 

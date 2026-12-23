@@ -79,7 +79,10 @@ import { daySections, timelineProgress } from '../../model/agenda';
 import type { DaySection } from '../../model/agenda';
 import { schedulePage, validDueDate, FIRST_DATE, LAST_DATE } from '../../model/scheduleRange';
 import type { SchedulePage } from '../../model/scheduleRange';
-import { groupRecords } from '../../model/timelineGroups';
+import { lastSpace, rememberSpace } from '../../services/activeSpace';
+import { SpacePicker } from '../../components/SpacePicker';
+import { inSpace, moveRecord } from '../../model/spaceScope';
+import { groupRecords, DEFAULT_SPACE, spaceOf } from '../../model/timelineGroups';
 import type { TimelineGroup } from '../../model/timelineGroups';
 import { timelineGroups } from '../../services/timelineGroups';
 import { TimelineChooser, timelineLabel } from '../../components/TimelineChooser';
@@ -199,6 +202,13 @@ export struct SchedulePane {
   @State showAuthors: boolean = false;
   @State tab: HomeTab = 'today';
   @State timelineId: string = '';
+  @State spaceId: string = DEFAULT_SPACE;
+  @State spaces: TimelineGroup[] = [];
+  @State showSpaces: boolean = false;
+  @State movingId: string = '';
+  @State unlinking: boolean = false;
+  private movingVersion: string = '';
+  private aiRequest: number = 0;
   @State groups: TimelineGroup[] = [];
   @State renaming: boolean = false;
   @State newName: string = '';
@@ -305,6 +315,7 @@ export struct SchedulePane {
   private undoTimer: number = -1;
 
   aboutToAppear(): void {
+    this.spaceId = lastSpace(getContext(this) as common.UIAbilityContext);
     this.bootstrap();
   }
 
@@ -549,20 +560,22 @@ export struct SchedulePane {
     // 三态行只跟随唯一数据源：创建记录 / 下拉刷新 / 重试后都在这里取最新快照。
     this.syncStatus = syncStatusStore.snapshot();
     try {
+      this.spaces = timelineGroups.spaces();
+      this.groups = [];
       if (this.tab === 'timeline')
       {
         this.loadTimelines();
       }
       else
       {
-        this.records = this.tab === 'pending'
+        this.records = inSpace(this.tab === 'pending'
           ? this.pendingSorted()
-          : timelineStore.readCalendar(this.rangeStart || this.selectedDate, this.rangeEnd || this.selectedDate);
+          : timelineStore.readCalendar(this.rangeStart || this.selectedDate, this.rangeEnd || this.selectedDate), this.spaceId);
         if (this.records.some((record: ScheduleRecord): boolean => !!record.timelineId))
         {
           try
           {
-            this.groups = timelineGroups.list();
+            this.groups = timelineGroups.list(this.spaceId);
           }
           catch
           {
@@ -582,6 +595,8 @@ export struct SchedulePane {
       }
     } catch (error) {
       this.records = [];
+      this.groups = [];
+      this.progress = {};
       this.statusText = `读取日程失败：${describeError(error)}`;
     }
     this.refreshQuery();
@@ -590,17 +605,127 @@ export struct SchedulePane {
 
   private loadTimelines(): void
   {
-    this.groups = timelineGroups.list();
+    this.groups = timelineGroups.list(this.spaceId);
     if (this.timelineId.length === 0)
     {
       this.records = [];
-      this.progress = timelineProgress(timelineStore.readAll());
+      this.progress = timelineProgress(inSpace(timelineStore.readAll(), this.spaceId));
       this.statusText = this.groups.length.toString() + ' 条时间线 · 所有日期';
 
       return;
     }
-    this.records = groupRecords(timelineStore.readAll(), this.timelineId);
+    this.records = groupRecords(timelineStore.readAll(), this.timelineId, this.spaceId);
     this.statusText = this.records.length.toString() + ' 条日程 · 按日期升序';
+  }
+
+  private spaceName(): string
+  {
+    const current: TimelineGroup | undefined = this.spaces.find((item: TimelineGroup): boolean =>
+      item.id === this.spaceId);
+
+    return current ? current.name : (this.spaceId === DEFAULT_SPACE ? '默认' : '待同步');
+  }
+
+  private openSpaces(recordId: string): void
+  {
+    const item: ScheduleRecord | null = recordId ? this.findRecordById(recordId) : null;
+
+    if (!this.ready || this.aiBusy || this.paneMode === 'editor')
+    {
+      promptAction.showToast({ message: this.paneMode === 'editor' ? '请先保存或退出编辑' : '请稍候再试' });
+
+      return;
+    }
+    if (recordId && item === null)
+    {
+      this.reload();
+
+      return;
+    }
+    try
+    {
+      this.spaces = timelineGroups.spaces();
+      this.movingId = recordId;
+      this.movingVersion = item ? item.ts : '';
+      this.unlinking = !!item?.timelineId;
+      this.showSpaces = true;
+    }
+    catch (error)
+    {
+      promptAction.showToast({ message: describeError(error) });
+    }
+  }
+
+  private chooseSpace(id: string): void
+  {
+    let target: TimelineGroup | undefined;
+
+    try
+    {
+      this.spaces = timelineGroups.spaces();
+      target = this.spaces.find((item: TimelineGroup): boolean => item.id === id);
+      if (!target)
+      {
+        throw new Error('空间已变化，请重新选择');
+      }
+      if (this.movingId)
+      {
+        const row: ScheduleRecord | null = timelineStore.findById(this.movingId);
+
+        if (!row || row.ts !== this.movingVersion || spaceOf(row) !== this.spaceId)
+        {
+          throw new Error('事项已变化，请重新选择');
+        }
+        recordWriter.writeRecord(moveRecord(row, id, nextTsSameDate(row.ts)));
+        promptAction.showToast({ message: '已移至「' + target.name + '」' });
+      }
+      else if (id !== this.spaceId)
+      {
+        rememberSpace(id, getContext(this) as common.UIAbilityContext);
+        this.switchSpace(id);
+      }
+    }
+    catch (error)
+    {
+      promptAction.showToast({ message: describeError(error) });
+    }
+    this.showSpaces = false;
+    this.movingId = '';
+    this.reload();
+    this.loadSummary();
+  }
+
+  /** 日期范围和视图类型保留，其余依赖原空间的选择、筛选、汇总及撤销状态一并清空。 */
+  private switchSpace(id: string): void
+  {
+    this.finishPendingDelete();
+    this.spaceId = id;
+    this.timelineId = '';
+    this.renaming = false;
+    this.groups = [];
+    this.progress = {};
+    this.selectedId = '';
+    this.paneMode = 'empty';
+    this.paneTick++;
+    this.editorRecordId = '';
+    this.editorTimelineId = '';
+    this.editorSession++;
+    this.showAuthors = false;
+    this.queryText = '';
+    this.authorFilter = '';
+    this.rangePage = 0;
+    this.showDatePicker = false;
+    this.rangePicking = false;
+    this.showAiPanel = false;
+    this.aiResultVisible = false;
+    this.aiCandidates = [];
+    this.aiSelected = [];
+    this.aiPanelDate = '';
+    this.aiPanelError = '';
+    this.batchResult = '';
+    this.aiRequest++;
+    this.listCompletion = { id: '', done: false, ts: '' };
+    this.applySummary(null);
   }
 
   private openTimeline(id: string): void
@@ -632,7 +757,7 @@ export struct SchedulePane {
   {
     try
     {
-      timelineGroups.rename(this.timelineId, this.newName.trim(), this.renameRevision);
+      timelineGroups.rename(this.timelineId, this.newName.trim(), this.renameRevision, this.spaceId);
       recordWriter.triggerSync();
       this.renaming = false;
       this.reload();
@@ -863,6 +988,7 @@ export struct SchedulePane {
     const params: Record<string, string> = {
       'id': '',
       'date': this.selectedDate,
+      'spaceId': this.spaceId,
       'timelineId': this.tab === 'timeline' ? this.timelineId : ''
     };
 
@@ -915,7 +1041,14 @@ export struct SchedulePane {
   }
 
   /** 点「新建」：单列跳编辑页；主从布局右栏直接变编辑表单。 */
-  private onNewTap(): void {
+  private onNewTap(): void
+  {
+    if (!this.spaces.some((item: TimelineGroup): boolean => item.id === this.spaceId))
+    {
+      promptAction.showToast({ message: '请先选择可用空间或下拉同步' });
+
+      return;
+    }
     if (!this.masterDetail) {
       this.openNew();
       return;
@@ -1023,7 +1156,7 @@ export struct SchedulePane {
       return;
     }
     try {
-      this.applySummary(summaryStore.read(this.selectedDate));
+      this.applySummary(summaryStore.read(this.selectedDate, this.spaceId));
     } catch (error) {
       this.applySummary(null);
       this.summaryError = `读取汇总失败：${describeError(error)}`;
@@ -1038,11 +1171,14 @@ export struct SchedulePane {
   private async generateSummary(): Promise<void>
   {
     const requestedDate: string = this.selectedDate;
+    const requestedSpace: string = this.spaceId;
+    const request: number = this.aiRequest + 1;
 
     if (this.aiBusy || this.records.length === 0)
     {
       return;
     }
+    this.aiRequest = request;
     this.summaryError = '';
     this.aiBusy = true;
     try {
@@ -1057,25 +1193,33 @@ export struct SchedulePane {
         providerId = settings.aiProviderId;
         model = settings.aiModel;
         baseURL = settings.aiBaseURL;
-      } catch (error) {
+      }
+      catch (error)
+      {
+        if (request !== this.aiRequest)
+        {
+
+          return;
+        }
         this.summaryError = `读取设置失败：${describeError(error)}`;
         return;
       }
-      if (requestedDate !== this.selectedDate)
+      if (requestedDate !== this.selectedDate || requestedSpace !== this.spaceId || request !== this.aiRequest)
       {
 
         return;
       }
-      const dayRecords: ScheduleRecord[] = timelineStore.readDay(requestedDate);
+      const dayRecords: ScheduleRecord[] = inSpace(timelineStore.readDay(requestedDate), requestedSpace);
       const saved: DailySummary = await summaryStore.generate(
         dayRecords,
         requestedDate,
         aiKey,
         providerId,
         model,
-        baseURL
+        baseURL,
+        requestedSpace
       );
-      if (requestedDate !== this.selectedDate)
+      if (requestedDate !== this.selectedDate || requestedSpace !== this.spaceId || request !== this.aiRequest)
       {
 
         return;
@@ -1086,7 +1230,7 @@ export struct SchedulePane {
       // 结果已经进块里了，不自动弹面板（要看全部点汇总块）
       this.aiResultVisible = false;
     } catch (error) {
-      if (requestedDate !== this.selectedDate)
+      if (requestedDate !== this.selectedDate || requestedSpace !== this.spaceId || request !== this.aiRequest)
       {
 
         return;
@@ -1094,12 +1238,17 @@ export struct SchedulePane {
       // C2 抛中文 Error；旧汇总保持不变 → 重新读回来继续显示
       this.summaryError = describeError(error);
       try {
-        this.applySummary(summaryStore.read(this.selectedDate));
+        this.applySummary(summaryStore.read(this.selectedDate, this.spaceId));
       } catch (readError) {
         // 读失败也不清空错误文案
       }
-    } finally {
-      this.aiBusy = false;
+    }
+    finally
+    {
+      if (request === this.aiRequest)
+      {
+        this.aiBusy = false;
+      }
     }
   }
 
@@ -1112,6 +1261,7 @@ export struct SchedulePane {
    * 3. **只置空闲 + 写原因**：结果若真回来了，`generateSummary` 的成功分支会清掉这条提示。
    */
   private cancelAiWait(): void {
+    this.aiRequest++;
     this.aiBusy = false;
     this.summaryError = '已停止等待：模型回复可能仍会到达，稍后再点「AI 汇总」覆盖';
     console.info('[ai] wait cancelled by user');
@@ -1130,7 +1280,7 @@ export struct SchedulePane {
 
   /** 打开详情页。 */
   private openDetail(id: string): void {
-    const params: Record<string, string> = { 'id': id };
+    const params: Record<string, string> = { 'id': id, 'spaceId': this.spaceId };
     router.pushUrl({ url: 'pages/Detail', params: params }).catch((error: Error) => {
       promptAction.showToast({ message: `打开详情页失败：${describeError(error)}` });
     });
@@ -1142,7 +1292,15 @@ export struct SchedulePane {
     const target: ScheduleRecord | null = this.findRecordById(id);
     let next: ScheduleRecord;
 
-    if (target === null || target.done === done)
+    if (target === null)
+    {
+      this.rowReset++;
+      this.reload();
+      promptAction.showToast({ message: '事项已变化，已刷新列表' });
+
+      return;
+    }
+    if (target.done === done)
     {
 
       return;
@@ -1242,14 +1400,20 @@ export struct SchedulePane {
     return seconds > 0 ? seconds : 0;
   }
 
-  /** 在 tab 级数据里按 id 找记录（列表只渲染它的子集，因此一定能找到）。 */
-  private findRecordById(id: string): ScheduleRecord | null {
-    for (const record of this.records) {
-      if (record.id === id) {
-        return record;
-      }
+  /** 以展示项的开始日复核版本，避免刚同步的跨空间移动被旧列表操作覆盖。 */
+  private findRecordById(id: string): ScheduleRecord | null
+  {
+    const seen: ScheduleRecord | undefined = this.records.find((row: ScheduleRecord): boolean => row.id === id);
+    let current: ScheduleRecord | undefined;
+
+    if (!seen)
+    {
+
+      return null;
     }
-    return null;
+    current = timelineStore.readDay(seen.ts.slice(0, 10)).find((item: ScheduleRecord): boolean => item.id === id);
+
+    return current && current.ts === seen.ts && spaceOf(current) === this.spaceId ? current : null;
   }
 
   /**
@@ -1347,7 +1511,7 @@ export struct SchedulePane {
       promptAction.showToast({ message: '存储尚未就绪，请稍后再试' });
       return;
     }
-    const dayRecords = timelineStore.readDay(this.selectedDate);
+    const dayRecords = inSpace(timelineStore.readDay(this.selectedDate), this.spaceId);
     const payload = buildAiPayload(this.selectedDate, dayRecords);
     if (payload.records.length === 0) {
       promptAction.showToast({ message: '这一天没有需要 AI 整理的记录（或已全部处理）' });
@@ -1412,7 +1576,7 @@ export struct SchedulePane {
       promptAction.showToast({ message: '请至少选择一条记录' });
       return;
     }
-    const dayRecords = timelineStore.readDay(this.aiPanelDate);
+    const dayRecords = inSpace(timelineStore.readDay(this.aiPanelDate), this.spaceId);
     const payload = buildAiPayload(this.aiPanelDate, dayRecords);
     const selected: AiPayload = { date: payload.date, records: [] };
     for (const item of payload.records) {
@@ -1452,6 +1616,10 @@ export struct SchedulePane {
     // 新一轮开始：上一次的失败原因作废（成功/失败分支会各自重新决定它）
     this.aiPanelError = '';
     try {
+      if (JSON.stringify(dayRecords) !== JSON.stringify(inSpace(timelineStore.readDay(this.aiPanelDate), this.spaceId)))
+      {
+        throw new Error('空间内的事项已变化，请重新选择');
+      }
       const structured = await summarize(selected, aiKey, nowIso(), deviceTimeZone(), model, providerId, baseURL);
       const structuredById: Record<string, string> = {};
       const processedIds: string[] = [];
@@ -1459,7 +1627,13 @@ export struct SchedulePane {
         structuredById[item.id] = structured;
         processedIds.push(item.id);
       }
-      const updated = applyAiResult(dayRecords, structuredById, processedIds);
+      const current: ScheduleRecord[] = inSpace(timelineStore.readDay(this.aiPanelDate), this.spaceId);
+      const updated = applyAiResult(current, structuredById, processedIds);
+
+      if (JSON.stringify(dayRecords) !== JSON.stringify(current))
+      {
+        throw new Error('空间内的事项已变化，请重新选择');
+      }
       for (const record of updated) {
         if (processedIds.indexOf(record.id) >= 0) {
           // 保留原 ts（记录仍归属原日期文件），只追加 ai_structured / ai_processed 变化
@@ -2297,6 +2471,7 @@ export struct SchedulePane {
                 timelineName: this.listDays[index]?.timeline || '',
                 today: this.referenceDay,
                 listWidth: this.masterDetail ? masterPaneWidth(this.contentWidth) : this.contentWidth,
+                onMove: this.spaces.length > 1 ? (id: string): void => this.openSpaces(id) : null,
                 onTimeline: (id: string): void =>
                 {
                   this.openTimeline(id);
@@ -2380,6 +2555,7 @@ export struct SchedulePane {
     else if (this.tab === 'timeline' && this.timelineId.length === 0)
     {
       TimelineChooser({
+        spaceId: this.spaceId,
         groups: this.groups,
         overview: true,
         progress: this.progress,
@@ -2393,7 +2569,7 @@ export struct SchedulePane {
         ForEach([this.rangePage], (page: number) =>
         {
           this.ListRows()
-        }, (page: number): string => this.tab + '|' + this.rangeStart + '|' + this.rangeEnd + '|' + page.toString())
+        }, (page: number): string => this.spaceId + '|' + this.spaces.length + '|' + this.tab + '|' + this.rangeStart + '|' + this.rangeEnd + '|' + page.toString())
         if (this.rangePages > 1)
         {
           Row({ space: SPACING.sm })
@@ -2466,6 +2642,7 @@ export struct SchedulePane {
           ForEach([this.editorSession], (session: number) =>
           {
             RecordEditorView({
+              spaceId: this.spaceId,
               defaultTimelineId: this.editorTimelineId,
               listCompletion: this.listCompletion,
               onRegisterGuard: (probe: () => boolean, discard: () => void): void =>
@@ -2488,6 +2665,7 @@ export struct SchedulePane {
           }, (session: number): string => session.toString())
         } else {
           RecordDetailView({
+            spaceId: this.spaceId,
             listCompletion: this.listCompletion,
             recordId: this.paneMode === 'detail' ? this.selectedId : '',
             refreshTick: this.paneTick,
@@ -2947,6 +3125,8 @@ export struct SchedulePane {
     Stack({ alignContent: Alignment.Center }) {
       PageLayout({
         homeHeader: true,
+        homeSpace: this.spaceName(),
+        onSpace: (): void => this.openSpaces(''),
         title: this.pageTitle(),
         subtitle: this.subtitleText(),
         headerActionTwo: '⚙ 设置',
@@ -2971,6 +3151,28 @@ export struct SchedulePane {
         }
       }
 
+      if (this.showSpaces)
+      {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor($r('app.color.scrim'))
+          .onClick(() =>
+          {
+            this.showSpaces = false;
+          })
+        SpacePicker({
+          active: this.spaceId,
+          spaces: this.spaces,
+          moving: this.movingId.length > 0,
+          unlinking: this.unlinking,
+          onClose: (): void =>
+          {
+            this.showSpaces = false;
+          },
+          onChoice: (id: string): void => this.chooseSpace(id)
+        })
+      }
       if (this.showAiPanel || this.aiResultVisible) {
         Column()
           .width('100%')

@@ -16,6 +16,7 @@ const hooks = registerHooks({
 });
 const ink = await import('../.build/model/editableInk.js');
 const drafts = await import('../.build/model/draft.js');
+const { DEFAULT_SPACE, spaceOf } = await import('../.build/model/timelineGroups.js');
 const formDrafts = await import('../.build/model/editorDraft.js');
 const { resolveSaveTs } = await import('../.build/model/recordSaveTs.js');
 const { cloneRecord } = await import('../.build/model/types.js');
@@ -81,12 +82,12 @@ test('跨页重开和替换只影响本次管理的页，原截图与旧对象�
 });
 
 /** 实际执行编辑器的回填、落盘和重启恢复分支，只替换系统存储及文件接口。 */
-function form(recordId = key, local = new Map())
+function form(recordId = key, local = new Map(), spaceId = DEFAULT_SPACE)
 {
   const events = [];
   const data = new Map();
   const rows = [];
-  const writingKey = recordId || 'new-100';
+  const writingKey = formDrafts.spaceDraftKey(recordId || 'new-100', spaceId);
   const { doc, media } = board(writingKey, 2);
   const AppStorage = { get: data.get.bind(data), setOrCreate: data.set.bind(data) };
   const draftStore = {
@@ -96,6 +97,8 @@ function form(recordId = key, local = new Map())
   };
   const attachmentStore = { publishInk: day => events.push('media:' + day) };
   const context = {
+    DEFAULT_SPACE, spaceOf, timelineStore: { findById: () => ({ id: recordId, ts: stamp, spaceId }) },
+    timelineGroups: { list: () => [{ id: 'work', spaceId }] },
     ...ink, ...drafts, ...formDrafts, resolveSaveTs, draftStore, attachmentStore, AppStorage,
     recordWriter: { writeRecord: row => rows.push(row) && events.push('record') },
     promptAction: { showToast() {} }, toastMsFor: () => 0, describeError: String,
@@ -108,11 +111,12 @@ function form(recordId = key, local = new Map())
   ], context);
 
   local.set(writingKey, JSON.stringify(doc));
+  data.set('handwriting.owner', writingKey);
   data.set('handwriting.savedDraft', JSON.stringify(doc));
   data.set('handwriting.attachments', JSON.stringify(media));
   data.set('handwriting.autosave', '1');
   Object.assign(view, {
-    recordId, writingDraftKeyValue: recordId ? '' : writingKey, title: recordId ? '示例' : '', body: '原文',
+    spaceId, recordId, writingDraftKeyValue: recordId ? '' : 'new-100', title: recordId ? '示例' : '', body: '原文',
     originalTs: recordId ? stamp : '', originalTitle: '示例', originalBody: '原文',
     formDate: '2026-10-08', ocrText: '已识别', originalOcrTime: stamp, originalAiStructured: '先前摘要',
     originalAiProcessed: true, author: '测试', done: true, timelineId: 'work', originalTimelineId: 'work',
@@ -210,4 +214,60 @@ test('回填后又直接退出手写板，后续笔迹留在本机并跟随新�
   assert.equal(JSON.parse(created.rows[0].inkDocument).pages.length, 2);
   assert.equal(JSON.parse(created.local.get('fresh')).pages.length, 3);
   assert.deepEqual(created.events, ['media:2026-10-08', 'record', 'remove:new-100']);
+});
+
+test('默认键兼容旧版，非默认空间组合长标识时不同的末尾也能区分', () =>
+{
+  const space = 'a'.repeat(32);
+  const first = 'b'.repeat(31) + '1';
+  const second = 'b'.repeat(31) + '2';
+  const keyOf = id => drafts.sanitizeDraftKey(formDrafts.draftKey('', id, space));
+
+  assert.equal(formDrafts.draftKey('', '', DEFAULT_SPACE), 'editor.draft.new');
+  assert.equal(formDrafts.draftKey(key, first, DEFAULT_SPACE), 'editor.draft.' + key);
+  assert.equal(formDrafts.spaceDraftKey('new-100', DEFAULT_SPACE), 'new-100');
+  assert.notEqual(keyOf(first), keyOf(second));
+  assert.notEqual(formDrafts.draftKey(key, first, space), formDrafts.draftKey(key, first));
+  assert.throws(() => formDrafts.spaceDraftKey(key, 'bad'));
+});
+
+test('手写回填只由发起的空间消费，错位刷新不会清除自动保存标记或另一空间的本机笔迹', () =>
+{
+  const space = 'c'.repeat(32);
+  const session = form(key, new Map(), space);
+  const owner = session.data.get('handwriting.owner');
+
+  session.view.spaceId = DEFAULT_SPACE;
+  session.view.onRefreshTick();
+  assert.equal(session.rows.length, 0);
+  assert.equal(session.data.get('handwriting.autosave'), '1');
+  assert.ok(session.data.get('handwriting.savedDraft'));
+  session.view.spaceId = space;
+  session.view.onRefreshTick();
+  assert.equal(session.rows[0].spaceId, space);
+  assert.equal(session.rows[0].id, key);
+  assert.equal(session.rows[0].ts.slice(0, 10), stamp.slice(0, 10));
+  assert.deepEqual(session.events, ['media:2026-09-08', 'record', 'remove:' + owner]);
+  assert.notEqual(owner, key);
+});
+
+test('未命名手写日程在其他空间无法读取回执，返回原空间后仍可保存', () =>
+{
+  const space = 'd'.repeat(32);
+  const first = form('', new Map(), space);
+  const other = form('', first.local, DEFAULT_SPACE);
+  const restored = form('', first.local, space);
+  let draft;
+
+  first.view.onRefreshTick();
+  draft = formDrafts.parseEditorDraft(first.local.get('form'));
+  assert.equal(first.local.has(draft.inkReceipt), false);
+  other.view.recoverInkReceipt(draft);
+  assert.equal(other.view.inkReturned, false);
+  restored.view.recoverInkReceipt(draft);
+  assert.equal(restored.view.inkReturned, true);
+  restored.view.title = '新建手写';
+  restored.view.save();
+  assert.equal(restored.rows[0].spaceId, space);
+  assert.equal(restored.rows[0].inkDocument, first.view.inkDocument);
 });

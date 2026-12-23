@@ -112,6 +112,7 @@ function fullRecord() {
         mime: 'image/jpeg'
       }
     ],
+    spaceId: 'a'.repeat(32),
     timelineId: 'b'.repeat(32),
     dueDate: '2030-02-28',
     pageObjects: PAGE_OBJECTS_V2,
@@ -193,7 +194,7 @@ test('cloneRecord：ScheduleRecord 的每一个可选字段都被覆盖（清单
   // 新增可选字段时这条会失败 —— 提醒同步更新 fullRecord() 与 cloneRecord()
   assert.deepEqual(
     optional.sort(),
-    ['ai_structured', 'attachments', 'dueDate', 'inkDocument', 'ocr_text', 'ocr_time', 'pageObjects', 'timelineId'],
+    ['ai_structured', 'attachments', 'dueDate', 'inkDocument', 'ocr_text', 'ocr_time', 'pageObjects', 'spaceId', 'timelineId'],
     `ScheduleRecord 可选字段清单变了：${optional.join(', ')}`
   );
 

@@ -29,6 +29,7 @@ export interface Attachment {
  * 一行 JSONL 即一条日程事件（事件溯源：同 id 允许出现多条，读时以较晚者覆盖）。
  */
 export interface ScheduleRecord {
+  spaceId?: string;
   timelineId?: string;
   dueDate?: string;
   /** 全局唯一 id（时间戳+随机），跨设备折叠键。 */
@@ -156,6 +157,10 @@ export function cloneRecord(source: ScheduleRecord): ScheduleRecord {
   if (source.dueDate !== undefined)
   {
     copy.dueDate = source.dueDate;
+  }
+  if (source.spaceId !== undefined)
+  {
+    copy.spaceId = source.spaceId;
   }
   if (source.timelineId !== undefined)
   {

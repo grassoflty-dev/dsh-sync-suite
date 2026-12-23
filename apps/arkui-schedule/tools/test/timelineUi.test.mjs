@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import {
-  describeRestore, draftKey, parseEditorDraft, serializeEditorDraft, shouldPersistDraft
-} from '../.build/model/editorDraft.js';
+import { registerHooks } from 'node:module';
 import { groupRecords } from '../.build/model/timelineGroups.js';
+
+const hooks = registerHooks({
+  resolve(specifier, context, next)
+  {
+    const local = context.parentURL?.includes('/tools/.build/') && specifier.startsWith('.');
+
+    return next(local && !specifier.endsWith('.js') ? specifier + '.js' : specifier, context);
+  }
+});
+const {
+  describeRestore, draftKey, parseEditorDraft, serializeEditorDraft, shouldPersistDraft
+} = await import('../.build/model/editorDraft.js');
+
+hooks.deregister();
 
 function ui(file)
 {
@@ -24,10 +36,10 @@ const draft = {
 
 test('目录选择与重命名均触发同步，重命名提交开始编辑时的版本', () =>
 {
-  assert.match(picker, /timelineGroups\.create\(this\.query\.trim\(\)\);\s*recordWriter\.triggerSync\(\)/);
+  assert.match(picker, /timelineGroups\.create\(this\.query\.trim\(\), this\.spaceId\);\s*recordWriter\.triggerSync\(\)/);
   assert.match(picker, /group\.name\.toLowerCase\(\)\.includes\(keyword\)/);
   assert.match(pane, /this\.renameRevision = current\.revision/);
-  assert.match(pane, /timelineGroups\.rename\(this\.timelineId, this\.newName\.trim\(\), this\.renameRevision\);\s*recordWriter\.triggerSync\(\)/);
+  assert.match(pane, /timelineGroups\.rename\(this\.timelineId, this\.newName\.trim\(\), this\.renameRevision, this\.spaceId\);\s*recordWriter\.triggerSync\(\)/);
 });
 
 test('时间线不受所选日期、隐藏搜索或已完成状态影响，行中显示日期', () =>
@@ -40,7 +52,7 @@ test('时间线不受所选日期、隐藏搜索或已完成状态影响，行�
   ];
 
   assert.deepEqual(groupRecords(records, group).map(item => item.id), ['early', 'late']);
-  assert.ok(pane.includes('groupRecords(timelineStore.readAll(), this.timelineId)'));
+  assert.ok(pane.includes('groupRecords(timelineStore.readAll(), this.timelineId, this.spaceId)'));
   assert.ok(pane.includes("this.tab === 'timeline' ? makeFilter('', 'all', '')"));
   assert.ok(ui('components/RecordRow').includes('recordDateKey(this.record.ts)'));
 });

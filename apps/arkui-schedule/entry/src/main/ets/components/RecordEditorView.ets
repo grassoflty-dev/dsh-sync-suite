@@ -33,6 +33,7 @@ import {
   describeRestore,
   dirtyAgainst,
   draftKey,
+  spaceDraftKey,
   parseEditorDraft,
   serializeEditorDraft,
   shouldPersistDraft
@@ -58,6 +59,7 @@ import { ActionButton } from './ActionButton';
 import { MonthCalendar } from './MonthCalendar';
 import { TimelineChooser, timelineLabel } from './TimelineChooser';
 import type { TimelineGroup } from '../model/timelineGroups';
+import { DEFAULT_SPACE, spaceOf } from '../model/timelineGroups';
 import { timelineGroups } from '../services/timelineGroups';
 import { StateView } from './StateView';
 
@@ -82,6 +84,7 @@ const DRAFT_MIN_INTERVAL_MS: number = EDITOR_DRAFT_MIN_INTERVAL_MS;
 @Component
 export struct RecordEditorView {
   /** 要编辑的记录 id；空串 = 新建。 */
+  @Prop spaceId: string = DEFAULT_SPACE;
   @Prop recordId: string = '';
   /** 新建时用于副标题提示的日期（可空）。 */
   @Prop defaultDate: string = '';
@@ -197,7 +200,7 @@ export struct RecordEditorView {
     this.clearPersistTimer();
     const saved: EditorText = { title: this.originalTitle, body: this.originalBody };
     const current: EditorText = { title: this.title, body: this.body };
-    const key: string = draftKey(this.recordId, this.defaultTimelineId);
+    const key: string = draftKey(this.recordId, this.defaultTimelineId, this.spaceId);
     if (!this.loaded)
     {
       return;
@@ -223,13 +226,13 @@ export struct RecordEditorView {
    * 挂载时恢复**本记录专属**的草稿。
    *
    * 顺序契约（`tools/test/editorDraft.test.mjs` 有静态断言盯着）：
-   * ① 先按当前 `recordId` 算键（`draftKey(this.recordId, this.defaultTimelineId)`）并只读这把键；
+   * ① 先按当前 `recordId` 算键（`draftKey(this.recordId, this.defaultTimelineId, this.spaceId)`）并只读这把键；
    * ② 只有 `draft.recordId` 与 `this.recordId` **匹配**才用草稿覆盖表单；
    * ③ 最后才清「本记录」的键——别的记录的键一个字都不碰
    *    （旧实现先 `setOrCreate(DRAFT_KEY, '')` 再比对，从 A 切到 B 就把 A 的草稿销毁了）。
    */
   private restoreDraft(): boolean {
-    const key: string = draftKey(this.recordId, this.defaultTimelineId);
+    const key: string = draftKey(this.recordId, this.defaultTimelineId, this.spaceId);
     this.draftHint = '';
     const memoryDraft: EditorDraft | null = this.readMemoryDraft(key);
     let diskDraft: EditorDraft | null = null;
@@ -294,9 +297,17 @@ export struct RecordEditorView {
   }
 
   /** 页面从手写板返回时触发回填；回填到内容时再决定要不要自动保存（B3 路径 2）。 */
-  onRefreshTick(): void {
-    const applied: boolean = this.applyPendingInkResult();
-    this.maybeAutoSaveAfterInk(applied);
+  onRefreshTick(): void
+  {
+    const key: string = spaceDraftKey(this.recordId || this.writingDraftKeyValue, this.spaceId);
+    const owner: string | undefined = AppStorage.get<string>('handwriting.owner');
+
+    if (this.loaded && key && owner === sanitizeDraftKey(key))
+    {
+      const applied: boolean = this.applyPendingInkResult();
+
+      this.maybeAutoSaveAfterInk(applied);
+    }
   }
 
   /** 左栏已保存的完成状态同步进入表单，不重载正文、手写或其他草稿。 */
@@ -353,6 +364,11 @@ export struct RecordEditorView {
       this.ready = true;
       if (this.recordId.length > 0) {
         this.loadRecord();
+        if (!this.loaded)
+        {
+
+          return;
+        }
       } else {
         this.loaded = true;
         this.originalTimelineId = this.defaultTimelineId;
@@ -371,6 +387,10 @@ export struct RecordEditorView {
       {
         this.refreshTimelines();
       }
+      if (AppStorage.get<string>('handwriting.savedDraft'))
+      {
+        this.onRefreshTick();
+      }
     } catch (error) {
       this.ready = false;
       this.statusText = `初始化失败：${describeError(error)}`;
@@ -380,17 +400,24 @@ export struct RecordEditorView {
 
   private loadRecord(): void {
     let record: ScheduleRecord | null = null;
+
+    this.loaded = false;
     try {
       // v2 优先（见 RecordDetailView 同一处说明）；退回 v1 只为本机旧设备目录做只读兼容。
       record = timelineStore.findById(this.recordId);
       if (record === null) {
         record = scheduleStore.findByIdAny(this.recordId);
       }
+      if (record && spaceOf(record) !== this.spaceId)
+      {
+        record = null;
+      }
     } catch (error) {
       this.statusText = `读取记录失败：${describeError(error)}`;
       return;
     }
-    if (record === null) {
+    if (record === null)
+    {
       this.statusText = '记录不存在：可能已被其他设备改写，请返回列表重试';
       return;
     }
@@ -504,7 +531,7 @@ export struct RecordEditorView {
     }
     try
     {
-      const text = draftStore.readTextSync(draft.inkReceipt);
+      const text = draftStore.readTextSync(spaceDraftKey(draft.inkReceipt, this.spaceId));
       const receipt = readInkReceipt(text, this.recordId, this.originalTs, this.writingDraftKey());
 
       this.inkReceiptKey = draft.inkReceipt;
@@ -529,7 +556,7 @@ export struct RecordEditorView {
   /** 仅在用户已保存或明确放弃这份编辑时清除关联的本机回执。 */
   private dismissInk(clearLocal: boolean = true): void
   {
-    const key: string = this.recordId.length > 0 ? this.recordId : this.writingDraftKeyValue;
+    const key: string = spaceDraftKey(this.recordId || this.writingDraftKeyValue, this.spaceId);
 
     if (key.length > 0 && clearLocal)
     {
@@ -544,7 +571,7 @@ export struct RecordEditorView {
     }
     if (this.inkReceiptKey)
     {
-      this.forgetDraft(this.inkReceiptKey);
+      this.forgetDraft(spaceDraftKey(this.inkReceiptKey, this.spaceId));
     }
     this.writingDraftKeyValue = '';
     this.inkReceiptKey = '';
@@ -561,7 +588,7 @@ export struct RecordEditorView {
 
     try
     {
-      draftStore.saveTextSync(key, JSON.stringify(receipt));
+      draftStore.saveTextSync(spaceDraftKey(key, this.spaceId), JSON.stringify(receipt));
       this.inkReceiptKey = key;
       this.persistNow(this.buildDraft(Date.now()));
     }
@@ -579,7 +606,7 @@ export struct RecordEditorView {
     const ocrText = AppStorage.get<string>('handwriting.ocrText');
     const pageObjectsJson = AppStorage.get<string>('handwriting.pageObjects');
     const attachmentsJson = AppStorage.get<string>('handwriting.attachments');
-    const key: string = this.recordId.length > 0 ? this.recordId : this.writingDraftKeyValue;
+    const key: string = spaceDraftKey(this.recordId || this.writingDraftKeyValue, this.spaceId);
     let update: InkUpdate;
 
     if (!raw || !this.loaded || !key)
@@ -609,6 +636,7 @@ export struct RecordEditorView {
     finally
     {
       AppStorage.setOrCreate<string>('handwriting.savedDraft', '');
+      AppStorage.setOrCreate<string>('handwriting.owner', '');
       AppStorage.setOrCreate<string>('handwriting.sourceDraft', '');
       AppStorage.setOrCreate<string>('handwriting.result', '');
       AppStorage.setOrCreate<string>('handwriting.ocrText', '');
@@ -778,7 +806,7 @@ export struct RecordEditorView {
       this.timelineId === this.originalTimelineId && this.dueDate === this.originalDueDate)
     {
       this.clearPersistTimer();
-      this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
+      this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId, this.spaceId));
       this.lastPersistDraft = null;
       this.lastPersistAt = now;
       return;
@@ -812,7 +840,7 @@ export struct RecordEditorView {
    */
   private persistNow(draft: EditorDraft): void {
     this.clearPersistTimer();
-    const key: string = draftKey(draft.recordId, this.defaultTimelineId);
+    const key: string = draftKey(draft.recordId, this.defaultTimelineId, this.spaceId);
     this.lastPersistDraft = draft;
     this.lastPersistAt = draft.savedAt;
     try {
@@ -849,7 +877,7 @@ export struct RecordEditorView {
   private discardDraft(): void {
     this.clearPersistTimer();
     this.dismissInk(this.inkReturned || this.writingDraftKeyValue.length > 0);
-    this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
+    this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId, this.spaceId));
     this.draftHint = '';
     this.draftError = '';
     this.lastPersistDraft = null;
@@ -872,21 +900,26 @@ export struct RecordEditorView {
   }
 
   /**
-   * 手写板草稿键：已有记录 = recordId；新建 = 本编辑器实例内稳定的 new-<时间戳>。
+   * 手写草稿按空间区分。已有记录使用记录标识，新建使用本编辑器实例内稳定的 new-<时间戳>。
    *
    * 必须显式传参：手写板 `resolveDraftKey()` 拿不到路由参数时会回退到固定 'default' 键，
    * 于是上一张记录（或上一次验收）遗留下来的页数/笔迹会被当成草稿恢复进新记录 ——
    * 真机「插页后 2/3 而非 2/2」的根因。用实例字段而非 AppStorage：退出手写板再进来
    * （编辑器实例未换）仍恢复同一份；每新建一张记录字段重新分配，绝不复用旧页数。
    */
-  private writingDraftKey(): string {
-    if (this.recordId.length > 0) {
-      return this.recordId;
+  private writingDraftKey(): string
+  {
+    if (this.recordId.length > 0)
+    {
+
+      return spaceDraftKey(this.recordId, this.spaceId);
     }
-    if (this.writingDraftKeyValue.length === 0) {
+    if (this.writingDraftKeyValue.length === 0)
+    {
       this.writingDraftKeyValue = `new-${Date.now().toString()}`;
     }
-    return this.writingDraftKeyValue;
+
+    return spaceDraftKey(this.writingDraftKeyValue, this.spaceId);
   }
 
   private openWritingBoard(): void {
@@ -917,6 +950,7 @@ export struct RecordEditorView {
 
       AppStorage.setOrCreate<string>('handwriting.savedDraft', '');
       AppStorage.setOrCreate<string>('handwriting.autosave', '');
+      AppStorage.setOrCreate<string>('handwriting.owner', sanitizeDraftKey(this.writingDraftKey()));
       AppStorage.setOrCreate<string>('handwriting.sourceDraft', source);
     }
     catch
@@ -944,11 +978,13 @@ export struct RecordEditorView {
     }
     if (!this.recordId)
     {
-      if (draftStore.hasDraft(id))
+      const target: string = spaceDraftKey(id, this.spaceId);
+
+      if (draftStore.hasDraft(target))
       {
         throw new Error('日程编号已有本机草稿，请重新保存');
       }
-      draftStore.saveDraftSync(id, text);
+      draftStore.saveDraftSync(target, text);
     }
 
     return true;
@@ -993,6 +1029,10 @@ export struct RecordEditorView {
       done: this.done,
       ai_processed: changed ? false : this.originalAiProcessed
     };
+    if (this.spaceId !== DEFAULT_SPACE)
+    {
+      record.spaceId = this.spaceId;
+    }
     if (this.timelineId.length > 0 || this.originalTimelineId.length > 0)
     {
       record.timelineId = this.timelineId;
@@ -1026,7 +1066,26 @@ export struct RecordEditorView {
     let keepLocal: boolean = false;
 
     this.saving = true;
-    try {
+    try
+    {
+      if (this.recordId)
+      {
+        const current = timelineStore.findById(this.recordId) ?? scheduleStore.findByIdAny(this.recordId);
+
+        if (!current || spaceOf(current) !== this.spaceId || current.ts !== this.originalTs)
+        {
+          throw new Error('日程已更新或移至其他空间，请返回列表刷新后再编辑');
+        }
+      }
+      if (this.timelineId && (!this.recordId || this.timelineId !== this.originalTimelineId))
+      {
+        const groups: TimelineGroup[] = timelineGroups.list(this.spaceId);
+
+        if (!groups.some((group: TimelineGroup): boolean => group.id === this.timelineId))
+        {
+          throw new Error('当前空间中没有这条时间线，请重新选择或取消关联');
+        }
+      }
       if (this.inkReturned && this.inkDocument)
       {
         attachmentStore.publishInk(plan.ts.slice(0, 10), inkMedia(this.inkDocument));
@@ -1041,7 +1100,7 @@ export struct RecordEditorView {
       {
         try
         {
-          draftStore.deleteDraftSync(record.id);
+          draftStore.deleteDraftSync(spaceDraftKey(record.id, this.spaceId));
         }
         catch
         {
@@ -1071,7 +1130,7 @@ export struct RecordEditorView {
     this.lastDirty = false;
     // 保存成功 = 磁盘记录已是权威内容：清掉本记录的草稿键与「已恢复…」提示
     this.clearPersistTimer();
-    this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
+    this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId, this.spaceId));
     this.draftHint = '';
     this.draftError = '';
     this.lastPersistDraft = null;
@@ -1191,7 +1250,7 @@ export struct RecordEditorView {
   {
     try
     {
-      this.groups = timelineGroups.list();
+      this.groups = timelineGroups.list(this.spaceId);
     }
     catch (error)
     {
@@ -1252,6 +1311,7 @@ export struct RecordEditorView {
         Column()
         {
           TimelineChooser({
+            spaceId: this.spaceId,
             groups: this.groups,
             selectedId: this.timelineId,
             allowClear: true,

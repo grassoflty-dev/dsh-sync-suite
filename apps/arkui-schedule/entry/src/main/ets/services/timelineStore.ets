@@ -1,3 +1,5 @@
+import { summaryFile } from '../model/spaceScope';
+import { DEFAULT_SPACE } from '../model/timelineGroups';
 /**
  * v2 单时间线**只读**服务（mod-drop-v1：空仓库即正常起点）。
  *
@@ -38,7 +40,6 @@ const ROOT_DIR_NAME: string = 'git-repo';
 const SCHEMA_FILE_NAME: string = 'schema.json';
 const DELETED_FILE_NAME: string = 'deleted.jsonl';
 const RESTORE_FILE_NAME: string = 'restore.jsonl';
-const SUMMARY_FILE_NAME: string = 'summary.json';
 /** 日期目录的**形状**：YYYY-MM-DD；真实日历合法性由 isCalendarDate() 往返校验（契约 §2 可测项）。 */
 const DATE_KEY_RE: RegExp = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -228,12 +229,13 @@ export class TimelineStore {
   }
 
   /** 当日 summary.json 原文；缺文件 / 读失败返回 ''。 */
-  readSummaryText(date: string): string {
+  readSummaryText(date: string, spaceId: string = DEFAULT_SPACE): string
+  {
     if (!this.isReady() || !this.isCalendarDate(date)) {
       return '';
     }
     try {
-      return this.readText(`${this.timelineRoot()}/${date}/${SUMMARY_FILE_NAME}`);
+      return this.readText(`${this.timelineRoot()}/${date}/${summaryFile(spaceId)}`);
     } catch (error) {
       console.info('[tl] 读 ' + date + ' 汇总失败：' + this.errorText(error));
       return '';

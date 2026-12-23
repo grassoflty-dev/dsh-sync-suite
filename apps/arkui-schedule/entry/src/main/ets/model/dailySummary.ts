@@ -34,6 +34,7 @@ const RULE_LINE_RE: RegExp = /^[=-]{3,}$/;
 
 /** 一天的汇总（落盘即此结构，键顺序固定便于 git diff）。 */
 export interface DailySummary {
+  sourceScope?: string;
   version: number;
   /** `YYYY-MM-DD`，与文件名一致。 */
   date: string;
@@ -214,6 +215,11 @@ export function sanitizeSummary(raw: unknown): DailySummary | null {
     recordCount: recordCount,
     doneCount: nonNegativeInt(item.doneCount, recordCount)
   };
+  if (typeof item.sourceScope === 'string' && /^[0-9a-f]{64}$/.test(item.sourceScope))
+  {
+    summary.sourceScope = item.sourceScope;
+  }
+
   return summary;
 }
 

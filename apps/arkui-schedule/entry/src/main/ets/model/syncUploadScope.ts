@@ -1,5 +1,5 @@
 import { normalizeRepoPath } from './syncScope';
-import { isGroupPath } from './timelineGroups';
+import { isCatalogPath } from './timelineGroups';
 
 /** 仓库内时间线根目录名（与 timelineWriteStore / 桥侧白名单同一个字面量）。 */
 export const TIMELINE_DIR_NAME: string = 'timeline';
@@ -64,6 +64,12 @@ function timelineParts(path: string): string[] | null {
     // timeline/schema.json：仓库级标记；其它根下文件不属于 v2 契约
     return parts[1] === 'schema.json' ? parts : null;
   }
+  if (parts[2].startsWith('summary-') &&
+    (path !== normalized || parts.length !== 3 || !/^summary-[0-9a-f]{32}\.json$/.test(parts[2])))
+  {
+
+    return null;
+  }
   if (!DAY_DIR_RE.test(parts[1])) {
     return null;
   }
@@ -81,7 +87,7 @@ export function timelineDayOfPath(path: string): string | null
   if (parts === null)
   {
 
-    return isGroupPath(path) ? '' : null;
+    return isCatalogPath(path) ? '' : null;
   }
 
   return parts.length === 2 ? '' : parts[1];
@@ -105,7 +111,8 @@ export function partitionDirtyPaths(paths: string[]): DirtyPartition
   {
     const raw: string = typeof path === 'string' ? path : '';
     const normalized: string | null = normalizeRepoPath(raw);
-    const key: string = normalized === null || isGroupPath(normalized) ? raw : normalized;
+    const key: string = normalized === null || isCatalogPath(normalized) ||
+      normalized.includes('/summary-') ? raw : normalized;
 
     if (seen.has(key))
     {

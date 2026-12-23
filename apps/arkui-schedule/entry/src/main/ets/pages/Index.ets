@@ -1,3 +1,5 @@
+import { inSpace } from '../model/spaceScope';
+import { DEFAULT_SPACE } from '../model/timelineGroups';
 // legacy fallback 路由说明：本页不是上架入口（EntryAbility 加载 pages/Home），手动同步重试控件已移除。
 /**
  * 主页：日期条 + 当日全部日程/未完成 两段 + 列表（左勾选 / 中标题+时间 / 右手迹）
@@ -431,7 +433,7 @@ struct Index {
       // v2 是唯一读路径：无条件读 timelineStore，绝不碰 openIndexStore / reconcile / v1 分片。
       this.records = this.tab === 'pending'
         ? this.pendingSorted() // 跨日未完成（closed_at 派生），按日期再按 ts 升序
-        : timelineStore.readDay(this.selectedDate); // 今日 tab = 当天全部记录（含已完成），排序不变
+        : inSpace(timelineStore.readDay(this.selectedDate), DEFAULT_SPACE); // 今日 tab = 当天全部记录（含已完成），排序不变
       if (this.records.length === 0) {
         this.statusText = this.emptyCopy();
       } else if (this.tab === 'today') {
@@ -454,7 +456,7 @@ struct Index {
 
   /** 跨日未完成：按日期键、再按 ts 升序；返回新数组，不改动 store 的结果。 */
   private pendingSorted(): ScheduleRecord[] {
-    const pending: ScheduleRecord[] = timelineStore.pendingRecords().slice();
+    const pending: ScheduleRecord[] = inSpace(timelineStore.pendingRecords().slice(), DEFAULT_SPACE);
     pending.sort((left: ScheduleRecord, right: ScheduleRecord): number => {
       const leftDate: string = left.ts.length >= 10 ? left.ts.slice(0, 10) : left.ts;
       const rightDate: string = right.ts.length >= 10 ? right.ts.slice(0, 10) : right.ts;
@@ -736,7 +738,7 @@ struct Index {
         return;
       }
       // 全量当天记录（含已处理），不要自己按 ai_processed 过滤；v2 唯一读路径
-      const dayRecords: ScheduleRecord[] = timelineStore.readDay(this.selectedDate);
+      const dayRecords: ScheduleRecord[] = inSpace(timelineStore.readDay(this.selectedDate), DEFAULT_SPACE);
       const saved: DailySummary = await summaryStore.generate(
         dayRecords,
         this.selectedDate,
@@ -978,7 +980,7 @@ struct Index {
       promptAction.showToast({ message: '存储尚未就绪，请稍后再试' });
       return;
     }
-    const dayRecords = timelineStore.readDay(this.selectedDate);
+    const dayRecords = inSpace(timelineStore.readDay(this.selectedDate), DEFAULT_SPACE);
     const payload = buildAiPayload(this.selectedDate, dayRecords);
     if (payload.records.length === 0) {
       promptAction.showToast({ message: '这一天没有需要 AI 整理的记录（或已全部处理）' });
@@ -1032,7 +1034,7 @@ struct Index {
       promptAction.showToast({ message: '请至少选择一条记录' });
       return;
     }
-    const dayRecords = timelineStore.readDay(this.aiPanelDate);
+    const dayRecords = inSpace(timelineStore.readDay(this.aiPanelDate), DEFAULT_SPACE);
     const payload = buildAiPayload(this.aiPanelDate, dayRecords);
     const selected: AiPayload = { date: payload.date, records: [] };
     for (const item of payload.records) {

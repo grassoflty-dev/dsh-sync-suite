@@ -36,6 +36,11 @@ function describeRecordProblem(value: unknown): string | null {
     return '记录必须是 JSON 对象';
   }
   const record = value as Record<string, unknown>;
+  if (record.spaceId !== undefined && (typeof record.spaceId !== 'string' || !/^[0-9a-f]{32}$/.test(record.spaceId)))
+  {
+
+    return '空间标识无效';
+  }
   if (!isNonEmptyString(record.id)) {
     return '缺少字段 id（非空字符串）';
   }

@@ -5,7 +5,7 @@ import { requireOverlayRestored } from './guard.mjs';
 import { masterPaneWidth } from '../.build/common/uiTokens.js';
 import { nextTsSameDate } from '../.build/common/date.js';
 import { cloneRecord } from '../.build/model/types.js';
-import { groupRecords } from '../.build/model/timelineGroups.js';
+import { groupRecords, DEFAULT_SPACE, spaceOf } from '../.build/model/timelineGroups.js';
 import { registerHooks } from 'node:module';
 import { isV1OnlyRecordField, openRecords, parseTimelineDay, visibleRecords } from '../.build/model/timeline.js';
 
@@ -22,6 +22,7 @@ const hooks = registerHooks({
 const { resolveSaveTs } = await import('../.build/model/recordSaveTs.js');
 const { schedulePage, endOfSchedule, validDueDate, FIRST_DATE, LAST_DATE } = await import('../.build/model/scheduleRange.js');
 const { daySections, timelineProgress } = await import('../.build/model/agenda.js');
+const { inSpace } = await import('../.build/model/spaceScope.js');
 const query = await import('../.build/model/query.js');
 const { attachmentsFromMedia, mediaFileName } = await import('../.build/model/attachments.js');
 const { buildRecordsText, planUpsert } = await import('../.build/model/timelineWrite.js');
@@ -97,13 +98,13 @@ function setup(dueDate)
     'pickAuthor', 'resetFilters', 'turnPage', 'toggleDone', 'findRecordById', 'reload', 'loadTimelines', 'pruneSelection', 'pendingSorted',
     'refreshQuery', 'currentFilter', 'emptyCopy', 'todayCountText', 'openTimeline'];
   const home = fixture(pane, methods, {
-    ...query, daySections, timelineProgress, localDateKey: () => date, schedulePage, validDueDate, FIRST_DATE, LAST_DATE, timelineStore, recordWriter, groupRecords, cloneRecord, nextTsSameDate,
-    syncStatusStore: { snapshot: () => ({}) }, timelineGroups: { list: () => [] },
+    ...query, inSpace, spaceOf, daySections, timelineProgress, localDateKey: () => date, schedulePage, validDueDate, FIRST_DATE, LAST_DATE, timelineStore, recordWriter, groupRecords, cloneRecord, nextTsSameDate,
+    syncStatusStore: { snapshot: () => ({}) }, timelineGroups: { spaces: () => [{ id: DEFAULT_SPACE, name: '默认', revision: '' }], list: () => [] },
     promptAction: { showToast: item => memory.errors.push(item.message) }, describeError: error => error.message
   });
 
   Object.assign(home, {
-    ready: true, rangeStart: '', rangeEnd: '', rangePage: 0, loadSummary() {}, isToday: () => false,
+    ready: true, spaceId: DEFAULT_SPACE, spaces: [], rangeStart: '', rangeEnd: '', rangePage: 0, loadSummary() {}, isToday: () => false,
     selectedDate: '2030-10-21', selectedId: original.id, paneMode: 'detail',
     editorRecordId: original.id, masterDetail: true, paneTick: 0, rowReset: 0, queryText: '', authorFilter: '',
     onRowTap: () =>
@@ -221,13 +222,14 @@ test('编辑正文时左侧完成，随后保存草稿不会重开该日程，�
   const { home, day, recordWriter } = setup();
   const view = fixture(source('components/RecordEditorView'), ['onListCompletion', 'contentChanged', 'save'], {
     scheduleStore: { isReady: () => true }, recordWriter, resolveSaveTs,
+    timelineStore: { findById: () => day()[0] }, DEFAULT_SPACE, spaceOf,
     draftKey: () => '', promptAction: { showToast: () => {} }, toastMsFor: () => 0,
     AppStorage: { setOrCreate: () => {} }, SAVED_MARKER_KEY: '', encodeSavedMarker: () => ''
   });
 
   home.paneMode = 'editor';
   Object.assign(view, {
-    ...original, recordId: original.id, loaded: true, originalDone: false, originalTs: ts,
+    ...original, spaceId: DEFAULT_SPACE, recordId: original.id, loaded: true, originalDone: false, originalTs: ts,
     originalTitle: original.title, originalBody: original.body, originalTimelineId: original.timelineId,
     attachments: day()[0].attachments, pageObjectsJson: original.pageObjects, body: '正文草稿',
     ocrText: original.ocr_text, originalOcrTime: ts, onDirtyChange: null, formDate: date,

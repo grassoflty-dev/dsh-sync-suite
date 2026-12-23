@@ -9,12 +9,14 @@
  * 系统返回手势 / 返回键 / 页面左上角返回 / 「取消」按钮四个入口走同一套逻辑。
  */
 import { promptAction, router } from '@kit.ArkUI';
+import { DEFAULT_SPACE } from '../model/timelineGroups';
 import { PageLayout } from '../components/PageLayout';
 import { RecordEditorView } from '../components/RecordEditorView';
 
 @Entry
 @Component
 struct Edit {
+  @State spaceId: string = DEFAULT_SPACE;
   @State recordId: string = '';
   @State defaultDate: string = '';
   @State defaultTimelineId: string = '';
@@ -38,12 +40,17 @@ struct Edit {
       const params = router.getParams() as Record<string, string>;
       if (params !== undefined && params !== null) {
         const timelineId = params['timelineId'];
-
         const id = params['id'];
+        const space = params['spaceId'];
+        const date = params['date'];
+
+        if (typeof space === 'string' && /^[0-9a-f]{32}$/.test(space))
+        {
+          this.spaceId = space;
+        }
         if (id !== undefined && id.length > 0) {
           this.recordId = id;
         }
-        const date = params['date'];
         if (date !== undefined && date.length > 0) {
           this.defaultDate = date;
         }
@@ -126,6 +133,7 @@ struct Edit {
       }) {
         RecordEditorView({
           recordId: this.recordId,
+          spaceId: this.spaceId,
           defaultDate: this.defaultDate,
           defaultTimelineId: this.defaultTimelineId,
           // 新建记录自动聚焦标题（省掉点标题那一次 tap）；已有记录由组件内部判 recordId 不聚焦

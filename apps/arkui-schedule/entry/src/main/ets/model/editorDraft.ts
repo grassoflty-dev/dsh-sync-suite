@@ -23,6 +23,9 @@
  * 标题、正文、时间线、日期和手写回执可恢复。截止日期缺省时沿用已保存值，空串表示主动清除。
  */
 
+import { DEFAULT_SPACE } from './timelineGroups';
+import { sha256Hex } from './sha256';
+
 /** 草稿键前缀（按记录分槽：`editor.draft.<recordId>`）。 */
 export const EDITOR_DRAFT_PREFIX: string = 'editor.draft.';
 
@@ -105,19 +108,28 @@ function startsWithDigit(text: string): boolean {
  * `recordId` 已由上层校验（时间戳+随机后缀），这里不做字符清洗——落盘前
  * `model/draft.ts` 的 `sanitizeDraftKey()` 会把它变成安全文件名。
  */
-export function draftKey(recordId: string, defaultTimelineId: string = ''): string
+export function draftKey(recordId: string, defaultTimelineId: string = '', spaceId: string = DEFAULT_SPACE): string
 {
   const id: string = typeof recordId === 'string' ? recordId.trim() : '';
+  const slot: string = /^[0-9a-f]{32}$/.test(defaultTimelineId) ? 'group.' + defaultTimelineId : EDITOR_DRAFT_NEW_SLOT;
 
-  if (id.length === 0 && /^[0-9a-f]{32}$/.test(defaultTimelineId))
+  return spaceDraftKey(EDITOR_DRAFT_PREFIX + (id || slot), spaceId);
+}
+
+/** 保留默认空间旧文件名。其余空间先组合完整键再摘要，避免文件名截断导致不同草稿共用一份文件。 */
+export function spaceDraftKey(key: string, spaceId: string = DEFAULT_SPACE): string
+{
+  if (!key || spaceId === DEFAULT_SPACE)
   {
-    return EDITOR_DRAFT_PREFIX + 'group.' + defaultTimelineId;
+
+    return key;
   }
-  if (id.length === 0)
+  if (!/^[0-9a-f]{32}$/.test(spaceId))
   {
-    return `${EDITOR_DRAFT_PREFIX}${EDITOR_DRAFT_NEW_SLOT}`;
+    throw new Error('日程空间标识无效');
   }
-  return `${EDITOR_DRAFT_PREFIX}${id}`;
+
+  return 'space.' + sha256Hex(spaceId + '.' + key).slice(0, 56);
 }
 
 /**
