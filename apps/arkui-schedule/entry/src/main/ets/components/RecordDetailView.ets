@@ -13,6 +13,7 @@ import { promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { formatClock, nextTsSameDate, nowIso } from '../common/date';
 import { recordDateKey } from '../model/jsonl';
+import { validDueDate } from '../model/scheduleRange';
 import { buildAiPayload } from '../model/aiPayload';
 import type { Attachment, CompletionChange, ScheduleRecord } from '../model/types';
 import { cloneRecord } from '../model/types';
@@ -52,6 +53,7 @@ export struct RecordDetailView {
 
   @State title: string = '';
   @State timelineName: string = '';
+  @State dueDate: string = '';
   @State ts: string = '';
   @State author: string = '';
   @State done: boolean = false;
@@ -185,6 +187,7 @@ export struct RecordDetailView {
       }
     }
     this.ts = record.ts;
+    this.dueDate = typeof record.dueDate === 'string' ? record.dueDate : '';
     this.author = record.author;
     this.done = record.done;
     this.body = record.body;
@@ -336,6 +339,10 @@ export struct RecordDetailView {
     }
     if (clock.length > 0) {
       parts.push(clock);
+    }
+    if (this.dueDate && validDueDate(this.ts.slice(0, 10), this.dueDate))
+    {
+      parts.push('截止 ' + this.dueDate);
     }
     if (this.author.length > 0) {
       parts.push(this.author);

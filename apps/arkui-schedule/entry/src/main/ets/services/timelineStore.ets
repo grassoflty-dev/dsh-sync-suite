@@ -18,6 +18,7 @@
  *   返回类型沿用页面既有的 ScheduleRecord，v2 的多余字段（media/opened_at/closed_at 等）
  *   随对象原样带出，不做字段裁剪。
  */
+import { endOfSchedule } from '../model/scheduleRange';
 import { timelineGroups } from './timelineGroups';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
@@ -154,6 +155,29 @@ export class TimelineStore {
       console.info('[tl] 读 ' + date + ' 失败：' + this.errorText(error));
       return [];
     }
+  }
+
+  /** 只扫描结束日及以前的原始日文件。范围内的每个事项只交给筛选器一次。 */
+  readCalendar(first: string, last: string): ScheduleRecord[]
+  {
+    const records: ScheduleRecord[] = [];
+
+    for (const date of this.listDates())
+    {
+      if (date > last)
+      {
+        break;
+      }
+      for (const record of this.readDay(date))
+      {
+        if (date >= first || endOfSchedule(record) >= first)
+        {
+          records.push(record);
+        }
+      }
+    }
+
+    return records;
   }
 
   /** 全部可见记录（跨日期拼接后按 ts 升序），非 v2 返回 []。 */

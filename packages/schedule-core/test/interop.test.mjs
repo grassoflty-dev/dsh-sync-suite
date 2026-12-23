@@ -158,6 +158,7 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   execFileSync(process.execPath, [join(root, 'tools/migrate-v1-to-v2.mjs'), '--repo', work, '--apply', '--quiet'])
   doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
   doc.records[0].extra = 'keep'
+  doc.records[0].dueDate = '2027-01-03'
   doc.records[0].ocr_text = '合成识别'
   doc.records[0].pageObjects = '[]'
   doc.records[0].inkDocument = ink
@@ -170,17 +171,19 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
     put(work, dir + '/sample', 'test')
   }
   sync(work, bare)
-  entry = (await codex('schedule_list', { date })).records[0]
+  entry = (await codex('schedule_list', { date: '2027-01-01' })).records[0]
+  assert.equal(entry.date, date)
   assert.equal(entry.hasMedia, true)
   assert.equal(Object.hasOwn(entry, 'inkDocument'), false)
   assert.equal(entry.timelineId, '')
   assert.deepEqual((await codex('timeline_view', { timelineId })).records, [])
-  await dsh('schedule_edit', { date, id: entry.id, revision: entry.revision, title: '已改', timelineId },
+  await dsh('schedule_edit', { date: entry.date, id: entry.id, revision: entry.revision, title: '已改', timelineId },
     undefined, transport)
   assert.equal((await codex('timeline_view', { timelineId })).records[0].id, entry.id)
   git(work, 'pull', '--ff-only', bare, 'main')
   doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
   assert.equal(doc.records[0].timelineId, timelineId)
+  assert.equal(doc.records[0].dueDate, '2027-01-03')
   assert.equal(doc.records[0].ocr_text, '合成识别')
   assert.equal(doc.records[0].pageObjects, '[]')
   assert.equal(doc.records[0].inkDocument, ink)
@@ -196,6 +199,80 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   assert.equal(git(bare, 'rev-parse', 'main:timeline'), before)
   assert.equal(git(bare, 'show', 'main:chat-other/sample'), 'test')
   assert.equal(git(bare, 'diff', '--name-only', 'main^', 'main').split('\n').length, 5)
+})
+
+test('跨日查询含首尾和闰日，仅按开始日期编辑，截止不自动完成且时间线只计一次', async t =>
+{
+  const { bare } = setup(t)
+  const start = '2024-02-28'
+  const middle = '2024-02-29'
+  const end = '2024-03-01'
+  const call = (host, name, args) => host(name, args, undefined, transport)
+  const { timeline } = await call(dsh, 'timeline_create', { name: '跨月' })
+  const args = { date: start, dueDate: end, title: '跨月任务', timelineId: timeline.id }
+  const { record } = await call(codex, 'schedule_add', args)
+  const list = await dsh('schedule_list', { date: middle })
+  const edit = { date: record.date, id: record.id, revision: record.revision }
+  const file = 'timeline/' + start + '/records.json'
+  let updated
+  let cleared
+
+  assert.equal(record.date, start)
+  assert.equal(record.dueDate, end)
+  assert.equal(record.done, false)
+  assert.deepEqual(list, { date: middle, records: [record] })
+  assert.deepEqual((await codex('schedule_list', { date: '2024-02-27' })).records, [])
+  assert.deepEqual((await dsh('schedule_list', { date: start })).records, [record])
+  assert.deepEqual((await codex('schedule_list', { date: end })).records, [record])
+  assert.deepEqual((await dsh('schedule_list', { date: '2024-03-02' })).records, [])
+  assert.deepEqual((await codex('timeline_view', { timelineId: timeline.id })).records, [record])
+  assert.deepEqual(JSON.parse(git(bare, 'show', 'main:' + file)).open, [record.id])
+  await assert.rejects(call(dsh, 'schedule_edit', { ...edit, date: middle, done: true }), /变化/)
+  await assert.rejects(call(codex, 'schedule_edit', { ...edit, dueDate: '2024-02-27' }), /截止日期/)
+  updated = await call(dsh, 'schedule_edit', { ...edit, done: true, dueDate: middle })
+  assert.equal(updated.record.done, true)
+  assert.deepEqual((await codex('schedule_list', { date: middle })).records, [updated.record])
+  assert.deepEqual((await codex('schedule_list', { date: end })).records, [])
+  cleared = await call(codex, 'schedule_edit', { ...edit, revision: updated.record.revision, dueDate: '' })
+  assert.equal(cleared.record.dueDate, '')
+  assert.deepEqual((await dsh('schedule_list', { date: middle })).records, [])
+  assert.deepEqual((await dsh('schedule_list', { date: start })).records, [cleared.record])
+  assert.equal(Object.hasOwn(JSON.parse(git(bare, 'show', 'main:' + file)).records[0], 'dueDate'), false)
+  assert.equal(git(bare, 'diff', '--name-only', 'main~3', 'main'), file)
+})
+
+test('拒绝无效截止日期，省略、留空和与开始日期相同均只在当天显示，删除和恢复按原日账本', async t =>
+{
+  const { work, bare } = setup(t)
+  const add = args => dsh('schedule_add', { date, title: '示例', ...args }, undefined, transport)
+  const next = '2026-12-13'
+  const list = () => codex('schedule_list', { date: next })
+  const { record } = await add({ dueDate: next })
+  const event = { id: record.id, ts: '2026-12-13T10:00:00Z' }
+  const dir = 'timeline/' + date + '/'
+  let doc
+
+  for (const dueDate of ['2027-02-29', '2026-12-11', '2027-1-01', ' ', 123, null])
+  {
+    await assert.rejects(add({ dueDate }), /日期/)
+  }
+  await add({})
+  await add({ dueDate: '' })
+  await add({ dueDate: date })
+  assert.equal((await dsh('schedule_list', { date })).records.length, 4)
+  assert.deepEqual((await list()).records, [record])
+  git(work, 'pull', '--ff-only', bare, 'main')
+  doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
+  doc.records.find(item => item.dueDate === date).dueDate = { invalid: true }
+  put(work, records, JSON.stringify(doc))
+  put(work, dir + 'deleted.jsonl', JSON.stringify(event) + '\n')
+  sync(work, bare)
+  assert.deepEqual((await list()).records, [])
+  assert.deepEqual((await dsh('schedule_list', { date })).records.map(item => item.dueDate), ['', '', ''])
+  event.ts = '2026-12-13T11:00:00Z'
+  put(work, dir + 'restore.jsonl', JSON.stringify(event) + '\n')
+  sync(work, bare)
+  assert.deepEqual((await list()).records, [record])
 })
 
 test('损坏数据、删除账本、远端并发更新和敏感地址均不能静默覆盖', async t =>

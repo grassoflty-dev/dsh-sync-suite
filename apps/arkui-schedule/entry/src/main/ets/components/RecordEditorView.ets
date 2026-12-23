@@ -25,6 +25,7 @@ import { getFeatures } from '../common/features';
 import { handwritingPageRoute } from '../common/platformFeatures';
 import { parseDateKey } from '../model/calendar';
 import { resolveSaveTs } from '../model/recordSaveTs';
+import { validDueDate } from '../model/scheduleRange';
 import type { SaveTsPlan } from '../model/recordSaveTs';
 import type { Attachment, CompletionChange, ScheduleRecord } from '../model/types';
 import {
@@ -117,6 +118,9 @@ export struct RecordEditorView {
   @State author: string = '';
   /** 本条记录要保存到的日期 `YYYY-MM-DD`（仅新建可选：决定 ts 落在哪个日片；已有记录只读）。 */
   @State formDate: string = '';
+  @State dueDate: string = '';
+  @State showDuePicker: boolean = false;
+  private originalDueDate: string = '';
   @State timelineId: string = '';
   @State showTimelines: boolean = false;
   @State groups: TimelineGroup[] = [];
@@ -199,7 +203,7 @@ export struct RecordEditorView {
       return;
     }
     if (!this.inkReturned && !this.writingDraftKeyValue && !dirtyAgainst(saved, current) &&
-      this.timelineId === this.originalTimelineId)
+      this.timelineId === this.originalTimelineId && this.dueDate === this.originalDueDate)
     {
       // 与磁盘记录一致：草稿没意义，清掉本键（不会碰别的记录）
       this.forgetDraft(key);
@@ -254,6 +258,10 @@ export struct RecordEditorView {
     if (this.dateEditable() && draft.formDate !== undefined && parseDateKey(draft.formDate) !== null)
     {
       this.formDate = draft.formDate;
+    }
+    if (draft.dueDate !== undefined)
+    {
+      this.dueDate = draft.dueDate;
     }
     this.draftHint = hint;
     this.draftError = '';
@@ -405,6 +413,8 @@ export struct RecordEditorView {
     this.originalTs = record.ts;
     // 已有记录：日期 = 原 ts 所属日片（不是 defaultDate，也不是本机今天）。
     this.formDate = resolveRecordDate(this.originalTs);
+    this.originalDueDate = typeof record.dueDate === 'string' ? record.dueDate : '';
+    this.dueDate = this.originalDueDate;
     this.originalOcrTime = record.ocr_time === undefined ? '' : record.ocr_time;
     this.originalAiStructured = record.ai_structured === undefined ? '' : record.ai_structured;
     this.originalAiProcessed = record.ai_processed;
@@ -679,7 +689,7 @@ export struct RecordEditorView {
 
       return true;
     }
-    if (this.timelineId !== this.originalTimelineId)
+    if (this.timelineId !== this.originalTimelineId || this.dueDate !== this.originalDueDate)
     {
 
       return true;
@@ -692,8 +702,28 @@ export struct RecordEditorView {
 
   /** 选中日期：写表单、收起面板，并同步脏状态给返回守卫。 */
   private applyPickedDate(dateKey: string): void {
+    if (this.dueDate && !validDueDate(dateKey, this.dueDate))
+    {
+      promptAction.showToast({ message: '开始日期不能晚于截止日期，请先调整或清除截止日期' });
+
+      return;
+    }
     this.formDate = dateKey;
     this.showDatePicker = false;
+    this.notifyDirty();
+    this.schedulePersist();
+  }
+
+  private applyDueDate(dateKey: string): void
+  {
+    if (!validDueDate(this.formDate, dateKey))
+    {
+      promptAction.showToast({ message: '请选择有效的截止日期，不能早于开始日期' });
+
+      return;
+    }
+    this.dueDate = dateKey;
+    this.showDuePicker = false;
     this.notifyDirty();
     this.schedulePersist();
   }
@@ -720,6 +750,7 @@ export struct RecordEditorView {
       body: this.body,
       timelineId: this.timelineId,
       formDate: this.formDate,
+      dueDate: this.dueDate === this.originalDueDate ? undefined : this.dueDate,
       writingKey: this.writingDraftKeyValue || undefined,
       inkReceipt: this.inkReceiptKey || undefined,
       savedAt: now
@@ -744,7 +775,7 @@ export struct RecordEditorView {
       return;
     }
     if (!this.inkReturned && !this.writingDraftKeyValue && !dirtyAgainst(saved, current) &&
-      this.timelineId === this.originalTimelineId)
+      this.timelineId === this.originalTimelineId && this.dueDate === this.originalDueDate)
     {
       this.clearPersistTimer();
       this.forgetDraft(draftKey(this.recordId, this.defaultTimelineId));
@@ -824,6 +855,8 @@ export struct RecordEditorView {
     this.lastPersistDraft = null;
     this.lastPersistAt = 0;
     this.needsTitle = false;
+    this.showDuePicker = false;
+    this.dueDate = this.originalDueDate;
     if (this.recordId.length > 0 && this.loaded) {
       this.loadRecord();
     } else {
@@ -943,6 +976,12 @@ export struct RecordEditorView {
       promptAction.showToast({ message: plan.reason, duration: toastMsFor(true) });
       return;
     }
+    if (this.dueDate && !validDueDate(plan.ts.slice(0, 10), this.dueDate))
+    {
+      promptAction.showToast({ message: '请选择有效的截止日期，不能早于开始日期', duration: toastMsFor(true) });
+
+      return;
+    }
     const changed = this.contentChanged();
     const record: ScheduleRecord = {
       id: this.recordId.length > 0 ? this.recordId : newRecordId(),
@@ -957,6 +996,10 @@ export struct RecordEditorView {
     if (this.timelineId.length > 0 || this.originalTimelineId.length > 0)
     {
       record.timelineId = this.timelineId;
+    }
+    if (this.dueDate || this.originalDueDate)
+    {
+      record.dueDate = this.dueDate;
     }
     if (this.ocrText.length > 0) {
       record.ocr_text = this.ocrText;
@@ -1021,8 +1064,10 @@ export struct RecordEditorView {
     this.originalTitle = title;
     this.originalBody = this.body;
     this.originalTimelineId = this.timelineId;
+    this.originalDueDate = this.dueDate;
     this.originalTs = record.ts;
     this.showDatePicker = false;
+    this.showDuePicker = false;
     this.lastDirty = false;
     // 保存成功 = 磁盘记录已是权威内容：清掉本记录的草稿键与「已恢复…」提示
     this.clearPersistTimer();
@@ -1074,6 +1119,72 @@ export struct RecordEditorView {
       .fontColor($r('app.color.text_primary'))
       .width('100%')
       .textAlign(TextAlign.Start)
+  }
+
+  @Builder
+  DueDateField()
+  {
+    Column({ space: SPACING.xs })
+    {
+      Row({ space: SPACING.xs })
+      {
+        Row({ space: SPACING.sm })
+        {
+          Text('截止日期')
+            .fontSize(FONT.caption)
+            .fontColor($r('app.color.text_secondary'))
+          Text(this.dueDate || '未设置')
+            .layoutWeight(1)
+            .fontSize(FONT.body)
+            .fontColor(this.dueDate ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+          Text(this.showDuePicker ? '收起' : '选择')
+            .fontSize(FONT.caption)
+            .fontColor($r('app.color.brand'))
+        }
+        .layoutWeight(1)
+        .constraintSize({ minHeight: TOUCH_MIN })
+        .accessibilityGroup(true)
+        .accessibilityText('截止日期，' + (this.dueDate || '未设置') + (this.showDuePicker ? '，收起' : '，选择'))
+        .onClick(() =>
+        {
+          this.showDatePicker = false;
+          this.showTimelines = false;
+          this.showDuePicker = !this.showDuePicker;
+        })
+        if (this.dueDate)
+        {
+          Text('清除')
+            .fontSize(FONT.caption)
+            .fontColor($r('app.color.brand'))
+            .constraintSize({ minHeight: TOUCH_MIN, minWidth: TOUCH_MIN })
+            .textAlign(TextAlign.Center)
+            .accessibilityText('清除截止日期')
+            .onClick(() => this.applyDueDate(''))
+        }
+      }
+      .width('100%')
+      if (!validDueDate(this.formDate, this.dueDate))
+      {
+        Text('截止日期无效或早于开始日期，请重新选择或清除')
+          .fontSize(FONT.caption)
+          .fontColor($r('app.color.danger'))
+          .width('100%')
+      }
+      if (this.showDuePicker)
+      {
+        MonthCalendar({
+          value: this.dueDate || this.formDate,
+          todayKey: localDateKey(new Date()),
+          onPick: (dateKey: string): void => this.applyDueDate(dateKey),
+          onClose: (): void =>
+          {
+            this.showDuePicker = false;
+          }
+        })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   private refreshTimelines(): void
@@ -1132,6 +1243,7 @@ export struct RecordEditorView {
         if (this.showTimelines)
         {
           this.showDatePicker = false;
+          this.showDuePicker = false;
           this.refreshTimelines();
         }
       })
@@ -1333,7 +1445,7 @@ export struct RecordEditorView {
             // 日期：仅新建可点整行展开日历（选项写进 formDate → ts）；已有记录只读，点行无动作
             Column({ space: SPACING.xs }) {
               Row({ space: SPACING.sm }) {
-                Text('日期')
+                Text('开始日期')
                   .fontSize(FONT.caption)
                   .lineHeight(LINE_HEIGHT.caption)
                   .fontColor($r('app.color.text_secondary'))
@@ -1353,11 +1465,12 @@ export struct RecordEditorView {
               .height(TOUCH_MIN)
               .alignItems(VerticalAlign.Center)
               .accessibilityGroup(true)
-              .accessibilityText('日期 ' + this.formDate + (this.dateEditable() ? '，选择日期' : '，只读'))
+              .accessibilityText('开始日期 ' + this.formDate + (this.dateEditable() ? '，选择日期' : '，只读'))
               .onClick(() => {
                 if (!this.dateEditable()) {
                   return;
                 }
+                this.showDuePicker = false;
                 this.showTimelines = false;
                 this.showDatePicker = !this.showDatePicker;
               })
@@ -1384,6 +1497,7 @@ export struct RecordEditorView {
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
+            this.DueDateField()
             this.TimelineField()
           }
           .width('100%')

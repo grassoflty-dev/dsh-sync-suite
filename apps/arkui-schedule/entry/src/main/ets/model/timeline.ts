@@ -51,6 +51,7 @@
 /** 一条 v2 记录；未知字段通过索引签名原样保留。 */
 export interface TimelineRecord {
   timelineId?: string;
+  dueDate?: string;
   id: string;
   ts: string;
   title: string;

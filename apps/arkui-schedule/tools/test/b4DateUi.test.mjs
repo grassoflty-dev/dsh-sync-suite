@@ -132,13 +132,24 @@ const DATE_ON_CLICK = braceBlockFrom(DATE_SECTION, '.onClick(() => {');
 // A. 日期行与日历组件接线
 // ---------------------------------------------------------------------------
 describe('B4 收窄：编辑页日期入口复用 MonthCalendar（仅新建可选）', () => {
-  test('B4-01 只 import 一次 MonthCalendar，且全文只实例化一次', () => {
+  test('B4-01 开始日期和截止日期共用同一月历组件，互斥展开', () =>
+  {
+    const dueField = bodyFrom(EDITOR, '  DueDateField()');
+
     assert.equal(
       (EDITOR.match(/import \{ MonthCalendar \} from '\.\/MonthCalendar';/g) ?? []).length,
       1,
       '必须从 ./MonthCalendar 导入且恰好一次'
     );
-    assert.equal((EDITOR.match(/MonthCalendar\(\{/g) ?? []).length, 1, '编辑器只能实例化一个日历组件');
+    assert.equal((EDITOR.match(/MonthCalendar\(\{/g) ?? []).length, 2);
+    assert.equal((dueField.match(/MonthCalendar\(\{/g) ?? []).length, 1);
+    assert.match(dueField, /if \(this\.showDuePicker\)\s*\{\s*MonthCalendar\(\{/);
+    assert.match(dueField, /this\.showDatePicker = false;\s*this\.showTimelines = false;/);
+    assert.match(dueField, /this\.showDuePicker = !this\.showDuePicker;/);
+    assert.ok(BUILD.includes('this.DueDateField()'));
+    assert.ok(dueField.includes('this.applyDueDate(dateKey)'));
+    assert.ok(dueField.includes("this.applyDueDate('')"));
+    assert.match(DATE_ON_CLICK, /this\.showDuePicker = false;/);
   });
 
   test('B4-02 日历实例四个入参齐全（value / todayKey / onPick / onClose）', () => {
@@ -157,7 +168,7 @@ describe('B4 收窄：编辑页日期入口复用 MonthCalendar（仅新建可�
   });
 
   test('B4-04 日期行：标签 / 当前日期 / 收起-选择提示齐全，触控高用 TOUCH_MIN', () => {
-    assert.match(BUILD, /Text\('日期'\)/, '表单必须有一行「日期」');
+    assert.match(BUILD, /Text\('开始日期'\)/, '表单必须有一行「开始日期」');
     assert.match(BUILD, /Text\(this\.formDate\)/, '行内要显示当前 formDate');
     assert.match(BUILD, /Text\(this\.showDatePicker \? '收起' : '选择'\)/, '要有展开/收起提示');
     assert.match(BUILD, /\.height\(TOUCH_MIN\)/, '整行触控区不得小于 TOUCH_MIN');
@@ -329,8 +340,9 @@ describe('B4 收窄：脏判定、日期只读行与禁止回归', () => {
     }
   });
 
-  test('B4-28 新建记录仍可点行展开日历：唯一 MonthCalendar 实例受双重条件门控', () => {
-    assert.equal((EDITOR.match(/MonthCalendar\(\{/g) ?? []).length, 1);
+  test('B4-28 新建记录仍可点行展开开始日期月历，受双重条件门控', () =>
+  {
+    assert.equal((BUILD.match(/MonthCalendar\(\{/g) ?? []).length, 1);
     assert.equal((BUILD.match(/if \(this\.dateEditable\(\) && this\.showDatePicker\) \{/g) ?? []).length, 1);
     assert.ok(PICKER_IF.includes('MonthCalendar({'), '新建时日历必须仍可展开');
     assert.match(DATE_EDITABLE, /return this\.recordId\.length === 0;/);

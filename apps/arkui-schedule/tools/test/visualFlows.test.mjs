@@ -264,3 +264,29 @@ test('AI 日汇总的迟到回复不覆盖新日期，批量整理只发送选�
   assert.equal(home.aiResultText, '新日期');
   assert.equal(home.batchResult, '测试整理');
 });
+
+test('首页宽窗标题和统计并排，设置保留热区，小窗和其他页保持双行', () =>
+{
+  const layout = source('components/PageLayout');
+  const page = fixture(layout, ['toVp', 'applyArea', 'inlineHome', 'headerMarkSize', 'headerPadding', 'headerHitSize'],
+    { pageMetrics, resolveBreakpoint, isLandscapeSize, TOUCH_MIN, SPACING });
+
+  assert.match(pane, /PageLayout\(\{\s*homeHeader: true/);
+  assert.match(layout, /if \(this\.inlineHome\(\)\)\s*\{\s*Row\([\s\S]+Text\(this\.title\)[\s\S]+Text\(this\.subtitle\)/);
+  assert.match(layout, /Button\(label\)\s*\.height\(this\.headerHitSize\(\)\)/);
+  assert.match(layout, /top: this\.headerPadding\(\), bottom: this\.headerPadding\(\)/);
+  Object.assign(page, { homeHeader: true, metrics: pageMetrics(0, 0), onBack: null, onBreakpointChange: null });
+  page.applyArea({ width: 1280, height: 800 });
+  assert.equal(LEADING.display + LEADING.meta + 2 * page.metrics.headerInset, 80);
+  assert.equal(page.headerHitSize(), 44);
+  assert.equal(page.headerMarkSize(), 32);
+  assert.equal(Math.max(page.headerHitSize(), LEADING.heading, LEADING.meta) + page.headerPadding() * 2, 52);
+  page.homeHeader = false;
+  assert.equal(page.inlineHome(), false);
+  assert.equal(page.headerPadding(), 12);
+  page.homeHeader = true;
+  page.applyArea({ width: 375, height: 800 });
+  assert.equal(page.inlineHome(), false);
+  assert.equal(page.headerHitSize(), TOUCH_MIN);
+  assert.equal(page.headerPadding(), 12);
+});

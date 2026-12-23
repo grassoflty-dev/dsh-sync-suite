@@ -38,7 +38,7 @@
  * ## 搜索 / 筛选（Wave 2-A；控件在 mod-home-filters 收敛为 2 段）
  * - 列表顶部：搜索框（标题/正文/OCR/作者，大小写不敏感、多关键词 AND）+ 作者 chips（来自 `authorsOf`）；
  *   原状态 chips 与完成状态开关均已删除（今日 tab 显示当天全部记录，完成状态只看行上勾选）；
- * - **与 tab 正交**：先按 tab 取数（v2 `timelineStore.readDay` / `timelineStore.pendingRecords`），
+ * - **与 tab 正交**：先按 tab 取数（v2 `timelineStore.readCalendar` / `timelineStore.pendingRecords`），
  *   今日 tab 显示当天全部记录（已完成 + 未完成，只靠行上的勾选状态区分），再 `applyQuery` 过滤
  *   （见 `model/query.ts`，纯逻辑可单测）；
  * - 列表真正渲染的是 `visibleRecords`；`records` 始终是 **tab 级全量**（汇总块 / 计数 / AI 面板都基于它）。
@@ -75,6 +75,8 @@ import { APP_VERSION } from '../../common/version';
 import { applyAiResult, buildAiPayload } from '../../model/aiPayload';
 import type { AiPayload, CompletionChange, ScheduleRecord } from '../../model/types';
 import { cloneRecord } from '../../model/types';
+import { schedulePage, validDueDate, FIRST_DATE, LAST_DATE } from '../../model/scheduleRange';
+import type { SchedulePage } from '../../model/scheduleRange';
 import { groupRecords } from '../../model/timelineGroups';
 import type { TimelineGroup } from '../../model/timelineGroups';
 import { timelineGroups } from '../../services/timelineGroups';
@@ -175,10 +177,20 @@ export struct SchedulePane {
    */
   @Prop @Watch('onStatusRefreshTick') statusRefreshTick: number = 0;
 
-  /** 当前查看的日期（今日 tab 数据源）。 */
+  /** 单日视图的基准日，也是新建事项的默认开始日。 */
   @State selectedDate: string = localDateKey(new Date());
   /** 是否展开日期选择器。 */
   @State showDatePicker: boolean = false;
+  @State rangeStart: string = '';
+  @State rangeEnd: string = '';
+  @State rangePicking: boolean = false;
+  @State pickingEnd: boolean = false;
+  @State draftFrom: string = '';
+  @State draftTo: string = '';
+  @State rangeDates: string[] = [];
+  @State rangePage: number = 0;
+  @State rangePages: number = 1;
+  @State matchCount: number = 0;
   @State showAuthors: boolean = false;
   @State tab: HomeTab = 'today';
   @State timelineId: string = '';
@@ -540,7 +552,7 @@ export struct SchedulePane {
       {
         this.records = this.tab === 'pending'
           ? this.pendingSorted()
-          : timelineStore.readDay(this.selectedDate);
+          : timelineStore.readCalendar(this.rangeStart || this.selectedDate, this.rangeEnd || this.selectedDate);
         if (this.records.length === 0)
         {
           this.statusText = this.emptyCopy();
@@ -647,6 +659,12 @@ export struct SchedulePane {
       return '没有未完成的日程';
     }
 
+    if (this.rangeStart)
+    {
+
+      return '所选范围内没有日程';
+    }
+
     return this.isToday() ? '今天还没有日程' : '当天还没有日程';
   }
 
@@ -677,6 +695,13 @@ export struct SchedulePane {
     if (this.tab === 'pending') {
       return '未完成';
     }
+
+    if (this.rangeStart)
+    {
+
+      return '日程';
+    }
+
     return this.selectedDate === localDateKey(new Date()) ? '今天' : '日程';
   }
 
@@ -688,7 +713,7 @@ export struct SchedulePane {
     }
     if (this.hasActiveFilter && this.records.length > 0)
     {
-      return this.visibleRecords.length.toString() + ' 条匹配 · ' + this.records.length.toString() + ' 条日程';
+      return this.matchCount.toString() + ' 条匹配 · ' + this.records.length.toString() + ' 条日程';
     }
     if (this.tab === 'pending')
     {
@@ -704,9 +729,82 @@ export struct SchedulePane {
     return names[dateFromKey(this.selectedDate).getDay()];
   }
 
+  private beginRange(): void
+  {
+    const custom: boolean = this.rangeStart !== '' && (this.rangeStart !== FIRST_DATE || this.rangeEnd !== LAST_DATE);
+
+    this.draftFrom = custom ? this.rangeStart : this.selectedDate;
+    this.draftTo = custom ? this.rangeEnd : this.selectedDate;
+    this.pickingEnd = false;
+    this.rangePicking = true;
+    this.showDatePicker = true;
+  }
+
+  private cancelRange(): void
+  {
+    this.rangePicking = false;
+    this.showDatePicker = false;
+  }
+
+  private pickBoundary(date: string): void
+  {
+    if (this.pickingEnd)
+    {
+      this.draftTo = date;
+    }
+    else
+    {
+      this.draftFrom = date;
+      if (this.draftTo < date || !this.rangeStart || this.rangeStart === FIRST_DATE)
+      {
+        this.draftTo = date;
+      }
+      this.pickingEnd = true;
+    }
+  }
+
+  private applyRange(all: boolean): void
+  {
+    const first: string = all ? FIRST_DATE : this.draftFrom;
+    const last: string = all ? LAST_DATE : this.draftTo;
+
+    if (!last || !validDueDate(first, last))
+    {
+      promptAction.showToast({ message: '结束日期不能早于开始日期' });
+
+      return;
+    }
+    this.cancelRange();
+    if (first === last)
+    {
+      this.pickDate(first);
+
+      return;
+    }
+    if (!all)
+    {
+      this.selectedDate = first;
+    }
+    this.rangeStart = first;
+    this.rangeEnd = last;
+    this.rangePage = 0;
+    this.reload();
+  }
+
+  private turnPage(delta: number): void
+  {
+    this.rangePage = Math.max(0, Math.min(this.rangePage + delta, this.rangePages - 1));
+    this.refreshQuery();
+  }
+
   private shiftDate(delta: number): void {
     const base = dateFromKey(this.selectedDate);
     base.setDate(base.getDate() + delta);
+    if (base.getFullYear() < 1 || base.getFullYear() > 9999)
+    {
+
+      return;
+    }
     this.selectedDate = localDateKey(base);
     this.tab = 'today';
     this.reload();
@@ -714,6 +812,9 @@ export struct SchedulePane {
   }
 
   private goToday(): void {
+    this.rangeStart = '';
+    this.rangeEnd = '';
+    this.rangePicking = false;
     this.selectedDate = localDateKey(new Date());
     this.tab = 'today';
     this.showDatePicker = false;
@@ -730,6 +831,9 @@ export struct SchedulePane {
     if (dateKey.length !== 10) {
       return;
     }
+    this.rangeStart = '';
+    this.rangeEnd = '';
+    this.rangePicking = false;
     this.selectedDate = dateKey;
     this.showDatePicker = false;
     this.tab = 'today';
@@ -845,6 +949,14 @@ export struct SchedulePane {
   // ------------------------------------------------------------------ 今日汇总块（数据源：summaryStore 持久化）
 
   /** 是否已有可展示的汇总（决定汇总块走 ④「生成」态还是 ⑤「有汇总」态）。 */
+  /** 日汇总只发送所选日原有的事项，跨日展示不扩大授权范围。 */
+  private hasDailySource(): boolean
+  {
+
+    return this.hasSummary() || this.records.some((item: ScheduleRecord): boolean =>
+      item.ts.slice(0, 10) === this.selectedDate);
+  }
+
   private hasSummary(): boolean {
     return this.summaryHeadline.length > 0;
   }
@@ -1059,17 +1171,34 @@ export struct SchedulePane {
       filter = this.currentFilter();
     }
     this.visibleRecords = applyQuery(this.records, filter);
+    this.matchCount = this.visibleRecords.length;
+    if (this.tab === 'today' && this.rangeStart)
+    {
+      const page: SchedulePage = schedulePage(this.visibleRecords, this.rangeStart, this.rangeEnd, this.rangePage);
+
+      this.rangePage = page.page;
+      this.rangePages = page.pages;
+      this.rangeDates = page.dates;
+      this.visibleRecords = page.records;
+    }
+    else
+    {
+      this.rangeDates = [];
+      this.rangePages = 1;
+    }
     this.hasSearchWord = hasKeyword(filter);
     this.hasActiveFilter = isFilterActive(filter);
   }
 
   private onQueryTextChange(value: string): void {
+    this.rangePage = 0;
     this.queryText = value;
     this.refreshQuery();
   }
 
   /** 作者 chip：再点一次同一个 author 取消筛选。 */
   private pickAuthor(author: string): void {
+    this.rangePage = 0;
     this.authorFilter = this.authorFilter === author ? '' : author;
     this.showAuthors = false;
     this.refreshQuery();
@@ -1077,6 +1206,7 @@ export struct SchedulePane {
 
   /** 清空搜索框 + 作者（空态里的「清空」与搜索框的「清空」共用）。 */
   private resetFilters(): void {
+    this.rangePage = 0;
     this.queryText = '';
     this.authorFilter = '';
     this.showAuthors = false;
@@ -1331,84 +1461,198 @@ export struct SchedulePane {
 
   // ------------------------------------------------------------------ UI
 
+  @Builder
+  scopeButton(label: string, action: () => void)
+  {
+    Button(label)
+      .height(TOUCH_MIN)
+      .constraintSize({ minWidth: TOUCH_MIN })
+      .padding({ left: SPACING.sm, right: SPACING.sm })
+      .fontSize(TYPE.label)
+      .maxFontScale(1.1)
+      .fontColor($r('app.color.brand'))
+      .backgroundColor($r('app.color.section_fill'))
+      .borderRadius(CORNER.control)
+      .onClick(action)
+  }
+
+  @Builder
+  rangeField(end: boolean)
+  {
+    Column({ space: SPACING.xs })
+    {
+      Text(end ? '结束日期' : '开始日期')
+        .fontSize(TYPE.meta)
+        .fontColor($r('app.color.text_secondary'))
+      Text(end ? this.draftTo : this.draftFrom)
+        .fontSize(TYPE.label)
+        .fontWeight(FontWeight.Medium)
+        .maxFontScale(1.2)
+        .fontColor($r('app.color.text_primary'))
+    }
+    .height(PRIMARY_HEIGHT)
+    .layoutWeight(1)
+    .borderRadius(CORNER.control)
+    .backgroundColor(this.pickingEnd === end ? $r('app.color.selection_fill') : $r('app.color.section_fill'))
+    .border({ width: this.pickingEnd === end ? 1 : 0, color: $r('app.color.brand') })
+    .accessibilityGroup(true)
+    .accessibilityText((end ? '结束日期 ' + this.draftTo : '开始日期 ' + this.draftFrom) +
+      (this.pickingEnd === end ? '，正在选择' : ''))
+    .focusable(true)
+    .onClick(() =>
+    {
+      this.pickingEnd = end;
+    })
+  }
+
+  @Builder
+  rangePicker()
+  {
+    Row({ space: SPACING.xs })
+    {
+      this.scopeButton('所有日期', (): void => this.applyRange(true))
+      Blank()
+      this.scopeButton('取消', (): void => this.cancelRange())
+      Button('应用')
+        .height(TOUCH_MIN)
+        .fontSize(TYPE.label)
+        .fontColor($r('app.color.text_inverse'))
+        .backgroundColor($r('app.color.brand_solid'))
+        .borderRadius(CORNER.control)
+        .onClick(() => this.applyRange(false))
+    }
+    .width('100%')
+    Row({ space: SPACING.sm })
+    {
+      this.rangeField(false)
+      this.rangeField(true)
+    }
+    .width('100%')
+    if (this.draftTo < this.draftFrom)
+    {
+      Text('请选择不早于开始日的结束日期')
+        .fontSize(TYPE.meta)
+        .fontColor($r('app.color.text_primary'))
+    }
+    MonthCalendar({
+      value: this.pickingEnd ? this.draftTo : this.draftFrom,
+      todayKey: localDateKey(new Date()),
+      onPick: (dateKey: string): void => this.pickBoundary(dateKey),
+      onClose: (): void => this.cancelRange()
+    })
+  }
+
   /** 点击日期展开 MonthCalendar 月视图，左右按钮按天切换。 */
   @Builder
   DateBlock() {
     Column({ space: SPACING.sm }) {
-      Row({ space: SPACING.xs })
+      if (this.rangePicking)
       {
-        Row({ space: SPACING.sm })
+        this.rangePicker()
+      }
+      else if (this.rangeStart)
+      {
+        Row({ space: SPACING.xs })
         {
-          Text(this.selectedDate.slice(8))
-            .width(PRIMARY_HEIGHT)
+          Text(this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE ?
+            '所有日期 ▾' : this.rangeStart + ' 至\n' + this.rangeEnd + ' ▾')
+            .layoutWeight(1)
             .height(PRIMARY_HEIGHT)
-            .fontSize(TYPE.display)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_inverse'))
-            .textAlign(TextAlign.Center)
-            .borderRadius(CORNER.control)
-            .backgroundColor($r('app.color.brand_solid'))
-          Column()
-          {
-            Text(this.weekdayLabel() + (this.showDatePicker ? ' ▴' : ' ▾'))
-              .fontSize(TYPE.section)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-            Text(this.selectedDate.slice(0, 7))
-              .fontSize(TYPE.meta)
-              .fontColor($r('app.color.text_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .layoutWeight(1)
-        .accessibilityGroup(true)
-        .accessibilityText(this.selectedDate + ' ' + this.weekdayLabel() + (this.showDatePicker ? ' 收起月历' : ' 展开月历'))
-        .onClick(() =>
-        {
-          this.showDatePicker = !this.showDatePicker;
-        })
-        if (!this.showDatePicker)
-        {
-          Button('‹')
-            .width(TOUCH_MIN)
-            .height(TOUCH_MIN)
-            .padding(0)
-            .fontSize(TYPE.heading)
-            .fontColor($r('app.color.brand'))
-            .backgroundColor($r('app.color.section_fill'))
-            .borderRadius(CORNER.control)
-            .accessibilityText('前一天')
-            .onClick(() => this.shiftDate(-1))
-          Button('今天')
-            .height(TOUCH_MIN)
-            .padding({ left: SPACING.sm, right: SPACING.sm })
-            .fontSize(TYPE.label)
+            .fontSize(TYPE.section)
+            .maxFontScale(1.1)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.brand'))
-            .backgroundColor($r('app.color.section_fill'))
-            .borderRadius(CORNER.control)
-            .accessibilityText('回到今天')
-            .onClick(() => this.goToday())
-          Button('›')
-            .width(TOUCH_MIN)
-            .height(TOUCH_MIN)
-            .padding(0)
-            .fontSize(TYPE.heading)
-            .fontColor($r('app.color.brand'))
-            .backgroundColor($r('app.color.section_fill'))
-            .borderRadius(CORNER.control)
-            .accessibilityText('后一天')
-            .onClick(() => this.shiftDate(1))
+            .accessibilityText('调整时间范围，' + (this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE ?
+              '所有日期' : this.rangeStart + ' 至 ' + this.rangeEnd))
+            .focusable(true)
+            .onClick(() => this.beginRange())
+          this.scopeButton('单日', (): void => this.pickDate(this.selectedDate))
+          this.scopeButton('今天', (): void => this.goToday())
         }
+        .width('100%')
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      if (this.showDatePicker) {
+      else
+      {
+        Row({ space: SPACING.xs })
+        {
+          Row({ space: SPACING.sm })
+          {
+            if (this.contentWidth >= 380 || this.showDatePicker)
+            {
+              Text(this.selectedDate.slice(8))
+                .width(PRIMARY_HEIGHT)
+                .height(PRIMARY_HEIGHT)
+                .fontSize(TYPE.display)
+                .fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.text_inverse'))
+                .textAlign(TextAlign.Center)
+                .borderRadius(CORNER.control)
+                .backgroundColor($r('app.color.brand_solid'))
+            }
+            Column()
+            {
+              Text(this.weekdayLabel() + (this.showDatePicker ? ' ▴' : ' ▾'))
+                .fontSize(TYPE.section)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_primary'))
+                .maxLines(1)
+              Text(this.contentWidth >= 380 || this.showDatePicker ? this.selectedDate.slice(0, 7) : this.selectedDate)
+                .fontSize(TYPE.meta)
+                .fontColor($r('app.color.text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .layoutWeight(1)
+          .accessibilityGroup(true)
+          .accessibilityText(this.selectedDate + ' ' + this.weekdayLabel() + (this.showDatePicker ? ' 收起月历' : ' 展开月历'))
+          .onClick(() =>
+          {
+            this.showDatePicker = !this.showDatePicker;
+          })
+          if (!this.showDatePicker)
+          {
+            this.scopeButton('范围', (): void => this.beginRange())
+            Button('‹')
+              .width(TOUCH_MIN)
+              .height(TOUCH_MIN)
+              .padding(0)
+              .fontSize(TYPE.heading)
+              .fontColor($r('app.color.brand'))
+              .backgroundColor($r('app.color.section_fill'))
+              .borderRadius(CORNER.control)
+              .accessibilityText('前一天')
+              .onClick(() => this.shiftDate(-1))
+            Button('今天')
+              .height(TOUCH_MIN)
+              .width(TOUCH_MIN)
+              .padding(0)
+              .fontSize(TYPE.label)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.brand'))
+              .backgroundColor($r('app.color.section_fill'))
+              .borderRadius(CORNER.control)
+              .accessibilityText('回到今天')
+              .onClick(() => this.goToday())
+            Button('›')
+              .width(TOUCH_MIN)
+              .height(TOUCH_MIN)
+              .padding(0)
+              .fontSize(TYPE.heading)
+              .fontColor($r('app.color.brand'))
+              .backgroundColor($r('app.color.section_fill'))
+              .borderRadius(CORNER.control)
+              .accessibilityText('后一天')
+              .onClick(() => this.shiftDate(1))
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      if (this.showDatePicker && !this.rangePicking)
+      {
         MonthCalendar({
           value: this.selectedDate,
           todayKey: localDateKey(new Date()),
@@ -1498,6 +1742,7 @@ export struct SchedulePane {
   {
     this.showAuthors = false;
     this.showDatePicker = false;
+    this.rangePicking = false;
     if (destination === 'timeline')
     {
       this.openTimeline('');
@@ -1970,26 +2215,45 @@ export struct SchedulePane {
     List() {
       ForEach(
         this.visibleRecords,
-        (item: ScheduleRecord) => {
-          ListItem() {
-            RecordRow({
-              record: item,
-              selected: this.selectedId === item.id,
-              showDate: this.tab !== 'today',
-              onToggle: (id: string, done: boolean) =>
+        (item: ScheduleRecord, index: number) =>
+        {
+          ListItem()
+          {
+            Column()
+            {
+              if (this.rangeDates.length > 0 && (index === 0 || this.rangeDates[index] !== this.rangeDates[index - 1]))
               {
-                this.toggleDone(id, done);
-              },
-              onOpen: (id: string) => {
-                this.onRowTap(id);
-              },
-              onDelete: (id: string) => {
-                this.requestDelete(id);
+                Text(this.rangeDates[index])
+                  .width('100%')
+                  .fontSize(TYPE.label)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor($r('app.color.brand'))
+                  .padding({ left: SPACING.md, top: SPACING.sm, bottom: SPACING.sm })
+                  .backgroundColor($r('app.color.section_fill'))
               }
-            })
+              RecordRow({
+                record: item,
+                selected: this.selectedId === item.id,
+                showDate: this.tab !== 'today',
+                onToggle: (id: string, done: boolean) =>
+                {
+                  this.toggleDone(id, done);
+                },
+                onOpen: (id: string) =>
+                {
+                  this.onRowTap(id);
+                },
+                onDelete: (id: string) =>
+                {
+                  this.requestDelete(id);
+                }
+              })
+            }
+            .width('100%')
           }
         },
-        (item: ScheduleRecord) => `${item.id}|${item.ts}|${item.done ? '1' : '0'}|${this.rowReset}`
+        (item: ScheduleRecord, index: number) =>
+          `${index}|${this.rangeDates[index] || this.tab}|${item.id}|${item.ts}|${item.done ? '1' : '0'}|${this.rowReset}`
       )
     }
     .width('100%')
@@ -2055,7 +2319,42 @@ export struct SchedulePane {
     }
     else if (this.visibleRecords.length > 0)
     {
-      this.ListRows()
+      Column()
+      {
+        ForEach([this.rangePage], (page: number) =>
+        {
+          this.ListRows()
+        }, (page: number): string => this.tab + '|' + this.rangeStart + '|' + this.rangeEnd + '|' + page.toString())
+        if (this.rangePages > 1)
+        {
+          Row({ space: SPACING.sm })
+          {
+            Button('上一页')
+              .height(TOUCH_MIN)
+              .fontSize(TYPE.label)
+              .enabled(this.rangePage > 0)
+              .backgroundColor($r('app.color.section_fill'))
+              .fontColor($r('app.color.brand'))
+              .onClick(() => this.turnPage(-1))
+            Text((this.rangePage + 1).toString() + ' / ' + this.rangePages.toString())
+              .layoutWeight(1)
+              .textAlign(TextAlign.Center)
+              .fontSize(TYPE.meta)
+              .fontColor($r('app.color.text_primary'))
+            Button('下一页')
+              .height(TOUCH_MIN)
+              .fontSize(TYPE.label)
+              .enabled(this.rangePage + 1 < this.rangePages)
+              .backgroundColor($r('app.color.section_fill'))
+              .fontColor($r('app.color.brand'))
+              .onClick(() => this.turnPage(1))
+          }
+          .width('100%')
+          .padding(SPACING.xs)
+        }
+      }
+      .width('100%')
+      .height('100%')
     } else if (this.hasSearchWord || this.hasActiveFilter) {
       this.EmptyResults()
     } else {
@@ -2184,9 +2483,12 @@ export struct SchedulePane {
             {
               this.TimelineHeader()
             }
-            if (this.tab === 'today' && !this.showDatePicker && this.records.length > 0)
+            if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)
             {
-              this.SummaryCard()
+              if (this.hasDailySource())
+              {
+                this.SummaryCard()
+              }
             }
           }
           .width('100%')
@@ -2268,9 +2570,12 @@ export struct SchedulePane {
             {
               this.TimelineHeader()
             }
-            if (this.tab === 'today' && !this.showDatePicker && this.records.length > 0)
+            if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)
             {
-              this.SummaryCard()
+              if (this.hasDailySource())
+              {
+                this.SummaryCard()
+              }
             }
           }
           .width('100%')
@@ -2572,6 +2877,7 @@ export struct SchedulePane {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       PageLayout({
+        homeHeader: true,
         title: this.pageTitle(),
         subtitle: this.subtitleText(),
         headerActionTwo: '⚙ 设置',

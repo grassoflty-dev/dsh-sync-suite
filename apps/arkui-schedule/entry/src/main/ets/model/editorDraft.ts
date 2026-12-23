@@ -20,7 +20,7 @@
  * - 整段草稿文本超过 `EDITOR_DRAFT_MAX_RAW`（64000 字符）→ 视为脏数据返回 `null`
  *   （外部塞进来的大文件不往表单里灌）。
  *
- * 只恢复标题与正文：作者 / 完成状态 / 附件属于记录属性（保存态里已有），不进草稿。
+ * 标题、正文、时间线、日期和手写回执可恢复。截止日期缺省时沿用已保存值，空串表示主动清除。
  */
 
 /** 草稿键前缀（按记录分槽：`editor.draft.<recordId>`）。 */
@@ -53,6 +53,7 @@ export interface EditorDraft {
   body: string;
   timelineId?: string;
   formDate?: string;
+  dueDate?: string;
   writingKey?: string;
   inkReceipt?: string;
   /** 落盘时间（毫秒时间戳）：去抖比较与「几分钟前」提示都用它。 */
@@ -72,6 +73,7 @@ interface RawEditorDraft {
   body?: string;
   timelineId?: string;
   formDate?: string;
+  dueDate?: string;
   writingKey?: string;
   inkReceipt?: string;
   savedAt?: number;
@@ -131,6 +133,7 @@ export function serializeEditorDraft(draft: EditorDraft): string {
     body: truncate(draft.body, EDITOR_DRAFT_MAX_BODY),
     timelineId: draft.timelineId,
     formDate: draft.formDate,
+    dueDate: draft.dueDate,
     writingKey: draft.writingKey,
     inkReceipt: draft.inkReceipt,
     savedAt: Number.isFinite(draft.savedAt) ? draft.savedAt : 0
@@ -195,6 +198,10 @@ export function parseEditorDraft(raw: string | null | undefined): EditorDraft | 
   {
     draft.formDate = parsed.formDate;
   }
+  if (typeof parsed.dueDate === 'string' && (parsed.dueDate === '' || /^\d{4}-\d{2}-\d{2}$/.test(parsed.dueDate)))
+  {
+    draft.dueDate = parsed.dueDate;
+  }
 
   if (typeof parsed.writingKey === 'string' && /^new-[0-9]{1,18}$/.test(parsed.writingKey) && rawRecordId.length === 0)
   {
@@ -214,7 +221,7 @@ export function parseEditorDraft(raw: string | null | undefined): EditorDraft | 
  * 规则（按优先级）：
  * 1. 没有上一份（`previous === null`）→ `true`（第一笔就要有盘上的草稿）；
  * 2. `recordId` 变了 → `true`（换记录必须立即落盘，绝不能等间隔）；
- * 3. 标题与正文都没变 → `false`（重复输入/重绘不写盘）；
+ * 3. 可恢复的内容都没变 → `false`（重复输入/重绘不写盘）；
  * 4. 距上次落盘（`previous.savedAt`）< `minIntervalMs` → `false`（去抖）；
  * 5. 其余 → `true`。
  *
@@ -235,6 +242,7 @@ export function shouldPersistDraft(
   }
   if (previous.title === next.title && previous.body === next.body &&
     previous.timelineId === next.timelineId && previous.formDate === next.formDate &&
+    previous.dueDate === next.dueDate &&
     previous.writingKey === next.writingKey && previous.inkReceipt === next.inkReceipt)
   {
     return false;
@@ -286,7 +294,8 @@ export function describeRestore(draft: EditorDraft | null, now: number): string 
   }
   const title: string = typeof draft.title === 'string' ? draft.title.trim() : '';
   const body: string = typeof draft.body === 'string' ? draft.body : '';
-  if (title.length === 0 && body.length === 0 && draft.timelineId === undefined && !draft.writingKey && !draft.inkReceipt)
+  if (title.length === 0 && body.length === 0 && draft.timelineId === undefined &&
+    draft.dueDate === undefined && !draft.writingKey && !draft.inkReceipt)
   {
     return '';
   }

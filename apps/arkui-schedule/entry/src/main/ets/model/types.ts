@@ -30,6 +30,7 @@ export interface Attachment {
  */
 export interface ScheduleRecord {
   timelineId?: string;
+  dueDate?: string;
   /** 全局唯一 id（时间戳+随机），跨设备折叠键。 */
   id: string;
   /** 创建时间，ISO 8601 含时区。 */
@@ -152,6 +153,10 @@ export function cloneRecord(source: ScheduleRecord): ScheduleRecord {
     done: source.done,
     ai_processed: source.ai_processed
   };
+  if (source.dueDate !== undefined)
+  {
+    copy.dueDate = source.dueDate;
+  }
   if (source.timelineId !== undefined)
   {
     copy.timelineId = source.timelineId;

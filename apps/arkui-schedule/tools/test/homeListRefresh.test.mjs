@@ -109,7 +109,7 @@ describe('新建后即时可见：shell 的 show → reload → re-derive 链路
   });
 
   test('HLR-05 reload 重读 v2 时间线后重算 visible：derive 是唯一列表数据源', () => {
-    assert.match(PANE_RELOAD, /timelineStore\.readDay\(this\.selectedDate\)/, '今日 tab 必须重读时间线');
+    assert.match(PANE_RELOAD, /timelineStore\.readCalendar\(this\.rangeStart \|\| this\.selectedDate, this\.rangeEnd \|\| this\.selectedDate\)/, '今日 tab 必须重读时间线');
     assert.match(PANE_RELOAD, /this\.refreshQuery\(\);/, 'reload 必须触发 derive');
     assert.match(PANE_REFRESH, /this\.visibleRecords = applyQuery\(this\.records, filter\);/,
       'visibleRecords 必须由当前 records + 当前 filter 派生');

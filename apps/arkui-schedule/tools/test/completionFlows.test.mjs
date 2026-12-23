@@ -19,6 +19,7 @@ const hooks = registerHooks({
   }
 });
 const { resolveSaveTs } = await import('../.build/model/recordSaveTs.js');
+const { schedulePage, endOfSchedule, validDueDate, FIRST_DATE, LAST_DATE } = await import('../.build/model/scheduleRange.js');
 const query = await import('../.build/model/query.js');
 const { attachmentsFromMedia, mediaFileName } = await import('../.build/model/attachments.js');
 const { buildRecordsText, planUpsert } = await import('../.build/model/timelineWrite.js');
@@ -57,20 +58,21 @@ function wire(home)
 }
 
 /** 存储边界用内存日文件替换，读写转换、账本、未完成谓词与排序调用生产代码。 */
-function setup()
+function setup(dueDate)
 {
   const parsed = () => parseTimelineDay(memory.text, date).day;
-  const memory = { text: buildRecordsText(date, [original]), writes: 0, opened: 0, errors: [] };
+  const memory = { text: buildRecordsText(date, [{ ...original, dueDate }]), writes: 0, opened: 0, errors: [] };
   const v2 = fixture(source('services/timelineWriteStore'),
     ['toTimelineRecord', 'writtenFieldNames', 'mediaOf'], {
       mediaFileName, isV1OnlyRecordField, MEDIA_SHA_RE: /^[0-9a-fA-F]{64}$/
     });
-  const reader = fixture(source('services/timelineStore'), ['asScheduleRecord'], { attachmentsFromMedia });
+  const reader = fixture(source('services/timelineStore'), ['asScheduleRecord', 'readCalendar'], { attachmentsFromMedia, endOfSchedule });
   const project = item => reader.asScheduleRecord(item, date);
   const day = () => visibleRecords(parsed(), [], []).map(project);
   const timelineStore = {
     readAll: () => day().concat([{ ...original, id: 'later', ts: '2027-01-10T10:00:00+08:00' }]),
-    readDay: selected => selected === date ? day() : [],
+    listDates: () => [date], readDay: selected => selected === date ? day() : [],
+    readCalendar: reader.readCalendar,
     pendingRecords: () => openRecords(parsed(), [], []).map(project)
   };
   const recordWriter = {
@@ -89,16 +91,18 @@ function setup()
       memory.text = plan.text;
     }
   };
-  const methods = ['toggleDone', 'findRecordById', 'reload', 'loadTimelines', 'pruneSelection', 'pendingSorted',
+  const methods = ['beginRange', 'cancelRange', 'pickBoundary', 'applyRange', 'pickDate', 'onQueryTextChange',
+    'pickAuthor', 'resetFilters', 'turnPage', 'toggleDone', 'findRecordById', 'reload', 'loadTimelines', 'pruneSelection', 'pendingSorted',
     'refreshQuery', 'currentFilter', 'emptyCopy', 'todayCountText', 'openTimeline'];
   const home = fixture(pane, methods, {
-    ...query, timelineStore, recordWriter, groupRecords, cloneRecord, nextTsSameDate,
+    ...query, schedulePage, validDueDate, FIRST_DATE, LAST_DATE, timelineStore, recordWriter, groupRecords, cloneRecord, nextTsSameDate,
     syncStatusStore: { snapshot: () => ({}) }, timelineGroups: { list: () => [] },
     promptAction: { showToast: item => memory.errors.push(item.message) }, describeError: error => error.message
   });
 
   Object.assign(home, {
-    ready: true, selectedDate: '2030-10-21', selectedId: original.id, paneMode: 'detail',
+    ready: true, rangeStart: '', rangeEnd: '', rangePage: 0, loadSummary() {}, isToday: () => false,
+    selectedDate: '2030-10-21', selectedId: original.id, paneMode: 'detail',
     editorRecordId: original.id, masterDetail: true, paneTick: 0, rowReset: 0, queryText: '', authorFilter: '',
     onRowTap: () =>
     {
@@ -241,4 +245,77 @@ test('编辑正文时左侧完成，随后保存草稿不会重开该日程，�
   assert.equal(day()[0].pageObjects, original.pageObjects);
   assert.equal(day()[0].ocr_text, original.ocr_text);
   assert.deepEqual(day()[0].media, original.media);
+});
+
+test('从跨日行完成再重开仅写原日期，范围与单日、未完成、时间线共享状态和手写', () =>
+{
+  const { home, day, memory } = setup('2027-01-12');
+  const end = '2027-01-12';
+
+  home.pickDate('2027-01-13');
+  assert.equal(home.visibleRecords.length, 0);
+  assert.equal(memory.writes, 0);
+  home.tab = 'pending';
+  home.reload();
+  assert.equal(home.visibleRecords.length, 1);
+  home.pickDate(end);
+  wire(home).change(true);
+  assert.equal(day()[0].done, true);
+  assert.equal(day()[0].ts.slice(0, 10), date);
+  assert.equal(day()[0].dueDate, end);
+  home.beginRange();
+  home.pickBoundary('2027-01-10');
+  home.pickBoundary('2027-01-13');
+  home.applyRange(false);
+  assert.deepEqual(home.rangeDates, ['2027-01-10', '2027-01-11', end]);
+  assert.equal(home.visibleRecords.length, 3);
+  assert.ok(home.visibleRecords.every(item => item.done));
+  assert.equal(home.records.length, 1);
+  home.onQueryTextChange('不存在');
+  assert.equal(home.visibleRecords.length, 0);
+  home.resetFilters();
+  home.pickAuthor(original.author);
+  assert.equal(home.matchCount, 1);
+  wire(home).change(false);
+  assert.equal(memory.writes, 2);
+  assert.ok(home.visibleRecords.every(item => !item.done));
+  assert.equal(day().length, 1);
+  assert.equal(day()[0].closed_at, undefined);
+  assert.equal(day()[0].ts.slice(0, 10), date);
+  assert.deepEqual(day()[0].media, original.media);
+  home.openTimeline('trip');
+  assert.equal(home.visibleRecords.filter(item => item.id === original.id).length, 1);
+  assert.deepEqual([...home.rangeDates], []);
+  home.pickDate('2027-01-08');
+  assert.equal(home.records.length, 0);
+  home.pickDate(date);
+  assert.equal(home.records.length, 1);
+});
+
+test('范围选择取消或日期非法时保留原列表，所有日期可翻页并在筛选后回到首页', () =>
+{
+  const { home, memory } = setup('2027-05-01');
+
+  home.pickDate(date);
+  home.beginRange();
+  home.pickBoundary('2027-04-30');
+  home.pickBoundary('2027-04-01');
+  home.applyRange(false);
+  assert.equal(memory.errors.length, 1);
+  assert.equal(home.rangePicking, true);
+  home.cancelRange();
+  assert.equal(home.selectedDate, date);
+  home.beginRange();
+  home.applyRange(true);
+  assert.equal(home.rangePages, 2);
+  home.turnPage(1);
+  assert.equal(home.rangeDates.at(-1), '2027-05-01');
+  home.onQueryTextChange('清单');
+  assert.equal(home.rangePage, 0);
+  assert.equal(home.rangeDates[0], date);
+  home.pickDate('2027-03-10');
+  assert.equal(home.rangeDates.length, 0);
+  assert.equal(home.rangePages, 1);
+  assert.equal(home.visibleRecords.length, 1);
+  assert.equal(memory.writes, 0);
 });

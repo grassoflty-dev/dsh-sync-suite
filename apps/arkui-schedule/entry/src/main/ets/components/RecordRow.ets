@@ -1,4 +1,5 @@
-import { formatClock } from '../common/date';
+import { formatClock, localDateKey } from '../common/date';
+import { validDueDate } from '../model/scheduleRange';
 import { recordDateKey } from '../model/jsonl';
 import type { ScheduleRecord } from '../model/types';
 import { DIVIDER, SPACING, TOUCH_MIN } from '../common/uiTokens';
@@ -42,7 +43,14 @@ export struct RecordRow {
   {
     const clock = formatClock(this.record.ts);
     const date = recordDateKey(this.record.ts);
+    const due: string = this.record.dueDate || '';
 
+    if (due && validDueDate(date, due))
+    {
+      const late: boolean = !this.record.done && due < localDateKey(new Date());
+
+      return (this.showDate ? date + ' 起 · ' : clock + ' · ') + (late ? '已逾期 ' : '截止 ') + due;
+    }
     if (clock.length === 0)
     {
       return this.record.ts;
@@ -129,7 +137,7 @@ export struct RecordRow {
             .fontSize(TYPE.meta)
             .lineHeight(LEADING.meta)
             .fontColor(this.showDate && !this.record.done ? $r('app.color.brand') : $r('app.color.text_secondary'))
-            .maxLines(this.showDate ? 2 : 1)
+            .maxLines(this.showDate || this.record.dueDate ? 2 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
             .textAlign(TextAlign.Start)

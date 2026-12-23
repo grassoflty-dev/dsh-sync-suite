@@ -10,7 +10,7 @@ android {
         applicationId "com.itwill.schedule"
         minSdkVersion 26
         targetSdkVersion 33
-        versionCode 1000039
+        versionCode 1000042
         versionName "1.0.0"
 
         testInstrumentationRunner "android.support.test.runner.AndroidJUnitRunner"

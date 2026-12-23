@@ -231,10 +231,10 @@ describe('首页三个标签保留各自范围，不增加完成状态开关', (
 });
 
 describe('mod-home-filters-2 · tab 取数、排序与今日全量', () => {
-  test('reload：未完成 tab 走 pendingSorted，今日 tab 走 readDay（所选日期全部记录）', () => {
+  test('reload：未完成 tab 走 pendingSorted，全部走 readCalendar（含跨日事项）', () => {
     assert.ok(RELOAD.includes("this.tab === 'pending'"));
     assert.ok(RELOAD.includes('this.pendingSorted()'));
-    assert.ok(RELOAD.includes('timelineStore.readDay(this.selectedDate)'));
+    assert.ok(RELOAD.includes('timelineStore.readCalendar(this.rangeStart || this.selectedDate, this.rangeEnd || this.selectedDate)'));
     assert.equal(RELOAD.includes('openIndexStore'), false, 'v2-only：不碰 v1 索引');
   });
 
@@ -283,7 +283,8 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
     assert.ok(TODAY_COUNT_TEXT.includes('this.records.length.toString()'));
     assert.ok(TODAY_COUNT_TEXT.includes('this.records.filter((item: ScheduleRecord): boolean => item.done).length'));
     assert.ok(TODAY_COUNT_TEXT.includes('completed.toString()'));
-    assert.ok(subtitle.includes("this.visibleRecords.length.toString() + ' 条匹配"));
+    assert.ok(REFRESH_QUERY.includes('this.matchCount = this.visibleRecords.length;'));
+    assert.ok(subtitle.includes("this.matchCount.toString() + ' 条匹配"));
     assert.equal(TODAY_COUNT_TEXT.includes('pendingCountOf'), false, '不再按未完成数计数');
     assert.equal(TODAY_COUNT_TEXT.includes('visibleRecords.length'), false, '计数不取被过滤的可见列表');
   });
@@ -321,7 +322,7 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
         assert.ok(body.includes(piece), `${builderName} 仍须渲染 ${piece}`);
       }
       assert.ok(body.includes('this.SummaryCard()'), `${builderName} 仍须渲染今日汇总块`);
-      assert.ok(body.includes("if (this.tab === 'today' && !this.showDatePicker && this.records.length > 0)"), `${builderName} 的汇总块必须按新 tab 名门控`);
+      assert.ok(body.includes("if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)"), `${builderName} 的汇总块必须按新 tab 名门控`);
       assert.equal(body.includes('this.ChatEntries()'), false, `${builderName} 不得再渲染对话双格条（导航轨取代）`);
       const action = 'this.PrimaryAction()';
       const actionAt = body.indexOf(action);

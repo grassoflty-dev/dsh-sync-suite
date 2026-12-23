@@ -4,6 +4,7 @@ import { TYPE, LEADING, CORNER, PageMetrics, pageMetrics } from '../common/visua
 @Component
 export struct PageLayout {
   /** 页面标题（一级字号）。 */
+  @Prop homeHeader: boolean = false;
   @Prop title: string = '';
   /** 副标题：一句统计 / 一句说明（辅助字号，可空）。 */
   @Prop subtitle: string = '';
@@ -33,6 +34,30 @@ export struct PageLayout {
   @State contentWidth: number = 0;
 
   @State metrics: PageMetrics = pageMetrics(0, 0);
+
+  private inlineHome(): boolean
+  {
+
+    return this.homeHeader && this.contentWidth >= 480;
+  }
+
+  private headerHitSize(): number
+  {
+
+    return this.inlineHome() ? 44 : TOUCH_MIN;
+  }
+
+  private headerMarkSize(): number
+  {
+
+    return this.inlineHome() ? 32 : TOUCH_MIN;
+  }
+
+  private headerPadding(): number
+  {
+
+    return this.inlineHome() ? SPACING.xs : this.metrics.headerInset;
+  }
 
   private horizontalPadding(): number
   {
@@ -89,7 +114,7 @@ export struct PageLayout {
   HeaderButton(label: string, action: (() => void) | null)
   {
     Button(label)
-      .height(TOUCH_MIN)
+      .height(this.headerHitSize())
       .padding({ left: SPACING.md, right: SPACING.md })
       .fontSize(TYPE.label)
       .fontWeight(FontWeight.Medium)
@@ -135,38 +160,68 @@ export struct PageLayout {
       else if (this.metrics.showMark)
       {
         Image($r('app.media.icon'))
-          .width(TOUCH_MIN)
-          .height(TOUCH_MIN)
+          .width(this.headerMarkSize())
+          .height(this.headerMarkSize())
           .borderRadius(CORNER.control)
           .accessibilityLevel('no')
       }
-      Column()
+      if (this.inlineHome())
       {
-        Text(this.title)
-          .fontSize(this.metrics.shortWindow || this.onBack !== null ? TYPE.heading : TYPE.display)
-          .lineHeight(this.metrics.shortWindow || this.onBack !== null ? LEADING.heading : LEADING.display)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .textAlign(TextAlign.Start)
-        if (this.subtitle.length > 0)
+        Row({ space: SPACING.md })
         {
-          Text(this.subtitle)
-            .fontSize(TYPE.meta)
-            .lineHeight(LEADING.meta)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(this.metrics.shortWindow ? 1 : 2)
+          Text(this.title)
+            .fontSize(TYPE.heading)
+            .lineHeight(LEADING.heading)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
+            .maxFontScale(1.25)
+          if (this.subtitle.length > 0)
+          {
+            Text(this.subtitle)
+              .layoutWeight(1)
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor($r('app.color.text_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .layoutWeight(1)
+        .alignItems(VerticalAlign.Center)
+        .accessibilityGroup(true)
+        .accessibilityText(this.title + ' ' + this.subtitle)
+      }
+      else
+      {
+        Column()
+        {
+          Text(this.title)
+            .fontSize(this.metrics.shortWindow || this.onBack !== null ? TYPE.heading : TYPE.display)
+            .lineHeight(this.metrics.shortWindow || this.onBack !== null ? LEADING.heading : LEADING.display)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
             .textAlign(TextAlign.Start)
+          if (this.subtitle.length > 0)
+          {
+            Text(this.subtitle)
+              .fontSize(TYPE.meta)
+              .lineHeight(LEADING.meta)
+              .fontColor($r('app.color.text_secondary'))
+              .maxLines(this.metrics.shortWindow ? 1 : 2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+              .textAlign(TextAlign.Start)
+          }
         }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        .accessibilityGroup(true)
+        .accessibilityText(this.title + ' ' + this.subtitle)
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      .accessibilityGroup(true)
-      .accessibilityText(this.title + ' ' + this.subtitle)
 
       if (this.headerActionOne.length > 0 && this.onHeaderActionOne !== null)
       {
@@ -186,7 +241,7 @@ export struct PageLayout {
     .backgroundColor($r('app.color.surface'))
     .padding({
       left: this.horizontalPadding(), right: this.horizontalPadding(),
-      top: this.metrics.headerInset, bottom: this.metrics.headerInset
+      top: this.headerPadding(), bottom: this.headerPadding()
     })
   }
 
@@ -206,7 +261,7 @@ export struct PageLayout {
       .layoutWeight(1)
       .padding({
         left: this.horizontalPadding(), right: this.horizontalPadding(),
-        top: this.metrics.shortWindow ? SPACING.xs : SPACING.md,
+        top: this.metrics.shortWindow || this.inlineHome() ? SPACING.xs : SPACING.md,
         bottom: this.metrics.shortWindow ? SPACING.xs : SPACING.sm
       })
     }
