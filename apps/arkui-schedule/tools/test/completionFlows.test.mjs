@@ -20,6 +20,7 @@ const hooks = registerHooks({
 });
 const { resolveSaveTs } = await import('../.build/model/recordSaveTs.js');
 const { schedulePage, endOfSchedule, validDueDate, FIRST_DATE, LAST_DATE } = await import('../.build/model/scheduleRange.js');
+const { daySections, timelineProgress } = await import('../.build/model/agenda.js');
 const query = await import('../.build/model/query.js');
 const { attachmentsFromMedia, mediaFileName } = await import('../.build/model/attachments.js');
 const { buildRecordsText, planUpsert } = await import('../.build/model/timelineWrite.js');
@@ -44,11 +45,11 @@ function wire(home)
   const checkbox = row.slice(row.indexOf('Checkbox('), row.indexOf('Text(this.displayTitle())'));
   const change = checkbox.match(/\.onChange\(([\s\S]*?\n +\})\)/)[1];
   const open = row.match(/\.onClick\((\(\) =>\s*\{\s*this\.onOpen\(this\.record\.id\);\s*\})\)/)[1];
-  const code = '  bind(item: ScheduleRecord)\n  {\n    return ' + options + ';\n  }\n' +
+  const code = '  bind(item: ScheduleRecord, index: number)\n  {\n    return ' + options + ';\n  }\n' +
     '  events()\n  {\n    return { change: ' + change + ', open: ' + open + ' };\n  }';
-  const bindings = fixture(code, ['bind', 'events'], {});
+  const bindings = fixture(code, ['bind', 'events'], { NAV_TOP_THRESHOLD: 600 });
   const target = home.visibleRecords.find(item => item.id === original.id);
-  const props = bindings.bind.call(home, target);
+  const props = bindings.bind.call(home, target, home.visibleRecords.indexOf(target));
 
   assert.ok(target);
   assert.match(checkbox, /\.select\(this.record.done\)/);
@@ -95,7 +96,7 @@ function setup(dueDate)
     'pickAuthor', 'resetFilters', 'turnPage', 'toggleDone', 'findRecordById', 'reload', 'loadTimelines', 'pruneSelection', 'pendingSorted',
     'refreshQuery', 'currentFilter', 'emptyCopy', 'todayCountText', 'openTimeline'];
   const home = fixture(pane, methods, {
-    ...query, schedulePage, validDueDate, FIRST_DATE, LAST_DATE, timelineStore, recordWriter, groupRecords, cloneRecord, nextTsSameDate,
+    ...query, daySections, timelineProgress, localDateKey: () => date, schedulePage, validDueDate, FIRST_DATE, LAST_DATE, timelineStore, recordWriter, groupRecords, cloneRecord, nextTsSameDate,
     syncStatusStore: { snapshot: () => ({}) }, timelineGroups: { list: () => [] },
     promptAction: { showToast: item => memory.errors.push(item.message) }, describeError: error => error.message
   });

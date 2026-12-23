@@ -22,6 +22,8 @@ export function timelineLabel(groups: TimelineGroup[], id: string): string
 export struct TimelineChooser
 {
   @Prop groups: TimelineGroup[] = [];
+  @Prop overview: boolean = false;
+  @Prop progress: Record<string, string> = {};
   @Prop selectedId: string = '';
   @Prop allowClear: boolean = false;
   onSelect: (id: string) => void = (): void => {};
@@ -92,14 +94,25 @@ export struct TimelineChooser
       .width(SPACING.xs)
       .borderRadius(CORNER.control)
       .backgroundColor(group.id === this.selectedId ? $r('app.color.accent') : $r('app.color.selection_stroke'))
-      Text(this.displayName(group))
-        .fontSize(TYPE.body)
-        .lineHeight(LEADING.body)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.text_primary'))
-        .layoutWeight(1)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Column()
+      {
+        Text(this.displayName(group))
+          .fontSize(TYPE.body)
+          .lineHeight(LEADING.body)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.overview)
+        {
+          Text(this.progress[group.id] || '暂无日程')
+            .fontSize(TYPE.meta)
+            .lineHeight(LEADING.meta)
+            .fontColor($r('app.color.text_secondary'))
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
       Text(group.id === this.selectedId ? '已选' : (this.allowClear ? '选择' : '查看'))
         .fontSize(TYPE.meta)
         .fontWeight(FontWeight.Medium)
@@ -111,7 +124,8 @@ export struct TimelineChooser
     .backgroundColor(group.id === this.selectedId ? $r('app.color.accent_soft') : $r('app.color.section_fill'))
     .borderRadius(CORNER.control)
     .accessibilityGroup(true)
-    .accessibilityText(this.displayName(group) + (group.id === this.selectedId ? '，已选' : ''))
+    .accessibilityText(this.displayName(group) + (this.overview ? '，' + (this.progress[group.id] || '暂无日程') : '') +
+      (group.id === this.selectedId ? '，已选' : ''))
     .onClick(() => this.onSelect(group.id))
   }
 

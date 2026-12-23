@@ -287,7 +287,8 @@ test('源码级：Index 的删除走 undoDelete（软删除 + 撤销），不是
 
 test('源码级：删除入口在行尾按钮，读取侧统一过滤墓碑', () => {
   assert.match(ROW_SOURCE, /onDelete: \(\(id: string\) => void\) \| null = null/, 'RecordRow 要暴露 onDelete');
-  assert.match(ROW_SOURCE, /Text\('删除'\)/, '行尾要有「删除」按钮');
+  assert.match(ROW_SOURCE, /Button\('⋯'\)[\s\S]+this\.moreActions\(\)/, '行尾更多入口不能丢失');
+  assert.match(ROW_SOURCE, /text: '删除事项'[\s\S]+remove\(id\)/, '删除动作必须回写原事项');
   assert.match(INDEX_SOURCE, /onDelete: \(id: string\) => \{\s*this\.requestDelete\(id\);\s*\}/, '列表行必须接上 requestDelete');
   assert.match(STORE_SOURCE, /import \{ withoutDeleted \} from '\.\.\/model\/undoDelete'/, '存储层要引用过滤函数');
   const readDay = STORE_SOURCE.slice(STORE_SOURCE.indexOf('readDay(date: string)'), STORE_SOURCE.indexOf('listDates()'));

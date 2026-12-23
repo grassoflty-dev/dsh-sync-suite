@@ -75,6 +75,8 @@ import { APP_VERSION } from '../../common/version';
 import { applyAiResult, buildAiPayload } from '../../model/aiPayload';
 import type { AiPayload, CompletionChange, ScheduleRecord } from '../../model/types';
 import { cloneRecord } from '../../model/types';
+import { daySections, timelineProgress } from '../../model/agenda';
+import type { DaySection } from '../../model/agenda';
 import { schedulePage, validDueDate, FIRST_DATE, LAST_DATE } from '../../model/scheduleRange';
 import type { SchedulePage } from '../../model/scheduleRange';
 import { groupRecords } from '../../model/timelineGroups';
@@ -187,6 +189,9 @@ export struct SchedulePane {
   @State pickingEnd: boolean = false;
   @State draftFrom: string = '';
   @State draftTo: string = '';
+  @State listDays: DaySection[] = [];
+  @State referenceDay: string = localDateKey(new Date());
+  @State progress: Record<string, string> = {};
   @State rangeDates: string[] = [];
   @State rangePage: number = 0;
   @State rangePages: number = 1;
@@ -553,6 +558,17 @@ export struct SchedulePane {
         this.records = this.tab === 'pending'
           ? this.pendingSorted()
           : timelineStore.readCalendar(this.rangeStart || this.selectedDate, this.rangeEnd || this.selectedDate);
+        if (this.records.some((record: ScheduleRecord): boolean => !!record.timelineId))
+        {
+          try
+          {
+            this.groups = timelineGroups.list();
+          }
+          catch
+          {
+            this.groups = [];
+          }
+        }
         if (this.records.length === 0)
         {
           this.statusText = this.emptyCopy();
@@ -578,6 +594,7 @@ export struct SchedulePane {
     if (this.timelineId.length === 0)
     {
       this.records = [];
+      this.progress = timelineProgress(timelineStore.readAll());
       this.statusText = this.groups.length.toString() + ' 条时间线 · 所有日期';
 
       return;
@@ -591,6 +608,7 @@ export struct SchedulePane {
     this.tab = 'timeline';
     this.timelineId = id;
     this.renaming = false;
+    this.rangePicking = false;
     this.showDatePicker = false;
     this.reload();
   }
@@ -1186,6 +1204,9 @@ export struct SchedulePane {
       this.rangeDates = [];
       this.rangePages = 1;
     }
+    this.referenceDay = localDateKey(new Date());
+    this.listDays = daySections(this.visibleRecords, this.rangeDates,
+      this.tab === 'timeline' ? [] : this.groups, this.referenceDay, this.rangePages > 1);
     this.hasSearchWord = hasKeyword(filter);
     this.hasActiveFilter = isFilterActive(filter);
   }
@@ -2209,6 +2230,49 @@ export struct SchedulePane {
     .alignItems(VerticalAlign.Center)
   }
 
+  @Builder
+  DayHeader(section: DaySection)
+  {
+    Row({ space: SPACING.sm })
+    {
+      Text(section.label)
+        .layoutWeight(1)
+        .fontSize(TYPE.label)
+        .lineHeight(LEADING.label)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(section.day === this.referenceDay ? $r('app.color.brand') : $r('app.color.text_primary'))
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(section.summary)
+        .fontSize(TYPE.meta)
+        .lineHeight(LEADING.meta)
+        .fontColor($r('app.color.text_secondary'))
+        .constraintSize({ maxWidth: '40%' })
+        .maxLines(2)
+      if (this.tab !== 'timeline')
+      {
+        Text('›')
+          .fontSize(TYPE.heading)
+          .fontColor($r('app.color.brand'))
+          .accessibilityLevel('no')
+      }
+    }
+    .width('100%')
+    .constraintSize({ minHeight: TOUCH_MIN + SPACING.xs })
+    .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.xs, bottom: SPACING.xs })
+    .backgroundColor(section.day === this.referenceDay ? $r('app.color.brand_soft') : $r('app.color.section_fill'))
+    .accessibilityGroup(true)
+    .accessibilityText(section.label + '，' + section.summary + (this.tab === 'timeline' ? '' : '，查看当天'))
+    .focusable(this.tab !== 'timeline')
+    .onClick(() =>
+    {
+      if (this.tab !== 'timeline')
+      {
+        this.pickDate(section.day);
+      }
+    })
+  }
+
   /** 列表行（两条断点共用；行自带 1vp 分割线，所以 List space 为 0）。 */
   @Builder
   ListRows() {
@@ -2221,20 +2285,22 @@ export struct SchedulePane {
           {
             Column()
             {
-              if (this.rangeDates.length > 0 && (index === 0 || this.rangeDates[index] !== this.rangeDates[index - 1]))
+              if ((this.tab !== 'today' || this.rangeDates.length > 0) && this.listDays[index]?.label)
               {
-                Text(this.rangeDates[index])
-                  .width('100%')
-                  .fontSize(TYPE.label)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('app.color.brand'))
-                  .padding({ left: SPACING.md, top: SPACING.sm, bottom: SPACING.sm })
-                  .backgroundColor($r('app.color.section_fill'))
+                this.DayHeader(this.listDays[index])
               }
               RecordRow({
                 record: item,
                 selected: this.selectedId === item.id,
-                showDate: this.tab !== 'today',
+                showDate: false,
+                occurrenceDay: this.listDays[index]?.day || '',
+                timelineName: this.listDays[index]?.timeline || '',
+                today: this.referenceDay,
+                expandedPreview: !this.masterDetail && this.contentWidth >= NAV_TOP_THRESHOLD,
+                onTimeline: (id: string): void =>
+                {
+                  this.openTimeline(id);
+                },
                 onToggle: (id: string, done: boolean) =>
                 {
                   this.toggleDone(id, done);
@@ -2253,7 +2319,8 @@ export struct SchedulePane {
           }
         },
         (item: ScheduleRecord, index: number) =>
-          `${index}|${this.rangeDates[index] || this.tab}|${item.id}|${item.ts}|${item.done ? '1' : '0'}|${this.rowReset}`
+          `${index}|${this.rangeDates[index] || this.tab}|${item.id}|${item.ts}|${item.done ? '1' : '0'}|${this.rowReset}` +
+          `|${this.listDays[index]?.label}|${this.listDays[index]?.summary}|${this.listDays[index]?.timeline}`
       )
     }
     .width('100%')
@@ -2314,6 +2381,8 @@ export struct SchedulePane {
     {
       TimelineChooser({
         groups: this.groups,
+        overview: true,
+        progress: this.progress,
         onSelect: (id: string): void => this.openTimeline(id)
       })
     }

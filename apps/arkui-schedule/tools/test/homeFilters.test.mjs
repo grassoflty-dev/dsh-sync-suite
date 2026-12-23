@@ -175,14 +175,15 @@ describe('首页三个标签保留各自范围，不增加完成状态开关', (
     const path = new URL('../../entry/src/main/ets/components/RecordRow.ets', import.meta.url);
     const row = stripComments(readFileSync(path, 'utf8'));
 
-    assert.ok(LIST_ROWS.includes("showDate: this.tab !== 'today'"));
+    assert.ok(LIST_ROWS.includes('this.DayHeader(this.listDays[index])'));
+    assert.ok(LIST_ROWS.includes('occurrenceDay: this.listDays[index]?.day'));
     assert.ok(row.includes('this.showDate && date.length === 10'));
     assert.ok(row.includes('Text(this.recordContext())'));
     assert.ok(row.includes('Text(this.extraInfo())'));
     assert.ok(row.includes('TextDecorationType.LineThrough'));
     assert.ok(row.includes('标为已完成'));
     assert.ok(row.includes('标为未完成'));
-    assert.ok(row.includes('删除日程，'));
+    assert.ok(row.includes('删除事项'));
   });
 
   // mod-home-drop-quick：快捷记录行整条删除后的正向守卫（替代已删除的 quickRecordUi.test.mjs 跨文件断言）。
