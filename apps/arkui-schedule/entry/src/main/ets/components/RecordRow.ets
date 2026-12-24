@@ -30,6 +30,7 @@ export struct RecordRow {
   onDelete: ((id: string) => void) | null = null;
   @Prop occurrenceDay: string = '';
   @Prop timelineName: string = '';
+  @Prop timelineInScope: boolean = false;
   @Prop listWidth: number = 0;
   @Prop today: string = localDateKey(new Date());
   onMove: ((id: string) => void) | null = null;
@@ -89,7 +90,7 @@ export struct RecordRow {
     if (this.record.done)
     {
 
-      return $r('app.color.text_secondary');
+      return $r('app.color.success');
     }
     if (tone === 'late')
     {
@@ -123,6 +124,7 @@ export struct RecordRow {
     return parts.join(' · ');
   }
 
+  /** 已筛选时间线时略去每行重复的名称，保留读屏和行菜单所需的上下文。 */
   private extraInfo(spoken: boolean = false): string
   {
     const labels: string[] = [];
@@ -135,7 +137,7 @@ export struct RecordRow {
     {
       labels.push(`媒体 ${this.attachmentCount()} 项`);
     }
-    if (this.timelineName)
+    if (this.timelineName && (spoken || !this.timelineInScope))
     {
       labels.push(spoken ? '时间线 ' + this.timelineName : '「' + this.timelineName + '」');
     }
@@ -232,7 +234,9 @@ export struct RecordRow {
       {
         Checkbox({ name: `record-${this.record.id}-${this.occurrenceDay}` })
           .select(this.record.done)
-          .selectedColor($r('app.color.brand_solid'))
+          .selectedColor($r('app.color.success_solid'))
+          .unselectedColor(this.record.dueDate ? this.statusColor() : $r('app.color.day_pending'))
+          .mark({ strokeColor: $r('app.color.text_inverse') })
           .accessibilityText((this.record.done ? '标为未完成，' : '标为已完成，') + this.displayTitle())
           .width(SPACING.xl)
           .height(SPACING.xl)
@@ -305,7 +309,8 @@ export struct RecordRow {
               Text(this.extraInfo())
                 .fontSize(TYPE.meta)
                 .lineHeight(LEADING.meta)
-                .fontColor($r('app.color.text_secondary'))
+                .fontColor(this.timelineName && !this.timelineInScope && !this.record.done ?
+                  $r('app.color.timeline') : $r('app.color.text_secondary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
@@ -333,7 +338,7 @@ export struct RecordRow {
             .padding(0)
             .fontSize(TYPE.heading)
             .fontColor($r('app.color.text_secondary'))
-            .backgroundColor(this.selected ? $r('app.color.field_fill') : $r('app.color.surface'))
+            .backgroundColor(this.selected ? $r('app.color.selection_fill') : $r('app.color.surface'))
             .accessibilityText('更多操作，' + this.displayTitle())
             .flexShrink(0)
             .onClick(() => this.moreActions())
@@ -342,7 +347,7 @@ export struct RecordRow {
       .width('100%')
       .padding({ top: SPACING.xs, bottom: SPACING.xs, left: SPACING.xs })
       .alignItems(VerticalAlign.Center)
-      .backgroundColor(this.selected ? $r('app.color.field_fill') : $r('app.color.surface'))
+      .backgroundColor(this.selected ? $r('app.color.selection_fill') : $r('app.color.surface'))
       .border({
         width: { left: SPACING.xs },
         color: { left: this.selected ? $r('app.color.brand') : $r('app.color.surface') }
@@ -350,7 +355,8 @@ export struct RecordRow {
 
       Divider()
         .strokeWidth(DIVIDER)
-        .color($r('app.color.section_stroke'))
+        .color($r('app.color.divider'))
+        .margin({ left: ROW_HIT + SPACING.sm + SPACING.xs })
     }
     .width('100%')
   }

@@ -253,11 +253,18 @@ export struct MonthCalendar {
     return this.marks[day.dateKey] ?? { colors: [], total: 0, due: 0, done: 0 };
   }
 
-  private dotColor(kind: string): Resource
+  /** 选中日采用浅色标记，保留整格底色和待办、截止、完成三种含义。 */
+  private dotColor(kind: string, selected: boolean): Resource
   {
+    if (selected)
+    {
 
-    return kind === 'done' ? $r('app.color.success') :
-      (kind === 'due' ? $r('app.color.warning') : $r('app.color.brand'));
+      return kind === 'done' ? $r('app.color.selected_done') :
+        (kind === 'due' ? $r('app.color.selected_due') : $r('app.color.selected_pending'));
+    }
+
+    return kind === 'done' ? $r('app.color.day_done') :
+      (kind === 'due' ? $r('app.color.day_due') : $r('app.color.day_pending'));
   }
 
   @Builder
@@ -271,7 +278,7 @@ export struct MonthCalendar {
           .width(5)
           .height(5)
           .borderRadius(3)
-          .backgroundColor(this.dotColor(kind))
+          .backgroundColor(this.dotColor(kind, this.isSelected(day)))
       }, (kind: string, index: number): string => kind + index.toString())
       if (mark.total > 3)
       {
@@ -282,16 +289,13 @@ export struct MonthCalendar {
           .maxLines(1)
           .height(12)
           .layoutWeight(1)
-          .fontColor($r('app.color.text_primary'))
+          .fontColor(this.isSelected(day) ? $r('app.color.text_inverse') : $r('app.color.text_primary'))
       }
     }
     .height(12)
     .width('100%')
     .padding({ left: 2, right: 2 })
     .justifyContent(FlexAlign.Center)
-    .borderRadius(6)
-    .backgroundColor(this.isSelected(day) && !mark.total ? $r('app.color.brand_solid') :
-      (day.isToday && !this.isSelected(day) ? $r('app.color.brand_soft') : $r('app.color.surface')))
   }
 
   /** 单个日期格：高度 ≥ `TOUCH_MIN`，选中 = 品牌底反白，今天 = 品牌描边。 */
@@ -396,7 +400,7 @@ export struct MonthCalendar {
     .padding(SPACING.sm)
     .backgroundColor($r('app.color.surface'))
     .borderRadius(CORNER.panel)
-    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+    .border({ width: this.showFooter ? DIVIDER : 0, color: $r('app.color.section_stroke') })
     .onClick(() => {
       if (this.closeOnBlank) {
         this.onClose();

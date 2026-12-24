@@ -14,7 +14,7 @@ function setup()
   const buttons = new Map();
   const errors = [];
   const groups = [{ id: 'a', name: '周会', revision: 'r1' }, { id: 'b', name: '阅读' }];
-  const ui = { reloads: 0, month: null };
+  const ui = { reloads: 0, month: null, colors: new Map() };
   const methods = ['aboutToAppear', 'openDates', 'dateLabel', 'chooseDateMode', 'cancelRange', 'beginRange',
     'pickBoundary', 'applyRange', 'pickDate', 'shiftDate', 'goToday', 'allDates', 'weekdayLabel',
     'loadTimelines', 'startRename', 'closeTimelinePicker', 'selectTimeline', 'activeTimelineId', 'historyView',
@@ -28,6 +28,10 @@ function setup()
 
         return value =>
         {
+          if (label && (key === 'fontColor' || key === 'backgroundColor'))
+          {
+            ui.colors.set(label + '/' + key, value);
+          }
           if (key === 'onClick')
           {
             buttons.set(label, value);
@@ -63,6 +67,7 @@ function setup()
   {
     ui.month = null;
     buttons.clear();
+    ui.colors.clear();
     if (home.showDatePicker)
     {
       home.DateBlock();
@@ -235,4 +240,28 @@ test('收起搜索不清空条件；应用中、清除和未完成入口状态�
   assert.equal(home.activeTimelineId(), '');
   assert.match(pane, /if \(this\.showDatePicker\)[\s\S]+this\.DateBlock\(\)[\s\S]+else if \(this\.showTimelines\)/);
   assert.match(source('components/PageLayout'), /accessibilityLevel\(this\.pickerOpen \? 'no-hide-descendants'/);
+});
+
+test('日期和时间线的强调色只跟随各自筛选条件，清空后恢复中性样式', () =>
+{
+  const { home, render, ui } = setup();
+  const read = (slot, property = 'fontColor') => ui.colors.get(render()[slot] + '/' + property);
+
+  assert.equal(read(0), 'app.color.brand');
+  assert.equal(read(1), 'app.color.text_secondary');
+  home.selectTimeline('a');
+  assert.equal(read(1), 'app.color.timeline');
+  assert.equal(read(1, 'backgroundColor'), 'app.color.timeline_soft');
+  home.rangeStart = today;
+  home.rangeEnd = '2028-03-01';
+  assert.equal(read(0, 'backgroundColor'), 'app.color.brand_soft');
+  assert.equal(read(1), 'app.color.timeline');
+  home.rangeStart = FIRST_DATE;
+  home.rangeEnd = LAST_DATE;
+  assert.equal(read(0), 'app.color.text_secondary');
+  assert.equal(read(0, 'backgroundColor'), 'app.color.surface');
+  assert.equal(read(1), 'app.color.timeline');
+  home.selectTimeline('');
+  assert.equal(read(1), 'app.color.text_secondary');
+  assert.equal(read(1, 'backgroundColor'), 'app.color.surface');
 });

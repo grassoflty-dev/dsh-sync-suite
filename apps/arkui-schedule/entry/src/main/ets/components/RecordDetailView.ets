@@ -420,8 +420,8 @@ export struct RecordDetailView {
         Text('时间线 · ' + this.timelineName)
           .fontSize(TYPE.meta)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.accent'))
-          .backgroundColor($r('app.color.accent_soft'))
+          .fontColor($r('app.color.timeline'))
+          .backgroundColor($r('app.color.timeline_soft'))
           .padding({ left: SPACING.sm, right: SPACING.sm, top: SPACING.xs, bottom: SPACING.xs })
           .borderRadius(CORNER.control)
       }

@@ -73,13 +73,26 @@ test('同名事项给出有区别的正文，不回显重复标题、私有手�
   assert.equal(row({ ...item, title: '', inkDocument: '原件' }).displayTitle(), '手写事项');
 });
 
+test('指定时间线只在筛选区显示一次名称，读屏与手写、作者信息仍在', () =>
+{
+  const media = row({ ...item, inkDocument: '原件', author: '乙' },
+    { timelineName: '结构设计', timelineInScope: true });
+
+  assert.equal(media.extraInfo(), '手写 · 乙');
+  assert.equal(media.extraInfo(true), '手写 · 时间线 结构设计 · 乙');
+  media.timelineInScope = false;
+  assert.equal(media.extraInfo(), '手写 · 「结构设计」 · 乙');
+  assert.ok(pane.includes('timelineInScope: item.timelineId === this.activeTimelineId()'));
+  assert.ok(pane.includes('|${this.listDays[index]?.timeline}|${this.activeTimelineId()}'));
+});
+
 test('显示截止、逾期、完成和跨日开始日期，状态与真实今天比较，旧单日保留时钟', () =>
 {
   const done = row({ ...item, done: true, dueDate: '2028-02-28' });
   const late = row({ ...item, dueDate: '2028-02-28' }, { occurrenceDay: '2028-02-27' });
 
   assert.equal(done.recordContext(), '已完成 · 2月28日 截止 · 跨日');
-  assert.equal(done.statusColor(), 'text_secondary');
+  assert.equal(done.statusColor(), 'success');
   assert.match(late.recordContext(), /已逾期 1 天/);
   assert.equal(late.dateDescription(), '2028-02-27 至 2028-02-28');
   assert.equal(row({ ...item, dueDate: 2 }).recordContext(), '09:30');

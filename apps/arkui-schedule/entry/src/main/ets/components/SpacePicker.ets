@@ -146,7 +146,7 @@ export struct SpacePicker
                   {
                     Text('✓')
                       .fontSize(TYPE.section)
-                      .fontColor($r('app.color.brand'))
+                      .fontColor($r('app.color.accent'))
                   }
                 }
                 .width('100%')
@@ -156,7 +156,7 @@ export struct SpacePicker
               .constraintSize({ minHeight: TOUCH_MIN + SPACING.xs })
               .borderRadius(CORNER.control)
               .backgroundColor(item.id === (this.moving ? this.target : this.active) ?
-                $r('app.color.brand_soft') : $r('app.color.section_fill'))
+                $r('app.color.accent_soft') : $r('app.color.section_fill'))
               .accessibilityText(item.name + (item.id === (this.moving ? this.target : this.active) ? '，已选中' : ''))
               .onClick(() =>
               {

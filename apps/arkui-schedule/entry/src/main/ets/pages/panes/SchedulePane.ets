@@ -1970,8 +1970,10 @@ export struct SchedulePane {
         .fontSize(TYPE.label)
         .minFontSize(12)
         .maxFontSize(TYPE.label)
-        .fontWeight(this.timelineId ? FontWeight.Medium : FontWeight.Bold)
-        .fontColor($r('app.color.text_primary'))
+        .fontWeight(this.allDates() ? FontWeight.Medium : FontWeight.Bold)
+        .fontColor(this.allDates() ? $r('app.color.text_secondary') : $r('app.color.brand'))
+        .backgroundColor(this.rangeStart && !this.allDates() ?
+          $r('app.color.brand_soft') : $r('app.color.surface'))
         .textAlign(TextAlign.Center)
         .borderRadius(CORNER.control)
         .focusable(true)
@@ -1986,12 +1988,12 @@ export struct SchedulePane {
         .height(TOUCH_MIN)
         .fontSize(TYPE.label)
         .fontWeight(this.timelineId ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(this.timelineId ? $r('app.color.brand') : $r('app.color.text_secondary'))
+        .fontColor(this.timelineId ? $r('app.color.timeline') : $r('app.color.text_secondary'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.Center)
         .padding({ left: SPACING.xs, right: SPACING.xs })
-        .backgroundColor(this.timelineId ? $r('app.color.brand_soft') : $r('app.color.surface'))
+        .backgroundColor(this.timelineId ? $r('app.color.timeline_soft') : $r('app.color.surface'))
         .borderRadius(CORNER.control)
         .accessibilityText('筛选时间线，' + (this.timelineId ? timelineLabel(this.groups, this.timelineId) : '全部时间线'))
         .focusable(true)
@@ -2012,7 +2014,6 @@ export struct SchedulePane {
     .width('100%')
     .padding(SPACING.xs)
     .backgroundColor($r('app.color.surface'))
-    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
     .borderRadius(CORNER.panel)
     .visibility(this.showDatePicker || this.showTimelines ? Visibility.Hidden : Visibility.Visible)
   }
@@ -2176,7 +2177,7 @@ export struct SchedulePane {
           .layoutWeight(1)
           .fontSize(TYPE.section)
           .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
+          .fontColor($r('app.color.timeline'))
         this.scopeButton(this.renaming ? '取消' : '关闭', (): void => this.closeTimelinePicker())
       }
       .width('100%')
@@ -2213,7 +2214,8 @@ export struct SchedulePane {
             Text(timelineLabel(this.groups, this.timelineId))
               .layoutWeight(1)
               .fontSize(TYPE.label)
-              .fontColor($r('app.color.text_primary'))
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.timeline'))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             this.scopeButton('重命名', (): void => this.startRename())
@@ -2370,7 +2372,6 @@ export struct SchedulePane {
     .padding(SPACING.xs)
     .borderRadius(CORNER.panel)
     .backgroundColor($r('app.color.surface'))
-    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
   }
 
   @Builder
@@ -2385,7 +2386,6 @@ export struct SchedulePane {
     .height('100%')
     .padding(SPACING.sm)
     .backgroundColor($r('app.color.surface'))
-    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
     .borderRadius(CORNER.panel)
   }
 
@@ -2757,6 +2757,7 @@ export struct SchedulePane {
                 showDate: false,
                 occurrenceDay: this.listDays[index]?.day || '',
                 timelineName: this.listDays[index]?.timeline || '',
+                timelineInScope: item.timelineId === this.activeTimelineId(),
                 today: this.referenceDay,
                 listWidth: this.masterDetail ? masterPaneWidth(this.contentWidth) : this.contentWidth,
                 onMove: this.spaces.length > 1 ? (id: string): void => this.openSpaces(id) : null,
@@ -2783,7 +2784,7 @@ export struct SchedulePane {
         },
         (item: ScheduleRecord, index: number) =>
           `${index}|${this.rangeDates[index] || this.tab}|${item.id}|${item.ts}|${item.done ? '1' : '0'}|${this.rowReset}` +
-          `|${this.listDays[index]?.label}|${this.listDays[index]?.summary}|${this.listDays[index]?.timeline}`
+          `|${this.listDays[index]?.label}|${this.listDays[index]?.summary}|${this.listDays[index]?.timeline}|${this.activeTimelineId()}`
       )
     }
     .width('100%')

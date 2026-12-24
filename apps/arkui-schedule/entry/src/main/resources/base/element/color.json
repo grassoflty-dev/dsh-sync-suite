@@ -2,15 +2,15 @@
   "color": [
     {
       "name": "start_window_background",
-      "value": "#EAF0F7"
+      "value": "#F1F5FC"
     },
     {
       "name": "canvas",
-      "value": "#EAF0F7"
+      "value": "#F1F5FC"
     },
     {
       "name": "page_background",
-      "value": "#EAF0F7"
+      "value": "#F1F5FC"
     },
     {
       "name": "surface",
@@ -30,35 +30,35 @@
     },
     {
       "name": "field_fill",
-      "value": "#EFF4FA"
+      "value": "#F1F5FD"
     },
     {
       "name": "brand",
-      "value": "#164BA8"
+      "value": "#214FBA"
     },
     {
       "name": "brand_solid",
-      "value": "#1856B8"
+      "value": "#2556C9"
     },
     {
       "name": "brand_soft",
-      "value": "#E1ECFF"
+      "value": "#E4EFFF"
     },
     {
       "name": "selection_fill",
-      "value": "#E1ECFF"
+      "value": "#E4EFFF"
     },
     {
       "name": "selection_stroke",
-      "value": "#1759C0"
+      "value": "#2C60D5"
     },
     {
       "name": "text_primary",
-      "value": "#142942"
+      "value": "#192742"
     },
     {
       "name": "text_secondary",
-      "value": "#42566D"
+      "value": "#52617A"
     },
     {
       "name": "text_inverse",
@@ -66,11 +66,11 @@
     },
     {
       "name": "divider",
-      "value": "#D9E2EF"
+      "value": "#E7EDF6"
     },
     {
       "name": "border",
-      "value": "#B3C2D6"
+      "value": "#C5D2E6"
     },
     {
       "name": "grid_line",
@@ -78,23 +78,23 @@
     },
     {
       "name": "danger",
-      "value": "#AC3127"
+      "value": "#B52347"
     },
     {
       "name": "danger_solid",
-      "value": "#AD3028"
+      "value": "#BC2446"
     },
     {
       "name": "warning",
-      "value": "#8C5000"
+      "value": "#A64204"
     },
     {
       "name": "warning_soft",
-      "value": "#FFF3E6"
+      "value": "#FFF1E0"
     },
     {
       "name": "success",
-      "value": "#156B3C"
+      "value": "#087349"
     },
     {
       "name": "region_fill",
@@ -134,19 +134,55 @@
     },
     {
       "name": "section_fill",
-      "value": "#F4F7FC"
+      "value": "#F6F8FD"
     },
     {
       "name": "section_stroke",
-      "value": "#D3DEEC"
+      "value": "#DDE6F3"
     },
     {
       "name": "accent",
-      "value": "#006553"
+      "value": "#006967"
     },
     {
       "name": "accent_soft",
-      "value": "#D8F4EC"
+      "value": "#DDF7F4"
+    },
+    {
+      "name": "timeline",
+      "value": "#6940BA"
+    },
+    {
+      "name": "timeline_soft",
+      "value": "#F0EAFE"
+    },
+    {
+      "name": "success_solid",
+      "value": "#08754C"
+    },
+    {
+      "name": "day_pending",
+      "value": "#2862D9"
+    },
+    {
+      "name": "day_due",
+      "value": "#C25306"
+    },
+    {
+      "name": "day_done",
+      "value": "#06824C"
+    },
+    {
+      "name": "selected_pending",
+      "value": "#93DCFF"
+    },
+    {
+      "name": "selected_due",
+      "value": "#FFCE67"
+    },
+    {
+      "name": "selected_done",
+      "value": "#6BFFBD"
     }
   ]
 }

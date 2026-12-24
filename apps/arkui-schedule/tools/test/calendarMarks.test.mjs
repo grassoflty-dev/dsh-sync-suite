@@ -84,9 +84,11 @@ test('月历从当前显示的整页日期取数，跨页过滤后计数、读�
   assert.equal(grid.marks[day].total, 74);
   assert.deepEqual(grid.marks[day].colors, ['due', 'pending', 'pending']);
   assert.match(grid.spokenDay({ dateKey: day }), /共 74 项，待办 73 项，其中当天截止 1 项，已完成 1 项/);
-  assert.equal(grid.dotColor('pending'), 'app.color.brand');
-  assert.equal(grid.dotColor('due'), 'app.color.warning');
-  assert.equal(grid.dotColor('done'), 'app.color.success');
+  for (const kind of ['pending', 'due', 'done'])
+  {
+    assert.equal(grid.dotColor(kind, false), 'app.color.day_' + kind);
+    assert.equal(grid.dotColor(kind, true), 'app.color.selected_' + kind);
+  }
   assert.match(source('components/MonthCalendar'), /Text\('\+' \+ \(mark\.total - 3\)\)/);
   assert.equal(source('pages/panes/SchedulePane').match(/loadMarks: .*this\.monthMarks\(days\)/g).length, 2);
   home.queryText = '无匹配';

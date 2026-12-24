@@ -556,6 +556,38 @@ describe('对比度：错误红字 / 网格线 / 选中框 / 二维码 / 纸面'
     }
   });
 
+  test('空间、时间线、事项文字和月历圆点在浅深模式与选中状态都有足够对比', () =>
+  {
+    for (const palette of [BASE, DARK])
+    {
+      const check = (text, fill, minimum) =>
+      {
+        const ratio = contrastOf(palette, text, fill);
+
+        assert.ok(ratio >= minimum, text + '/' + fill + ' 对比度 ' + ratio.toFixed(2));
+      };
+      const kinds = ['pending', 'done', 'due'];
+
+      for (const fill of ['surface', 'selection_fill', 'timeline_soft', 'accent_soft'])
+      {
+        for (const text of ['timeline', 'text_secondary', 'brand', 'success', 'danger', 'warning', 'accent'])
+        {
+          check(text, fill, 4.5);
+        }
+      }
+      for (const kind of kinds)
+      {
+        check('day_' + kind, 'surface', 3);
+        check('day_' + kind, 'brand_soft', 3);
+        check('selected_' + kind, 'brand_solid', 3);
+      }
+      check('text_inverse', 'success_solid', 4.5);
+      check('text_inverse', 'brand_solid', 4.5);
+      assert.equal(new Set(kinds.map(kind => palette.get('day_' + kind))).size, kinds.length);
+      assert.equal(new Set(kinds.map(kind => palette.get('selected_' + kind))).size, kinds.length);
+    }
+  });
+
   test('relativeLuminance / parseHexColor 的边界', () => {
     assert.equal(parseHexColor('#FFF').length, 3);
     assert.deepEqual(parseHexColor('#FFFFFF'), [255, 255, 255]);

@@ -235,19 +235,19 @@ export struct PageLayout {
             Text(this.homeSpace)
               .fontSize(TYPE.label)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.brand'))
+              .fontColor($r('app.color.accent'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .constraintSize({ maxWidth: this.contentWidth >= 600 ? 128 : 64 })
             Text('▾')
               .fontSize(TYPE.meta)
-              .fontColor($r('app.color.brand'))
+              .fontColor($r('app.color.accent'))
           }
           .padding({ left: SPACING.sm, right: SPACING.sm })
         }
         .height(this.headerHitSize())
         .borderRadius(CORNER.control)
-        .backgroundColor($r('app.color.brand_soft'))
+        .backgroundColor($r('app.color.accent_soft'))
         .accessibilityText('当前空间 ' + this.homeSpace + '，切换或管理空间')
         .onClick(() => this.onSpace())
       }
