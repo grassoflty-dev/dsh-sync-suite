@@ -190,6 +190,9 @@ export struct SchedulePane {
   @State selectedDate: string = localDateKey(new Date());
   /** 是否展开日期选择器。 */
   @State showDatePicker: boolean = false;
+  @State dateMenu: boolean = false;
+  @State searchVisible: boolean = false;
+  bindBack: (handler: () => boolean) => void = () => undefined;
   @State rangeStart: string = '';
   @State rangeEnd: string = '';
   @State rangePicking: boolean = false;
@@ -321,13 +324,17 @@ export struct SchedulePane {
   /** 倒计时定时器 id（-1 = 未启动）。 */
   private undoTimer: number = -1;
 
-  aboutToAppear(): void {
+  aboutToAppear(): void
+  {
+    this.bindBack((): boolean => this.dismissScope());
     this.spaceId = lastSpace(getContext(this) as common.UIAbilityContext);
     this.bootstrap();
   }
 
   /** 页面销毁：停掉撤销倒计时（墓碑已落盘，不需要任何补写）。 */
-  aboutToDisappear(): void {
+  aboutToDisappear(): void
+  {
+    this.bindBack((): boolean => false);
     this.clearUndoTimer();
     this.undoState.reset();
     this.pendingTombstone = null;
@@ -633,6 +640,10 @@ export struct SchedulePane {
       this.groups = timelineGroups.list(this.spaceId);
       this.progress = timelineProgress(inSpace(timelineStore.readAll(), this.spaceId));
       this.renaming = false;
+      this.showAuthors = false;
+      this.showDatePicker = false;
+      this.dateMenu = false;
+      this.rangePicking = false;
       this.showTimelines = true;
     }
     catch (error)
@@ -737,6 +748,8 @@ export struct SchedulePane {
     this.editorTimelineId = '';
     this.editorSession++;
     this.showAuthors = false;
+    this.searchVisible = false;
+    this.dateMenu = false;
     this.queryText = '';
     this.authorFilter = '';
     this.rangePage = 0;
@@ -768,6 +781,7 @@ export struct SchedulePane {
   private openTimeline(id: string): void
   {
     this.tab = 'today';
+    this.searchVisible = false;
     this.queryText = '';
     this.authorFilter = '';
     this.rangeStart = FIRST_DATE;
@@ -913,6 +927,138 @@ export struct SchedulePane {
     return names[dateFromKey(this.selectedDate).getDay()];
   }
 
+  private allDates(): boolean
+  {
+
+    return this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE;
+  }
+
+  private dateLabel(): string
+  {
+    const start: string = this.rangeStart;
+    const end: string = this.rangeEnd;
+    const currentYear: string = localDateKey(new Date()).slice(0, 4);
+
+    if (start === FIRST_DATE && end === LAST_DATE)
+    {
+
+      return '所有日期';
+    }
+    if (start)
+    {
+      if (start.slice(0, 4) === currentYear && end.slice(0, 4) === currentYear)
+      {
+
+        return start.slice(5) + ' 至 ' + end.slice(5);
+      }
+
+      return start + ' 至 ' + end;
+    }
+    if (this.selectedDate.slice(0, 4) !== currentYear)
+    {
+
+      return this.selectedDate;
+    }
+
+    return this.selectedDate.slice(5) + ' ' + this.weekdayLabel();
+  }
+
+  /** 日期和时间线分开选择。打开选择器只准备草稿，关闭时不触及列表和右侧编辑器。 */
+  private openDates(): void
+  {
+    this.showTimelines = false;
+    this.renaming = false;
+    this.showAuthors = false;
+    this.dateMenu = this.allDates();
+    this.rangePicking = false;
+    this.showDatePicker = true;
+    if (this.rangeStart && !this.dateMenu)
+    {
+      this.beginRange();
+    }
+  }
+
+  private chooseDateMode(mode: string): void
+  {
+    this.dateMenu = false;
+    if (mode === 'all')
+    {
+      this.applyRange(true);
+    }
+    else if (mode === 'today')
+    {
+      this.goToday();
+    }
+    else if (mode === 'range' && !this.rangePicking)
+    {
+      this.beginRange();
+    }
+    else if (mode === 'day')
+    {
+      this.rangePicking = false;
+    }
+  }
+
+  private closeTimelinePicker(): void
+  {
+    if (this.renaming)
+    {
+      this.renaming = false;
+
+      return;
+    }
+    this.showTimelines = false;
+  }
+
+  /** 系统返回只关闭当前层，不清空已经生效的日期、时间线和搜索条件。 */
+  private dismissScope(): boolean
+  {
+    if (this.showTimelines)
+    {
+      this.closeTimelinePicker();
+
+      return true;
+    }
+    if (this.showDatePicker)
+    {
+      if (this.dateMenu && (this.rangePicking || this.rangeStart !== FIRST_DATE || this.rangeEnd !== LAST_DATE))
+      {
+        this.dateMenu = false;
+      }
+      else
+      {
+        this.cancelRange();
+      }
+
+      return true;
+    }
+    if (this.showSpaces || this.showAiPanel || this.aiResultVisible || this.paneMode === 'editor')
+    {
+
+      return false;
+    }
+    if (this.showAuthors)
+    {
+      this.showAuthors = false;
+
+      return true;
+    }
+    if (this.searchVisible && this.tab === 'today')
+    {
+      this.searchVisible = false;
+
+      return true;
+    }
+
+    return false;
+  }
+
+  private toggleSearch(): void
+  {
+    this.searchVisible = !this.searchVisible;
+    this.showAuthors = false;
+  }
+
   private beginRange(): void
   {
     const custom: boolean = this.rangeStart !== '' && (this.rangeStart !== FIRST_DATE || this.rangeEnd !== LAST_DATE);
@@ -926,6 +1072,7 @@ export struct SchedulePane {
 
   private cancelRange(): void
   {
+    this.dateMenu = false;
     this.rangePicking = false;
     this.showDatePicker = false;
   }
@@ -981,29 +1128,22 @@ export struct SchedulePane {
     this.refreshQuery();
   }
 
-  private shiftDate(delta: number): void {
+  private shiftDate(delta: number): void
+  {
     const base = dateFromKey(this.selectedDate);
+
     base.setDate(base.getDate() + delta);
     if (base.getFullYear() < 1 || base.getFullYear() > 9999)
     {
 
       return;
     }
-    this.selectedDate = localDateKey(base);
-    this.tab = 'today';
-    this.reload();
-    this.loadSummary();
+    this.pickDate(localDateKey(base));
   }
 
-  private goToday(): void {
-    this.rangeStart = '';
-    this.rangeEnd = '';
-    this.rangePicking = false;
-    this.selectedDate = localDateKey(new Date());
-    this.tab = 'today';
-    this.showDatePicker = false;
-    this.reload();
-    this.loadSummary();
+  private goToday(): void
+  {
+    this.pickDate(localDateKey(new Date()));
   }
 
   /**
@@ -1018,6 +1158,8 @@ export struct SchedulePane {
     this.rangeStart = '';
     this.rangeEnd = '';
     this.rangePicking = false;
+    this.rangePage = 0;
+    this.dateMenu = false;
     this.selectedDate = dateKey;
     this.showDatePicker = false;
     this.tab = 'today';
@@ -1048,7 +1190,7 @@ export struct SchedulePane {
     }
     if (!action || (page && page !== 'Home' && page !== 'pages/Home') ||
       this.paneMode === 'editor' || this.editorDirty || this.aiBusy || this.showAiPanel ||
-      this.showSpaces || this.showTimelines)
+      this.showSpaces || this.showTimelines || this.showDatePicker)
     {
 
       return;
@@ -1062,6 +1204,7 @@ export struct SchedulePane {
     this.queryText = '';
     this.authorFilter = '';
     this.showAuthors = false;
+    this.searchVisible = false;
     this.aiResultVisible = false;
     this.selectedId = '';
     this.paneMode = 'empty';
@@ -1503,6 +1646,7 @@ export struct SchedulePane {
     this.queryText = '';
     this.authorFilter = '';
     this.showAuthors = false;
+    this.searchVisible = false;
     this.refreshQuery();
   }
 
@@ -1815,22 +1959,84 @@ export struct SchedulePane {
   }
 
   @Builder
-  rangePicker()
+  ScopeBar()
   {
     Row({ space: SPACING.xs })
     {
-      this.scopeButton('所有日期', (): void => this.applyRange(true))
-      Blank()
-      this.scopeButton('取消', (): void => this.cancelRange())
-      Button('应用')
+      Text(this.dateLabel() + ' ▾')
+        .height(TOUCH_MIN)
+        .layoutWeight(this.rangeStart && this.rangeStart !== FIRST_DATE ? 1.35 : 1)
+        .maxLines(this.rangeStart ? 2 : 1)
+        .fontSize(TYPE.label)
+        .minFontSize(12)
+        .maxFontSize(TYPE.label)
+        .fontWeight(this.timelineId ? FontWeight.Medium : FontWeight.Bold)
+        .fontColor($r('app.color.text_primary'))
+        .textAlign(TextAlign.Center)
+        .borderRadius(CORNER.control)
+        .focusable(true)
+        .accessibilityText('日期，' + this.dateLabel() + '。选择单日、时间范围或所有日期')
+        .onClick(() => this.openDates())
+      Divider()
+        .vertical(true)
+        .height(SPACING.lg)
+        .color($r('app.color.section_stroke'))
+      Text((this.timelineId ? timelineLabel(this.groups, this.timelineId) : '全部时间线') + ' ▾')
+        .layoutWeight(1)
         .height(TOUCH_MIN)
         .fontSize(TYPE.label)
-        .fontColor($r('app.color.text_inverse'))
-        .backgroundColor($r('app.color.brand_solid'))
+        .fontWeight(this.timelineId ? FontWeight.Bold : FontWeight.Medium)
+        .fontColor(this.timelineId ? $r('app.color.brand') : $r('app.color.text_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textAlign(TextAlign.Center)
+        .padding({ left: SPACING.xs, right: SPACING.xs })
+        .backgroundColor(this.timelineId ? $r('app.color.brand_soft') : $r('app.color.surface'))
         .borderRadius(CORNER.control)
-        .onClick(() => this.applyRange(false))
+        .accessibilityText('筛选时间线，' + (this.timelineId ? timelineLabel(this.groups, this.timelineId) : '全部时间线'))
+        .focusable(true)
+        .onClick(() => this.loadTimelines())
+      Text(this.searchVisible ? '收起' : (this.hasActiveFilter ? '筛选中' : '搜索'))
+        .height(TOUCH_MIN)
+        .constraintSize({ minWidth: TOUCH_MIN })
+        .padding({ left: SPACING.xs, right: SPACING.xs })
+        .maxFontScale(1.2)
+        .fontSize(TYPE.meta)
+        .fontColor(this.hasActiveFilter || this.searchVisible ? $r('app.color.brand') : $r('app.color.text_secondary'))
+        .textAlign(TextAlign.Center)
+        .focusable(true)
+        .accessibilityText(this.searchVisible ? '收起搜索' :
+          (this.hasActiveFilter ? '已筛选，编辑搜索条件' : '展开搜索和作者筛选'))
+        .onClick(() => this.toggleSearch())
     }
     .width('100%')
+    .padding(SPACING.xs)
+    .backgroundColor($r('app.color.surface'))
+    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
+    .borderRadius(CORNER.panel)
+    .visibility(this.showDatePicker || this.showTimelines ? Visibility.Hidden : Visibility.Visible)
+  }
+
+  @Builder
+  DateChoice(label: string, mode: string, active: boolean)
+  {
+    Text((active ? '✓  ' : '') + label)
+      .width('100%')
+      .height(PRIMARY_HEIGHT)
+      .fontSize(TYPE.body)
+      .fontWeight(active ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(active ? $r('app.color.brand') : $r('app.color.text_primary'))
+      .backgroundColor(active ? $r('app.color.brand_soft') : $r('app.color.surface'))
+      .borderRadius(CORNER.control)
+      .padding({ left: SPACING.md })
+      .focusable(true)
+      .accessibilityText(label + (active ? '，已选中' : ''))
+      .onClick(() => this.chooseDateMode(mode))
+  }
+
+  @Builder
+  rangePicker()
+  {
     Row({ space: SPACING.sm })
     {
       this.rangeField(false)
@@ -1841,9 +2047,10 @@ export struct SchedulePane {
     {
       Text('请选择不早于开始日的结束日期')
         .fontSize(TYPE.meta)
-        .fontColor($r('app.color.text_primary'))
+        .fontColor($r('app.color.warning'))
     }
     MonthCalendar({
+      showFooter: false,
       markRevision: this.calendarRevision,
       loadMarks: (days: string[]): MonthMarks => this.monthMarks(days),
       value: this.pickingEnd ? this.draftTo : this.draftFrom,
@@ -1853,159 +2060,108 @@ export struct SchedulePane {
     })
   }
 
-  /** 点击日期展开 MonthCalendar 月视图，左右按钮按天切换。 */
+  /** 在独立面板展示 MonthCalendar 月视图。面板标题切换日期方式，列表保留原滚动位置。 */
   @Builder
-  DateBlock() {
-    Column({ space: SPACING.sm }) {
-      if (this.rangePicking)
+  DateBlock()
+  {
+    Column({ space: SPACING.sm })
+    {
+      Row({ space: SPACING.xs })
       {
-        this.rangePicker()
-      }
-      else if (this.rangeStart)
-      {
-        Row({ space: SPACING.xs })
+        if (this.dateMenu)
         {
-          Text(this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE ?
-            '所有日期 ▾' : this.rangeStart + ' 至\n' + this.rangeEnd + ' ▾')
+          Text('查看日期')
             .layoutWeight(1)
-            .height(PRIMARY_HEIGHT)
             .fontSize(TYPE.section)
-            .maxFontScale(1.1)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.brand'))
-            .accessibilityText('调整时间范围，' + (this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE ?
-              '所有日期' : this.rangeStart + ' 至 ' + this.rangeEnd))
-            .focusable(true)
-            .onClick(() => this.beginRange())
-          this.scopeButton('单日', (): void => this.pickDate(this.selectedDate))
-          this.scopeButton('今天', (): void => this.goToday())
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
         }
-        .width('100%')
+        else
+        {
+          Text(this.rangePicking ? '时间范围 ▾' : '指定日期 ▾')
+            .layoutWeight(1)
+            .height(TOUCH_MIN)
+            .fontSize(TYPE.section)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.brand'))
+            .focusable(true)
+            .accessibilityText('切换日期方式，当前' + (this.rangePicking ? '时间范围' : '指定日期'))
+            .onClick(() =>
+            {
+              this.dateMenu = true;
+            })
+        }
+        this.scopeButton('关闭', (): void => this.cancelRange())
+      }
+      .width('100%')
+      if (this.dateMenu)
+      {
+        this.DateChoice('指定日期', 'day', !this.rangeStart)
+        this.DateChoice('时间范围', 'range', !!this.rangeStart && !this.allDates())
+        this.DateChoice('所有日期', 'all', this.allDates())
+        if (this.rangeStart)
+        {
+          this.DateChoice('今天', 'today', false)
+        }
       }
       else
       {
-        Row({ space: SPACING.xs })
+        Scroll()
         {
-          Row({ space: SPACING.sm })
+          Column({ space: SPACING.sm })
           {
-            if (this.contentWidth >= 380 || this.showDatePicker)
+            if (this.rangePicking)
             {
-              Text(this.selectedDate.slice(8))
-                .width(PRIMARY_HEIGHT)
-                .height(PRIMARY_HEIGHT)
-                .fontSize(TYPE.display)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_inverse'))
-                .textAlign(TextAlign.Center)
-                .borderRadius(CORNER.control)
-                .backgroundColor($r('app.color.brand_solid'))
+              this.rangePicker()
             }
-            Column()
+            else
             {
-              Text(this.weekdayLabel() + (this.showDatePicker ? ' ▴' : ' ▾'))
-                .fontSize(TYPE.section)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_primary'))
-                .maxLines(1)
-              Text(this.contentWidth >= 380 || this.showDatePicker ? this.selectedDate.slice(0, 7) : this.selectedDate)
-                .fontSize(TYPE.meta)
-                .fontColor($r('app.color.text_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              MonthCalendar({
+                showFooter: false,
+                markRevision: this.calendarRevision,
+                loadMarks: (days: string[]): MonthMarks => this.monthMarks(days),
+                value: this.selectedDate,
+                todayKey: localDateKey(new Date()),
+                onPick: (dateKey: string): void => this.pickDate(dateKey),
+                onClose: (): void => this.cancelRange()
+              })
             }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
           }
-          .layoutWeight(1)
-          .accessibilityGroup(true)
-          .accessibilityText(this.selectedDate + ' ' + this.weekdayLabel() + (this.showDatePicker ? ' 收起月历' : ' 展开月历'))
-          .onClick(() =>
-          {
-            this.showDatePicker = !this.showDatePicker;
-          })
-          if (!this.showDatePicker)
-          {
-            Button('‹')
-              .width(TOUCH_MIN)
-              .height(TOUCH_MIN)
-              .padding(0)
-              .fontSize(TYPE.heading)
-              .fontColor($r('app.color.brand'))
-              .backgroundColor($r('app.color.section_fill'))
-              .borderRadius(CORNER.control)
-              .accessibilityText('前一天')
-              .onClick(() => this.shiftDate(-1))
-            Button('今天')
-              .height(TOUCH_MIN)
-              .width(TOUCH_MIN)
-              .padding(0)
-              .fontSize(TYPE.label)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.brand'))
-              .backgroundColor($r('app.color.section_fill'))
-              .borderRadius(CORNER.control)
-              .accessibilityText('回到今天')
-              .onClick(() => this.goToday())
-            Button('›')
-              .width(TOUCH_MIN)
-              .height(TOUCH_MIN)
-              .padding(0)
-              .fontSize(TYPE.heading)
-              .fontColor($r('app.color.brand'))
-              .backgroundColor($r('app.color.section_fill'))
-              .borderRadius(CORNER.control)
-              .accessibilityText('后一天')
-              .onClick(() => this.shiftDate(1))
-          }
+          .width('100%')
         }
         .width('100%')
-        .alignItems(VerticalAlign.Center)
-      }
-      if (!this.showDatePicker)
-      {
-        Row({ space: SPACING.xs })
+        .layoutWeight(1)
+        .align(Alignment.TopStart)
+        .scrollBar(BarState.Auto)
+        if (this.rangePicking)
         {
-          Text((this.timelineId ? timelineLabel(this.groups, this.timelineId) : '全部时间线') + ' ▾')
-            .layoutWeight(1)
+          Button('应用范围')
             .height(TOUCH_MIN)
+            .width('100%')
             .fontSize(TYPE.label)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.brand'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .padding({ left: SPACING.sm, right: SPACING.sm })
-            .backgroundColor(this.timelineId ? $r('app.color.brand_soft') : $r('app.color.section_fill'))
+            .fontColor($r('app.color.text_inverse'))
+            .backgroundColor($r('app.color.brand_solid'))
             .borderRadius(CORNER.control)
-            .accessibilityText('筛选时间线，' + (this.timelineId ? timelineLabel(this.groups, this.timelineId) : '全部时间线'))
-            .focusable(true)
-            .onClick(() => this.loadTimelines())
-          if (!this.rangeStart || (this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE))
-          {
-            this.scopeButton('范围', (): void => this.beginRange())
-          }
-          if (this.rangeStart !== FIRST_DATE || this.rangeEnd !== LAST_DATE)
-          {
-            this.scopeButton('所有日期', (): void => this.applyRange(true))
-          }
+            .onClick(() => this.applyRange(false))
         }
-        .width('100%')
-      }
-      if (this.showDatePicker && !this.rangePicking)
-      {
-        MonthCalendar({
-          markRevision: this.calendarRevision,
-          loadMarks: (days: string[]): MonthMarks => this.monthMarks(days),
-          value: this.selectedDate,
-          todayKey: localDateKey(new Date()),
-          onPick: (dateKey: string): void => { this.pickDate(dateKey); },
-          onClose: (): void => { this.showDatePicker = false; }
-        })
+        else
+        {
+          Row()
+          {
+            this.scopeButton('前一天', (): void => this.shiftDate(-1))
+            this.scopeButton('今天', (): void => this.goToday())
+            this.scopeButton('后一天', (): void => this.shiftDate(1))
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.SpaceBetween)
+        }
       }
     }
-    .width('100%')
-    .padding(SPACING.sm)
+    .width('94%')
+    .height(this.dateMenu ? 'auto' : '94%')
+    .constraintSize({ maxWidth: 424, maxHeight: this.rangePicking ? 570 : 510 })
+    .padding(SPACING.md)
     .backgroundColor($r('app.color.surface'))
-    .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
     .borderRadius(CORNER.panel)
   }
 
@@ -2016,15 +2172,12 @@ export struct SchedulePane {
     {
       Row({ space: SPACING.xs })
       {
-        Text('选择时间线')
+        Text(this.renaming ? '重命名时间线' : '选择时间线')
           .layoutWeight(1)
           .fontSize(TYPE.section)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
-        this.scopeButton('关闭', (): void =>
-        {
-          this.showTimelines = false;
-        })
+        this.scopeButton(this.renaming ? '取消' : '关闭', (): void => this.closeTimelinePicker())
       }
       .width('100%')
       if (this.renaming)
@@ -2047,10 +2200,6 @@ export struct SchedulePane {
             disabledReason: '请先输入时间线名称',
             onTap: (): void => this.renameTimeline()
           })
-          this.scopeButton('取消', (): void =>
-          {
-            this.renaming = false;
-          })
         }
         .width('100%')
       }
@@ -2071,7 +2220,7 @@ export struct SchedulePane {
           }
         }
         .width('100%')
-        Text('下方统计包含所有日期，选择后按当前日期筛选。')
+        Text('统计所有日期 · 选择后保留当前日期范围')
           .fontSize(TYPE.meta)
           .fontColor($r('app.color.text_secondary'))
         Column()
@@ -2833,7 +2982,7 @@ export struct SchedulePane {
     })
   }
 
-  /** 导航与底部操作固定，月历、筛选和汇总共用一个滚动区。 */
+  /** 导航与底部操作固定，筛选摘要和汇总共用滚动区，月历在独立面板打开。 */
   @Builder
   CompactBody() {
     Column({ space: SPACING.sm })
@@ -2850,13 +2999,13 @@ export struct SchedulePane {
           {
             if (this.tab === 'today')
             {
-              this.DateBlock()
+              this.ScopeBar()
             }
-            if (!this.showDatePicker)
+            if (this.tab === 'pending' || this.searchVisible)
             {
               this.SearchFilterBar()
             }
-            if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)
+            if (this.tab === 'today' && !this.rangeStart && this.records.length > 0)
             {
               if (this.hasDailySource())
               {
@@ -2867,7 +3016,7 @@ export struct SchedulePane {
           .width('100%')
         }
         .width('100%')
-        .constraintSize({ maxHeight: this.showDatePicker ? '66%' : '44%' })
+        .constraintSize({ maxHeight: '44%' })
         .scrollBar(BarState.Auto)
         .align(Alignment.TopStart)
         Column()
@@ -2930,13 +3079,13 @@ export struct SchedulePane {
           {
             if (this.tab === 'today')
             {
-              this.DateBlock()
+              this.ScopeBar()
             }
-            if (!this.showDatePicker)
+            if (this.tab === 'pending' || this.searchVisible)
             {
               this.SearchFilterBar()
             }
-            if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)
+            if (this.tab === 'today' && !this.rangeStart && this.records.length > 0)
             {
               if (this.hasDailySource())
               {
@@ -2947,7 +3096,7 @@ export struct SchedulePane {
           .width('100%')
         }
         .width('100%')
-        .constraintSize({ maxHeight: this.showDatePicker ? '66%' : '44%' })
+        .constraintSize({ maxHeight: '44%' })
         .scrollBar(BarState.Auto)
         .align(Alignment.TopStart)
         Column()
@@ -3241,6 +3390,7 @@ export struct SchedulePane {
     Stack({ alignContent: Alignment.Center }) {
       PageLayout({
         homeHeader: true,
+        pickerOpen: this.showDatePicker || this.showTimelines,
         homeSpace: this.spaceName(),
         onSpace: (): void => this.openSpaces(''),
         title: this.pageTitle(),
@@ -3267,16 +3417,22 @@ export struct SchedulePane {
         }
       }
 
-      if (this.showTimelines)
+      if (this.showDatePicker)
       {
         Column()
           .width('100%')
           .height('100%')
           .backgroundColor($r('app.color.scrim'))
-          .onClick(() =>
-          {
-            this.showTimelines = false;
-          })
+          .onClick(() => this.cancelRange())
+        this.DateBlock()
+      }
+      else if (this.showTimelines)
+      {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor($r('app.color.scrim'))
+          .onClick(() => this.closeTimelinePicker())
         this.TimelinePicker()
       }
       if (this.showSpaces)

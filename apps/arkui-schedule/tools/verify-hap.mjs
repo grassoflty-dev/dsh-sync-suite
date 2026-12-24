@@ -119,7 +119,8 @@ function verifySchedule()
   const symbols = ['SchedulePane', 'ModeTabs', 'RecordEditorView', 'TimelineChooser',
     'timelineId', 'SummaryCard', 'SettingsZipBridge', 'GitSyncService',
     'projectWidget', 'widget.request', 'openWidget', 'today-widget.json', 'calendarMarks',
-    'MarkLine', 'monthMarks', 'TimelinePicker', 'activeTimelineId', 'completedDate']
+    'MarkLine', 'monthMarks', 'TimelinePicker', 'activeTimelineId', 'completedDate',
+    'ScopeBar', 'DateChoice', 'openDates', 'chooseDateMode', 'dismissScope', 'toggleSearch']
   const files = ['git-bridge.js', 'isomorphic-git.js', 'jszip.min.js', 'index.html']
   const missing = symbols.filter(symbol => !code.includes(symbol))
 

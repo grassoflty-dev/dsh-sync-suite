@@ -293,6 +293,14 @@ struct Home {
     await globalRefreshCoordinator.runOnce(undefined, 'pull');
   }
 
+  private dismissScope: () => boolean = (): boolean => false;
+
+  onBackPress(): boolean
+  {
+
+    return this.dismissScope();
+  }
+
   build()
   {
     Refresh({ refreshing: $$this.globalRefreshing })
@@ -300,6 +308,10 @@ struct Home {
       Stack({ alignContent: Alignment.TopStart })
       {
         SchedulePane({
+          bindBack: (handler: () => boolean): void =>
+          {
+            this.dismissScope = handler;
+          },
           showTick: this.scheduleShowTick,
           globalRefreshTick: this.scheduleRefreshTick,
           statusRefreshTick: this.statusRefreshTick

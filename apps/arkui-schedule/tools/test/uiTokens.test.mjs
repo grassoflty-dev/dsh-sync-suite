@@ -167,11 +167,11 @@ test('Index 用「内容宽 ≥840」决定主从，两套骨架都存在', () =
   assert.equal(/this\.breakpoint === 'compact'\) \{[\s\S]{0,40}this\.CompactBody/.test(INDEX), false, '不再用 breakpoint 档位决定主从')
 })
 
-test('Index 双栏骨架：左日期列（DateBlock/ModeTabs/新建）+ 右列表', () => {
+test('Index 双栏骨架：左日期列（ScopeBar/ModeTabs/新建）+ 右列表', () => {
   const start = INDEX.indexOf('WideBody() {')
   assert.notEqual(start, -1)
   const body = INDEX.slice(start, INDEX.indexOf('\n  }', start))
-  for (const piece of ['this.DateBlock()', 'this.ModeTabs()', 'this.PrimaryAction()', 'this.RefreshableList()']) {
+  for (const piece of ['this.ScopeBar()', 'this.ModeTabs()', 'this.PrimaryAction()', 'this.RefreshableList()']) {
     assert.ok(body.includes(piece), `WideBody 缺少 ${piece}`)
   }
   assert.match(body, /\.vertical\(true\)/, '两栏之间必须有竖分割线')

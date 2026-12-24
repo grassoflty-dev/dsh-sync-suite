@@ -21,6 +21,7 @@ export struct MonthCalendar {
   @Prop @Watch('onValueChange') value: string = '';
   /** 今天的日期键，由页面用 `localDateKey(new Date())` 传入（空串 = 不标今天）。 */
   @Prop todayKey: string = '';
+  @Prop showFooter: boolean = true;
   @Prop @Watch('refreshGrid') markRevision: number = 0;
   loadMarks: ((days: string[]) => MonthMarks) | null = null;
   @State marks: MonthMarks = {};
@@ -385,7 +386,10 @@ export struct MonthCalendar {
       if (this.weeks.length > 0) {
         this.MonthGrid()
       }
-      this.Footer()
+      if (this.showFooter)
+      {
+        this.Footer()
+      }
     }
     .width('100%')
     .constraintSize({ maxWidth: PANEL_MAX_WIDTH })

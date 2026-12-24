@@ -57,9 +57,10 @@ describe('日程面板布局与刷新', () =>
       const tools = blockAfter(body, 'Scroll()');
 
       assert.match(tools, /this\.SummaryCard\(\)/);
-      assert.match(tools, /this\.DateBlock\(\)/);
+      assert.match(tools, /this\.ScopeBar\(\)/);
+      assert.doesNotMatch(tools, /this\.DateBlock\(\)/);
       assert.doesNotMatch(tools, /this\.(PrimaryAction|RefreshableList)\(\)/);
-      assert.match(body, /maxHeight: this\.showDatePicker \? '66%' : '44%'/);
+      assert.match(body, /maxHeight: '44%'/);
     }
   });
 

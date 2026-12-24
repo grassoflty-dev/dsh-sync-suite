@@ -150,8 +150,8 @@ describe('首页两个标签保留各自范围，时间线在全部内筛选', (
       const scroll = bodyFrom(body, 'Scroll()');
 
       assert.doesNotMatch(scroll, /this\.(ModeTabs|NavigationRail|PrimaryAction|SyncStatusRow)\(/);
-      assert.match(scroll, /if \(this\.tab === 'today'\)\s*\{\s*this\.DateBlock\(\)/);
-      assert.ok(body.includes("maxHeight: this.showDatePicker ? '66%' : '44%'"));
+      assert.match(scroll, /if \(this\.tab === 'today'\)\s*\{\s*this\.ScopeBar\(\)/);
+      assert.ok(body.includes("maxHeight: '44%'"));
       assert.ok(body.indexOf('this.RefreshableList()') > body.indexOf('.constraintSize('));
     }
     assert.ok(SEARCH_BAR.includes('this.showAuthors && this.authorChips.length > 0'));
@@ -172,15 +172,20 @@ describe('首页两个标签保留各自范围，时间线在全部内筛选', (
     assert.match(bodyFrom(INDEX, '  Destination(destination:'), /this\.bottomNavigation\(\) \|\| this\.railVisible\(\)/);
   });
 
-  test('全部的日期区可直接选择所有日期、范围和时间线，目录保留新建与重命名', () =>
+  test('首页只显示当前筛选，日期面板选择范围或所有日期，时间线保留新建与重命名', () =>
   {
+    const scopes = bodyFrom(INDEX, '  ScopeBar()');
     const dates = bodyFrom(INDEX, '  DateBlock()');
     const picker = bodyFrom(INDEX, '  TimelinePicker()');
 
-    assert.ok(dates.includes("this.scopeButton('所有日期', (): void => this.applyRange(true))"));
-    assert.ok(dates.includes("this.scopeButton('范围', (): void => this.beginRange())"));
-    assert.ok(dates.includes('this.loadTimelines()'));
-    assert.ok(dates.includes('全部时间线'));
+    assert.ok(scopes.includes('this.openDates()'));
+    assert.ok(scopes.includes('this.loadTimelines()'));
+    assert.ok(scopes.includes('全部时间线'));
+    assert.ok(scopes.includes('this.toggleSearch()'));
+    assert.doesNotMatch(scopes, /this\.(beginRange|applyRange|shiftDate|goToday)\(/);
+    assert.doesNotMatch(dates, /this\.loadTimelines\(/);
+    assert.ok(dates.includes("this.DateChoice('所有日期', 'all'"));
+    assert.ok(dates.includes("this.DateChoice('时间范围', 'range'"));
     assert.ok(picker.includes('this.startRename()'));
     assert.ok(picker.includes('TimelineChooser({'));
     assert.ok(picker.includes('this.selectTimeline(id)'));
@@ -242,9 +247,10 @@ describe('首页两个标签保留各自范围，时间线在全部内筛选', (
 
   test('页头标题与换日期路径跟随新 tab 名', () => {
     assert.ok(INDEX.includes("return '未完成';"));
-    assert.ok(INDEX.includes("this.tab = 'today';"));
-    for (const method of ['shiftDate', 'goToday', 'pickDate']) {
-      assert.ok(bodyFrom(INDEX, `private ${method}(`).includes("this.tab = 'today';"), `${method} 应回到今日 tab`);
+    assert.ok(bodyFrom(INDEX, 'private pickDate(').includes("this.tab = 'today';"));
+    for (const method of ['shiftDate', 'goToday'])
+    {
+      assert.ok(bodyFrom(INDEX, `private ${method}(`).includes('this.pickDate('));
     }
   });
 });
@@ -341,7 +347,7 @@ describe('mod-home-filters-2 · 计数、空态与不变量', () => {
         assert.ok(body.includes(piece), `${builderName} 仍须渲染 ${piece}`);
       }
       assert.ok(body.includes('this.SummaryCard()'), `${builderName} 仍须渲染今日汇总块`);
-      assert.ok(body.includes("if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)"), `${builderName} 的汇总块必须按新 tab 名门控`);
+      assert.ok(body.includes("if (this.tab === 'today' && !this.rangeStart && this.records.length > 0)"), `${builderName} 的汇总块必须按新 tab 名门控`);
       assert.equal(body.includes('this.ChatEntries()'), false, `${builderName} 不得再渲染对话双格条（导航轨取代）`);
       const action = 'this.PrimaryAction()';
       const actionAt = body.indexOf(action);

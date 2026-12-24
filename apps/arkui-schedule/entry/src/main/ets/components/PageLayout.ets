@@ -5,6 +5,7 @@ import { TYPE, LEADING, CORNER, PageMetrics, pageMetrics } from '../common/visua
 export struct PageLayout {
   /** 页面标题（一级字号）。 */
   @Prop homeHeader: boolean = false;
+  @Prop pickerOpen: boolean = false;
   @Prop homeSpace: string = '';
   onSpace: () => void = (): void => {};
   @Prop title: string = '';
@@ -295,6 +296,8 @@ export struct PageLayout {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.page_background'))
+    .accessibilityLevel(this.pickerOpen ? 'no-hide-descendants' : 'auto')
+    .enabled(!this.pickerOpen)
     .onAreaChange((_oldValue: Area, newValue: Area) =>
     {
       this.applyArea(newValue);

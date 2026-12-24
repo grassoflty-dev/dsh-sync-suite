@@ -27,13 +27,15 @@ test('启动直接进入日程，鸿蒙额外提供手写板', () =>
 
 test('日程独占首页并接收页面显示、刷新和同步状态变化', () =>
 {
-  const keys = ['showTick', 'globalRefreshTick', 'statusRefreshTick'];
+  const keys = ['globalRefreshTick', 'showTick', 'statusRefreshTick'];
   const props = [...pane.matchAll(/@Prop\s+(?:@Watch\('[^']+'\)\s+)?(\w+):/g)];
 
-  assert.deepEqual([...passedKeys(home, 'SchedulePane')].sort(), keys.sort());
+  assert.deepEqual([...passedKeys(home, 'SchedulePane')].sort(), ['bindBack', ...keys]);
   assert.deepEqual(props.map((match) => match[1]).sort(), keys);
   assert.equal((home.match(/\w+Pane\(\{/g) ?? []).length, 1);
-  assert.doesNotMatch(home, /ShellRail|drawerOpen|onBackPress|Visibility\.Hidden/);
+  assert.doesNotMatch(home, /ShellRail|drawerOpen|Visibility\.Hidden/);
+  assert.match(home, /onBackPress\(\): boolean\s*\{\s*return this\.dismissScope\(\);\s*\}/);
+  assert.match(pane, /this\.bindBack\(\(\): boolean => this\.dismissScope\(\)\)/);
   assert.match(home, /showTick: this\.scheduleShowTick/);
   assert.match(home, /globalRefreshTick: this\.scheduleRefreshTick/);
   assert.match(home, /statusRefreshTick: this\.statusRefreshTick/);
