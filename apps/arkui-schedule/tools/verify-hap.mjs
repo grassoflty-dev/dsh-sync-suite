@@ -117,7 +117,8 @@ function verifySchedule()
   const prefix = mode === 'android' ? 'assets/arkui-x/entry/' : ''
   const code = entries.get(prefix + 'ets/modules.abc')?.toString('latin1') ?? ''
   const symbols = ['SchedulePane', 'ModeTabs', 'RecordEditorView', 'TimelineChooser',
-    'timelineId', 'SummaryCard', 'SettingsZipBridge', 'GitSyncService']
+    'timelineId', 'SummaryCard', 'SettingsZipBridge', 'GitSyncService',
+    'projectWidget', 'widget.request', 'openWidget', 'today-widget.json']
   const files = ['git-bridge.js', 'isomorphic-git.js', 'jszip.min.js', 'index.html']
   const missing = symbols.filter(symbol => !code.includes(symbol))
 
@@ -151,7 +152,48 @@ function verifySchedule()
   }
 }
 
+function verifyTodayWidget()
+{
+  if (mode === 'harmony')
+  {
+    const manifest = JSON.parse(entries.get('module.json')?.toString() ?? '{}')
+    const extension = manifest.module?.extensionAbilities?.find(item => item.name === 'TodayFormAbility')
+    const profile = JSON.parse(entries.get('resources/base/profile/form_config.json')?.toString() ?? '{}')
+    const card = profile.forms?.find(item => item.name === 'TodayWidget')
+    const code = entries.get('ets/widgets.abc')?.toString('latin1') ?? ''
+    const linked = extension?.metadata?.some(item =>
+      item.name === 'ohos.extension.form' && item.resource === '$profile:form_config')
+
+    if (!linked || extension.type !== 'form' || !card?.updateEnabled ||
+      !['2*2', '2*4'].every(size => card.supportDimensions?.includes(size)) ||
+      !code.includes('TodayWidget') || !code.includes('widgetAction'))
+    {
+      fail('缺少鸿蒙卡片注册、双尺寸模板或编译后的点击入口')
+    }
+    else
+    {
+      ok('鸿蒙服务卡片已注册，包含两种尺寸和点击入口')
+    }
+
+    return
+  }
+  const dex = [...entries].filter(([key]) => /^classes\d*\.dex$/.test(key))
+  const files = ['res/xml/today_widget.xml', 'res/layout/today_widget.xml', 'res/layout/today_widget_row.xml']
+  const classes = ['TodayWidgetProvider', 'TodayWidgetActivity', 'TodaySnapshot']
+  const compiled = classes.every(name => dex.some(([, bytes]) => bytes.includes('Lcom/itwill/schedule/' + name + ';')))
+
+  if (!compiled || files.some(key => !entries.has(key)))
+  {
+    fail('缺少安卓桌面组件的宿主类、跳转或布局资源')
+  }
+  else
+  {
+    ok('安卓桌面组件已编译，包含注册资源及卡片和事项行布局')
+  }
+}
+
 verifySchedule()
+verifyTodayWidget()
 
 if (mode === 'harmony') {
   const pages = entries.get('resources/base/profile/main_pages.json')

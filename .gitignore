@@ -48,6 +48,10 @@ apps/arkui-schedule/entry/src/main/ets/handwriting/HandwritingPager.ets
 apps/arkui-schedule/entry/src/main/ets/handwriting/StylusAssist.ets
 apps/arkui-schedule/entry/src/main/ets/ocr/OcrBatchManager.ets
 apps/arkui-schedule/entry/src/main/ets/pages/Handwriting.ets
+apps/arkui-schedule/entry/src/main/ets/widget/TodayFormAbility.ets
+apps/arkui-schedule/entry/src/main/ets/widget/pages/TodayWidget.ets
+apps/arkui-schedule/entry/src/main/resources/base/profile/form_config.json
+apps/arkui-schedule/entry/src/main/resources/base/element/widget_string.json
 
 # hvigor 的 ohosTest 中间产物：`entry/.test/**` 由 `:entry:clean` / 测试构建生成，
 # 每次干净构建都会把它们删掉/重写；入库只会让 `git status` 在构建后永远显示 6 个 D。

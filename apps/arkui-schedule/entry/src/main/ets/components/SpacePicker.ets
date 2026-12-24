@@ -2,6 +2,7 @@ import { SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { TYPE, LEADING, CORNER } from '../common/visual';
 import { DEFAULT_SPACE, TimelineGroup } from '../model/timelineGroups';
 import { timelineGroups } from '../services/timelineGroups';
+import { widgetStore } from '../services/widgetStore';
 import { recordWriter } from '../services/recordWriter';
 import { describeError } from '../services/scheduleStore';
 
@@ -19,6 +20,12 @@ export struct SpacePicker
   @State problem: string = '';
   @State target: string = '';
   private revision: string = '';
+  @State showTitles: boolean = false;
+
+  aboutToAppear(): void
+  {
+    this.showTitles = widgetStore.showsTitles(this.active);
+  }
 
   private begin(rename: boolean): void
   {
@@ -165,6 +172,48 @@ export struct SpacePicker
             }
           }, (item: TimelineGroup): string => item.id + item.revision)
 
+          if (!this.moving)
+          {
+            Row({ space: SPACING.sm })
+            {
+              Column()
+              {
+                Text('桌面卡片显示标题')
+                  .fontSize(TYPE.body)
+                  .fontColor($r('app.color.text_primary'))
+                Text('仅限当前空间，关闭后只显示数量')
+                  .fontSize(TYPE.meta)
+                  .fontColor($r('app.color.text_secondary'))
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.showTitles })
+                .selectedColor($r('app.color.brand_solid'))
+                .accessibilityText('桌面卡片显示当前空间的未完成事项标题')
+                .onChange((value: boolean) =>
+                {
+                  try
+                  {
+                    widgetStore.setTitles(this.active, value);
+                    this.showTitles = value;
+                    this.problem = '';
+                  }
+                  catch
+                  {
+                    this.showTitles = widgetStore.showsTitles(this.active);
+                    this.problem = '无法更新卡片设置，请重试';
+                  }
+                })
+            }
+            .width('100%')
+            .constraintSize({ minHeight: TOUCH_MIN })
+            if (this.problem)
+            {
+              Text(this.problem)
+                .fontSize(TYPE.label)
+                .fontColor($r('app.color.danger'))
+            }
+          }
           Row({ space: SPACING.sm })
           {
             if (this.moving)

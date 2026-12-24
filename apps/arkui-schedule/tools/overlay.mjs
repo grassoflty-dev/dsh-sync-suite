@@ -66,6 +66,10 @@ export const GENERATED_PATHS = [
   'ets/handwriting/StylusAssist.ets',
   'ets/ocr/OcrBatchManager.ets',
   'ets/pages/Handwriting.ets',
+  'ets/widget/TodayFormAbility.ets',
+  'ets/widget/pages/TodayWidget.ets',
+  'resources/base/profile/form_config.json',
+  'resources/base/element/widget_string.json',
 ]
 
 /** 递归列出目录下所有文件（相对 dir 的 POSIX 路径）。 */

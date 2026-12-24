@@ -80,6 +80,8 @@ import type { DaySection } from '../../model/agenda';
 import { schedulePage, validDueDate, FIRST_DATE, LAST_DATE } from '../../model/scheduleRange';
 import type { SchedulePage } from '../../model/scheduleRange';
 import { lastSpace, rememberSpace } from '../../services/activeSpace';
+import { widgetStore } from '../../services/widgetStore';
+import { parseWidgetAction } from '../../model/widget';
 import { SpacePicker } from '../../components/SpacePicker';
 import { inSpace, moveRecord } from '../../model/spaceScope';
 import { groupRecords, DEFAULT_SPACE, spaceOf } from '../../model/timelineGroups';
@@ -205,6 +207,7 @@ export struct SchedulePane {
   @State spaceId: string = DEFAULT_SPACE;
   @State spaces: TimelineGroup[] = [];
   @State showSpaces: boolean = false;
+  @StorageLink('widget.request') @Watch('openWidget') widgetRequest: string = '';
   @State movingId: string = '';
   @State unlinking: boolean = false;
   private movingVersion: string = '';
@@ -425,8 +428,11 @@ export struct SchedulePane {
    * 不在这里另写刷新逻辑（避免两套语义漂移）：消费标记、重读 records、按当前 filter 重算
    * visibleRecords 全部由 onPageShow() 完成。没有定时器、没有轮询，只有页面生命周期的一次事件。
    */
-  onShowTick(): void {
+  onShowTick(): void
+  {
     this.onPageShow();
+    widgetStore.request();
+    this.openWidget();
   }
 
   /**
@@ -540,6 +546,8 @@ export struct SchedulePane {
       this.ready = true;
       this.reload();
       this.loadSummary();
+      widgetStore.request();
+      this.openWidget();
     } catch (error) {
       this.ready = false;
       this.statusText = `存储初始化失败：${describeError(error)}`;
@@ -681,7 +689,9 @@ export struct SchedulePane {
       }
       else if (id !== this.spaceId)
       {
+        widgetStore.invalidate();
         rememberSpace(id, getContext(this) as common.UIAbilityContext);
+        widgetStore.request();
         this.switchSpace(id);
       }
     }
@@ -982,6 +992,49 @@ export struct SchedulePane {
     this.tab = 'today';
     this.reload();
     this.loadSummary();
+  }
+
+  /** 开始编辑、手写或汇总时先保护原页面，不让桌面点击丢失未保存的内容。 */
+  openWidget(): void
+  {
+    if (!this.ready || !this.widgetRequest)
+    {
+
+      return;
+    }
+    const action: string = parseWidgetAction(this.widgetRequest, Date.now());
+    let page: string = '';
+
+    this.widgetRequest = '';
+    try
+    {
+      page = router.getState().name;
+    }
+    catch
+    {
+
+      return;
+    }
+    if (!action || (page && page !== 'Home' && page !== 'pages/Home') ||
+      this.paneMode === 'editor' || this.editorDirty || this.aiBusy || this.showAiPanel || this.showSpaces)
+    {
+
+      return;
+    }
+    this.queryText = '';
+    this.authorFilter = '';
+    this.showAuthors = false;
+    this.aiResultVisible = false;
+    this.selectedId = '';
+    this.paneMode = 'empty';
+    this.paneTick++;
+    this.timelineId = '';
+    this.renaming = false;
+    this.pickDate(localDateKey(new Date()));
+    if (action === 'new')
+    {
+      this.onNewTap();
+    }
   }
 
   private openNew(): void {

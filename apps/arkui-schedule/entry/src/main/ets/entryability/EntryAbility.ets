@@ -30,6 +30,7 @@ import { detectPlatform } from '../common/devicePlatform';
 import { getPlatform, setPlatform } from '../common/platform';
 import { installPlatformFeatures } from '../common/platformFeatures';
 import { applyThemeMode } from '../common/themeApply';
+import { receiveWidgetAction, widgetStore } from '../services/widgetStore';
 import { scheduleStore } from '../services/scheduleStore';
 import { settingsStore } from '../services/settingsStore';
 import { syncProtocolStore } from '../services/syncProtocolStore';
@@ -48,6 +49,8 @@ export default class EntryAbility extends UIAbility {
     // 真实 isomorphic-git 桥仍需隐藏 Web 的 onPageEnd；BridgeGitRunner 会**有界等待**它，
     // 因此「建记录→自动同步」不再因内核尚未就绪而报 E_SYNC_UNAVAILABLE（仅超时才报，带下一步）。
     syncProtocolStore.bindAtStartup(bridgeGitRunner, this.context);
+    widgetStore.bind(this.context);
+    this.widgetIntent(want);
 
     // 第一道防线：同步 fail-closed（鸿蒙覆盖层会在此处直接切成 harmony + 能力开启）
     setPlatform('android');
@@ -79,6 +82,18 @@ export default class EntryAbility extends UIAbility {
       .catch((error: Error) => {
         hilog.error(DOMAIN, TAG, '存储初始化失败：%{public}s', error.message);
       });
+  }
+
+  private widgetIntent(want: Want): void
+  {
+    const action = want.parameters?.['widgetAction'];
+
+    receiveWidgetAction(this.context.filesDir, typeof action === 'string' ? action : '');
+  }
+
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void
+  {
+    this.widgetIntent(want);
   }
 
   onDestroy(): void {
@@ -118,11 +133,16 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'onWindowStageDestroy');
   }
 
-  onForeground(): void {
+  onForeground(): void
+  {
+    receiveWidgetAction(this.context.filesDir, '');
+    widgetStore.request();
     hilog.info(DOMAIN, TAG, 'onForeground');
   }
 
-  onBackground(): void {
+  onBackground(): void
+  {
+    widgetStore.flush();
     hilog.info(DOMAIN, TAG, 'onBackground');
   }
 }

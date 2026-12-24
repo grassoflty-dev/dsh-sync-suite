@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "today_widget_name",
+      "value": "今日日程"
+    },
+    {
+      "name": "today_widget_desc",
+      "value": "查看今日待办和完成进度，轻触加号新建日程。"
+    }
+  ]
+}

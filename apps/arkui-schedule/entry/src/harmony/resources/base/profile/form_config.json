@@ -1,0 +1,21 @@
+{
+  "forms": [
+    {
+      "name": "TodayWidget",
+      "displayName": "$string:today_widget_name",
+      "description": "$string:today_widget_desc",
+      "src": "./ets/widget/pages/TodayWidget.ets",
+      "uiSyntax": "arkts",
+      "window": {
+        "designWidth": 720,
+        "autoDesignWidth": true
+      },
+      "isDynamic": true,
+      "isDefault": true,
+      "updateEnabled": true,
+      "updateDuration": 1,
+      "defaultDimension": "2*4",
+      "supportDimensions": ["2*2", "2*4"]
+    }
+  ]
+}

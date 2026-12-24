@@ -91,7 +91,9 @@ describe('日程面板布局与刷新', () =>
   test('P-27 日程面板 show → reload → re-derive 链路（新建即时可见）', () => {
     assert.match(schedule.source, /@Prop @Watch\('onShowTick'\) showTick: number = 0;/,
       '日程面板必须声明 @Watch 的 showTick');
-    const watcher = blockAfter(schedule.source, '\n  onShowTick(): void ');
+    const watcher = blockAfter(schedule.source, '\n  onShowTick(): void');
+
+    assert.match(watcher, /widgetStore\.request\(\);[\s\S]+this\.openWidget\(\);/);
     assert.match(watcher, /this\.onPageShow\(\);/, 'watcher 必须复用原保存返回入口');
     assert.equal(/setInterval|setTimeout/.test(watcher), false, 'watcher 不得引入定时器');
     const onShow = blockAfter(schedule.source, '\n  onPageShow(): void ');

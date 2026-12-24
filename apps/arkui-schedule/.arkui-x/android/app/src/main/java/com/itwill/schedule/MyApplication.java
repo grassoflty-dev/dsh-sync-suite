@@ -17,9 +17,11 @@ public class MyApplication extends StageApplication {
     private static final String RES_NAME = "res";
 
     @Override
-    public void onCreate() {
+    public void onCreate()
+    {
         Log.e(LOG_TAG, "MyApplication");
         super.onCreate();
+        TodayWidgetProvider.observe(this);
         Log.e(LOG_TAG, "MyApplication onCreate");
     }
 }

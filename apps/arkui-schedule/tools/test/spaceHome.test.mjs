@@ -48,6 +48,7 @@ function setup()
     timelineGroups: { spaces: () => spaces, list: id => scope.inSpace(groups, id) },
     recordWriter: { writeRecord: record => rows.splice(rows.findIndex(r => r.id === record.id), 1, record) },
     promptAction: { showToast: item => events.push(item.message) },
+    widgetStore: { invalidate() {}, request() {} },
     rememberSpace: id => events.push(id), getContext: () => ({}), syncStatusStore: { snapshot: () => ({}) },
     localDateKey: () => date, describeError: error => error.message
   });

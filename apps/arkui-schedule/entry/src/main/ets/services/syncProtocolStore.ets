@@ -1,3 +1,4 @@
+import { widgetStore } from './widgetStore';
 /**
  * v2 同步周期编排（mod-v2-sync-protocol）：薄 IO 层，默认**惰性**。
  *
@@ -355,7 +356,11 @@ export class SyncProtocolStore {
   private async runWiredCycle(): Promise<CycleResult> {
     const outbox: OutboxEntry[] = this.readOutbox();
     try {
-      return await this.runWiredCycleWithOutbox(outbox);
+      const result: CycleResult = await this.runWiredCycleWithOutbox(outbox);
+
+      widgetStore.request();
+
+      return result;
     } catch (error) {
       const text: string = this.errorText(error);
       if (text.indexOf(E_SYNC_UNAVAILABLE_CODE) === 0) {

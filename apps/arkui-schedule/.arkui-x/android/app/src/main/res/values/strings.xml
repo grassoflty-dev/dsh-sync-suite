@@ -1,3 +1,12 @@
 <resources>
     <string name="app_name">日程</string>
+    <string name="widget_name">今日日程</string>
+    <string name="widget_description">查看今天的待办和完成情况，轻点加号新建日程。</string>
+    <string name="widget_create">新建今日日程</string>
+    <string name="widget_empty">今天暂无日程</string>
+    <string name="widget_refresh">打开日程更新</string>
+    <string name="widget_complete">已全部完成 · %1$d 项</string>
+    <string name="widget_counts">待办 %1$d 项　·　共 %2$d 项</string>
+    <string name="widget_counts_short">待办 %1$d · 共 %2$d</string>
+    <string name="widget_private">日程标题已隐藏</string>
 </resources>

@@ -20,6 +20,7 @@
  *
  * 硬约束：本文件不写 AppStorage；旧 `devices/**` 与 `open.jsonl` 一律忽略（不读、不写、不删）；不引入新依赖。
  */
+import { widgetStore } from './widgetStore';
 import { timelineWriteStore } from './timelineWriteStore';
 import { outboxStore } from './outboxStore';
 import { makeIntentId } from '../model/syncProtocol';
@@ -101,6 +102,7 @@ export class RecordWriter {
       throw new Error(`E_V2_WRITE_PARKED: v2 写入失败（${reason}），${parkNote}`);
     }
     // 写成功：出队停放意图（若 enqueue 失败则 remove 是 no-op），随后照常 fire-and-forget 同步。
+    widgetStore.request();
     outboxStore.remove(entry.intentId);
     this.triggerSync();
   }
