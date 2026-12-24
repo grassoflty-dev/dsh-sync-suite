@@ -104,29 +104,32 @@ test('正文与辅助文字在明暗分区均可读，标题和正文按语义�
   }
 });
 
-test('跨日浏览不改日历日期，从时间线创建时预填归属，返回日视图仅重新加载对应日期', () =>
+test('跨日浏览保留新建日期，未完成不预填时间线，返回全部恢复选择', () =>
 {
   const events = [];
   const router = { pushUrl: async call => events.push([call.url, call.params.date, call.params.timelineId]) };
-  const home = fixture(pane, ['changeDestination', 'pickDate', 'openTimeline', 'openNew'], { router });
+  const home = fixture(pane, ['changeDestination', 'pickDate', 'selectTimeline', 'activeTimelineId', 'openNew'], { router });
 
   home.reload = () => events.push(home.tab);
   home.loadSummary = () => events.push(home.selectedDate);
   home.pickDate('2027-03-29');
   home.showAuthors = true;
   home.showDatePicker = true;
-  home.changeDestination('timeline');
-  assert.equal(home.timelineId, '');
+  home.changeDestination('today');
   assert.equal(home.showDatePicker, false);
   assert.equal(home.showAuthors, false);
-  home.openTimeline('sample');
+  home.selectTimeline('sample');
   home.openNew();
   home.changeDestination('pending');
+  home.openNew();
   home.changeDestination('today');
   home.openNew();
+  home.selectTimeline('');
+  home.openNew();
   assert.deepEqual(events, [
-    'today', '2027-03-29', 'timeline', 'timeline', ['pages/Edit', '2027-03-29', 'sample'],
-    'pending', 'today', '2027-03-29', ['pages/Edit', '2027-03-29', '']
+    'today', '2027-03-29', 'today', '2027-03-29', 'today', ['pages/Edit', '2027-03-29', 'sample'],
+    'pending', ['pages/Edit', '2027-03-29', ''], 'today', '2027-03-29', ['pages/Edit', '2027-03-29', 'sample'],
+    'today', ['pages/Edit', '2027-03-29', '']
   ]);
 });
 

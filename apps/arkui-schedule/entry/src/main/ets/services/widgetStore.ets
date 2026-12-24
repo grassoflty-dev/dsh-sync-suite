@@ -30,7 +30,7 @@ function writeSnapshot(path: string, text: string): void
   fs.renameSync(stage, path);
 }
 
-/** 桌面快捷操作只允许进入当天或空白编辑页，不接受外部传入的记录、空间和写入参数。 */
+/** 桌面快捷操作只允许进入当天、空白编辑页或本地标题设置，不接受外部传入的记录、空间和写入参数。 */
 export function receiveWidgetAction(dir: string, action: string): void
 {
   const path: string = dir + ACTION_FILE;
@@ -51,7 +51,7 @@ export function receiveWidgetAction(dir: string, action: string): void
 
     return;
   }
-  if (value === 'today' || value === 'new')
+  if (value === 'today' || value === 'new' || value === 'titles')
   {
     AppStorage.setOrCreate<string>('widget.request', JSON.stringify({ action: value, at: Date.now() }));
   }

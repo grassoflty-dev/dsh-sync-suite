@@ -242,6 +242,52 @@ test('跨日查询含首尾和闰日，仅按开始日期编辑，截止不自�
   assert.equal(git(bare, 'diff', '--name-only', 'main~3', 'main'), file)
 })
 
+test('两宿主按本地完成日缩短跨日显示，编辑保留完成日，重开恢复日期和可用修订号', async t =>
+{
+  const { bare, work } = setup(t)
+  const today = '2026-12-13'
+  const dueDate = '2026-12-15'
+  const list = (host, day) => host('schedule_list', { date: day }).then(reply => reply.records)
+  const edit = (host, item, fields) => host('schedule_edit',
+    { date, id: item.id, revision: item.revision, ...fields }, undefined, transport).then(reply => reply.record)
+  let record
+  let doc
+
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 13, 0, 5) })
+  record = (await dsh('schedule_add', { date, title: '合成任务', dueDate }, undefined, transport)).record
+  assert.deepEqual(await list(codex, dueDate), [record])
+  record = await edit(codex, record, { done: true })
+  assert.equal(record.completedDate, today)
+  assert.equal(record.dueDate, dueDate)
+  assert.equal(record.ts.slice(0, 10), date)
+  assert.deepEqual(await list(dsh, date), [record])
+  assert.deepEqual(await list(dsh, today), [record])
+  assert.deepEqual(await list(dsh, '2026-12-14'), [])
+  t.mock.timers.setTime(new Date(2026, 11, 14, 1, 10).getTime())
+  record = await edit(dsh, record, { done: true, title: '修订' })
+  assert.equal(record.completedDate, today)
+  assert.deepEqual(await list(codex, dueDate), [])
+  record = await edit(codex, record, { done: false })
+  assert.equal(record.completedDate, '')
+  assert.deepEqual(await list(dsh, dueDate), [record])
+  assert.equal(Object.hasOwn(JSON.parse(git(bare, 'show', 'main:' + records)).records[0], 'completedDate'), false)
+  record = await edit(dsh, record, { done: true })
+  assert.equal(record.completedDate, '2026-12-14')
+  assert.deepEqual(await list(codex, '2026-12-14'), [record])
+  assert.deepEqual(await list(codex, dueDate), [])
+  git(work, 'pull', '--ff-only', bare, 'main')
+  doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
+  delete doc.records[0].completedDate
+  put(work, records, JSON.stringify(doc))
+  sync(work, bare)
+  record = (await list(dsh, dueDate))[0]
+  assert.equal(record.done, true)
+  assert.equal(record.completedDate, '')
+  record = await edit(codex, record, { body: '补充说明' })
+  assert.equal(record.completedDate, '')
+  assert.deepEqual(await list(dsh, dueDate), [record])
+})
+
 test('拒绝无效截止日期，省略、留空和与开始日期相同均只在当天显示，删除和恢复按原日账本', async t =>
 {
   const { work, bare } = setup(t)

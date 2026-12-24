@@ -124,7 +124,8 @@ test('更多操作区分详情、时间线和删除；取消不写入，跨日�
   assert.equal(dialogs.at(-1).buttons.length, 2);
   assert.deepEqual(actions, ['open a', 'group x', 'delete a', 'delete a']);
   assert.match(code, /\.responseRegion\(\{ x: -10, y: -10, width: ROW_HIT, height: ROW_HIT/);
-  assert.match(pane, /this\.tab !== 'timeline'[\s\S]*this\.pickDate\(section.day\)/);
+  assert.match(pane, /this\.tab === 'pending' \|\| this\.rangeStart[\s\S]*?this\.DayHeader\(this\.listDays\[index\]\)/);
+  assert.match(pane, /\.onClick\(\(\) => this\.pickDate\(section.day\)\)/);
   assert.match(pane, /onTimeline:[\s\S]*this\.openTimeline\(id\)/);
 });
 
@@ -182,5 +183,5 @@ test('两行常规事项的高度下限与三个独立触控区域，日期跳�
   assert.match(code, /\.padding\(\{ top: SPACING.xs, bottom: SPACING.xs, left: SPACING.xs \}\)\s*\.alignItems\(VerticalAlign.Center\)/);
   assert.match(code, /\.constraintSize\(\{ minHeight: ROW_HIT \}\)/);
   assert.match(code, /Button\('⋯'\)\s*\.width\(ROW_HIT\)\s*\.height\(ROW_HIT\)/);
-  assert.match(pane, /this.tab === 'timeline' \? LEADING.label \+ SPACING.sm : TOUCH_MIN/);
+  assert.match(pane, /DayHeader\(section:[\s\S]*?\.constraintSize\(\{ minHeight: TOUCH_MIN \}\)[\s\S]*?查看当天/);
 });

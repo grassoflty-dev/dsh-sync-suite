@@ -116,6 +116,7 @@ export struct RecordDetailView {
     }
     base.ts = change.ts;
     base.done = change.done;
+    base.completedDate = change.completedDate;
     this.ts = change.ts;
     this.done = change.done;
   }

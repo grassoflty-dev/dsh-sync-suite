@@ -104,10 +104,10 @@ const SHOW_DONE = 'show' + 'Done';
 const ON_SHOW_DONE_CHANGE = 'on' + SHOW_DONE + 'Change';
 const TOGGLE_LABEL = '显' + '示' + DONE;
 
-describe('首页三个标签保留各自范围，不增加完成状态开关', () =>
+describe('首页两个标签保留各自范围，时间线在全部内筛选', () =>
 {
   test('默认状态：仅 tab=today；旧跨日状态 / 状态片 / 完成状态开关状态均已删', () => {
-    assert.match(INDEX, /type HomeTab = 'today' \| 'pending' \| 'timeline';/);
+    assert.match(INDEX, /type HomeTab = 'today' \| 'pending';/);
     assert.match(INDEX, /@State tab: HomeTab = 'today';/);
     assert.equal(INDEX.includes('showAllPending'), false, '旧 tab 状态名及其所有引用必须删除');
     assert.equal(INDEX.includes('@State statusFilter'), false, '旧状态 chip 字符串状态必须删除');
@@ -119,7 +119,7 @@ describe('首页三个标签保留各自范围，不增加完成状态开关', (
     const rail = bodyFrom(INDEX, '  NavigationRail()');
     const destination = bodyFrom(INDEX, '  Destination(destination:');
     const change = bodyFrom(INDEX, 'private changeDestination(');
-    const expected = [['today', '全部'], ['pending', '未完成'], ['timeline', '时间线']];
+    const expected = [['today', '全部'], ['pending', '未完成']];
 
     for (const menu of [MODE_TABS, rail])
     {
@@ -130,7 +130,7 @@ describe('首页三个标签保留各自范围，不增加完成状态开关', (
     assert.ok(destination.includes('this.MenuSymbol(destination)'));
     assert.ok(destination.includes("this.tab === destination ? '，已选中'"));
     assert.ok(destination.includes('this.changeDestination(destination)'));
-    assert.ok(change.includes("this.openTimeline('')"));
+    assert.ok(change.includes('this.showTimelines = false;'));
     assert.ok(change.includes('this.tab = destination;'));
     assert.ok(change.includes('this.reload()'));
   });
@@ -167,7 +167,25 @@ describe('首页三个标签保留各自范围，不增加完成状态开关', (
     assert.match(INDEX, /const NAV_RAIL_THRESHOLD: number = 1024;/);
     assert.ok(bottom.includes('this.contentWidth < NAV_TOP_THRESHOLD'));
     assert.ok(rail.includes('this.contentWidth >= NAV_RAIL_THRESHOLD'));
-    assert.ok(RECORD_LIST.indexOf("this.statusText.indexOf('失败')") < RECORD_LIST.indexOf('TimelineChooser('));
+    assert.match(RECORD_LIST, /this\.statusText\.indexOf\('失败'\)[\s\S]*?this\.TabEmpty\(\)/);
+    assert.doesNotMatch(RECORD_LIST, /TimelineChooser\(/);
+    assert.match(bodyFrom(INDEX, '  Destination(destination:'), /this\.bottomNavigation\(\) \|\| this\.railVisible\(\)/);
+  });
+
+  test('全部的日期区可直接选择所有日期、范围和时间线，目录保留新建与重命名', () =>
+  {
+    const dates = bodyFrom(INDEX, '  DateBlock()');
+    const picker = bodyFrom(INDEX, '  TimelinePicker()');
+
+    assert.ok(dates.includes("this.scopeButton('所有日期', (): void => this.applyRange(true))"));
+    assert.ok(dates.includes("this.scopeButton('范围', (): void => this.beginRange())"));
+    assert.ok(dates.includes('this.loadTimelines()'));
+    assert.ok(dates.includes('全部时间线'));
+    assert.ok(picker.includes('this.startRename()'));
+    assert.ok(picker.includes('TimelineChooser({'));
+    assert.ok(picker.includes('this.selectTimeline(id)'));
+    assert.ok(picker.includes("this.selectTimeline('')"));
+    assert.ok(INDEX.includes('this.TimelinePicker()'));
   });
 
   test('跨日列表保留日期，媒体与 AI 不挤占标题，操作使用可读标签', () =>

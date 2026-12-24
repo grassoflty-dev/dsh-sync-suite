@@ -32,6 +32,7 @@ export interface ScheduleRecord {
   spaceId?: string;
   timelineId?: string;
   dueDate?: string;
+  completedDate?: string;
   /** 全局唯一 id（时间戳+随机），跨设备折叠键。 */
   id: string;
   /** 创建时间，ISO 8601 含时区。 */
@@ -65,6 +66,7 @@ export interface CompletionChange
   id: string;
   done: boolean;
   ts: string;
+  completedDate?: string;
 }
 
 /** 每日 AI 汇总请求载荷。 */
@@ -157,6 +159,10 @@ export function cloneRecord(source: ScheduleRecord): ScheduleRecord {
   if (source.dueDate !== undefined)
   {
     copy.dueDate = source.dueDate;
+  }
+  if (source.completedDate !== undefined)
+  {
+    copy.completedDate = source.completedDate;
   }
   if (source.spaceId !== undefined)
   {

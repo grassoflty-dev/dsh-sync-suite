@@ -42,7 +42,7 @@ test('目录选择与重命名均触发同步，重命名提交开始编辑时�
   assert.match(pane, /timelineGroups\.rename\(this\.timelineId, this\.newName\.trim\(\), this\.renameRevision, this\.spaceId\);\s*recordWriter\.triggerSync\(\)/);
 });
 
-test('时间线不受所选日期、隐藏搜索或已完成状态影响，行中显示日期', () =>
+test('从行进入时间线展示所有日期与完成状态，清空搜索后仍可筛选', () =>
 {
   const records = [
     { id: 'late', ts: '2026-12-21T10:00:00Z', done: false, timelineId: group },
@@ -52,15 +52,15 @@ test('时间线不受所选日期、隐藏搜索或已完成状态影响，行�
   ];
 
   assert.deepEqual(groupRecords(records, group).map(item => item.id), ['early', 'late']);
-  assert.ok(pane.includes('groupRecords(timelineStore.readAll(), this.timelineId, this.spaceId)'));
-  assert.ok(pane.includes("this.tab === 'timeline' ? makeFilter('', 'all', '')"));
+  assert.ok(pane.includes('groupRecords(timelineStore.readAll(), timeline, this.spaceId)'));
+  assert.ok(pane.includes('let filter: QueryFilter = this.currentFilter()'));
   assert.ok(ui('components/RecordRow').includes('recordDateKey(this.record.ts)'));
 });
 
 test('横竖屏均预选当前时间线，新建时可选日期或手写', () =>
 {
-  assert.ok(pane.includes("'timelineId': this.tab === 'timeline' ? this.timelineId : ''"));
-  assert.ok(pane.includes("this.editorTimelineId = this.tab === 'timeline' ? this.timelineId : ''"));
+  assert.ok(pane.includes("'timelineId': this.activeTimelineId()"));
+  assert.ok(pane.includes('this.editorTimelineId = this.activeTimelineId()'));
   assert.ok(pane.includes('defaultTimelineId: this.editorTimelineId'));
   assert.ok(ui('pages/Edit').includes('defaultTimelineId: this.defaultTimelineId'));
   assert.ok(editor.includes('this.timelineId = this.defaultTimelineId'));

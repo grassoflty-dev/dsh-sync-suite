@@ -1076,6 +1076,10 @@ export struct RecordEditorView {
         {
           throw new Error('日程已更新或移至其他空间，请返回列表刷新后再编辑');
         }
+        if (record.done && current.done && current.completedDate !== undefined)
+        {
+          record.completedDate = current.completedDate;
+        }
       }
       if (this.timelineId && (!this.recordId || this.timelineId !== this.originalTimelineId))
       {
@@ -1094,7 +1098,7 @@ export struct RecordEditorView {
       {
         keepLocal = this.preserveLocalWriting(record.id);
       }
-      recordWriter.writeRecord(record);
+      recordWriter.writeRecord(record, this.originalDone);
     } catch (error) {
       if (keepLocal && !this.recordId)
       {

@@ -32,6 +32,7 @@ hooks.deregister();
 const pane = source('pages/panes/SchedulePane');
 const row = source('components/RecordRow');
 const date = '2027-01-09';
+const completed = '2027-01-15';
 const ts = date + 'T10:00:00+08:00';
 const sha = 'b'.repeat(64);
 const original = {
@@ -78,31 +79,32 @@ function setup(dueDate)
     readCalendar: reader.readCalendar,
     pendingRecords: () => openRecords(parsed(), [], []).map(project)
   };
-  const recordWriter = {
-    writeRecord(item)
-    {
-      const current = visibleRecords(parsed(), [], []);
-      const record = v2.toTimelineRecord(item, current.find(value => value.id === item.id));
-      const plan = planUpsert(item.ts.slice(0, 10), current, record);
-
-      memory.writes++;
-      if (memory.reject)
-      {
-        throw new Error('模拟写入停放');
-      }
-      assert.equal(plan.ok, true);
-      memory.text = plan.text;
-    }
-  };
+  const recordWriter = fixture(source('services/recordWriter'), ['writeRecord'], { localDateKey: () => completed });
   const methods = ['beginRange', 'cancelRange', 'pickBoundary', 'applyRange', 'pickDate', 'onQueryTextChange',
     'pickAuthor', 'resetFilters', 'turnPage', 'toggleDone', 'findRecordById', 'reload', 'loadTimelines', 'pruneSelection', 'pendingSorted',
-    'refreshQuery', 'currentFilter', 'emptyCopy', 'todayCountText', 'openTimeline'];
+    'refreshQuery', 'currentFilter', 'emptyCopy', 'todayCountText', 'openTimeline', 'selectTimeline',
+    'activeTimelineId', 'historyView'];
   const home = fixture(pane, methods, {
     ...query, inSpace, spaceOf, daySections, timelineProgress, localDateKey: () => date, schedulePage, validDueDate, FIRST_DATE, LAST_DATE, timelineStore, recordWriter, groupRecords, cloneRecord, nextTsSameDate,
     syncStatusStore: { snapshot: () => ({}) }, timelineGroups: { spaces: () => [{ id: DEFAULT_SPACE, name: '默认', revision: '' }], list: () => [] },
     promptAction: { showToast: item => memory.errors.push(item.message) }, describeError: error => error.message
   });
 
+  recordWriter.writeV2 = (kind, item) =>
+  {
+    const current = visibleRecords(parsed(), [], []);
+    const record = v2.toTimelineRecord(item, current.find(value => value.id === item.id));
+    const plan = planUpsert(item.ts.slice(0, 10), current, record);
+
+    assert.equal(kind, 'upsert');
+    memory.writes++;
+    if (memory.reject)
+    {
+      throw new Error('模拟写入停放');
+    }
+    assert.equal(plan.ok, true);
+    memory.text = plan.text;
+  };
   Object.assign(home, {
     ready: true, spaceId: DEFAULT_SPACE, spaces: [], rangeStart: '', rangeEnd: '', rangePage: 0, loadSummary() {}, isToday: () => false,
     selectedDate: '2030-10-21', selectedId: original.id, paneMode: 'detail',
@@ -126,6 +128,8 @@ test('时间线左圈完成和重开各写一次，全部和未完成读取同�
   assert.equal(memory.opened, 0);
   assert.equal(memory.writes, 1);
   assert.equal(day()[0].done, true);
+  assert.equal(day()[0].completedDate, completed);
+  assert.equal(home.listCompletion.completedDate, completed);
   assert.ok(day()[0].closed_at);
   assert.equal(home.visibleRecords[0].done, true);
   assert.match(fixture(row, ['recordContext'], {}).recordContext.call({
@@ -137,13 +141,13 @@ test('时间线左圈完成和重开各写一次，全部和未完成读取同�
   home.tab = 'pending';
   home.reload();
   assert.equal(home.visibleRecords.length, 0);
-  home.tab = 'today';
-  home.selectedDate = date;
-  home.reload();
+  home.pickDate(date);
   assert.equal(home.visibleRecords[0].done, true);
   home.openTimeline('trip');
   wire(home).change(false);
   assert.equal(day()[0].closed_at, undefined);
+  assert.equal(day()[0].completedDate, undefined);
+  assert.equal(home.listCompletion.completedDate, undefined);
   assert.equal(day()[0].done, false);
   home.tab = 'pending';
   home.reload();
@@ -245,6 +249,7 @@ test('编辑正文时左侧完成，随后保存草稿不会重开该日程，�
   assert.equal(day()[0].done, true);
   assert.ok(day()[0].closed_at);
   assert.equal(day()[0].body, '正文草稿');
+  assert.equal(day()[0].completedDate, completed);
   assert.equal(day()[0].timelineId, original.timelineId);
   assert.equal(day()[0].pageObjects, original.pageObjects);
   assert.equal(day()[0].ocr_text, original.ocr_text);
@@ -301,6 +306,7 @@ test('范围选择取消或日期非法时保留原列表，所有日期可翻�
   const { home, memory } = setup('2027-05-01');
 
   home.pickDate(date);
+  home.selectTimeline('');
   home.beginRange();
   home.pickBoundary('2027-04-30');
   home.pickBoundary('2027-04-01');

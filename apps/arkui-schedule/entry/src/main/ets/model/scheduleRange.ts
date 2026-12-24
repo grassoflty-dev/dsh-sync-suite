@@ -28,13 +28,26 @@ export function validDueDate(start: string, due: string): boolean
     (due === '' || (typeof due === 'string' && due.length === 10 && due >= start && parseDateKey(due) !== null));
 }
 
-/** 旧记录及异常截止日只属于开始日，读列表不改动原始数据。 */
+/** 只用真实完成日缩短显示范围。旧数据的版本时间和关闭时间可能都落在开始日。 */
 export function endOfSchedule(record: ScheduleRecord): string
 {
   const start: string = record.ts.slice(0, 10);
   const due: string = record.dueDate || '';
+  const completed: string = record.completedDate || '';
 
-  return due && validDueDate(start, due) ? due : start;
+  if (!due || !validDueDate(start, due))
+  {
+
+    return start;
+  }
+  if (record.done && typeof completed === 'string' && completed.length === 10 &&
+    completed < due && parseDateKey(completed) !== null)
+  {
+
+    return completed < start ? start : completed;
+  }
+
+  return due;
 }
 
 /** 以 UTC 零点表示公历日序，跨越夏令时仍然只走一个自然日。 */

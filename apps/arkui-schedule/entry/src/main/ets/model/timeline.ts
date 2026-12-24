@@ -53,6 +53,7 @@ export interface TimelineRecord {
   spaceId?: string;
   timelineId?: string;
   dueDate?: string;
+  completedDate?: string;
   id: string;
   ts: string;
   title: string;

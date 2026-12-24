@@ -14,7 +14,8 @@ const hooks = registerHooks({
 });
 const { endOfSchedule, validDueDate, schedulePage, FIRST_DATE, LAST_DATE } =
   await import('../.build/model/scheduleRange.js');
-const { parseTimelineDay } = await import('../.build/model/timeline.js');
+const { parseTimelineDay, isV1OnlyRecordField, openRecords } = await import('../.build/model/timeline.js');
+const { planUpsert } = await import('../.build/model/timelineWrite.js');
 const { buildV2RecordsText } = await import('../.build/model/exportImport.js');
 const { applyQuery, makeFilter } = await import('../.build/model/query.js');
 const start = '2028-02-28';
@@ -53,6 +54,81 @@ test('截止日含当天，不改变记录时间或把手写媒体搬到出现�
   assert.equal(validDueDate(start, '2028-02-29'), true);
   assert.equal(validDueDate(start, '2029-02-29'), false);
   assert.equal(validDueDate(start, '2027-12-31'), false);
+});
+
+test('跨日显示含完成日，提前完成保留开始日，逾期完成不延长，旧版关闭时间不等同于完成日', () =>
+{
+  const done = { ...item, done: true, closed_at: item.ts, completedDate: '2028-02-29' };
+  const page = schedulePage([done], FIRST_DATE, LAST_DATE, 0);
+
+  assert.deepEqual(page.dates, [start, '2028-02-29']);
+  assert.equal(endOfSchedule({ ...done, completedDate: '2028-02-27' }), start);
+  assert.equal(endOfSchedule({ ...done, completedDate: '2028-03-02' }), item.dueDate);
+  assert.equal(endOfSchedule({ ...done, dueDate: undefined }), start);
+  assert.equal(endOfSchedule({ ...done, done: false }), item.dueDate);
+  for (const completedDate of [undefined, '', null, '2028-02-30', '2028-02-2 ', 5, {}])
+  {
+    assert.equal(endOfSchedule({ ...done, completedDate }), item.dueDate);
+  }
+});
+
+test('写入前固定本地完成日，编辑与备份保持日期和手写，重开清除完成日并恢复未完成列表', () =>
+{
+  const initial = { ...item, spaceId: 'a'.repeat(32), extension: '保留', media: [], opened_at: item.ts };
+  const v2 = fixture(source('services/timelineWriteStore'),
+    ['toTimelineRecord', 'writtenFieldNames', 'mediaOf'], { isV1OnlyRecordField });
+  const parked = [];
+  const writer = fixture(source('services/recordWriter'), ['writeRecord', 'lineFor'], {
+    localDateKey: () => today, dateOf: ts => ts.slice(0, 10),
+    timelineWriteStore: {
+      append(record, date)
+      {
+        const next = v2.toTimelineRecord(record, latest);
+        const plan = planUpsert(date, [latest], next);
+
+        assert.equal(plan.ok, true);
+        latest = parseTimelineDay(plan.text, date).day.allRecords[0];
+      }
+    }
+  });
+  let latest = initial;
+  let today = '2028-02-29';
+  let backup;
+  let reopened;
+
+  writer.writeV2 = (op, record, apply) =>
+  {
+    parked.push(JSON.parse(writer.lineFor(op, record)));
+    apply();
+  };
+  writer.writeRecord({ ...cloneRecord(latest), done: true }, false);
+  assert.equal(parked[0].completedDate, today);
+  assert.equal(latest.completedDate, today);
+  assert.equal(latest.ts, item.ts);
+  assert.equal(latest.closed_at, item.ts);
+  today = '2028-03-03';
+  writer.writeRecord({ ...cloneRecord(latest), ts: start + 'T23:51:00-08:00', title: '更新' });
+  backup = parseTimelineDay(buildV2RecordsText(start, [latest]), start).day;
+  assert.equal(openRecords(backup, [], []).length, 0);
+  assert.equal(endOfSchedule(backup.allRecords[0]), '2028-02-29');
+  assert.equal(backup.allRecords[0].closed_at, item.ts);
+  assert.equal(backup.allRecords[0].completedDate, '2028-02-29');
+  writer.writeRecord({ ...cloneRecord(backup.allRecords[0]), done: false }, true);
+  assert.equal(Object.hasOwn(parked.at(-1), 'completedDate'), false);
+  assert.equal(Object.hasOwn(latest, 'completedDate'), false);
+  reopened = parseTimelineDay(buildV2RecordsText(start, [latest]), start).day;
+  assert.equal(openRecords(reopened, [], [])[0].id, item.id);
+  assert.equal(endOfSchedule(latest), item.dueDate);
+  for (const key of ['inkDocument', 'timelineId', 'spaceId', 'extension', 'dueDate'])
+  {
+    assert.equal(latest[key], initial[key]);
+  }
+  writer.writeRecord({ ...cloneRecord(latest), done: true }, false);
+  assert.equal(latest.completedDate, today);
+  assert.equal(endOfSchedule(latest), item.dueDate);
+  delete latest.completedDate;
+  writer.writeRecord({ ...cloneRecord(latest), title: '编辑旧记录' }, true);
+  assert.equal(latest.completedDate, undefined);
 });
 
 test('日期升序分组，重叠区间内多项保持独立，稀疏日期不补空行，作者和搜索先于展开', () =>

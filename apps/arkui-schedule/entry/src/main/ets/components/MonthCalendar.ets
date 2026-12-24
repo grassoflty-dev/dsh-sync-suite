@@ -2,6 +2,7 @@ import { DIVIDER, SPACING, TOUCH_MIN } from '../common/uiTokens';
 import { TYPE, LEADING, CORNER } from '../common/visual';
 import { formatDateKey, monthGrid, parseDateKey, shiftMonth, weekdayLabels } from '../model/calendar';
 import type { CalendarDay, CalendarMonth } from '../model/calendar';
+import type { DayMarks, MonthMarks } from '../model/calendarMarks';
 
 /** 面板最大宽度（vp）：平板/主从布局下不要把 7 列拉成一整行。 */
 const PANEL_MAX_WIDTH: number = 400;
@@ -20,6 +21,9 @@ export struct MonthCalendar {
   @Prop @Watch('onValueChange') value: string = '';
   /** 今天的日期键，由页面用 `localDateKey(new Date())` 传入（空串 = 不标今天）。 */
   @Prop todayKey: string = '';
+  @Prop @Watch('refreshGrid') markRevision: number = 0;
+  loadMarks: ((days: string[]) => MonthMarks) | null = null;
+  @State marks: MonthMarks = {};
   /** 每周首日：0 = 周日，1 = 周一（默认）。 */
   @Prop weekStart: number = 1;
   /**
@@ -69,14 +73,23 @@ export struct MonthCalendar {
   }
 
   /** 重建网格与标题（唯一的数据入口，全部走纯逻辑）。 */
-  private refreshGrid(): void {
+  private refreshGrid(): void
+  {
     const grid: CalendarMonth = monthGrid(this.viewYear, this.viewMonth, this.weekStart, this.todayKey);
-    if (grid.weeks.length === 0) {
-      this.monthTitle = '';
-      this.weeks = [];
-      return;
+    const days: string[] = [];
+
+    for (const week of grid.weeks)
+    {
+      for (const day of week)
+      {
+        if (day.dateKey)
+        {
+          days.push(day.dateKey);
+        }
+      }
     }
-    this.monthTitle = grid.title;
+    this.marks = this.loadMarks && days.length > 0 ? this.loadMarks(days) : {};
+    this.monthTitle = grid.weeks.length ? grid.title : '';
     this.weeks = grid.weeks;
   }
 
@@ -135,8 +148,11 @@ export struct MonthCalendar {
   {
     const selected = this.isSelected(day) ? '，已选中' : '';
     const today = day.isToday ? '，今天' : '';
+    const mark: DayMarks = this.markFor(day);
+    const counts: string = this.loadMarks ? '，共 ' + mark.total + ' 项，待办 ' +
+      (mark.total - mark.done) + ' 项，其中当天截止 ' + mark.due + ' 项，已完成 ' + mark.done + ' 项' : '';
 
-    return day.dateKey + today + selected;
+    return day.dateKey + today + selected + counts;
   }
 
   /**
@@ -155,7 +171,8 @@ export struct MonthCalendar {
   {
     const first = week.length > 0 ? week[0].dateKey : '';
 
-    return rowIndex.toString() + '|' + first + '|' + this.viewMonth.toString() + '|' + this.value;
+    return rowIndex.toString() + '|' + first + '|' + this.viewMonth.toString() + '|' + this.value +
+      '|' + this.markRevision.toString();
   }
 
   /** 头部切换月份，底部可返回今天。 */
@@ -229,10 +246,59 @@ export struct MonthCalendar {
     .borderRadius(CORNER.control)
   }
 
+  private markFor(day: CalendarDay): DayMarks
+  {
+
+    return this.marks[day.dateKey] ?? { colors: [], total: 0, due: 0, done: 0 };
+  }
+
+  private dotColor(kind: string): Resource
+  {
+
+    return kind === 'done' ? $r('app.color.success') :
+      (kind === 'due' ? $r('app.color.warning') : $r('app.color.brand'));
+  }
+
+  @Builder
+  MarkLine(mark: DayMarks, day: CalendarDay)
+  {
+    Row({ space: 2 })
+    {
+      ForEach(mark.colors, (kind: string) =>
+      {
+        Row()
+          .width(5)
+          .height(5)
+          .borderRadius(3)
+          .backgroundColor(this.dotColor(kind))
+      }, (kind: string, index: number): string => kind + index.toString())
+      if (mark.total > 3)
+      {
+        Text('+' + (mark.total - 3))
+          .fontSize(TYPE.meta)
+          .minFontSize(7)
+          .maxFontSize(10)
+          .maxLines(1)
+          .height(12)
+          .layoutWeight(1)
+          .fontColor($r('app.color.text_primary'))
+      }
+    }
+    .height(12)
+    .width('100%')
+    .padding({ left: 2, right: 2 })
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(6)
+    .backgroundColor(this.isSelected(day) && !mark.total ? $r('app.color.brand_solid') :
+      (day.isToday && !this.isSelected(day) ? $r('app.color.brand_soft') : $r('app.color.surface')))
+  }
+
   /** 单个日期格：高度 ≥ `TOUCH_MIN`，选中 = 品牌底反白，今天 = 品牌描边。 */
   @Builder
-  dayCell(day: CalendarDay) {
-    Column() {
+  dayCell(day: CalendarDay)
+  {
+    Column()
+    {
       Text(`${day.day}`)
         .fontSize(TYPE.label)
         .lineHeight(LEADING.label)
@@ -240,6 +306,10 @@ export struct MonthCalendar {
         .fontColor(this.dayTextColor(day))
         .textAlign(TextAlign.Center)
         .maxLines(1)
+      if (this.loadMarks)
+      {
+        this.MarkLine(this.markFor(day), day)
+      }
     }
     .layoutWeight(1)
     .height(TOUCH_MIN)

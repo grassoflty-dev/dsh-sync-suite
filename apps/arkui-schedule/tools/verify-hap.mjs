@@ -118,7 +118,8 @@ function verifySchedule()
   const code = entries.get(prefix + 'ets/modules.abc')?.toString('latin1') ?? ''
   const symbols = ['SchedulePane', 'ModeTabs', 'RecordEditorView', 'TimelineChooser',
     'timelineId', 'SummaryCard', 'SettingsZipBridge', 'GitSyncService',
-    'projectWidget', 'widget.request', 'openWidget', 'today-widget.json']
+    'projectWidget', 'widget.request', 'openWidget', 'today-widget.json', 'calendarMarks',
+    'MarkLine', 'monthMarks', 'TimelinePicker', 'activeTimelineId', 'completedDate']
   const files = ['git-bridge.js', 'isomorphic-git.js', 'jszip.min.js', 'index.html']
   const missing = symbols.filter(symbol => !code.includes(symbol))
 
@@ -166,13 +167,14 @@ function verifyTodayWidget()
 
     if (!linked || extension.type !== 'form' || !card?.updateEnabled ||
       !['2*2', '2*4'].every(size => card.supportDimensions?.includes(size)) ||
-      !code.includes('TodayWidget') || !code.includes('widgetAction'))
+      !['TodayWidget', 'widgetAction', 'dueToday', 'hasBreakdown', 'wideAgenda', 'compactAgenda']
+        .every(name => code.includes(name)))
     {
       fail('缺少鸿蒙卡片注册、双尺寸模板或编译后的点击入口')
     }
     else
     {
-      ok('鸿蒙服务卡片已注册，包含两种尺寸和点击入口')
+      ok('鸿蒙服务卡片已注册，包含小卡概览、宽卡明细和点击入口')
     }
 
     return

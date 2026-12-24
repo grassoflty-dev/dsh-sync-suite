@@ -387,11 +387,14 @@ export class TimelineWriteStore {
       out.ocr_time = record.ocr_time;
     }
     const closed: string | undefined = src.closed_at;
-    if (typeof closed === 'string' && closed.length > 0) {
+
+    if (typeof closed === 'string' && closed.length > 0)
+    {
       out.closed_at = closed;
-    } else if (record.done) {
-      // v1 没有 closed_at；勾选完成等价于关闭当前会话（§6 open 谓词只看 closed_at）。
-      out.closed_at = record.ts;
+    }
+    else if (record.done)
+    {
+      out.closed_at = existing?.closed_at?.trim() ? existing.closed_at : record.ts;
     }
     // 未知字段原样尾随：src 与 record 是同一对象，借 TimelineRecord 的声明形状逐键搬运；
     // 用显式字段名集合替代被 ArkTS 禁用的 in / hasOwnProperty.call（只枚举自有可枚举键）。
@@ -413,6 +416,10 @@ export class TimelineWriteStore {
     {
       const optional: string[] = ['closed_at', 'ocr_text', 'ocr_time', 'ai_structured', 'pageObjects'];
 
+      if (!record.done)
+      {
+        optional.push('completedDate');
+      }
       for (const key of Object.keys(existing))
       {
         if (!written.has(key) && !optional.includes(key) && !isV1OnlyRecordField(key))

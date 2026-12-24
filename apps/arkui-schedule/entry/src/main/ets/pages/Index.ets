@@ -816,7 +816,7 @@ struct Index {
     next.ts = nextTsSameDate(target.ts);
     next.done = done;
     try {
-      recordWriter.writeRecord(next);
+      recordWriter.writeRecord(next, target.done);
     } catch (error) {
       promptAction.showToast({ message: `保存失败：${describeError(error)}` });
     }

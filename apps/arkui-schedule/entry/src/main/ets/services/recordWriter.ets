@@ -21,6 +21,7 @@
  * 硬约束：本文件不写 AppStorage；旧 `devices/**` 与 `open.jsonl` 一律忽略（不读、不写、不删）；不引入新依赖。
  */
 import { widgetStore } from './widgetStore';
+import { localDateKey } from '../common/date';
 import { timelineWriteStore } from './timelineWriteStore';
 import { outboxStore } from './outboxStore';
 import { makeIntentId } from '../model/syncProtocol';
@@ -48,9 +49,19 @@ function dateOf(ts: string): string {
 }
 
 export class RecordWriter {
-  /** 保存 / 勾选完成 / 编辑 / AI 更新：唯一 v2 upsert 路径。 */
-  writeRecord(record: ScheduleRecord): void {
-    this.writeV2('upsert', record, (): void => {
+  /** 在意图入队前固定本机完成日。普通编辑和重放均不能推算或重置旧记录的完成日。 */
+  writeRecord(record: ScheduleRecord, wasDone: boolean = record.done): void
+  {
+    if (record.done && !wasDone)
+    {
+      record.completedDate = localDateKey(new Date());
+    }
+    else if (!record.done && record.completedDate !== undefined)
+    {
+      record.completedDate = undefined;
+    }
+    this.writeV2('upsert', record, (): void =>
+    {
       timelineWriteStore.append(record, dateOf(record.ts));
     });
   }

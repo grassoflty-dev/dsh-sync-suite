@@ -99,7 +99,7 @@ describe('日程面板布局与刷新', () =>
     const onShow = blockAfter(schedule.source, '\n  onPageShow(): void ');
     assert.match(onShow, /this\.consumeSavedMarker\(\)[\s\S]{0,200}this\.reload\(\)/,
       '保存返回必须先消费标记再重读列表');
-    const reload = blockAfter(schedule.source, '\n  private reload(): void ');
+    const reload = blockAfter(schedule.source, '\n  private reload(): void');
     assert.match(reload, /this\.refreshQuery\(\);/, 'reload 必须重算 derive');
     const refresh = blockAfter(schedule.source, '\n  private refreshQuery(): void ');
     assert.match(refresh, /this\.visibleRecords = applyQuery\(this\.records, filter\);/,

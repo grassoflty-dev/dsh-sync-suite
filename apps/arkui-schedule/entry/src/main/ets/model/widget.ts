@@ -8,6 +8,8 @@ interface WidgetDay
   date: string;
   total: number;
   pending: number;
+  dueToday?: number;
+  later?: number;
   rows: string[];
 }
 
@@ -65,7 +67,7 @@ export function projectWidget(records: ScheduleRecord[], spaceId: string, titles
   }
   for (let offset = -1; offset <= HORIZON; offset++)
   {
-    days.push({ date: widgetDay(now, offset), total: 0, pending: 0, rows: [] });
+    days.push({ date: widgetDay(now, offset), total: 0, pending: 0, dueToday: 0, later: 0, rows: [] });
   }
   for (const record of records)
   {
@@ -87,6 +89,14 @@ export function projectWidget(records: ScheduleRecord[], spaceId: string, titles
       if (!record.done)
       {
         day.pending++;
+        if (record.dueDate === day.date)
+        {
+          day.dueToday = (day.dueToday ?? 0) + 1;
+        }
+        else if (end > day.date)
+        {
+          day.later = (day.later ?? 0) + 1;
+        }
         if (titles && day.rows.length < MAX_ROWS)
         {
           day.rows.push(titleLine(record.title));
@@ -123,7 +133,10 @@ export function readWidget(text: string, now: number): WidgetView
     }
     for (const day of data.days)
     {
+      const dueToday: number = day.dueToday ?? -1;
+      const later: number = day.later ?? -1;
       let rows: string[] = [];
+      let result: WidgetView;
 
       if (day.date !== today)
       {
@@ -137,8 +150,16 @@ export function readWidget(text: string, now: number): WidgetView
       }
       rows = data.titles ? day.rows.slice(0, Math.min(day.pending, MAX_ROWS)) : [];
 
-      return { date: today, total: day.total, pending: day.pending, rows: rows.map(titleLine),
+      result = { date: today, total: day.total, pending: day.pending, rows: rows.map(titleLine),
         stale: false, titles: data.titles };
+      if (Number.isSafeInteger(dueToday) && Number.isSafeInteger(later) &&
+        dueToday >= 0 && later >= 0 && dueToday + later <= day.pending)
+      {
+        result.dueToday = dueToday;
+        result.later = later;
+      }
+
+      return result;
     }
   }
   catch
@@ -157,7 +178,7 @@ export function parseWidgetAction(text: string, now: number): string
     const value: WidgetAction = JSON.parse(text) as WidgetAction;
 
     if (Number.isSafeInteger(value.at) && now >= value.at - 2000 && now - value.at <= 60000 &&
-      (value.action === 'today' || value.action === 'new'))
+      (value.action === 'today' || value.action === 'new' || value.action === 'titles'))
     {
 
       return value.action;

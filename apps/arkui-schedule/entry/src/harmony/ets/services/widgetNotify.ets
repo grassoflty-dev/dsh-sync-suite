@@ -9,6 +9,7 @@ let pendingDir: string = '';
 interface CardData extends WidgetView
 {
   wide: boolean;
+  hasBreakdown: boolean;
 }
 
 /** 仅从应用私有目录读取有限长度的桌面快照，异常时清空上次展示的标题。 */
@@ -34,12 +35,27 @@ export function widgetView(filesDir: string): WidgetView
   return readWidget(text, Date.now());
 }
 
+/** 优先使用系统网格枚举，在预览或缺少枚举时才按卡片宽高比判断。 */
+export function resolvedDimension(dimension: number, width: number, height: number): number
+{
+  if (dimension === formInfo.FormDimension.Dimension_2_2 || dimension === formInfo.FormDimension.Dimension_2_4)
+  {
+
+    return dimension;
+  }
+
+  return height > 0 && width >= height * 1.5 ?
+    formInfo.FormDimension.Dimension_2_4 : formInfo.FormDimension.Dimension_2_2;
+}
+
 export function cardBinding(view: WidgetView, dimension: number): formBindingData.FormBindingData
 {
   const wide: boolean = dimension === formInfo.FormDimension.Dimension_2_4;
   const data: CardData = {
     wide: wide, date: view.date, total: view.total, pending: view.pending, stale: view.stale,
-    titles: view.titles, rows: view.titles && !view.stale ? view.rows.slice(0, wide ? 6 : 2) : []
+    hasBreakdown: !view.stale && view.dueToday !== undefined && view.later !== undefined,
+    dueToday: view.dueToday ?? 0, later: view.later ?? 0,
+    titles: view.titles && !view.stale, rows: view.titles && !view.stale ? view.rows.slice(0, wide ? 6 : 1) : []
   };
 
   return formBindingData.createFormBindingData(data);
@@ -59,8 +75,14 @@ async function sendCard(id: string, dimension: number, view: WidgetView): Promis
   }
 }
 
-export async function refreshWidget(filesDir: string, id: string): Promise<void>
+export async function refreshWidget(filesDir: string, id: string, dimension: number = 0): Promise<void>
 {
+  if (dimension === formInfo.FormDimension.Dimension_2_2 || dimension === formInfo.FormDimension.Dimension_2_4)
+  {
+    await sendCard(id, dimension, widgetView(filesDir));
+
+    return;
+  }
   try
   {
     const info: formInfo.RunningFormInfo = await formProvider.getPublishedRunningFormInfoById(id);

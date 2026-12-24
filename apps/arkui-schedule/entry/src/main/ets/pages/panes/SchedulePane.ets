@@ -120,6 +120,8 @@ import { RecordEditorView } from '../../components/RecordEditorView';
 import { RecordRow } from '../../components/RecordRow';
 import { ActionButton } from '../../components/ActionButton';
 import { MonthCalendar } from '../../components/MonthCalendar';
+import { calendarMarks } from '../../model/calendarMarks';
+import type { MonthMarks } from '../../model/calendarMarks';
 import { LoadingState } from '../../components/state/LoadingState';
 import { EmptyState } from '../../components/state/EmptyState';
 import { ErrorState } from '../../components/state/ErrorState';
@@ -161,7 +163,7 @@ function two(value: number): string {
   return value < 10 ? `0${value}` : `${value}`;
 }
 
-type HomeTab = 'today' | 'pending' | 'timeline';
+type HomeTab = 'today' | 'pending';
 
 @Component
 export struct SchedulePane {
@@ -204,9 +206,11 @@ export struct SchedulePane {
   @State showAuthors: boolean = false;
   @State tab: HomeTab = 'today';
   @State timelineId: string = '';
+  @State showTimelines: boolean = false;
   @State spaceId: string = DEFAULT_SPACE;
   @State spaces: TimelineGroup[] = [];
   @State showSpaces: boolean = false;
+  @State calendarRevision: number = 0;
   @StorageLink('widget.request') @Watch('openWidget') widgetRequest: string = '';
   @State movingId: string = '';
   @State unlinking: boolean = false;
@@ -502,8 +506,9 @@ export struct SchedulePane {
    * `records` 是该 tab 的全量，列表渲染的只是它的过滤子集，这里按全量判断即可。
    */
   private reconcileSavedRow(saved: SavedMarker): void {
-    if (this.tab === 'timeline')
+    if (this.activeTimelineId())
     {
+
       return;
     }
     if (this.tab === 'pending' && saved.done === true) {
@@ -558,50 +563,47 @@ export struct SchedulePane {
    * 读存储并刷新列表与状态文案。
    *
    * 数据流：tab 取数（`records`，tab 级全量）→ 搜索/作者过滤（`visibleRecords`）。
-   * 今日 tab = 所选日期的全部记录（已完成 + 未完成，排序不变）；未完成 tab = 跨日未完成。
+   * 全部按日期和时间线取交集，未完成跨日期和时间线，始终限定在当前空间。
    * 切 tab / 换日期只换数据源，搜索条件保留；搜索变化只重算 `visibleRecords`，不重读磁盘。
    */
-  private reload(): void {
-    if (!this.ready) {
+  private reload(): void
+  {
+    const timeline: string = this.activeTimelineId();
+
+    if (!this.ready)
+    {
+
       return;
     }
-    // 三态行只跟随唯一数据源：创建记录 / 下拉刷新 / 重试后都在这里取最新快照。
     this.syncStatus = syncStatusStore.snapshot();
-    try {
+    try
+    {
       this.spaces = timelineGroups.spaces();
-      this.groups = [];
-      if (this.tab === 'timeline')
+      try
       {
-        this.loadTimelines();
+        this.groups = timelineGroups.list(this.spaceId);
+      }
+      catch
+      {
+        this.groups = [];
+      }
+      if (this.historyView())
+      {
+        this.records = groupRecords(timelineStore.readAll(), timeline, this.spaceId);
       }
       else
       {
-        this.records = inSpace(this.tab === 'pending'
+        const rows: ScheduleRecord[] = this.tab === 'pending'
           ? this.pendingSorted()
-          : timelineStore.readCalendar(this.rangeStart || this.selectedDate, this.rangeEnd || this.selectedDate), this.spaceId);
-        if (this.records.some((record: ScheduleRecord): boolean => !!record.timelineId))
-        {
-          try
-          {
-            this.groups = timelineGroups.list(this.spaceId);
-          }
-          catch
-          {
-            this.groups = [];
-          }
-        }
-        if (this.records.length === 0)
-        {
-          this.statusText = this.emptyCopy();
-        }
-        else
-        {
-          this.statusText = this.tab === 'today'
-            ? this.todayCountText()
-            : `未完成 ${this.records.length} 条`;
-        }
+          : timelineStore.readCalendar(this.rangeStart || this.selectedDate, this.rangeEnd || this.selectedDate);
+
+        this.records = timeline ? groupRecords(rows, timeline, this.spaceId) : inSpace(rows, this.spaceId);
       }
-    } catch (error) {
+      this.statusText = this.records.length === 0 ? this.emptyCopy() :
+        (this.tab === 'today' ? this.todayCountText() : `未完成 ${this.records.length} 条`);
+    }
+    catch (error)
+    {
       this.records = [];
       this.groups = [];
       this.progress = {};
@@ -611,19 +613,32 @@ export struct SchedulePane {
     this.pruneSelection();
   }
 
+  private activeTimelineId(): string
+  {
+
+    return this.tab === 'today' ? this.timelineId : '';
+  }
+
+  /** 具名时间线的完整历史按原记录展示，每条跨日事项只出现一次。 */
+  private historyView(): boolean
+  {
+
+    return !!this.activeTimelineId() && this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE;
+  }
+
   private loadTimelines(): void
   {
-    this.groups = timelineGroups.list(this.spaceId);
-    if (this.timelineId.length === 0)
+    try
     {
-      this.records = [];
+      this.groups = timelineGroups.list(this.spaceId);
       this.progress = timelineProgress(inSpace(timelineStore.readAll(), this.spaceId));
-      this.statusText = this.groups.length.toString() + ' 条时间线 · 所有日期';
-
-      return;
+      this.renaming = false;
+      this.showTimelines = true;
     }
-    this.records = groupRecords(timelineStore.readAll(), this.timelineId, this.spaceId);
-    this.statusText = this.records.length.toString() + ' 条日程 · 按日期升序';
+    catch (error)
+    {
+      promptAction.showToast({ message: describeError(error), duration: toastMsFor(true) });
+    }
   }
 
   private spaceName(): string
@@ -711,6 +726,7 @@ export struct SchedulePane {
     this.finishPendingDelete();
     this.spaceId = id;
     this.timelineId = '';
+    this.showTimelines = false;
     this.renaming = false;
     this.groups = [];
     this.progress = {};
@@ -738,14 +754,27 @@ export struct SchedulePane {
     this.applySummary(null);
   }
 
+  private selectTimeline(id: string): void
+  {
+    this.timelineId = id;
+    this.showTimelines = false;
+    this.rangePage = 0;
+    this.showAuthors = false;
+    this.renaming = false;
+    this.reload();
+  }
+
+  /** 从事项进入完整历史。选择器内切换时间线时保留日期、关键词和作者。 */
   private openTimeline(id: string): void
   {
-    this.tab = 'timeline';
-    this.timelineId = id;
-    this.renaming = false;
+    this.tab = 'today';
+    this.queryText = '';
+    this.authorFilter = '';
+    this.rangeStart = FIRST_DATE;
+    this.rangeEnd = LAST_DATE;
     this.rangePicking = false;
     this.showDatePicker = false;
-    this.reload();
+    this.selectTimeline(id);
   }
 
   private startRename(): void
@@ -770,6 +799,7 @@ export struct SchedulePane {
       timelineGroups.rename(this.timelineId, this.newName.trim(), this.renameRevision, this.spaceId);
       recordWriter.triggerSync();
       this.renaming = false;
+      this.showTimelines = false;
       this.reload();
     }
     catch (error)
@@ -812,6 +842,11 @@ export struct SchedulePane {
       return '没有未完成的日程';
     }
 
+    if (this.activeTimelineId())
+    {
+
+      return this.historyView() ? '这条时间线还没有日程' : '这条时间线在所选日期内没有日程';
+    }
     if (this.rangeStart)
     {
 
@@ -841,10 +876,6 @@ export struct SchedulePane {
 
   /** 页头标题：只给相对标签（今天 / 未完成 / 日程），具体日期归左栏或日期条，避免同一信息出现两次。 */
   private pageTitle(): string {
-    if (this.tab === 'timeline')
-    {
-      return '时间线';
-    }
     if (this.tab === 'pending') {
       return '未完成';
     }
@@ -860,7 +891,7 @@ export struct SchedulePane {
 
   /** 页头副标题：只在有统计意义（或有错误）时显示；空态文案归列表，避免两处重复。 */
   private subtitleText(): string {
-    if (!this.ready || this.statusText.indexOf('失败') >= 0 || this.tab === 'timeline')
+    if (!this.ready || this.statusText.indexOf('失败') >= 0)
     {
       return this.statusText;
     }
@@ -1016,8 +1047,15 @@ export struct SchedulePane {
       return;
     }
     if (!action || (page && page !== 'Home' && page !== 'pages/Home') ||
-      this.paneMode === 'editor' || this.editorDirty || this.aiBusy || this.showAiPanel || this.showSpaces)
+      this.paneMode === 'editor' || this.editorDirty || this.aiBusy || this.showAiPanel ||
+      this.showSpaces || this.showTimelines)
     {
+
+      return;
+    }
+    if (action === 'titles')
+    {
+      this.openSpaces('');
 
       return;
     }
@@ -1042,7 +1080,7 @@ export struct SchedulePane {
       'id': '',
       'date': this.selectedDate,
       'spaceId': this.spaceId,
-      'timelineId': this.tab === 'timeline' ? this.timelineId : ''
+      'timelineId': this.activeTimelineId()
     };
 
     router.pushUrl({ url: 'pages/Edit', params: params }).catch((error: Error) => {
@@ -1107,7 +1145,7 @@ export struct SchedulePane {
       return;
     }
     this.guardEditor(() => {
-      this.editorTimelineId = this.tab === 'timeline' ? this.timelineId : '';
+      this.editorTimelineId = this.activeTimelineId();
       this.editorSession += 1;
       this.editorRecordId = '';
       this.editorDirty = false;
@@ -1363,8 +1401,8 @@ export struct SchedulePane {
     next.done = done;
     try
     {
-      recordWriter.writeRecord(next);
-      this.listCompletion = { id: id, done: done, ts: next.ts };
+      recordWriter.writeRecord(next, target.done);
+      this.listCompletion = { id: id, done: done, ts: next.ts, completedDate: next.completedDate };
     }
     catch (error)
     {
@@ -1375,6 +1413,28 @@ export struct SchedulePane {
   }
 
   // ------------------------------------------------------------------ 搜索 / 筛选
+
+  /** 月历独立读取正在显示的日期范围，列表分页不会截断标记。 */
+  private monthMarks(days: string[]): MonthMarks
+  {
+    if (!this.ready || !days.length)
+    {
+
+      return {};
+    }
+    try
+    {
+      const rows: ScheduleRecord[] = timelineStore.readCalendar(days[0], days[days.length - 1]);
+
+      return calendarMarks(days, rows, this.spaceId, this.activeTimelineId(),
+        this.tab === 'pending', this.currentFilter());
+    }
+    catch
+    {
+
+      return {};
+    }
+  }
 
   /** 当前筛选条件（搜索框 + 作者 → 纯逻辑层 filter；状态恒为 all，完成状态不做筛选）。 */
   private currentFilter(): QueryFilter {
@@ -1390,18 +1450,19 @@ export struct SchedulePane {
    * 否则会出现「筛选条件看得见、列表却永远为空」的怪异状态。
    */
   private refreshQuery(): void {
-    let filter: QueryFilter = this.tab === 'timeline' ? makeFilter('', 'all', '') : this.currentFilter();
+    let filter: QueryFilter = this.currentFilter();
 
     this.authorChips = authorsOf(this.records);
-    if (this.tab !== 'timeline' && this.authorFilter.length > 0 &&
+    if (this.authorFilter.length > 0 &&
       this.authorChips.indexOf(this.authorFilter) < 0)
     {
       this.authorFilter = '';
       filter = this.currentFilter();
     }
     this.visibleRecords = applyQuery(this.records, filter);
+    this.calendarRevision++;
     this.matchCount = this.visibleRecords.length;
-    if (this.tab === 'today' && this.rangeStart)
+    if (this.tab === 'today' && this.rangeStart && !this.historyView())
     {
       const page: SchedulePage = schedulePage(this.visibleRecords, this.rangeStart, this.rangeEnd, this.rangePage);
 
@@ -1417,7 +1478,7 @@ export struct SchedulePane {
     }
     this.referenceDay = localDateKey(new Date());
     this.listDays = daySections(this.visibleRecords, this.rangeDates,
-      this.tab === 'timeline' ? [] : this.groups, this.referenceDay, this.rangePages > 1);
+      this.historyView() ? [] : this.groups, this.referenceDay, this.rangePages > 1);
     this.hasSearchWord = hasKeyword(filter);
     this.hasActiveFilter = isFilterActive(filter);
   }
@@ -1783,6 +1844,8 @@ export struct SchedulePane {
         .fontColor($r('app.color.text_primary'))
     }
     MonthCalendar({
+      markRevision: this.calendarRevision,
+      loadMarks: (days: string[]): MonthMarks => this.monthMarks(days),
       value: this.pickingEnd ? this.draftTo : this.draftFrom,
       todayKey: localDateKey(new Date()),
       onPick: (dateKey: string): void => this.pickBoundary(dateKey),
@@ -1862,7 +1925,6 @@ export struct SchedulePane {
           })
           if (!this.showDatePicker)
           {
-            this.scopeButton('范围', (): void => this.beginRange())
             Button('‹')
               .width(TOUCH_MIN)
               .height(TOUCH_MIN)
@@ -1899,9 +1961,40 @@ export struct SchedulePane {
         .width('100%')
         .alignItems(VerticalAlign.Center)
       }
+      if (!this.showDatePicker)
+      {
+        Row({ space: SPACING.xs })
+        {
+          Text((this.timelineId ? timelineLabel(this.groups, this.timelineId) : '全部时间线') + ' ▾')
+            .layoutWeight(1)
+            .height(TOUCH_MIN)
+            .fontSize(TYPE.label)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .padding({ left: SPACING.sm, right: SPACING.sm })
+            .backgroundColor(this.timelineId ? $r('app.color.brand_soft') : $r('app.color.section_fill'))
+            .borderRadius(CORNER.control)
+            .accessibilityText('筛选时间线，' + (this.timelineId ? timelineLabel(this.groups, this.timelineId) : '全部时间线'))
+            .focusable(true)
+            .onClick(() => this.loadTimelines())
+          if (!this.rangeStart || (this.rangeStart === FIRST_DATE && this.rangeEnd === LAST_DATE))
+          {
+            this.scopeButton('范围', (): void => this.beginRange())
+          }
+          if (this.rangeStart !== FIRST_DATE || this.rangeEnd !== LAST_DATE)
+          {
+            this.scopeButton('所有日期', (): void => this.applyRange(true))
+          }
+        }
+        .width('100%')
+      }
       if (this.showDatePicker && !this.rangePicking)
       {
         MonthCalendar({
+          markRevision: this.calendarRevision,
+          loadMarks: (days: string[]): MonthMarks => this.monthMarks(days),
           value: this.selectedDate,
           todayKey: localDateKey(new Date()),
           onPick: (dateKey: string): void => { this.pickDate(dateKey); },
@@ -1917,60 +2010,90 @@ export struct SchedulePane {
   }
 
   @Builder
-  TimelineHeader()
+  TimelinePicker()
   {
-    Row({ space: SPACING.xs })
+    Column({ space: SPACING.sm })
     {
-      if (this.renaming)
+      Row({ space: SPACING.xs })
       {
-        TextInput({ text: this.newName, placeholder: '时间线名称' })
-          .layoutWeight(1)
-          .height(TOUCH_MIN)
-          .fontSize(FONT.body)
-          .fontColor($r('app.color.text_primary'))
-          .backgroundColor($r('app.color.control_fill'))
-          .onChange((name: string): void =>
-          {
-            this.newName = name;
-          })
-        ActionButton({
-          label: '保存',
-          actionEnabled: this.newName.trim().length > 0,
-          disabledReason: '请先输入时间线名称',
-          onTap: (): void => this.renameTimeline()
-        })
-        ActionButton({
-          label: '取消',
-          variant: 'ghost',
-          onTap: (): void =>
-          {
-            this.renaming = false;
-          }
-        })
-      }
-      else
-      {
-        ActionButton({
-          label: '‹ 列表',
-          variant: 'ghost',
-          onTap: (): void => this.openTimeline('')
-        })
-        Text(timelineLabel(this.groups, this.timelineId))
+        Text('选择时间线')
           .layoutWeight(1)
           .fontSize(TYPE.section)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        ActionButton({
-          label: '重命名',
-          variant: 'ghost',
-          onTap: (): void => this.startRename()
+        this.scopeButton('关闭', (): void =>
+        {
+          this.showTimelines = false;
         })
       }
+      .width('100%')
+      if (this.renaming)
+      {
+        Row({ space: SPACING.xs })
+        {
+          TextInput({ text: this.newName, placeholder: '时间线名称' })
+            .layoutWeight(1)
+            .height(TOUCH_MIN)
+            .fontSize(FONT.body)
+            .fontColor($r('app.color.text_primary'))
+            .backgroundColor($r('app.color.control_fill'))
+            .onChange((name: string): void =>
+            {
+              this.newName = name;
+            })
+          ActionButton({
+            label: '保存',
+            actionEnabled: this.newName.trim().length > 0,
+            disabledReason: '请先输入时间线名称',
+            onTap: (): void => this.renameTimeline()
+          })
+          this.scopeButton('取消', (): void =>
+          {
+            this.renaming = false;
+          })
+        }
+        .width('100%')
+      }
+      else
+      {
+        Row({ space: SPACING.sm })
+        {
+          this.scopeButton(this.timelineId ? '全部时间线' : '✓ 全部时间线', (): void => this.selectTimeline(''))
+          if (this.timelineId)
+          {
+            Text(timelineLabel(this.groups, this.timelineId))
+              .layoutWeight(1)
+              .fontSize(TYPE.label)
+              .fontColor($r('app.color.text_primary'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            this.scopeButton('重命名', (): void => this.startRename())
+          }
+        }
+        .width('100%')
+        Text('下方统计包含所有日期，选择后按当前日期筛选。')
+          .fontSize(TYPE.meta)
+          .fontColor($r('app.color.text_secondary'))
+        Column()
+        {
+          TimelineChooser({
+            spaceId: this.spaceId,
+            groups: this.groups,
+            overview: true,
+            progress: this.progress,
+            selectedId: this.timelineId,
+            onSelect: (id: string): void => this.selectTimeline(id)
+          })
+        }
+        .width('100%')
+        .layoutWeight(1)
+      }
     }
-    .width('100%')
-    .padding(SPACING.sm)
+    .width('92%')
+    .height(this.renaming ? 'auto' : '80%')
+    .constraintSize({ maxWidth: 520, maxHeight: 640 })
+    .alignItems(HorizontalAlign.Start)
+    .padding(SPACING.md)
     .backgroundColor($r('app.color.surface'))
     .border({ width: DIVIDER, color: $r('app.color.section_stroke') })
     .borderRadius(CORNER.panel)
@@ -1991,12 +2114,7 @@ export struct SchedulePane {
     this.showAuthors = false;
     this.showDatePicker = false;
     this.rangePicking = false;
-    if (destination === 'timeline')
-    {
-      this.openTimeline('');
-
-      return;
-    }
+    this.showTimelines = false;
     this.tab = destination;
     this.reload();
     if (destination === 'today')
@@ -2033,7 +2151,7 @@ export struct SchedulePane {
       .borderRadius(SPACING.xs)
       .border({ width: 2, color: this.symbolColor(destination) })
     }
-    else if (destination === 'pending')
+    else
     {
       Column()
       {
@@ -2053,28 +2171,6 @@ export struct SchedulePane {
       .borderRadius(CORNER.pill)
       .border({ width: 2, color: this.symbolColor(destination) })
     }
-    else
-    {
-      Column({ space: SPACING.xs })
-      {
-        ForEach([0, 1, 2], (index: number) =>
-        {
-          Row({ space: SPACING.xs })
-          {
-            Row()
-              .width(SPACING.xs)
-              .height(SPACING.xs)
-              .borderRadius(SPACING.xs)
-              .backgroundColor(this.symbolColor(destination))
-            Row()
-              .width(index === 1 ? SPACING.sm : SPACING.md)
-              .height(2)
-              .backgroundColor(this.symbolColor(destination))
-          }
-        }, (index: number): string => destination + index.toString())
-      }
-      .alignItems(HorizontalAlign.Start)
-    }
   }
 
   @Builder
@@ -2082,7 +2178,10 @@ export struct SchedulePane {
   {
     Column({ space: SPACING.xs })
     {
-      this.MenuSymbol(destination)
+      if (this.bottomNavigation() || this.railVisible())
+      {
+        this.MenuSymbol(destination)
+      }
       Text(label)
         .fontSize(TYPE.label)
         .lineHeight(LEADING.label)
@@ -2091,6 +2190,8 @@ export struct SchedulePane {
         .maxLines(1)
     }
     .width('100%')
+    .constraintSize({ minHeight: TOUCH_MIN })
+    .justifyContent(FlexAlign.Center)
     .padding({ top: SPACING.sm, bottom: SPACING.sm })
     .borderRadius(CORNER.control)
     .backgroundColor(this.tab === destination ? $r('app.color.brand_soft') : $r('app.color.surface'))
@@ -2115,11 +2216,6 @@ export struct SchedulePane {
         this.Destination('pending', '未完成', '所有日期')
       }
       .layoutWeight(1)
-      Column()
-      {
-        this.Destination('timeline', '时间线', '所有日期')
-      }
-      .layoutWeight(1)
     }
     .width('100%')
     .padding(SPACING.xs)
@@ -2135,7 +2231,6 @@ export struct SchedulePane {
     {
       this.Destination('today', '全部', '所选日期')
       this.Destination('pending', '未完成', '所有日期')
-      this.Destination('timeline', '时间线', '所有日期')
     }
     .width(NAV_RAIL_WIDTH)
     .height('100%')
@@ -2156,7 +2251,7 @@ export struct SchedulePane {
       .backgroundColor($r('app.color.brand_solid'))
       .fontColor($r('app.color.text_inverse'))
       .borderRadius(CORNER.control)
-      .accessibilityText(this.tab === 'timeline' ? '在当前时间线新建日程' : '新建日程')
+      .accessibilityText(this.activeTimelineId() ? '在当前时间线新建日程' : '新建日程')
       .onClick(() => this.onNewTap())
   }
 
@@ -2476,28 +2571,19 @@ export struct SchedulePane {
         .fontColor($r('app.color.text_secondary'))
         .constraintSize({ maxWidth: '40%' })
         .maxLines(2)
-      if (this.tab !== 'timeline')
-      {
-        Text('›')
-          .fontSize(TYPE.heading)
-          .fontColor($r('app.color.brand'))
-          .accessibilityLevel('no')
-      }
+      Text('›')
+        .fontSize(TYPE.heading)
+        .fontColor($r('app.color.brand'))
+        .accessibilityLevel('no')
     }
     .width('100%')
-    .constraintSize({ minHeight: this.tab === 'timeline' ? LEADING.label + SPACING.sm : TOUCH_MIN })
+    .constraintSize({ minHeight: TOUCH_MIN })
     .padding({ left: SPACING.md, right: SPACING.md, top: SPACING.xs, bottom: SPACING.xs })
     .backgroundColor(section.day === this.referenceDay ? $r('app.color.brand_soft') : $r('app.color.section_fill'))
     .accessibilityGroup(true)
-    .accessibilityText(section.label + '，' + section.summary + (this.tab === 'timeline' ? '' : '，查看当天'))
-    .focusable(this.tab !== 'timeline')
-    .onClick(() =>
-    {
-      if (this.tab !== 'timeline')
-      {
-        this.pickDate(section.day);
-      }
-    })
+    .accessibilityText(section.label + '，' + section.summary + '，查看当天')
+    .focusable(true)
+    .onClick(() => this.pickDate(section.day))
   }
 
   /** 列表行（两条断点共用；行自带 1vp 分割线，所以 List space 为 0）。 */
@@ -2512,7 +2598,7 @@ export struct SchedulePane {
           {
             Column()
             {
-              if ((this.tab !== 'today' || this.rangeDates.length > 0) && this.listDays[index]?.label)
+              if ((this.tab === 'pending' || this.rangeStart) && this.listDays[index]?.label)
               {
                 this.DayHeader(this.listDays[index])
               }
@@ -2583,7 +2669,7 @@ export struct SchedulePane {
         .justifyContent(FlexAlign.Center)
         .backgroundColor($r('app.color.brand_soft'))
         .borderRadius(CORNER.pill)
-        Text(this.tab === 'timeline' ? '这条时间线还没有日程' : this.emptyCopy())
+        Text(this.emptyCopy())
           .fontSize(TYPE.section)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
@@ -2605,16 +2691,6 @@ export struct SchedulePane {
     {
       this.TabEmpty()
     }
-    else if (this.tab === 'timeline' && this.timelineId.length === 0)
-    {
-      TimelineChooser({
-        spaceId: this.spaceId,
-        groups: this.groups,
-        overview: true,
-        progress: this.progress,
-        onSelect: (id: string): void => this.openTimeline(id)
-      })
-    }
     else if (this.visibleRecords.length > 0)
     {
       Column()
@@ -2622,7 +2698,8 @@ export struct SchedulePane {
         ForEach([this.rangePage], (page: number) =>
         {
           this.ListRows()
-        }, (page: number): string => this.spaceId + '|' + this.spaces.length + '|' + this.tab + '|' + this.rangeStart + '|' + this.rangeEnd + '|' + page.toString())
+        }, (page: number): string => this.spaceId + '|' + this.spaces.length + '|' + this.tab + '|' +
+          this.activeTimelineId() + '|' + this.rangeStart + '|' + this.rangeEnd + '|' + page.toString())
         if (this.rangePages > 1)
         {
           Row({ space: SPACING.sm })
@@ -2775,13 +2852,9 @@ export struct SchedulePane {
             {
               this.DateBlock()
             }
-            if (this.tab !== 'timeline' && !this.showDatePicker)
+            if (!this.showDatePicker)
             {
               this.SearchFilterBar()
-            }
-            else if (this.tab === 'timeline' && this.timelineId.length > 0)
-            {
-              this.TimelineHeader()
             }
             if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)
             {
@@ -2811,10 +2884,7 @@ export struct SchedulePane {
           Row({ space: SPACING.sm })
           {
             this.SyncStatusRow()
-            if (this.tab !== 'timeline' || this.timelineId.length > 0)
-            {
-              this.PrimaryAction()
-            }
+            this.PrimaryAction()
           }
           .width('100%')
           .padding(SPACING.sm)
@@ -2862,13 +2932,9 @@ export struct SchedulePane {
             {
               this.DateBlock()
             }
-            if (this.tab !== 'timeline' && !this.showDatePicker)
+            if (!this.showDatePicker)
             {
               this.SearchFilterBar()
-            }
-            else if (this.tab === 'timeline' && this.timelineId.length > 0)
-            {
-              this.TimelineHeader()
             }
             if (this.tab === 'today' && !this.showDatePicker && !this.rangeStart && this.records.length > 0)
             {
@@ -2898,10 +2964,7 @@ export struct SchedulePane {
           Row({ space: SPACING.sm })
           {
             this.SyncStatusRow()
-            if (this.tab !== 'timeline' || this.timelineId.length > 0)
-            {
-              this.PrimaryAction()
-            }
+            this.PrimaryAction()
           }
           .width('100%')
           .padding(SPACING.sm)
@@ -3204,6 +3267,18 @@ export struct SchedulePane {
         }
       }
 
+      if (this.showTimelines)
+      {
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor($r('app.color.scrim'))
+          .onClick(() =>
+          {
+            this.showTimelines = false;
+          })
+        this.TimelinePicker()
+      }
       if (this.showSpaces)
       {
         Column()

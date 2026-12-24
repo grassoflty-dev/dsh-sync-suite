@@ -41,12 +41,12 @@ test('卡片只计当前空间和当天，截止日展示一次，默认缓存�
   const own = projectWidget(records, DEFAULT_SPACE, true, now);
   const next = readWidget(JSON.stringify(own), now + 180000);
 
-  assert.deepEqual(view, { date: today, total: 2, pending: 1, rows: [], titles: false, stale: false });
+  assert.deepEqual(view, { date: today, total: 2, pending: 1, dueToday: 1, later: 0, rows: [], titles: false, stale: false });
   assert.doesNotMatch(text, /synthetic-id|会议|下月|识别原文|原始笔迹|测试正文|测试作者|附件|异空间|单日事项|已处理/);
   assert.equal(own.days.length, 32);
   assert.deepEqual(readWidget(JSON.stringify(own), now).rows, ['跨日 会议']);
   assert.doesNotMatch(JSON.stringify(own), /synthetic-id|测试正文|已处理|异空间|识别原文|原始笔迹|测试作者|附件/);
-  assert.deepEqual(next, { date: '2028-03-01', total: 1, pending: 1, rows: ['下月'], titles: true, stale: false });
+  assert.deepEqual(next, { date: '2028-03-01', total: 1, pending: 1, dueToday: 0, later: 0, rows: ['下月'], titles: true, stale: false });
   assert.deepEqual(readWidget(JSON.stringify(projectWidget(records, work, true, now)), now).rows, ['异空间']);
   assert.throws(() => projectWidget(records, '../bad', true, now));
 });
@@ -85,12 +85,12 @@ test('显示上限、标题净化、空日和过期状态互不混淆，跨月�
 test('卡片入口在现有空间切回今天，新增只打开编辑器，保留编辑中和手写中的内容', () =>
 {
   const router = { getState: () => ({ name: 'Home' }) };
-  const home = fixture(source('pages/panes/SchedulePane'), ['openWidget', 'pickDate', 'onNewTap'],
-    { router, parseWidgetAction, localDateKey: () => today });
+  const home = fixture(source('pages/panes/SchedulePane'), ['openWidget', 'openSpaces', 'pickDate', 'onNewTap', 'activeTimelineId'],
+    { router, parseWidgetAction, localDateKey: () => today, timelineGroups: { spaces: () => [{ id: work }] } });
   const action = value => JSON.stringify({ action: value, at: Date.now(), spaceId: DEFAULT_SPACE });
 
   Object.assign(home, {
-    widgetRequest: action('today'), tab: 'timeline', selectedDate: '2028-01-01', timelineId: 'prior',
+    widgetRequest: action('today'), tab: 'pending', selectedDate: '2028-01-01', timelineId: 'prior',
     rangeStart: '2028-01-01', rangeEnd: '2028-03-31', queryText: '旧搜索', authorFilter: '旧作者',
     spaceId: work, spaces: [{ id: work }], masterDetail: true, editorSession: 0, paneTick: 4, reads: 0,
     guardEditor: callback => callback(),
@@ -109,6 +109,10 @@ test('卡片入口在现有空间切回今天，新增只打开编辑器，保�
   assert.equal(home.rangeStart + home.rangeEnd + home.timelineId + home.queryText + home.authorFilter, '');
   assert.equal(home.spaceId, work);
   assert.equal(home.reads, 1);
+  home.widgetRequest = action('titles');
+  home.openWidget();
+  assert.equal(home.showSpaces, true);
+  home.showSpaces = false;
   home.widgetRequest = action('new');
   home.openWidget();
   home.openWidget();
@@ -190,7 +194,7 @@ test('鸿蒙卡片按 2×2 / 2×4 投放不同数量的标题，过期状态不�
   const view = { date: today, total: 8, pending: 7, rows: ['一', '二', '三', '四', '五', '六'], titles: true };
 
   assert.deepEqual(configs.forms[0].supportDimensions, ['2*2', '2*4']);
-  assert.equal(bind(view, 2).rows.length, 2);
+  assert.equal(bind(view, 2).rows.length, 1);
   assert.equal(bind(view, 3).rows.length, 6);
   assert.equal(bind({ ...view, stale: true }, 3).rows.length, 0);
   assert.equal(bind({ ...view, titles: false }, 3).rows.length, 0);
@@ -214,4 +218,141 @@ test('Android 注册双轴桌面组件，系统尺寸变化、日期切换、私
   assert.match(provider, /FileObserver\.MOVED_TO/);
   assert.match(source('services/recordWriter'), /widgetStore\.request/);
   assert.match(source('services/syncProtocolStore'), /widgetStore\.request/);
+});
+
+/** 复用卡片构建器的分支、循环、文字和点击逻辑；布局修饰器由无界面替身接收。 */
+function renderCard(data)
+{
+  const sourceCode = file(harmony + 'ets/widget/pages/TodayWidget.ets');
+  const body = sourceCode.slice(sourceCode.indexOf('struct TodayWidget')).replace('struct ', 'class ')
+    .replace(/@LocalStorageProp\('[^']+'\) /g, '').replace(/@Builder/g, '')
+    .replace(/}\s*\n(\s*)\./g, '}\n$1container.');
+  const code = ts.transpile(body, { target: ts.ScriptTarget.ES2021 });
+  const labels = [];
+  const clicks = new Map();
+  const actions = [];
+  const enums = {};
+  const chain = label =>
+  {
+    const node = new Proxy({}, {
+      get(_target, method)
+      {
+
+        return value =>
+        {
+          if (method === 'onClick')
+          {
+            clicks.set(label, value);
+          }
+
+          return node;
+        };
+      }
+    });
+
+    return node;
+  };
+  const component = runInNewContext(code + '\nnew TodayWidget()', {
+    Text(label)
+    {
+      labels.push(label);
+
+      return chain(label);
+    },
+    Row: () => chain(''), Column: () => chain(''), Stack: () => chain(''),
+    Progress: () => chain(''), container: chain('card'), ProgressType: enums,
+    ForEach: (items, render) => items.forEach(render),
+    FontWeight: enums, HorizontalAlign: enums, FONT: enums, FlexAlign: enums, Alignment: enums,
+    TextAlign: enums, TextOverflow: enums, $r: key => key,
+    postCardAction: (_view, request) => actions.push(request.params.widgetAction)
+  });
+
+  Object.assign(component, data);
+  component.build();
+
+  return { labels, clicks, actions };
+}
+
+function forms(records, titles)
+{
+  const service = file(harmony + 'ets/services/widgetNotify.ets');
+  const extension = file(harmony + 'ets/widget/TodayFormAbility.ets');
+  const body = (service + '\n' + extension).replace(/^import .*$/gm, '').replace(/export (default )?/g, '');
+  const code = ts.transpile(body, { target: ts.ScriptTarget.ES2021 });
+  const state = { text: JSON.stringify(projectWidget(records, DEFAULT_SPACE, titles, now)), sent: new Map() };
+  const env = {
+    Date: { now: () => now }, readWidget, FormExtensionAbility: class {},
+    fs: { statSync: () => ({ size: state.text.length }), readTextSync: () => state.text },
+    formBindingData: { createFormBindingData: data => JSON.parse(JSON.stringify(data)) },
+    formInfo: {
+      FormDimension: { Dimension_2_2: 2, Dimension_2_4: 3 },
+      FormParam: { DIMENSION_KEY: 'dimension', WIDTH_KEY: 'width', HEIGHT_KEY: 'height' }
+    },
+    formProvider: {
+      getPublishedRunningFormInfos: async () => [2, 3].map(dimension =>
+        ({ formId: String(dimension), dimension, formName: 'TodayWidget', moduleName: 'entry' })),
+      updateForm: async (id, data) => state.sent.set(id, data)
+    }
+  };
+  const api = runInNewContext(code + '\n({ ability: new TodayFormAbility(), notifyWidgets })', env);
+
+  api.ability.context = { filesDir: 'local' };
+
+  return { ...api, state };
+}
+
+test('两条待办时小卡概览和宽卡分类不同，标题设置不自动授权，刷新后两行均可见', async () =>
+{
+  const items = [record, { ...record, id: 'other', title: '确认计划', dueDate: '2028-03-02' }];
+  const { ability, state, notifyWidgets } = forms(items, false);
+  const small = renderCard(ability.onAddForm({ parameters: { dimension: 2 } }));
+  const large = renderCard(ability.onAddForm({ parameters: { dimension: '3' } }));
+
+  assert.ok(small.labels.includes('待办 2'));
+  assert.ok(!small.labels.includes('今天截止'));
+  assert.ok(large.labels.includes('今天截止'));
+  assert.deepEqual(large.labels.slice(3, 9), ['今天截止', '1', '以后截止', '1', '无截止日期', '0']);
+  assert.doesNotMatch(large.labels.join(''), /会议|计划/);
+  large.clicks.get('标题设置')();
+  large.clicks.get('card')();
+  large.clicks.get('＋')();
+  assert.deepEqual(large.actions, ['titles', 'today', 'new']);
+  assert.equal(JSON.parse(state.text).titles, false);
+  state.text = JSON.stringify(projectWidget(items, DEFAULT_SPACE, true, now));
+  notifyWidgets('local');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(state.sent.get('2').rows, ['跨日 会议']);
+  assert.deepEqual(state.sent.get('3').rows, ['跨日 会议', '确认计划']);
+  assert.ok(renderCard(state.sent.get('3')).labels.includes('确认计划'));
+  assert.ok(!renderCard(state.sent.get('2')).labels.includes('确认计划'));
+  state.text = JSON.stringify(projectWidget(items, DEFAULT_SPACE, false, now));
+  notifyWidgets('local');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(state.sent.get('3').rows, []);
+  assert.equal(state.sent.get('3').titles, false);
+});
+
+test('尺寸变更采用系统的新枚举，缺失时按宽高比适配，旧缓存和过期日不虚构分类', () =>
+{
+  const { ability, state } = forms(records, false);
+  const view = () => ability.onAddForm({ parameters: { width: 320, height: 150 } });
+  const cache = JSON.parse(state.text);
+
+  assert.equal(view().wide, true);
+  ability.onSizeChanged('a', 2, { width: 320, height: 150 });
+  assert.equal(state.sent.get('a').wide, false);
+  ability.onSizeChanged('a', 3, { width: 160, height: 150 });
+  assert.equal(state.sent.get('a').wide, true);
+  delete cache.days[1].dueToday;
+  state.text = JSON.stringify(cache);
+  assert.ok(renderCard(view()).labels.includes('打开日程更新分类'));
+  cache.days[1].dueToday = 10;
+  state.text = JSON.stringify(cache);
+  assert.equal(view().hasBreakdown, false);
+  state.text = '{"version":1}';
+  assert.ok(renderCard(view()).labels.includes('打开日程更新'));
+  state.text = JSON.stringify(projectWidget([], DEFAULT_SPACE, false, now));
+  assert.match(renderCard(view()).labels.join(''), /今天暂无日程/);
+  state.text = JSON.stringify(projectWidget([{ ...record, done: true }], DEFAULT_SPACE, true, now));
+  assert.ok(renderCard(view()).labels.includes('今天已全部完成'));
 });

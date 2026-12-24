@@ -42,7 +42,8 @@ function setup()
   };
   const home = fixture(pane, ['reload', 'switchSpace', 'chooseSpace', 'spaceName', 'loadTimelines',
     'openSpaces', 'findRecordById', 'currentFilter', 'refreshQuery', 'pendingSorted', 'todayCountText',
-    'pruneSelection', 'emptyCopy', 'openTimeline', 'toggleDone'], {
+    'pruneSelection', 'emptyCopy', 'openTimeline', 'toggleDone', 'selectTimeline', 'activeTimelineId',
+    'historyView', 'changeDestination', 'onQueryTextChange', 'pickAuthor', 'pickDate', 'resetFilters'], {
     ...scope, ...agenda, ...query, ...range, spaceOf, groupRecords, DEFAULT_SPACE, timelineStore,
     nextTsSameDate: () => ts.replace('09:30', '09:31'),
     timelineGroups: { spaces: () => spaces, list: id => scope.inSpace(groups, id) },
@@ -83,13 +84,56 @@ test('首页按空间过滤后再分日、筛选和统计，同名时间线互�
   home.tab = 'pending';
   home.reload();
   assert.deepEqual(home.visibleRecords, [other]);
-  home.openTimeline('');
+  home.changeDestination('today');
+  home.loadTimelines();
   assert.deepEqual(Object.keys(home.progress), ['y']);
   home.openTimeline('y');
   assert.deepEqual(home.visibleRecords, [other]);
   home.chooseSpace(DEFAULT_SPACE);
   assert.equal(home.timelineId, '');
+  assert.equal(home.showTimelines, false);
+  home.loadTimelines();
   assert.deepEqual(Object.keys(home.progress), ['x']);
+});
+
+test('时间线与范围、作者和搜索取交集，空时间线可选，未完成不受时间线影响', () =>
+{
+  const { home, rows } = setup();
+  const free = { ...old, id: 'free', timelineId: '', author: '乙' };
+  const closed = { ...old, id: 'done', done: true, author: '丙', title: '归档', body: '' };
+
+  rows.push(free);
+  home.selectTimeline('x');
+  assert.deepEqual(home.rangeDates, [date, '2028-02-29', '2028-03-01']);
+  assert.ok(home.visibleRecords.every(item => item === old));
+  home.changeDestination('pending');
+  assert.equal(home.activeTimelineId(), '');
+  assert.deepEqual(home.visibleRecords, [old, free]);
+  home.changeDestination('today');
+  assert.equal(home.activeTimelineId(), 'x');
+  home.selectTimeline('');
+  assert.equal(home.visibleRecords.length, 6);
+  home.selectTimeline('empty');
+  assert.equal(home.visibleRecords.length, 0);
+  assert.equal(home.activeTimelineId(), 'empty');
+  home.selectTimeline('x');
+  home.onQueryTextChange('旧正文');
+  home.pickAuthor('甲');
+  rows.push(closed);
+  home.openTimeline('x');
+  assert.equal(home.historyView(), true);
+  assert.equal(home.authorFilter + home.queryText, '');
+  assert.deepEqual(home.visibleRecords.map(row => row.id), ['done', 'legacy']);
+  home.onQueryTextChange('归档');
+  assert.deepEqual(home.visibleRecords, [closed]);
+  home.resetFilters();
+  home.pickAuthor('甲');
+  assert.deepEqual(home.visibleRecords, [old]);
+  home.pickDate(date);
+  assert.equal(home.historyView(), false);
+  assert.equal(home.authorFilter, '甲');
+  assert.equal(home.activeTimelineId(), 'x');
+  assert.deepEqual(home.visibleRecords, [old]);
 });
 
 test('移动一条跨日手写日程只改变归属、时间线和修订时间，旧列表不能覆盖新空间', () =>
