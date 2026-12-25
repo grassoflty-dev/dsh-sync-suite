@@ -12,7 +12,8 @@ const dir = join(base, basename(archive, '.zip'))
 const work = join(base, 'work')
 const repo = join(base, 'fixture.git')
 const plugin = join(dir, 'packages/codex-schedule')
-const env = { ...process.env, SCHEDULE_GIT_URL: repo, GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_NOSYSTEM: '1' }
+const env = { ...process.env, APPDATA: join(base, 'roaming'), LOCALAPPDATA: join(base, 'local'),
+  SCHEDULE_GIT_URL: repo, GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_NOSYSTEM: '1' }
 const options = { cwd: base, env, windowsHide: true, encoding: 'utf8', timeout: 90000 }
 const framework = join(process.env.WINDIR, 'Microsoft.NET/Framework64/v4.0.30319')
 const refs = ['PresentationFramework', 'PresentationCore', 'WindowsBase']
@@ -69,6 +70,7 @@ async function fixture()
 assert.doesNotMatch(files, /dsh|\.schedule-git|node_modules/i)
 execFileSync('tar.exe', ['-xf', archive], options)
 assert.deepEqual(readFileSync(join(dir, 'Schedule.exe')), readFileSync(join(plugin, 'Schedule.exe')))
+assert.equal(JSON.parse(readFileSync(join(plugin, 'hooks/hooks.json'), 'utf8')).hooks.SessionStart.length, 1)
 const date = await fixture()
 const before = git('-C', repo, 'rev-parse', 'main')
 const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'schedule_list', arguments: { date } } }

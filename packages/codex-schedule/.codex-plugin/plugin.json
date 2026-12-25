@@ -1,13 +1,13 @@
 {
   "name": "git-schedule",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "查看、新建和编辑与平板同步的 Git 日程和时间线。",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "日程",
     "shortDescription": "通过私有 Git 仓库与平板共享日程",
-    "longDescription": "Windows 发行包可双击 Schedule.exe 查看日程。首次使用时，在 Codex 选择日程插件并发送「打开日程配置」，在弹出的本机窗口中保存 Gitee 仓库地址和令牌。",
-    "defaultPrompt": ["打开日程配置", "查看今天的日程"]
+    "longDescription": "Windows 版随插件提供日程程序，信任会话启动钩子后自动驻留托盘。首次使用时，在 Codex 选择日程插件并发送「打开日程配置」，在弹出的本机窗口中保存 Gitee 仓库地址和令牌。",
+    "defaultPrompt": ["打开日程窗口", "打开日程配置", "查看今天的日程"]
   }
 }

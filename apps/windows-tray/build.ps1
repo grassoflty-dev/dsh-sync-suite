@@ -49,7 +49,8 @@ New-CalendarIcon $art
 & "$framework\csc.exe" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /warnaserror+ `
     /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Xaml.dll `
     /reference:System.Web.Extensions.dll @resources "/resource:$PSScriptRoot\Agenda.xaml,Agenda.xaml" `
-    "/win32icon:$art" "/out:$exe" "$PSScriptRoot\Program.cs" "$PSScriptRoot\Reader.cs"
+    /reference:Microsoft.CSharp.dll `
+    "/win32icon:$art" "/out:$exe" "$PSScriptRoot\TraySession.cs" "$PSScriptRoot\Program.cs" "$PSScriptRoot\Reader.cs"
 if ($LASTEXITCODE -ne 0)
 {
     throw 'Windows build failed'

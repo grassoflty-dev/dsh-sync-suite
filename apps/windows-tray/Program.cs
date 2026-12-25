@@ -34,17 +34,43 @@ namespace Agenda
         private string lastRead;
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
+            bool quiet = args.Length == 1 && args[0] == "--tray";
+            bool exit = args.Length == 1 && args[0] == "--exit";
             bool created;
             Application app;
 
-            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset,
-                @"Local\Itwill.Schedule.Tray.Show", out created))
+            if (quiet && (!TraySession.Enabled || !TraySession.Interactive))
             {
-                if (!created)
+
+                return;
+            }
+            if (quiet || (args.Length == 1 && args[0] == "--open"))
+            {
+                try
                 {
-                    show.Set();
+                    TraySession.Shortcut(false);
+                }
+                catch (Exception)
+                {
+
+                }
+            }
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset,
+                TraySession.Signal + ".Show", out created))
+            using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, TraySession.Signal + ".Exit"))
+            {
+                if (exit || !created)
+                {
+                    if (exit && !created)
+                    {
+                        quit.Set();
+                    }
+                    else if (!quiet && !created)
+                    {
+                        show.Set();
+                    }
 
                     return;
                 }
@@ -54,12 +80,27 @@ namespace Agenda
                 {
                     using (var agenda = new Program(show))
                     {
-                        app.Run(agenda.window);
+                        agenda.watch.Tick += (sender, args2) =>
+                        {
+                            if (quit.WaitOne(0))
+                            {
+                                agenda.Exit();
+                            }
+                        };
+                        app.MainWindow = agenda.window;
+                        if (!quiet)
+                        {
+                            agenda.Reveal();
+                        }
+                        app.Run();
                     }
                 }
                 catch (Exception)
                 {
-                    MessageBox.Show("启动失败，请完整解压日程包并检查 .NET Framework 4.8。", "日程");
+                    if (!quiet)
+                    {
+                        MessageBox.Show("启动失败，请检查日程插件与 .NET Framework 4.8。", "日程");
+                    }
                 }
             }
         }
@@ -77,6 +118,7 @@ namespace Agenda
         private Program(EventWaitHandle show)
         {
             var assembly = Assembly.GetExecutingAssembly();
+            var autoStart = new Forms.ToolStripMenuItem("随 Codex 本机会话启动");
             var trayImage = System.Drawing.Icon.ExtractAssociatedIcon(assembly.Location);
 
             using (var file = assembly.GetManifestResourceStream("Agenda.xaml"))
@@ -102,6 +144,31 @@ namespace Agenda
             });
             menu.Items.Add("设置", null, (sender, args) => OpenSettings());
             menu.Items.Add(new Forms.ToolStripSeparator());
+            autoStart.Checked = TraySession.Enabled;
+            autoStart.Click += (sender, args) =>
+            {
+                try
+                {
+                    TraySession.SetEnabled(!autoStart.Checked);
+                    autoStart.Checked = TraySession.Enabled;
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show("无法保存启动偏好，请检查本机用户目录权限。", "日程");
+                }
+            };
+            menu.Items.Add(autoStart);
+            menu.Items.Add("移除开始菜单快捷方式", null, (sender, args) =>
+            {
+                try
+                {
+                    TraySession.Shortcut(true);
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show("无法移除快捷方式，请检查本机用户目录权限。", "日程");
+                }
+            });
             menu.Items.Add("退出", null, (sender, args) => Exit());
             icon = new Forms.NotifyIcon
             {
@@ -182,6 +249,7 @@ namespace Agenda
         {
             closing = true;
             window.Close();
+            Application.Current.Shutdown();
         }
 
         private void Reveal()

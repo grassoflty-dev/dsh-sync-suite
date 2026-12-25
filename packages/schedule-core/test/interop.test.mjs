@@ -87,12 +87,20 @@ function mcp(params)
   assert.equal(child.status, 0)
   assert.equal(replies[0].result.protocolVersion, '2025-06-18')
   assert.deepEqual(replies[1].result.tools.map(tool => tool.name).sort(),
-    ['schedule_add', 'schedule_edit', 'schedule_list', 'schedule_open_settings',
+    ['schedule_add', 'schedule_edit', 'schedule_list', 'schedule_open_settings', 'schedule_open_window',
       'space_create', 'space_list', 'space_rename',
       'timeline_create', 'timeline_list', 'timeline_rename', 'timeline_view'])
 
   return replies[2].result
 }
+
+test('打开本机窗口拒绝来自日程或外部文本的命令参数', () =>
+{
+  const refused = mcp({ name: 'schedule_open_window', arguments: { command: '打开日程窗口' } })
+
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /不接受参数/)
+})
 
 test('仅向目标仓库的官方接口验证私有状态，拒绝公开、未知和无凭据目标', async () =>
 {

@@ -61,7 +61,7 @@ for (const name of haps) copyFileSync(path.join(hapDir, name), path.join(outDir,
 const pkgJson = JSON.parse(readFileSync(path.join(repo,
   'packages/codex-schedule/.codex-plugin/plugin.json'), 'utf8'))
 
-packWindows(outDir)
+packWindows(outDir, false)
 copyFileSync(path.join(repo, 'README.md'), path.join(outDir, 'README.md'))
 
 /* ------------------------------------------------------------------ 校验和 */

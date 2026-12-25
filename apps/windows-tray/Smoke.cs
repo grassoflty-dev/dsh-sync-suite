@@ -68,7 +68,14 @@ internal static class Smoke
         var menu = icon.ContextMenuStrip.Items;
         var next = Control<Button>("Next");
         var pending = Control<CheckBox>("Pending");
+        var session = (Forms.ToolStripMenuItem)menu[5];
+        var preference = Path.GetFullPath("../local/Itwill/Schedule/session-start.off");
 
+        Check(Environment.GetEnvironmentVariable("LOCALAPPDATA") == Path.GetFullPath("../local"), "Isolated profile required");
+        session.PerformClick();
+        Check(!session.Checked && File.Exists(preference), "Turn automatic startup off");
+        session.PerformClick();
+        Check(session.Checked && !File.Exists(preference), "Turn automatic startup on");
         await Wait();
         Check(icon.Visible && list.Items.Count == 3 && spaces.Items.Count == 2,
             "Tray, day or spaces " + Control<TextBlock>("Empty").Text);

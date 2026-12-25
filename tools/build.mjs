@@ -69,3 +69,5 @@ for (const file of ['calendar.mjs', 'repository.mjs'])
 }
 node('--check', dir + 'server.mjs')
 node('--check', dir + 'read-day.mjs')
+node('--check', dir + 'tray.mjs')
+node('--check', dir + 'hooks/session.mjs')
