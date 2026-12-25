@@ -1,0 +1,370 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Threading;
+using Forms = System.Windows.Forms;
+
+namespace Agenda
+{
+    internal sealed class Program : IDisposable
+    {
+        private const string DefaultSpace = "00000000000000000000000000000000";
+        private readonly Window window;
+        private readonly Forms.NotifyIcon icon;
+        private readonly Forms.ContextMenuStrip menu;
+        private readonly DispatcherTimer watch = new DispatcherTimer();
+        private readonly DatePicker day;
+        private readonly ComboBox spaces;
+        private readonly ComboBox timelines;
+        private readonly ListBox list;
+        private readonly CheckBox pending;
+        private Snapshot snapshot;
+        private bool binding;
+        private bool closing;
+        private bool loading;
+        private int request;
+        private DateTime reference = DateTime.Today;
+        private string lastRead;
+
+        [STAThread]
+        private static void Main()
+        {
+            bool created;
+            Application app;
+
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset,
+                @"Local\Itwill.Schedule.Tray.Show", out created))
+            {
+                if (!created)
+                {
+                    show.Set();
+
+                    return;
+                }
+                app = new Application();
+
+                try
+                {
+                    using (var agenda = new Program(show))
+                    {
+                        app.Run(agenda.window);
+                    }
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show("启动失败，请完整解压日程包并检查 .NET Framework 4.8。", "日程");
+                }
+            }
+        }
+
+        private T Get<T>(string name) where T : FrameworkElement
+        {
+            return (T)window.FindName(name);
+        }
+
+        private void Action(string name, Action action)
+        {
+            Get<Button>(name).Click += (sender, args) => action();
+        }
+
+        private Program(EventWaitHandle show)
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            var trayImage = System.Drawing.Icon.ExtractAssociatedIcon(assembly.Location);
+
+            using (var file = assembly.GetManifestResourceStream("Agenda.xaml"))
+            {
+                window = (Window)XamlReader.Load(file);
+            }
+            day = Get<DatePicker>("Day");
+            spaces = Get<ComboBox>("Spaces");
+            timelines = Get<ComboBox>("Timelines");
+            list = Get<ListBox>("Records");
+            pending = Get<CheckBox>("Pending");
+            menu = new Forms.ContextMenuStrip();
+            menu.Items.Add("打开日程", null, (sender, args) => Reveal());
+            menu.Items.Add("今天", null, (sender, args) =>
+            {
+                Reveal();
+                Today();
+            });
+            menu.Items.Add("刷新", null, (sender, args) =>
+            {
+                Reveal();
+                Refresh();
+            });
+            menu.Items.Add("设置", null, (sender, args) => OpenSettings());
+            menu.Items.Add(new Forms.ToolStripSeparator());
+            menu.Items.Add("退出", null, (sender, args) => Exit());
+            icon = new Forms.NotifyIcon
+            {
+                Text = "日程", Icon = trayImage, ContextMenuStrip = menu, Visible = true
+            };
+            icon.MouseClick += (sender, args) =>
+            {
+                if (args.Button == Forms.MouseButtons.Left)
+                {
+                    Reveal();
+                }
+            };
+            day.SelectedDate = reference;
+            day.SelectedDateChanged += (sender, args) =>
+            {
+                if (day.SelectedDate == null)
+                {
+                    day.SelectedDate = reference;
+
+                    return;
+                }
+                Refresh();
+            };
+            spaces.SelectionChanged += (sender, args) =>
+            {
+                if (!binding)
+                {
+                    Refresh();
+                }
+            };
+            timelines.SelectionChanged += (sender, args) => Filter();
+            pending.Click += (sender, args) => Filter();
+            list.SelectionChanged += (sender, args) => ShowDetails();
+            Action("Today", Today);
+            Action("Previous", () => Shift(-1));
+            Action("Next", () => Shift(1));
+            Action("Refresh", Refresh);
+            Action("Settings", OpenSettings);
+            window.Loaded += (sender, args) => Refresh();
+            window.KeyDown += (sender, args) =>
+            {
+                if (args.Key == Key.F5)
+                {
+                    Refresh();
+                }
+                if (args.Key == Key.Escape)
+                {
+                    window.Hide();
+                }
+            };
+            window.Closing += (sender, args) =>
+            {
+                if (!closing)
+                {
+                    args.Cancel = true;
+                    window.Hide();
+                }
+            };
+            Application.Current.SessionEnding += (sender, args) => closing = true;
+            watch.Interval = TimeSpan.FromMilliseconds(400);
+            watch.Tick += (sender, args) =>
+            {
+                if (show.WaitOne(0))
+                {
+                    Reveal();
+                }
+                if (DateTime.Today != reference)
+                {
+                    reference = DateTime.Today;
+                    UpdateHeading();
+                    Filter();
+                }
+            };
+            watch.Start();
+        }
+
+        private void Exit()
+        {
+            closing = true;
+            window.Close();
+        }
+
+        private void Reveal()
+        {
+            window.Show();
+            if (window.WindowState == WindowState.Minimized)
+            {
+                window.WindowState = WindowState.Normal;
+            }
+            window.Activate();
+        }
+
+        private void OpenSettings()
+        {
+            try
+            {
+                Reader.Settings();
+                Get<TextBlock>("Status").Text = "保存设置后，请点刷新。";
+            }
+            catch (Exception)
+            {
+                MessageBox.Show("无法打开设置，请检查解压目录和 Windows PowerShell。", "日程");
+            }
+        }
+
+        private void Today()
+        {
+            if (day.SelectedDate == DateTime.Today)
+            {
+                Refresh();
+            }
+            else
+            {
+                day.SelectedDate = DateTime.Today;
+            }
+        }
+
+        private void Shift(int offset)
+        {
+            var value = day.SelectedDate ?? reference;
+
+            if ((value > DateTime.MinValue || offset > 0) && (value < DateTime.MaxValue.Date || offset < 0))
+            {
+                day.SelectedDate = value.AddDays(offset);
+            }
+        }
+
+        private static string DateKey(DateTime date)
+        {
+            return date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        private void UpdateHeading()
+        {
+            var date = day.SelectedDate ?? reference;
+            string prefix = date == reference ? "今天  " : "日程  ";
+
+            Get<TextBlock>("Heading").Text = prefix + date.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN"));
+        }
+
+        // 只保留最后一次日期或空间切换，串行读取，避免旧请求覆盖当前视图。
+        private async void Refresh()
+        {
+            request++;
+            UpdateHeading();
+            if (loading)
+            {
+                return;
+            }
+            loading = true;
+            while (!closing)
+            {
+                int id = request;
+                string date = DateKey(day.SelectedDate ?? reference);
+                string space = spaces.SelectedValue as string ?? DefaultSpace;
+                string timeline = snapshot != null && snapshot.spaceId == space ? timelines.SelectedValue as string : "";
+                var status = Get<TextBlock>("Status");
+                Snapshot next;
+
+                if (snapshot != null && (snapshot.date != date || snapshot.spaceId != space))
+                {
+                    snapshot = null;
+                    list.ItemsSource = null;
+                    timelines.ItemsSource = null;
+                    Get<TextBlock>("Counts").Text = "";
+                    ShowDetails();
+                }
+                status.Text = "正在读取私有日程…";
+                timelines.IsEnabled = false;
+                Get<TextBlock>("Empty").Text = snapshot == null ? "正在读取…" : "";
+                try
+                {
+                    next = await Task.Run(() => Reader.Read(date, space));
+                }
+                catch (Exception)
+                {
+                    next = new Snapshot { error = "读取失败，请检查设置与 Node.js 版本。" };
+                }
+                if (id != request || closing)
+                {
+                    continue;
+                }
+                if (next == null || next.spaceId != space || next.date != date || next.records == null)
+                {
+                    string error = next == null ? null : next.error;
+
+                    status.Text = snapshot == null ? "读取失败" : "上次读取 " + lastRead + "，刷新失败";
+                    Get<TextBlock>("Empty").Text = snapshot == null ? error ?? "无法读取日程。" : "";
+                    if (snapshot != null)
+                    {
+                        status.Text += "  " + error;
+                    }
+                }
+                else
+                {
+                    var choices = new[] { new Choice { id = "", name = "全部时间线" } }.Concat(next.timelines).ToArray();
+
+                    binding = true;
+                    snapshot = next;
+                    spaces.ItemsSource = next.spaces;
+                    spaces.SelectedValue = space;
+                    timelines.ItemsSource = choices;
+                    timelines.SelectedValue = choices.Any(x => x.id == timeline) ? timeline : "";
+                    binding = false;
+                    Filter();
+                    lastRead = DateTime.Now.ToString("HH:mm:ss");
+                    status.Text = "已读取  " + lastRead + "    ·    F5 刷新";
+                }
+                timelines.IsEnabled = snapshot != null;
+
+                break;
+            }
+            loading = false;
+        }
+
+        private void Filter()
+        {
+            string group = timelines.SelectedValue as string;
+            Entry[] rows;
+
+            if (binding || snapshot == null)
+            {
+                return;
+            }
+            rows = snapshot.records.Where(item => (pending.IsChecked != true || !item.done) &&
+                (String.IsNullOrEmpty(group) || group == item.timelineId)).ToArray();
+            foreach (var item in rows)
+            {
+                item.Describe(DateKey(reference), snapshot.timelines);
+            }
+            Get<TextBlock>("Counts").Text = String.Format("{0} 项   ·   待办 {1}   ·   已完成 {2}",
+                rows.Length, rows.Count(item => !item.done), rows.Count(item => item.done));
+            list.ItemsSource = rows;
+            list.SelectedIndex = rows.Length == 0 ? -1 : 0;
+            Get<TextBlock>("Empty").Text = rows.Length == 0 ? "当前范围暂无事项" : "";
+            ShowDetails();
+        }
+
+        private void ShowDetails()
+        {
+            var item = list.SelectedItem as Entry;
+            var meta = item == null ? "" : String.Join("    ·    ", new[] { item.Status, item.date + " 开始",
+                item.Deadline, item.Timeline, item.author, item.hasMedia ? "含附件，请在平板查看" : "" }
+                .Where(value => !String.IsNullOrEmpty(value)));
+
+            Get<TextBlock>("TitleText").Text = item == null ? "事项详情" : item.DisplayTitle;
+            Get<TextBlock>("Meta").Text = meta;
+            Get<TextBox>("Body").Text = item == null ? "" : String.IsNullOrWhiteSpace(item.body) ? "暂无正文" : item.body;
+            Get<TextBox>("Body").ScrollToHome();
+        }
+
+        public void Dispose()
+        {
+            var image = icon.Icon;
+
+            watch.Stop();
+            icon.Visible = false;
+            icon.Dispose();
+            if (image != null)
+            {
+                image.Dispose();
+            }
+            menu.Dispose();
+        }
+    }
+}

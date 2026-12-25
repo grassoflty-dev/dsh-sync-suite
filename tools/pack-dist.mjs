@@ -5,7 +5,7 @@
  * 产出：
  *   dist-YYYYMMDD-HHmm/
  *     <hap 文件名>.hap                 —— 平板安装包（已签名）
- *     dsh-schedule-<ver>.tgz    —— 插件分发包（lib/index.mjs/package.json/...）
+ *     git-schedule-<ver>-windows.zip  —— Windows 托盘及本地插件市场
  *     SHA256SUMS.txt                  —— `<sha256>  <bytes>  <mtime ISO>  <path>`
  *     MANIFEST.md                     —— commit / 构建时间 / 文件表 / 测试数字 / "非 Release" 声明
  *
@@ -13,6 +13,7 @@
  *   node tools/pack-dist.mjs
  *   node tools/pack-dist.mjs --tests "1465/1464/0/1" --validate "8/8" --out dist-20261118
  */
+import { packWindows } from './pack-windows.mjs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
@@ -57,26 +58,10 @@ if (haps.length === 0) {
 }
 for (const name of haps) copyFileSync(path.join(hapDir, name), path.join(outDir, name))
 
-/* ------------------------------------------------------------------ 插件 tgz */
+const pkgJson = JSON.parse(readFileSync(path.join(repo,
+  'packages/codex-schedule/.codex-plugin/plugin.json'), 'utf8'))
 
-const pkgDir = path.join(repo, 'packages', 'dsh-schedule')
-const pkgJson = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8'))
-const tgzName = `dsh-schedule-${pkgJson.version}.tgz`
-const tgzPath = path.join(outDir, tgzName)
-const members = ['lib', 'index.mjs', 'settings.mjs', 'client.js', 'README.md', 'package.json', 'cordis.patch.yml'].filter((member) =>
-  existsSync(path.join(pkgDir, member)),
-)
-try {
-  execFileSync('tar', ['-czf', tgzPath, '-C', pkgDir, ...members], { encoding: 'utf8' })
-} catch (error) {
-  console.error(`tar failed: ${error.message}`)
-  process.exit(2)
-}
-
-execFileSync('tar', [
-  '-czf', path.join(outDir, 'codex-schedule.tgz'), '-C', repo,
-  'README.md', '.agents/plugins/marketplace.json', 'packages/codex-schedule'
-])
+packWindows(outDir)
 copyFileSync(path.join(repo, 'README.md'), path.join(outDir, 'README.md'))
 
 /* ------------------------------------------------------------------ 校验和 */

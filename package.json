@@ -6,6 +6,7 @@
   "description": "平板日程、手写、AI 汇总及 Git 日程插件",
   "scripts": {
     "build": "node tools/build.mjs",
+    "pack:windows": "pnpm build && node tools/pack-windows.mjs",
     "test": "node --test \"packages/schedule-core/test/*.test.mjs\" \"apps/arkui-schedule/tools/test/*.test.mjs\"",
     "validate": "node apps/arkui-schedule/tools/validate-app.mjs",
     "typecheck": "node tools/build.mjs --check",

@@ -1,6 +1,6 @@
 # 日程
 
-平板用于编辑日程、手写、OCR 和 AI 汇总。DSH 与 Codex 各有一个可独立安装的插件，支持按日期查看、添加、修改日程和切换完成状态。三端使用同一个**私有日程仓库**的 `main` 分支，代码仓库与日程仓库分开。
+平板用于编辑日程、手写、OCR 和 AI 汇总。Windows 托盘程序提供只读日程窗口，Codex 插件支持查看、添加、修改和切换完成状态。三端使用同一个**私有日程仓库**的 `main` 分支，代码仓库与日程仓库分开。
 
 ## 接入已有日程
 
@@ -16,9 +16,9 @@
 
 替换示例地址。平板支持 GitHub 和 Gitee 标准 HTTPS 地址。插件远端写入前通过系统 Git 凭据管理器获取该仓库 HTTPS 凭据，向对应平台的仓库 API 验证其为私有。SSH 用户也需要配置同一仓库的 HTTPS 凭据。无法确认时停止写入。本机裸仓库由用户自行管理访问权限。插件不导入平板密钥或旧宿主配置。Git 会读取仓库对象，宿主模型可以看到工具返回的日程文字，请先确认仓库及宿主服务的隐私设置。手写原图不作为工具结果返回。只有主动使用平板 AI 汇总时才需要配置其模型服务，请核对发送的正文和 OCR 文本。
 
-## 分别安装插件
+## Windows 托盘与 Codex 插件
 
-以下命令从本项目根目录的 PowerShell 运行。两个插件均包含所需的 `lib`，可单独安装。旧版配置同步插件须先从宿主所用配置中停用，避免旧进程继续写入原仓库。
+Windows 发行包完整解压后，双击 `Schedule.exe` 查看日程，关闭窗口会驻留托盘。使用插件时，在包含 `.agents` 子目录的解压目录或本项目根目录中运行以下命令。[使用、更新和排错](apps/windows-tray/README.md)。
 
 ### Codex
 
@@ -29,25 +29,13 @@ codex plugin list
 codex mcp list
 ```
 
-重新打开会话，确认 `git-schedule` 插件与 `schedule` 本地 MCP 服务启用。使用独立分发包时先解压 `codex-schedule.tgz`，在包含 `.agents` 的解压目录执行以上命令。
+重新打开会话，确认 `git-schedule` 插件与 `schedule` 本地 MCP 服务启用。
 
 Windows 用户解压 Codex 日程插件包后，双击 `packages/codex-schedule/Open-Schedule-Settings.cmd` 打开「日程插件设置」。填写 Gitee HTTPS 仓库地址和访问令牌，保存后点「测试连接」。用户名可留空，窗口会从 Gitee 的当前用户接口获取账号。如果令牌只能访问仓库而无法读取账号资料，可以手动填用户名。令牌框留空时沿用已有凭据。
 
-Windows 上的 Codex 和 DSH 日程插件共用此窗口保存的设置。仓库地址保存在 `~/.schedule-git.json`，令牌由 Git Credential Manager 保存。测试会确认日程插件能读取 `main`。两端需以同一个 Windows 用户运行，且宿主设置的 `SCHEDULE_GIT_URL` 会优先于窗口保存的地址。
+Windows 上的 Codex 插件和日程托盘共用此窗口保存的设置。仓库地址保存在 `~/.schedule-git.json`，令牌由 Git Credential Manager 保存。测试会确认日程插件能读取 `main`。两端需以同一个 Windows 用户运行，且宿主设置的 `SCHEDULE_GIT_URL` 会优先于窗口保存的地址。
 
-安装 Codex 日程插件 1.3.1 后，也可以在 Codex 选择「日程」并发送「打开日程配置」，由插件打开本机表单。
-
-### DSH
-
-使用已有 tools 服务的配置。示例采用 web 配置，在插件管理界面添加本地目录 `packages/dsh-schedule`，或执行以下命令后重启相应宿主。
-
-```powershell
-dsh plugin --profile web add "link:$((Resolve-Path ./packages/dsh-schedule).Path)"
-```
-
-使用独立分发包时链接解压后含 `cordis.patch.yml` 的目录。安装和重启只针对使用此插件的产品宿主。
-
-DSH 日程插件的配置入口在 **设置 → 日程**。在「配置 Git 日程」中输入仓库地址和 Gitee 令牌，点「保存设置」，再点「测试连接」。
+安装 Codex 日程插件后，也可以在 Codex 选择「日程」并发送「打开日程配置」，由插件打开本机表单。
 
 ## 查看和编辑
 
@@ -92,13 +80,13 @@ DSH 日程插件的配置入口在 **设置 → 日程**。在「配置 Git 日�
 
 在「全部」中，日期和时间线筛选可以组合使用。点击日程行里的时间线名称，可直接查看该时间线所有日期的历史，包括已完成的日程，每项只列一次。新建时会预选当前筛选的时间线，可指定日期、输入文字，在鸿蒙上也可手写。普通新增或编辑页也能搜索、选择或创建时间线。旧日程默认不绑定，选择「不关联时间线」只解除关联，保留原日程。
 
-在 DSH 和 Codex 中可以说「列出时间线」「查看旅行时间线中所有日程」或「把这项日程改到旅行时间线」。名称相同时请按 ID 确认。每次向私有仓库写入前需明确授权同步。
+在 Codex 中可以说「列出时间线」「查看旅行时间线中所有日程」或「把这项日程改到旅行时间线」。名称相同时请按 ID 确认。每次向私有仓库写入前需明确授权同步。
 
 - `timeline_list` 列出名称、稳定 ID 与最新修订，`timeline_view` 用 `timelineId` 查看跨日期详情。
 - `timeline_create` 接受 `name`，`timeline_rename` 需要 `timelineId`、最新 `revision` 与新名称 `name`。
 - `schedule_add`、`schedule_edit` 可传 `timelineId`。编辑时省略即保持原绑定，传空字符串表示解除绑定。
 
-每次查询会重新获取远端版本。每次写入需用户授权同步，生成一次普通提交并推送到日程仓库。另一宿主再次查询、平板完成同步后可见。版本冲突或推送未确认时先重新读取并核对，不自动覆盖或重复新增。未联网时桌面插件不会报告写入成功。
+每次查询会重新获取远端版本。每次写入需用户授权同步，生成一次普通提交并推送到日程仓库。Windows 托盘刷新、平板完成同步后可见。版本冲突或推送未确认时先重新读取并核对，不自动覆盖或重复新增。未联网时桌面插件不会报告写入成功。
 
 ## 数据格式和清理
 
@@ -119,7 +107,7 @@ Set-Location apps/arkui-schedule
 ./tools/build-harmony.ps1 -BuildMode release
 ```
 
-宿主公共逻辑在 `packages/schedule-core`，日期和日程算法直接来自平板源码。修改后运行 `pnpm build` 生成两个独立插件的运行文件。测试使用临时本地仓库，模拟推送并用本地 fetch 校验提交，不访问用户仓库。HarmonyOS 构建需要安装 DevEco Studio。
+宿主公共逻辑在 `packages/schedule-core`，日期和日程算法直接来自平板源码。修改后运行 `pnpm build` 生成 Codex 与 Windows 托盘共用的运行文件。Windows 上使用 PowerShell 7 和系统 .NET Framework 4.8 编译器执行 `pnpm pack:windows`，生成 `dist-windows/git-schedule-1.4.0-windows.zip`。使用 `node apps/windows-tray/smoke.mjs dist-windows/git-schedule-1.4.0-windows.zip` 实测打包后的窗口、托盘与 MCP，合成数据和渲染图保存在系统临时目录。如已有同名文件，使用 `node tools/pack-windows.mjs dist-另一个目录`，避免覆盖。测试使用临时本地仓库，模拟推送并用本地 fetch 校验提交，不访问用户仓库。HarmonyOS 构建需要安装 DevEco Studio。
 
 ### Android 调试包
 

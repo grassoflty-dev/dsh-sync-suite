@@ -186,7 +186,7 @@ foreach ($field in @(
 }
 $tokenBox.UseSystemPasswordChar = $true
 $hint = New-Object Windows.Forms.Label
-$hint.Text = 'Codex 与 DSH 共用此设置。用户名留空时用令牌查询 Gitee 账号。'
+$hint.Text = 'Codex 与日程托盘共用此设置。用户名留空时用令牌查询 Gitee 账号。'
 $hint.SetBounds(20, 145, 540, 26)
 $save.Text = '保存设置'
 $save.SetBounds(155, 180, 115, 34)
@@ -266,7 +266,10 @@ $timer.Add_Tick({
   $timer.Stop()
   switch ($script:probe.ExitCode)
   {
-    0 { $status.Text = '连接成功。已启用日程插件的 Codex 和 DSH 会话均可读取。' }
+    0
+    {
+      $status.Text = '连接成功。可在日程托盘刷新，或在 Codex 中查询。'
+    }
     2 { $status.Text = '连接成功，但仓库尚无 main 分支。' }
     default { $status.Text = '读取 main 失败，请检查网络、Gitee 凭据和仓库权限。' }
   }

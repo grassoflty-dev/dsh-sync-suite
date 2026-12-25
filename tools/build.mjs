@@ -5,6 +5,8 @@ import ts from 'typescript'
 
 const root = resolve(import.meta.dirname, '..')
 const app = 'apps/arkui-schedule'
+const dir = 'packages/codex-schedule/'
+const lib = dir + 'lib/'
 const checkOnly = process.argv.includes('--check')
 const modules = [
   'model/timelineGroups', 'model/timeline', 'model/timelineWrite', 'model/recordSaveTs', 'common/date',
@@ -52,22 +54,18 @@ function compile(path)
 
 node('node_modules/typescript/bin/tsc', '-p', app + '/tools/tsconfig.json')
 node('--check', app + '/entry/src/main/resources/rawfile/git/git-bridge.js')
-for (const host of ['dsh', 'codex'])
-{
-  const dir = 'packages/' + host + '-schedule/'
-  const lib = dir + 'lib/'
 
-  if (!checkOnly)
-  {
-    mkdirSync(resolve(root, lib), { recursive: true })
-  }
-  for (const path of modules)
-  {
-    emit(lib + path.split('/')[1] + '.mjs', compile(path))
-  }
-  for (const file of ['calendar.mjs', 'repository.mjs'])
-  {
-    emit(lib + file, read('packages/schedule-core/' + file))
-  }
-  node('--check', dir + (host === 'dsh' ? 'index.mjs' : 'server.mjs'))
+if (!checkOnly)
+{
+  mkdirSync(resolve(root, lib), { recursive: true })
 }
+for (const path of modules)
+{
+  emit(lib + path.split('/')[1] + '.mjs', compile(path))
+}
+for (const file of ['calendar.mjs', 'repository.mjs'])
+{
+  emit(lib + file, read('packages/schedule-core/' + file))
+}
+node('--check', dir + 'server.mjs')
+node('--check', dir + 'read-day.mjs')

@@ -5,9 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { apply } from '../../dsh-schedule/index.mjs'
-import { invoke as dsh } from '../../dsh-schedule/lib/calendar.mjs'
-import { invoke as codex } from '../../codex-schedule/lib/calendar.mjs'
+import { invoke as codex, readDesktopDay } from '../../codex-schedule/lib/calendar.mjs'
 import { git as run, verifyPrivate } from '../../codex-schedule/lib/repository.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -116,26 +114,23 @@ test('仅向目标仓库的官方接口验证私有状态，拒绝公开、未�
   await assert.rejects(verifyPrivate('.', repo, undefined, token, async () => Response.error()), /可见性|网络/)
 })
 
-test('空仓库由日程插件初始化，两个宿主可读写且拒绝过期编辑', async t =>
+test('Codex 初始化空仓库并拒绝过期编辑，托盘可读到结果', async t =>
 {
   const { bare } = setup(t)
-  const registry = new Map()
-  const created = await dsh('schedule_add', { date, title: '测试' }, undefined, transport)
+  const created = await codex('schedule_add', { date, title: '测试' }, undefined, transport)
   const response = mcp({ name: 'schedule_list', arguments: { date } })
   const [entry] = JSON.parse(response.content[0].text).records
   const edit = { date, id: entry.id, revision: entry.revision, done: true, body: '合成数据' }
   const edited = await codex('schedule_edit', edit, undefined, transport)
-  let result
+  const result = await readDesktopDay({ date })
 
-  apply({ tools: { register: tool => registry.set(tool.name, tool) } })
-  result = await registry.get('schedule_list').execute({ date })
   assert.equal(created.record.id, entry.id)
   assert.equal(created.record.revision, entry.revision)
   assert.equal(result.records[0].body, '合成数据')
   assert.equal(result.records[0].done, true)
   assert.deepEqual(JSON.parse(git(bare, 'show', 'main:' + records)).open, [])
-  await assert.rejects(dsh('schedule_edit', edit, undefined, transport), /变化/)
-  await dsh('schedule_edit', { ...edit, done: false, revision: edited.record.revision }, undefined, transport)
+  await assert.rejects(codex('schedule_edit', edit, undefined, transport), /变化/)
+  await codex('schedule_edit', { ...edit, done: false, revision: edited.record.revision }, undefined, transport)
   assert.deepEqual(JSON.parse(git(bare, 'show', 'main:' + records)).open, [entry.id])
   await assert.rejects(codex('schedule_add', { title: 'x', date: '2026-02-30' }), /日期/)
 })
@@ -178,7 +173,7 @@ test('迁移旧版记录，保留手写媒体和扩展字段，清理只涉及�
   assert.equal(Object.hasOwn(entry, 'inkDocument'), false)
   assert.equal(entry.timelineId, '')
   assert.deepEqual((await codex('timeline_view', { timelineId })).records, [])
-  await dsh('schedule_edit', { date: entry.date, id: entry.id, revision: entry.revision, title: '已改', timelineId },
+  await codex('schedule_edit', { date: entry.date, id: entry.id, revision: entry.revision, title: '已改', timelineId },
     undefined, transport)
   assert.equal((await codex('timeline_view', { timelineId })).records[0].id, entry.id)
   git(work, 'pull', '--ff-only', bare, 'main')
@@ -208,90 +203,103 @@ test('跨日查询含首尾和闰日，仅按开始日期编辑，截止不自�
   const start = '2024-02-28'
   const middle = '2024-02-29'
   const end = '2024-03-01'
-  const call = (host, name, args) => host(name, args, undefined, transport)
-  const { timeline } = await call(dsh, 'timeline_create', { name: '跨月' })
+  const call = (name, args) => codex(name, args, undefined, transport)
+  const { timeline } = await call('timeline_create', { name: '跨月' })
   const args = { date: start, dueDate: end, title: '跨月任务', timelineId: timeline.id }
-  const { record } = await call(codex, 'schedule_add', args)
-  const list = await dsh('schedule_list', { date: middle })
+  const { record } = await call('schedule_add', args)
+  const list = await codex('schedule_list', { date: middle })
   const edit = { date: record.date, id: record.id, revision: record.revision }
   const file = 'timeline/' + start + '/records.json'
+  const reader = join(root, 'packages/codex-schedule/read-day.mjs')
+  const before = git(bare, 'rev-parse', 'main')
+  const runReader = args => JSON.parse(execFileSync(process.execPath, [reader],
+    { input: JSON.stringify(args), encoding: 'utf8' }))
+  const desktop = runReader({ date: middle })
   let updated
   let cleared
 
+  assert.equal(desktop.records[0].date, start)
+  assert.equal(desktop.records[0].dueDate, end)
+  assert.equal(desktop.records[0].timelineId, timeline.id)
+  assert.equal(desktop.records[0].revision, undefined)
+  assert.equal(desktop.records[0].inkDocument, undefined)
+  assert.equal(runReader({ date: '2024-03-02' }).records.length, 0)
+  assert.ok(runReader({ date, name: 'schedule_add', title: '禁止' }).error)
+  assert.equal(git(bare, 'rev-parse', 'main'), before)
   assert.equal(record.date, start)
   assert.equal(record.dueDate, end)
   assert.equal(record.done, false)
   assert.deepEqual(list, { date: middle, records: [record] })
   assert.deepEqual((await codex('schedule_list', { date: '2024-02-27' })).records, [])
-  assert.deepEqual((await dsh('schedule_list', { date: start })).records, [record])
+  assert.deepEqual((await codex('schedule_list', { date: start })).records, [record])
   assert.deepEqual((await codex('schedule_list', { date: end })).records, [record])
-  assert.deepEqual((await dsh('schedule_list', { date: '2024-03-02' })).records, [])
+  assert.deepEqual((await codex('schedule_list', { date: '2024-03-02' })).records, [])
   assert.deepEqual((await codex('timeline_view', { timelineId: timeline.id })).records, [record])
   assert.deepEqual(JSON.parse(git(bare, 'show', 'main:' + file)).open, [record.id])
-  await assert.rejects(call(dsh, 'schedule_edit', { ...edit, date: middle, done: true }), /变化/)
-  await assert.rejects(call(codex, 'schedule_edit', { ...edit, dueDate: '2024-02-27' }), /截止日期/)
-  updated = await call(dsh, 'schedule_edit', { ...edit, done: true, dueDate: middle })
+  await assert.rejects(call('schedule_edit', { ...edit, date: middle, done: true }), /变化/)
+  await assert.rejects(call('schedule_edit', { ...edit, dueDate: '2024-02-27' }), /截止日期/)
+  updated = await call('schedule_edit', { ...edit, done: true, dueDate: middle })
   assert.equal(updated.record.done, true)
   assert.deepEqual((await codex('schedule_list', { date: middle })).records, [updated.record])
   assert.deepEqual((await codex('schedule_list', { date: end })).records, [])
-  cleared = await call(codex, 'schedule_edit', { ...edit, revision: updated.record.revision, dueDate: '' })
+  cleared = await call('schedule_edit', { ...edit, revision: updated.record.revision, dueDate: '' })
   assert.equal(cleared.record.dueDate, '')
-  assert.deepEqual((await dsh('schedule_list', { date: middle })).records, [])
-  assert.deepEqual((await dsh('schedule_list', { date: start })).records, [cleared.record])
+  assert.deepEqual((await codex('schedule_list', { date: middle })).records, [])
+  assert.deepEqual((await codex('schedule_list', { date: start })).records, [cleared.record])
   assert.equal(Object.hasOwn(JSON.parse(git(bare, 'show', 'main:' + file)).records[0], 'dueDate'), false)
   assert.equal(git(bare, 'diff', '--name-only', 'main~3', 'main'), file)
 })
 
-test('两宿主按本地完成日缩短跨日显示，编辑保留完成日，重开恢复日期和可用修订号', async t =>
+test('Codex 按本地完成日缩短跨日显示，编辑保留完成日，重开恢复日期和可用修订号', async t =>
 {
   const { bare, work } = setup(t)
   const today = '2026-12-13'
   const dueDate = '2026-12-15'
-  const list = (host, day) => host('schedule_list', { date: day }).then(reply => reply.records)
-  const edit = (host, item, fields) => host('schedule_edit',
+  const list = day => codex('schedule_list', { date: day }).then(reply => reply.records)
+  const edit = (item, fields) => codex('schedule_edit',
     { date, id: item.id, revision: item.revision, ...fields }, undefined, transport).then(reply => reply.record)
   let record
   let doc
 
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 13, 0, 5) })
-  record = (await dsh('schedule_add', { date, title: '合成任务', dueDate }, undefined, transport)).record
-  assert.deepEqual(await list(codex, dueDate), [record])
-  record = await edit(codex, record, { done: true })
+  record = (await codex('schedule_add', { date, title: '合成任务', dueDate }, undefined, transport)).record
+  assert.deepEqual(await list(dueDate), [record])
+  record = await edit(record, { done: true })
   assert.equal(record.completedDate, today)
   assert.equal(record.dueDate, dueDate)
   assert.equal(record.ts.slice(0, 10), date)
-  assert.deepEqual(await list(dsh, date), [record])
-  assert.deepEqual(await list(dsh, today), [record])
-  assert.deepEqual(await list(dsh, '2026-12-14'), [])
+  assert.deepEqual(await list(date), [record])
+  assert.deepEqual(await list(today), [record])
+  assert.deepEqual(await list('2026-12-14'), [])
   t.mock.timers.setTime(new Date(2026, 11, 14, 1, 10).getTime())
-  record = await edit(dsh, record, { done: true, title: '修订' })
+  record = await edit(record, { done: true, title: '修订' })
   assert.equal(record.completedDate, today)
-  assert.deepEqual(await list(codex, dueDate), [])
-  record = await edit(codex, record, { done: false })
+  assert.deepEqual(await list(dueDate), [])
+  record = await edit(record, { done: false })
   assert.equal(record.completedDate, '')
-  assert.deepEqual(await list(dsh, dueDate), [record])
+  assert.deepEqual(await list(dueDate), [record])
   assert.equal(Object.hasOwn(JSON.parse(git(bare, 'show', 'main:' + records)).records[0], 'completedDate'), false)
-  record = await edit(dsh, record, { done: true })
+  record = await edit(record, { done: true })
   assert.equal(record.completedDate, '2026-12-14')
-  assert.deepEqual(await list(codex, '2026-12-14'), [record])
-  assert.deepEqual(await list(codex, dueDate), [])
+  assert.deepEqual(await list('2026-12-14'), [record])
+  assert.deepEqual(await list(dueDate), [])
   git(work, 'pull', '--ff-only', bare, 'main')
   doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
   delete doc.records[0].completedDate
   put(work, records, JSON.stringify(doc))
   sync(work, bare)
-  record = (await list(dsh, dueDate))[0]
+  record = (await list(dueDate))[0]
   assert.equal(record.done, true)
   assert.equal(record.completedDate, '')
-  record = await edit(codex, record, { body: '补充说明' })
+  record = await edit(record, { body: '补充说明' })
   assert.equal(record.completedDate, '')
-  assert.deepEqual(await list(dsh, dueDate), [record])
+  assert.deepEqual(await list(dueDate), [record])
 })
 
 test('拒绝无效截止日期，省略、留空和与开始日期相同均只在当天显示，删除和恢复按原日账本', async t =>
 {
   const { work, bare } = setup(t)
-  const add = args => dsh('schedule_add', { date, title: '示例', ...args }, undefined, transport)
+  const add = args => codex('schedule_add', { date, title: '示例', ...args }, undefined, transport)
   const next = '2026-12-13'
   const list = () => codex('schedule_list', { date: next })
   const { record } = await add({ dueDate: next })
@@ -306,7 +314,7 @@ test('拒绝无效截止日期，省略、留空和与开始日期相同均只�
   await add({})
   await add({ dueDate: '' })
   await add({ dueDate: date })
-  assert.equal((await dsh('schedule_list', { date })).records.length, 4)
+  assert.equal((await codex('schedule_list', { date })).records.length, 4)
   assert.deepEqual((await list()).records, [record])
   git(work, 'pull', '--ff-only', bare, 'main')
   doc = JSON.parse(readFileSync(join(work, records), 'utf8'))
@@ -315,7 +323,7 @@ test('拒绝无效截止日期，省略、留空和与开始日期相同均只�
   put(work, dir + 'deleted.jsonl', JSON.stringify(event) + '\n')
   sync(work, bare)
   assert.deepEqual((await list()).records, [])
-  assert.deepEqual((await dsh('schedule_list', { date })).records.map(item => item.dueDate), ['', '', ''])
+  assert.deepEqual((await codex('schedule_list', { date })).records.map(item => item.dueDate), ['', '', ''])
   event.ts = '2026-12-13T11:00:00Z'
   put(work, dir + 'restore.jsonl', JSON.stringify(event) + '\n')
   sync(work, bare)
@@ -342,8 +350,8 @@ test('损坏数据、删除账本、远端并发更新和敏感地址均不能�
 
     return transport(dir, args, signal)
   }), /fetch/)
-  assert.equal((await dsh('schedule_list', { date })).records.length, 0)
-  await assert.rejects(dsh('schedule_edit', edit, undefined, transport), /删除/)
+  assert.equal((await codex('schedule_list', { date })).records.length, 0)
+  await assert.rejects(codex('schedule_edit', edit, undefined, transport), /删除/)
   put(work, records, '{')
   sync(work, bare)
   await assert.rejects(codex('schedule_add', { date, title: 'y' }, undefined, transport), /损坏/)
@@ -353,77 +361,81 @@ test('损坏数据、删除账本、远端并发更新和敏感地址均不能�
   assert.doesNotMatch(JSON.stringify(response), /secret|example.invalid/)
 })
 
-test('DSH 与 Codex 的时间线共用原日程，跨日排序、完成、改名、改绑与解除均保真', async t =>
+test('Codex 的时间线共用原日程，跨日排序、完成、改名、改绑与解除均保真', async t =>
 {
   const { bare } = setup(t)
-  const registry = new Map()
-  const call = (host, name, args) => host(name, args, undefined, transport)
-  const { timeline } = await call(dsh, 'timeline_create', { name: '  旅行  ' })
+  const call = (name, args) => codex(name, args, undefined, transport)
+  const { timeline } = await call('timeline_create', { name: '  旅行  ' })
   const timelineId = timeline.id
-  const later = await call(codex, 'schedule_add', { date, title: '结束', timelineId })
-  const before = await call(dsh, 'schedule_add', { date: '2026-11-11', title: '准备', done: true, timelineId })
-  const other = await call(codex, 'timeline_create', { name: '其他' })
+  const later = await call('schedule_add', { date, title: '结束', timelineId })
+  const before = await call('schedule_add', { date: '2026-11-11', title: '准备', done: true, timelineId })
+  const other = await call('timeline_create', { name: '其他' })
   const rename = { timelineId, revision: timeline.revision, name: '新名称' }
-  const renamed = await call(codex, 'timeline_rename', rename)
+  const renamed = await call('timeline_rename', rename)
   const response = mcp({ name: 'timeline_view', arguments: { timelineId } })
   const view = JSON.parse(response.content[0].text)
   const edit = { date, id: later.record.id, revision: later.record.revision, timelineId: other.timeline.id }
   let changed
   let cleared
 
-  apply({ tools: { register: tool => registry.set(tool.name, tool) } })
-  assert.equal(registry.size, 10)
   assert.equal(timeline.name, '旅行')
   assert.equal(renamed.timeline.id, timelineId)
   assert.equal(view.timeline.name, '新名称')
   assert.deepEqual(view.records.map(item => item.id), [before.record.id, later.record.id])
   assert.equal(view.records[0].done, true)
   assert.equal(view.records[0].date, '2026-11-11')
-  assert.deepEqual(await registry.get('timeline_view').execute({ timelineId }), view)
-  assert.equal((await registry.get('timeline_list').execute({})).timelines.length, 2)
-  await assert.rejects(call(dsh, 'timeline_rename', rename), /变化/)
-  await assert.rejects(call(codex, 'timeline_create', { name: '其他' }), /已存在/)
-  await assert.rejects(call(codex, 'schedule_edit', { ...edit, timelineId: '../x' }), /不存在/)
-  changed = await call(dsh, 'schedule_edit', edit)
+  assert.deepEqual(await codex('timeline_view', { timelineId }), view)
+  assert.equal((await readDesktopDay({ date })).timelines.length, 2)
+  await assert.rejects(call('timeline_rename', rename), /变化/)
+  await assert.rejects(call('timeline_create', { name: '其他' }), /已存在/)
+  await assert.rejects(call('schedule_edit', { ...edit, timelineId: '../x' }), /不存在/)
+  changed = await call('schedule_edit', edit)
   assert.equal((await codex('timeline_view', { timelineId })).records.length, 1)
   assert.equal(changed.record.timelineId, other.timeline.id)
-  cleared = await call(codex, 'schedule_edit', { ...edit, revision: changed.record.revision, timelineId: '' })
+  cleared = await call('schedule_edit', { ...edit, revision: changed.record.revision, timelineId: '' })
   assert.equal(cleared.record.timelineId, '')
-  assert.equal((await dsh('timeline_view', { timelineId: other.timeline.id })).records.length, 0)
-  assert.equal((await dsh('schedule_list', { date })).records[0].title, '结束')
+  assert.equal((await codex('timeline_view', { timelineId: other.timeline.id })).records.length, 0)
+  assert.equal((await codex('schedule_list', { date })).records[0].title, '结束')
   assert.equal(git(bare, 'ls-tree', '-r', '--name-only', 'main', '--', 'timeline/groups').split('\n').length, 3)
 })
 
-test('两个宿主共享空间目录，同日旧事项只在默认空间出现，移动仍是一条记录', async t =>
+test('Codex 与托盘共享空间目录，同日旧事项只在默认空间出现，移动仍是一条记录', async t =>
 {
   const { bare } = setup(t)
-  const call = (host, name, args) => host(name, args, undefined, transport)
-  const old = (await call(dsh, 'schedule_add', { date, title: '默认项' })).record
+  const call = (name, args) => codex(name, args, undefined, transport)
+  const old = (await call('schedule_add', { date, title: '默认项' })).record
   const start = (await codex('space_list', {})).spaces[0]
-  const space = (await call(codex, 'space_create', { name: '旅行' })).space
+  const space = (await call('space_create', { name: '旅行' })).space
   const spaceId = space.id
-  const group = (await call(dsh, 'timeline_create', { name: '同行', spaceId })).timeline
+  const group = (await call('timeline_create', { name: '同行', spaceId })).timeline
   const timelineId = group.id
-  const entry = (await call(codex, 'schedule_add', { date, title: '计划', spaceId, timelineId })).record
+  const entry = (await call('schedule_add', { date, title: '计划', spaceId, timelineId })).record
   const action = { id: entry.id, date, revision: entry.revision, moveToSpaceId: start.id }
   const rename = { spaceId: start.id, revision: start.revision, name: '生活' }
+  const desktop = await readDesktopDay({ date, spaceId })
+  const home = await readDesktopDay({ date })
   let moved
 
+  assert.deepEqual(desktop.spaces.map(item => item.name), ['默认', '旅行'])
+  assert.deepEqual(desktop.timelines, [{ id: timelineId, name: '同行' }])
+  assert.deepEqual(desktop.records.map(item => item.title), ['计划'])
+  assert.deepEqual(home.records.map(item => item.title), ['默认项'])
+  assert.deepEqual(home.timelines, [])
   assert.equal(start.name, '默认')
   assert.equal(start.id, old.spaceId)
-  assert.deepEqual((await dsh('schedule_list', { date })).records, [old])
+  assert.deepEqual((await codex('schedule_list', { date })).records, [old])
   assert.deepEqual((await codex('schedule_list', { date, spaceId })).records, [entry])
-  assert.equal((await call(dsh, 'space_rename', rename)).space.id, start.id)
-  await assert.rejects(call(codex, 'space_rename', rename), /变化/)
-  await assert.rejects(call(codex, 'schedule_edit', action), /变化/)
+  assert.equal((await call('space_rename', rename)).space.id, start.id)
+  await assert.rejects(call('space_rename', rename), /变化/)
+  await assert.rejects(call('schedule_edit', action), /变化/)
   await assert.rejects(codex('timeline_view', { timelineId }), /不存在/)
-  assert.deepEqual((await dsh('timeline_view', { timelineId, spaceId })).records, [entry])
-  await assert.rejects(call(dsh, 'schedule_edit', { ...action, spaceId, timelineId }), /不存在/)
-  moved = (await call(dsh, 'schedule_edit', { ...action, spaceId })).record
+  assert.deepEqual((await codex('timeline_view', { timelineId, spaceId })).records, [entry])
+  await assert.rejects(call('schedule_edit', { ...action, spaceId, timelineId }), /不存在/)
+  moved = (await call('schedule_edit', { ...action, spaceId })).record
   assert.equal(moved.timelineId, '')
   assert.equal(moved.spaceId, start.id)
   assert.equal(moved.id, entry.id)
   assert.equal((await codex('schedule_list', { date })).records.length, 2)
-  assert.equal((await dsh('schedule_list', { date, spaceId })).records.length, 0)
+  assert.equal((await codex('schedule_list', { date, spaceId })).records.length, 0)
   assert.equal(git(bare, 'ls-tree', '-r', '--name-only', 'main', '--', 'timeline/spaces').split('\n').length, 2)
 })

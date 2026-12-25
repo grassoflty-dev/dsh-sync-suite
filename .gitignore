@@ -59,3 +59,5 @@ apps/arkui-schedule/entry/.test/
 
 .schedule-git.json
 /apps/arkui-schedule/entry/src/main/resources/resfile/dsh-payload/
+
+/packages/dsh-schedule/

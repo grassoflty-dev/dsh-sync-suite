@@ -1,0 +1,147 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        Title="日程" Width="798" Height="660" MinWidth="682" MinHeight="485"
+        Background="#F1F5FC" Foreground="#162744" FontFamily="Microsoft YaHei UI"
+        FontSize="14" WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" Language="zh-CN">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#FFFFFF"/>
+      <Setter Property="Foreground" Value="#2452B1"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+      <Setter Property="MinHeight" Value="34"/>
+      <Setter Property="Padding" Value="13,4"/>
+      <Setter Property="Margin" Value="4,0,0,0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Name="ButtonBody" Background="{TemplateBinding Background}" CornerRadius="7"
+                    Padding="{TemplateBinding Padding}" BorderBrush="Transparent" BorderThickness="1">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="ButtonBody" Property="BorderBrush" Value="#5182DD"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="ButtonBody" Property="Opacity" Value="0.72"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="ButtonBody" Property="BorderBrush" Value="#112242"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ComboBox">
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Padding" Value="8,3"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="DisplayMemberPath" Value="name"/>
+      <Setter Property="SelectedValuePath" Value="id"/>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="20,14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="6"/>
+      <RowDefinition Height="0.57*" MinHeight="104"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,12">
+      <Button Name="Settings" Content="设置" DockPanel.Dock="Right" ToolTip="打开本机 Git 日程设置"/>
+      <Button Name="Refresh" Content="刷新" Background="#2456CA" Foreground="White"
+              DockPanel.Dock="Right" ToolTip="重新读取 Git 日程 (F5)"/>
+      <TextBlock Name="Heading" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
+    </DockPanel>
+    <Border Grid.Row="1" Background="White" CornerRadius="12" Padding="12,9" Margin="0,0,0,10">
+      <DockPanel>
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+          <TextBlock Text="空间" VerticalAlignment="Center" Foreground="#006967" Margin="4,0,8,0"/>
+          <ComboBox Name="Spaces" Width="122" Foreground="#006967" AutomationProperties.Name="空间"/>
+          <ComboBox Name="Timelines" Width="142" Margin="8,0,0,0" Foreground="#6940BA" AutomationProperties.Name="时间线"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal">
+          <Button Name="Previous" Content="‹" FontSize="19" Width="34" Padding="0"
+                  Margin="0,0,4,0" AutomationProperties.Name="前一天" ToolTip="前一天"/>
+          <DatePicker Name="Day" Width="148" Padding="3,4" BorderThickness="0" AutomationProperties.Name="选择日期"/>
+          <Button Name="Next" Content="›" FontSize="19" Width="34" Padding="0"
+                  AutomationProperties.Name="后一天" ToolTip="后一天"/>
+          <Button Name="Today" Content="今天" Background="#E5EFFF"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Border Grid.Row="2" Background="White" CornerRadius="12" Padding="14,8">
+      <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="4,4,4,10">
+          <CheckBox Name="Pending" Content="仅未完成" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+          <TextBlock Name="Counts" Foreground="#425779" FontWeight="SemiBold"/>
+        </DockPanel>
+        <Grid>
+          <ListBox Name="Records" AutomationProperties.Name="当日日程" BorderThickness="0" Background="White"
+                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}"/>
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <Border Name="Row" CornerRadius="7" Background="Transparent" Padding="7,9" BorderThickness="1" BorderBrush="Transparent">
+                        <ContentPresenter/>
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Row" Property="Background" Value="#F1F5FD"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                          <Setter TargetName="Row" Property="Background" Value="#E4EFFF"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                          <Setter TargetName="Row" Property="BorderBrush" Value="#2556C9"/>
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="95"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="0.45*"/>
+                    <ColumnDefinition Width="135"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Status}" Foreground="{Binding Tone}" FontWeight="SemiBold"/>
+                  <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="#192742"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Timeline}" TextTrimming="CharacterEllipsis" Foreground="#6036A9" Margin="8,0"/>
+                  <TextBlock Grid.Column="3" Text="{Binding Deadline}" HorizontalAlignment="Right" Foreground="#52617A" FontSize="13"/>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock Name="Empty" VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" Foreground="#52617A"/>
+        </Grid>
+      </DockPanel>
+    </Border>
+    <GridSplitter Grid.Row="3" HorizontalAlignment="Stretch" Background="Transparent" ResizeDirection="Rows" AutomationProperties.Name="调整详情高度"/>
+    <Border Grid.Row="4" Background="White" CornerRadius="12" Padding="16,12">
+      <DockPanel>
+        <TextBlock Name="TitleText" DockPanel.Dock="Top" FontSize="17" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Name="Meta" DockPanel.Dock="Top" Foreground="#52617A" Margin="0,4,0,6" FontSize="13" TextWrapping="Wrap" MaxHeight="40"/>
+        <TextBox Name="Body" IsReadOnly="True" BorderThickness="0" Foreground="#24374D" TextWrapping="Wrap"
+                 VerticalScrollBarVisibility="Auto" AutomationProperties.Name="事项详情"/>
+      </DockPanel>
+    </Border>
+    <DockPanel Grid.Row="5" Margin="2,10,2,0">
+      <TextBlock DockPanel.Dock="Right" Foreground="#52617A" FontSize="12" Text="只读   ·   关闭窗口后驻留托盘"/>
+      <TextBlock Name="Status" Foreground="#52617A" FontSize="12" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+    </DockPanel>
+  </Grid>
+</Window>

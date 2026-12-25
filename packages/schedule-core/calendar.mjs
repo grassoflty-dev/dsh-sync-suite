@@ -247,6 +247,47 @@ async function saveName(repo, groups, args, spaces = false)
   return spaces ? { space: event } : { timeline: event }
 }
 
+/** 托盘只读取同一份提交中的目录和当日事项，不接受任意工具名或写入参数。 */
+export async function readDesktopDay(args, signal, transport)
+{
+  const scope = args?.spaceId ?? DEFAULT_SPACE
+
+  validate('schedule_list', args)
+
+  return withRepository(async repo =>
+  {
+    const spaces = await catalog(repo, true)
+    const describe = ({ id, name }) => ({ id, name })
+    let timelines
+    let records
+
+    await checkSchema(repo)
+    if (!spaces.some(item => item.id === scope))
+    {
+      throw new ScheduleError('当前空间不存在，请切换空间或重新打开日程。')
+    }
+    timelines = await catalog(repo, false, scope)
+    records = await queryRecords(repo, args)
+
+    return { spaces: spaces.map(describe), timelines: timelines.map(describe), spaceId: scope,
+      date: args.date, records: records.map(({ title, body, date, dueDate, completedDate, author,
+        timelineId, done, hasMedia }) => ({ title, body, date, dueDate, completedDate, author,
+        timelineId, done, hasMedia })) }
+  }, signal, transport)
+}
+
+async function checkSchema(repo)
+{
+  const schema = await repo.read(marker)
+
+  if ((schema === null && repo.initialized) || (schema !== null && !parseSchemaMarker(schema).ok))
+  {
+    throw new ScheduleError('需要 v2 日程仓库。请确认地址并先迁移旧版数据。')
+  }
+
+  return schema
+}
+
 export async function invoke(name, args, signal, transport)
 {
   validate(name, args)
@@ -255,7 +296,7 @@ export async function invoke(name, args, signal, transport)
   {
     const dir = 'timeline/' + args.date + '/'
     const file = dir + 'records.json'
-    const schema = await repo.read(marker)
+    const schema = await checkSchema(repo)
     const scope = args.spaceId ?? DEFAULT_SPACE
     const destination = args.moveToSpaceId ?? scope
     let groups
@@ -266,10 +307,6 @@ export async function invoke(name, args, signal, transport)
     let plan
     let files
 
-    if ((schema === null && repo.initialized) || (schema !== null && !parseSchemaMarker(schema).ok))
-    {
-      throw new ScheduleError('需要 v2 日程仓库。请确认地址并先迁移旧版数据。')
-    }
     if (name.startsWith('space_') || scope !== DEFAULT_SPACE || destination !== DEFAULT_SPACE)
     {
       spaces = await catalog(repo, true)
