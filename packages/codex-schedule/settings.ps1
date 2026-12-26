@@ -118,7 +118,15 @@ function Save-Settings
           return $false
         }
       }
-      $info = New-LocalProcess 'git' '-c credential.helper= -c credential.helper=manager credential approve'
+      $gitPath = git --exec-path
+      $helper = 'manager'
+
+      if (!(Test-Path -LiteralPath (Join-Path $gitPath 'git-credential-manager.exe')) -and
+          (Test-Path -LiteralPath (Join-Path $gitPath 'git-credential-manager-core.exe')))
+      {
+        $helper = 'manager-core'
+      }
+      $info = New-LocalProcess 'git' "-c credential.helper= -c credential.helper=$helper credential approve"
       $info.RedirectStandardInput = $true
       $info.RedirectStandardOutput = $true
       $info.RedirectStandardError = $true
