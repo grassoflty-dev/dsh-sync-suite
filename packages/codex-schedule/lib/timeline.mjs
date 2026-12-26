@@ -144,6 +144,9 @@ function describeRecordProblem(value) {
         return '记录必须是 JSON 对象';
     }
     const record = value;
+    if (record.spaceId !== undefined && (typeof record.spaceId !== 'string' || !/^[0-9a-f]{32}$/.test(record.spaceId))) {
+        return '空间标识无效';
+    }
     if (typeof record.id !== 'string' || record.id.trim().length === 0) {
         return '缺少字段 id（非空字符串）';
     }

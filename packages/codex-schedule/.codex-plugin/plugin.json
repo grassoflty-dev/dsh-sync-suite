@@ -1,17 +1,13 @@
 {
   "name": "git-schedule",
-  "version": "1.0.3",
-  "description": "按日期查看、新建和编辑与平板同步的 Git 日程。",
+  "version": "1.7.0",
+  "description": "查看、新建和编辑与平板同步的 Git 日程和时间线。",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "日程",
     "shortDescription": "通过私有 Git 仓库与平板共享日程",
-    "longDescription": "首次使用时，在 Codex 选择日程插件并发送「打开日程配置」，在弹出的本机窗口中保存 Gitee 仓库地址和令牌。",
-    "defaultPrompt": [
-      "打开日程配置",
-      "查看今天的日程"
-    ]
-  },
-  "license": "MIT"
+    "longDescription": "Windows 版随插件提供日程程序，本机 Codex 桌面端连接日程插件时静默驻留托盘。首次使用时，在 Codex 选择日程插件并发送「打开日程配置」，在弹出的本机窗口中保存 Gitee 仓库地址和令牌。",
+    "defaultPrompt": ["打开日程窗口", "打开日程配置", "查看今天的日程"]
+  }
 }

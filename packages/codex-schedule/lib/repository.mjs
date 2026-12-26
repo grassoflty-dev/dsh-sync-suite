@@ -12,7 +12,7 @@ export class ScheduleError extends Error
 {
 }
 
-async function configuredRemote()
+export async function configuredRemote()
 {
   let remote = process.env.SCHEDULE_GIT_URL
   let url
@@ -53,7 +53,7 @@ async function configuredRemote()
   throw new ScheduleError('仓库地址无效。请使用无令牌的 HTTPS、SSH 或本机裸仓库路径。')
 }
 
-export async function git(cwd, args, signal)
+export async function git(cwd, args, signal, input)
 {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
   const options = { cwd, signal, env, windowsHide: true, timeout: 45000, maxBuffer: 16777216 }
@@ -68,9 +68,16 @@ export async function git(cwd, args, signal)
   }
   try
   {
-    result = await run('git', [
+    const task = run('git', [
       '-c', 'core.hooksPath=' + join(cwd, 'disabled-hooks'), '-c', 'http.followRedirects=false', ...args
     ], options)
+
+    if (input !== undefined)
+    {
+      task.child.stdin.on('error', () => {})
+      task.child.stdin.end(input)
+    }
+    result = await task
   }
   catch
   {
@@ -137,7 +144,7 @@ export async function verifyPrivate(dir, remote, signal, getToken = credential, 
   }
 }
 
-export async function withRepository(task, signal, transport = git)
+export async function withRepository(task, signal, transport = git, expectedSource)
 {
   const remote = await configuredRemote()
   const dir = await mkdtemp(join(tmpdir(), 'schedule-'))
@@ -160,6 +167,55 @@ export async function withRepository(task, signal, transport = git)
     }
 
     return cmd('cat-file', 'blob', parent + ':' + file)
+  }
+
+  /** 只取选中的普通文件，一次读取多个 Git 对象，避免每天启动一个进程。 */
+  async function scan(path, accept)
+  {
+    const tree = parent && await cmd('ls-tree', '-rz', parent, '--', path)
+    const selected = []
+    const result = new Map()
+
+    for (const line of tree.split('\0'))
+    {
+      const index = line.indexOf('\t')
+      const name = line.slice(index + 1)
+      const meta = line.slice(0, index)
+
+      if (!accept(name))
+      {
+        continue
+      }
+      if (!/^100644 blob [0-9a-f]+$/.test(meta))
+      {
+        throw new ScheduleError('日程路径不是普通文件，已停止。')
+      }
+      selected.push({ name, oid: meta.slice(12) })
+    }
+    while (selected.length)
+    {
+      const batch = selected.splice(0, 64)
+      const input = batch.map(file => file.oid + '\n').join('')
+      const data = Buffer.from(await transport(dir, ['cat-file', '--batch'], signal, input))
+      let offset = 0
+
+      for (const { name, oid } of batch)
+      {
+        const header = data.indexOf(10, offset)
+        const line = data.toString('ascii', offset, header)
+        const bytes = Number(line.split(' ')[2])
+        const end = header + 1 + bytes
+
+        if (line !== oid + ' blob ' + bytes || !Number.isSafeInteger(bytes) || bytes < 0 || data[end] !== 10)
+        {
+          throw new ScheduleError('日程对象读取失败。')
+        }
+        result.set(name, data.toString('utf8', header + 1, end))
+        offset = end + 1
+      }
+    }
+
+    return result
   }
 
   async function publish(files)
@@ -188,6 +244,10 @@ export async function withRepository(task, signal, transport = git)
 
   try
   {
+    if (expectedSource !== undefined && expectedSource !== remote)
+    {
+      throw new ScheduleError('日程仓库已切换，请重新查询。')
+    }
     await cmd('init', '--bare', '--initial-branch=main', '.')
     await cmd('remote', 'add', 'origin', remote)
     if ((await cmd('remote', 'get-url', '--all', 'origin')).trim() !== remote ||
@@ -206,7 +266,7 @@ export async function withRepository(task, signal, transport = git)
       parent = (await cmd('rev-parse', 'FETCH_HEAD')).trim()
     }
 
-    return await task({ read, publish, initialized: Boolean(parent) })
+    return await task({ read, scan, publish, initialized: Boolean(parent) })
   }
   finally
   {
