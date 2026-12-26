@@ -103,7 +103,8 @@ function prune(path: string, keep: Set<string>): void
     {
       for (const name of fs.listFileSync(folder))
       {
-        if (/^[a-f0-9]{64}(\.pending)?$/.test(name) && !keep.has(name))
+        if ((/^[a-f0-9]{64}(\.pending)?$/.test(name) && !keep.has(name)) ||
+          /^\d+-\d+\.(head|[a-f0-9]{64})\.part(\.pending)?$/.test(name))
         {
           fs.unlinkSync(folder + '/' + name);
         }
@@ -288,6 +289,185 @@ function storePayload(path: string, text: string, old: Set<string>, keep: Set<st
   keep.add(digest);
 
   return digest;
+}
+
+export interface InkPiece
+{
+  id: string;
+  revision: number;
+  boxes: string;
+  hasInk: boolean;
+  text: string;
+  digest: string;
+  bytes: number;
+}
+
+export interface InkBatch
+{
+  key: string;
+  path: string;
+  token: string;
+  canvas: DraftCanvas;
+  current: number;
+  updatedAt: number;
+  objects: string;
+  pages: InkPiece[];
+  staged: string[];
+  keep: string[];
+}
+
+// 后台只写本批次临时文件，退出或改用同步保存时可直接放弃，绝不改写当前清单。
+function stagePath(batch: InkBatch, name: string): string
+{
+
+  return batch.path + '.pages/' + batch.token + '.' + name + '.part';
+}
+
+export function discardInkBatch(batch: InkBatch): void
+{
+  for (const name of batch.staged)
+  {
+    try
+    {
+      const file: string = stagePath(batch, name);
+
+      if (fs.accessSync(file))
+      {
+        fs.unlinkSync(file);
+      }
+      if (fs.accessSync(file + '.pending'))
+      {
+        fs.unlinkSync(file + '.pending');
+      }
+    }
+    catch
+    {
+      continue;
+    }
+  }
+}
+
+function stagePiece(batch: InkBatch, text: string, previous: Set<string>): string
+{
+  const digest: string = fingerprint(text);
+  const target: string = batch.path + '.pages/' + digest;
+
+  if (fs.accessSync(target))
+  {
+    if (readBounded(target, DRAFT_RECOVERY_BYTES) !== text)
+    {
+      throw new Error(DAMAGED);
+    }
+  }
+  else if (previous.has(digest))
+  {
+    throw new Error(DAMAGED);
+  }
+  else if (!batch.staged.includes(digest))
+  {
+    batch.staged.push(digest);
+    publish(stagePath(batch, digest), text);
+  }
+  previous.delete(digest);
+  batch.keep.push(digest);
+
+  return digest;
+}
+
+// 仅在工作线程执行。复用已经提交且没有变化的页面，校验将被替换的旧内容。
+export function prepareInkBatch(batch: InkBatch): InkBatch
+{
+  const folder: string = batch.path + '.pages';
+  const index: DraftIndex = {
+    version: INDEX_VERSION, draftKey: batch.key, canvas: batch.canvas,
+    current: batch.current, updatedAt: batch.updatedAt, pages: []
+  };
+  const header: DraftDoc = {
+    version: DRAFT_VERSION, draftKey: batch.key, canvas: batch.canvas,
+    current: batch.current, updatedAt: batch.updatedAt, pages: [], pageObjects: batch.objects
+  };
+  const previous: Set<string> = previousPayloads(readHead(batch.path), batch.key);
+  let remaining: number = remainingBytes(header) - batch.pages.length;
+
+  if (batch.pages.length === 0 || batch.pages.length > DRAFT_RECOVERY_PAGES || remaining < 0)
+  {
+    throw new Error(TOO_LARGE);
+  }
+  if (!fs.accessSync(folder))
+  {
+    fs.mkdirSync(folder, true);
+  }
+  try
+  {
+    for (const page of batch.pages)
+    {
+      if (page.text.length > 0)
+      {
+        page.bytes = sizeOfDraft(page.text);
+        if (page.bytes > remaining)
+        {
+          throw new Error(TOO_LARGE);
+        }
+        page.digest = stagePiece(batch, page.text, previous);
+        page.text = '';
+      }
+      else
+      {
+        if (!previous.has(page.digest) || !/^[a-f0-9]{64}$/.test(page.digest) ||
+          fs.statSync(folder + '/' + page.digest).size !== page.bytes)
+        {
+          throw new Error(DAMAGED);
+        }
+        previous.delete(page.digest);
+        batch.keep.push(page.digest);
+      }
+      remaining -= page.bytes;
+      if (remaining < 0)
+      {
+        throw new Error(TOO_LARGE);
+      }
+      index.pages.push(page.digest);
+    }
+    index.pageObjects = stagePiece(batch, JSON.stringify(batch.objects), previous);
+    batch.objects = '';
+    for (const digest of previous)
+    {
+      readPayload(batch.path, digest, DRAFT_RECOVERY_BYTES);
+    }
+    index.checksum = fingerprint(JSON.stringify(index));
+    batch.staged.push('head');
+    publish(stagePath(batch, 'head'), JSON.stringify(index));
+
+    return batch;
+  }
+  catch (error)
+  {
+    discardInkBatch(batch);
+    throw draftError(error, '手写草稿暂存失败');
+  }
+}
+
+// 仅由当前编辑会话发布，先移入完整页，最后原子替换清单。
+export function commitInkBatch(batch: InkBatch): void
+{
+  const target: string = batch.path + '.pages/';
+
+  try
+  {
+    for (const digest of batch.staged)
+    {
+      if (digest !== 'head')
+      {
+        fs.renameSync(stagePath(batch, digest), target + digest);
+      }
+    }
+    fs.renameSync(stagePath(batch, 'head'), batch.path);
+    prune(batch.path, new Set<string>(batch.keep));
+  }
+  finally
+  {
+    discardInkBatch(batch);
+  }
 }
 
 export class DraftStore {

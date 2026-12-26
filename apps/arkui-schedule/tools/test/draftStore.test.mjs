@@ -67,7 +67,7 @@ function sandbox(t)
   Function('require', 'exports', code)(name => imports.get(name), output);
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  return { fileIo, writes, store: output.draftStore, restart: () => new output.DraftStore() };
+  return { fileIo, writes, output, store: output.draftStore, restart: () => new output.DraftStore() };
 }
 
 function notebook(count = 14)
@@ -273,4 +273,147 @@ test('超限时不读入大文件、不裁页、不覆盖可恢复版本', t =>
   fileIo.readTextSync = () => assert.fail('超限文件不能读入内存');
   assert.throws(() => restart().readDraftSync('book'), /超过/);
   assert.throws(() => store.saveDraftSync('book', text), /超过/);
+});
+
+// 用同一套临时文件系统执行真实自动暂存逻辑，记录发给后台的页数及编码笔数。
+async function capture(t, count)
+{
+  const { store, restart, writes, fileIo, output } = sandbox(t);
+  const { StrokeHistory } = await import('../.build/model/strokeHistory.js');
+  const path = new URL('../../entry/src/harmony/ets/handwriting/InkAutosave.ets', import.meta.url);
+  const module = {};
+  const code = ts.transpileModule(fs.readFileSync(path, 'utf8').replace('@Concurrent', ''), { compilerOptions });
+  const board = {
+    pageIds: Array.from({ length: count }, (_, i) => 'p' + (i + 1)), history: new StrokeHistory(count),
+    current: 0, canvasW: 1200, canvasH: 800, regionsAt: () => []
+  };
+  const metrics = { strokes: 0, pages: 0, delay: null, dispatched: 0 };
+  const taskpool = {
+    async execute(operation, batch)
+    {
+      let result;
+
+      metrics.pages = batch.pages.filter(page => page.text).length;
+      metrics.dispatched = performance.now();
+      result = operation(structuredClone(batch));
+
+      if (metrics.delay)
+      {
+        await metrics.delay();
+      }
+
+      return result;
+    }
+  };
+  const imports = new Map([
+    ['@kit.ArkTS', { taskpool }], ['../services/draftStore', output], ['../model/draft', {
+      ...draft,
+      toDraftStrokes(strokes, w, h)
+      {
+        metrics.strokes += strokes.length;
+
+        return draft.toDraftStrokes(strokes, w, h);
+      }
+    }]
+  ]);
+
+  Function('require', 'exports', code.outputText)(name => imports.get(name), module);
+
+  return { board, saver: new module.InkAutosave(), metrics, store, restart, writes, fileIo };
+}
+
+test('自动暂存长篇手写时仅追加笔画，换页只更新清单，旋转和撤销不丢笔画', async t =>
+{
+  const { board, saver, metrics, restart, writes, store } = await capture(t, 8);
+  const save = () => saver.save('book', board, '', () => true);
+  const stroke = {
+    color: '#102030', brush: 'pen', width: 2, erase: false,
+    points: Array.from({ length: 100 }, (_, i) => ({ x: 10 + i * 3, y: 700 - i * 5 }))
+  };
+  const full = notebook(8);
+  let started;
+  let baseline;
+  let uiTime;
+  let doc;
+
+  full.canvas = { w: 1200, h: 800 };
+  full.pageObjects = '';
+  for (let page = 0; page < 8; page++)
+  {
+    for (let index = 0; index < 160; index++)
+    {
+      board.history.push(page, stroke);
+    }
+  }
+  started = performance.now();
+  for (let page = 0; page < 8; page++)
+  {
+    full.pages[page].boxes = [];
+    full.pages[page].strokes = draft.toDraftStrokes(board.history.strokesAt(page), 1200, 800);
+  }
+  store.saveDraftSync('book', JSON.stringify(full));
+  baseline = performance.now() - started;
+  assert.equal(await save(), true);
+  assert.equal(metrics.pages, 8);
+  board.current = 7;
+  board.history.push(7, { ...stroke, erase: true });
+  metrics.strokes = 0;
+  writes.length = 0;
+  started = performance.now();
+  assert.equal(await save(), true);
+  uiTime = metrics.dispatched - started;
+  assert.equal(metrics.strokes, 1);
+  assert.equal(metrics.pages, 1);
+  assert.equal(writes.length, 2);
+  t.diagnostic('128000 点旧同步保存 ' + baseline.toFixed(1) + ' ms，热页追加一笔至移交后台 ' +
+    uiTime.toFixed(1) + ' ms，后台写盘时间另计');
+  board.current = 0;
+  writes.length = 0;
+  await save();
+  assert.equal(metrics.pages, 0);
+  assert.equal(writes.length, 1);
+  doc = JSON.parse(restart().readDraftSync('book'));
+  assert.equal(doc.current, 0);
+  assert.equal(doc.pages[7].strokes.length, 161);
+  assert.equal(doc.pages[7].strokes[160].erase, true);
+  board.history.undoLast(7);
+  board.history.rescale(0.5, 1);
+  board.canvasW = 600;
+  await save();
+  assert.equal(metrics.pages, 8);
+  assert.deepEqual(JSON.parse(restart().readDraftSync('book')).pages, full.pages);
+});
+
+test('延迟的后台任务不会覆盖新版本，写入中断可恢复，清零和重试正确', async t =>
+{
+  const { board, saver, metrics, restart, fileIo, store } = await capture(t, 1);
+  const stroke = { points: [{ x: 4, y: 9 }], width: 2, color: '#001122', brush: 'pen', erase: false };
+  const save = () => saver.save('book', board, '', () => true);
+  const rename = fileIo.renameSync;
+  let original;
+
+  board.history.push(0, stroke);
+  await save();
+  original = store.readDraftSync('book');
+  board.history.push(0, stroke);
+  metrics.delay = () => saver.invalidate();
+  assert.equal(await save(), false);
+  assert.equal(restart().readDraftSync('book'), original);
+  metrics.delay = null;
+  fileIo.renameSync = (from, target) =>
+  {
+    if (target === store.draftPath('book'))
+    {
+      throw new Error('模拟中断');
+    }
+    rename(from, target);
+  };
+  await assert.rejects(save());
+  assert.equal(restart().readDraftSync('book'), original);
+  fileIo.renameSync = rename;
+  assert.equal(await save(), true);
+  assert.equal(JSON.parse(restart().readDraftSync('book')).pages[0].strokes.length, 2);
+  board.history.clearPage(0);
+  assert.equal(await save(), true);
+  assert.equal(restart().hasDraft('book'), false);
 });

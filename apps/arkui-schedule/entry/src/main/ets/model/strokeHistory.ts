@@ -9,7 +9,7 @@
  * - 每页一条笔迹数组 + 一个重做栈（栈顶 = 最近被撤销的那一笔），页与页互不影响；
  * - 不设历史上限（一笔几十个点，内存可忽略），因此撤销深度天然 ≥ `MIN_UNDO_DEPTH`；
  * - 橡皮也是普通一笔（`erase: true`），所以「撤销橡皮」= 把橡皮那笔从序列里去掉、重放即恢复；
- * - 所有读写都走深拷贝：UI 改了返回值不会污染账本，账本也不会持有调用方的对象。
+ * - 常规读写走深拷贝，绘制和存盘通过只读遍历复用已归档的笔迹。
  */
 import type { BrushKind } from './brush';
 
@@ -116,6 +116,8 @@ export class StrokeHistory {
   private pages: Stroke[][];
   /** 每页重做栈（栈顶 = 最近被撤销的那一笔）。 */
   private redoPages: Stroke[][];
+  private revisions: number[] = [];
+  private revision: number = 0;
 
   constructor(pageCount?: number) {
     const count: number = normalizePageCount(pageCount);
@@ -124,12 +126,59 @@ export class StrokeHistory {
     for (let index = 0; index < count; index++) {
       this.pages.push([]);
       this.redoPages.push([]);
+      this.revisions.push(++this.revision);
     }
   }
 
   /** 当前记录的页数。 */
   pageCount(): number {
     return this.pages.length;
+  }
+
+  /** 页序变化时版本随页面移动，画布和草稿缓存据此识别实际内容变化。 */
+  revisionAt(pageIndex: number): number
+  {
+
+    return this.hasPage(pageIndex) ? this.revisions[pageIndex] : 0;
+  }
+
+  /** 只供同步绘制和编码读取。回调不得修改笔迹、点、线宽或历史。 */
+  forEachStroke(pageIndex: number, visit: (stroke: Stroke, index: number) => void): void
+  {
+    const strokes: Stroke[] = this.pages[pageIndex];
+
+    if (!this.hasPage(pageIndex))
+    {
+      return;
+    }
+    for (let index = 0; index < strokes.length; index++)
+    {
+      visit(strokes[index], index);
+    }
+  }
+
+  /** 在页序中插入空页，保留其他页的笔迹及重做栈。 */
+  insertPage(pageIndex: number): void
+  {
+    if (!isPageNumber(pageIndex) || pageIndex > this.pages.length)
+    {
+      return;
+    }
+    this.pages.splice(pageIndex, 0, []);
+    this.redoPages.splice(pageIndex, 0, []);
+    this.revisions.splice(pageIndex, 0, ++this.revision);
+  }
+
+  /** 仅移除指定页的笔迹及重做栈。 */
+  removePage(pageIndex: number): void
+  {
+    if (!this.hasPage(pageIndex))
+    {
+      return;
+    }
+    this.pages.splice(pageIndex, 1);
+    this.redoPages.splice(pageIndex, 1);
+    this.revisions.splice(pageIndex, 1);
   }
 
   /**
@@ -146,42 +195,57 @@ export class StrokeHistory {
     this.ensurePageCount(pageIndex + 1);
     this.pages[pageIndex].push(cloneStroke(stroke));
     this.redoPages[pageIndex] = [];
+    this.revisions[pageIndex] = ++this.revision;
   }
 
-  /**
-   * 撤销该页最后一笔：把它移入重做栈。
-   * 返回**撤销后该页应重绘的笔迹**（深拷贝）；没有可撤销的笔返回 `null`。
-   */
-  undo(pageIndex: number): Stroke[] | null {
-    if (!this.hasPage(pageIndex)) {
-      return null;
-    }
+  /** 只移动最后一笔，避免撤销时复制整页。 */
+  undoLast(pageIndex: number): boolean
+  {
     const strokes: Stroke[] = this.pages[pageIndex];
-    if (strokes.length === 0) {
-      return null;
+
+    if (!this.canUndo(pageIndex))
+    {
+
+      return false;
     }
-    const removed: Stroke = strokes[strokes.length - 1];
+    this.redoPages[pageIndex].push(strokes[strokes.length - 1]);
     strokes.pop();
-    this.redoPages[pageIndex].push(cloneStroke(removed));
-    return cloneStrokes(strokes);
+    this.revisions[pageIndex] = ++this.revision;
+
+    return true;
   }
 
-  /**
-   * 重做该页最近撤销的一笔。
-   * 返回**重做后该页应重绘的笔迹**（深拷贝）；没有可重做的笔返回 `null`。
-   */
-  redo(pageIndex: number): Stroke[] | null {
-    if (!this.hasPage(pageIndex)) {
-      return null;
-    }
+  /** 撤销并返回剩余笔迹的深拷贝。 */
+  undo(pageIndex: number): Stroke[] | null
+  {
+
+    return this.undoLast(pageIndex) ? this.strokesAt(pageIndex) : null;
+  }
+
+  /** 只返回重做的一笔，供画布增量绘制。 */
+  redoLast(pageIndex: number): Stroke | null
+  {
     const redoStack: Stroke[] = this.redoPages[pageIndex];
-    if (redoStack.length === 0) {
+    let restored: Stroke;
+
+    if (!this.canRedo(pageIndex))
+    {
+
       return null;
     }
-    const restored: Stroke = redoStack[redoStack.length - 1];
+    restored = redoStack[redoStack.length - 1];
     redoStack.pop();
-    this.pages[pageIndex].push(cloneStroke(restored));
-    return cloneStrokes(this.pages[pageIndex]);
+    this.pages[pageIndex].push(restored);
+    this.revisions[pageIndex] = ++this.revision;
+
+    return cloneStroke(restored);
+  }
+
+  /** 重做并返回整页笔迹的深拷贝。 */
+  redo(pageIndex: number): Stroke[] | null
+  {
+
+    return this.redoLast(pageIndex) === null ? null : this.strokesAt(pageIndex);
   }
 
   /** 该页是否还有可撤销的笔。 */
@@ -223,6 +287,7 @@ export class StrokeHistory {
     }
     this.pages[pageIndex] = [];
     this.redoPages[pageIndex] = [];
+    this.revisions[pageIndex] = ++this.revision;
   }
 
   /**
@@ -237,6 +302,7 @@ export class StrokeHistory {
     while (this.pages.length < target) {
       this.pages.push([]);
       this.redoPages.push([]);
+      this.revisions.push(++this.revision);
     }
   }
 
@@ -247,6 +313,10 @@ export class StrokeHistory {
     if (!Number.isFinite(scaleX) || !Number.isFinite(scaleY) || scaleX <= 0 || scaleY <= 0)
     {
       return;
+    }
+    for (let index = 0; index < this.pages.length; index++)
+    {
+      this.revisions[index] = ++this.revision;
     }
     for (const history of [this.pages, this.redoPages])
     {

@@ -26,10 +26,12 @@ namespace Agenda
         private readonly ListBox list;
         private readonly CheckBox pending;
         private Snapshot snapshot;
+        private bool acrossDays;
         private bool binding;
         private bool closing;
         private bool loading;
-        private int request;
+        private bool refreshRequested;
+        private int settingsVersion;
         private DateTime reference = DateTime.Today;
         private string lastRead;
 
@@ -205,24 +207,35 @@ namespace Agenda
 
                     return;
                 }
-                Refresh();
+                acrossDays = false;
+                Filter();
             };
             spaces.SelectionChanged += (sender, args) =>
             {
                 if (!binding)
                 {
-                    Refresh();
+                    acrossDays = false;
+                    SelectTimeline("");
                 }
             };
             timelines.SelectionChanged += (sender, args) => Filter();
             pending.Click += (sender, args) => Filter();
             list.SelectionChanged += (sender, args) => ShowDetails();
+            Action("AcrossDays", () =>
+            {
+                acrossDays = !acrossDays;
+                Filter();
+            });
             Action("Today", Today);
             Action("Previous", () => Shift(-1));
             Action("Next", () => Shift(1));
             Action("Refresh", Refresh);
             Action("Settings", OpenSettings);
-            window.Loaded += (sender, args) => Refresh();
+            window.Loaded += (sender, args) =>
+            {
+                UpdateHeading();
+                Refresh();
+            };
             window.KeyDown += (sender, args) =>
             {
                 if (args.Key == Key.F5)
@@ -253,7 +266,6 @@ namespace Agenda
                 if (DateTime.Today != reference)
                 {
                     reference = DateTime.Today;
-                    UpdateHeading();
                     Filter();
                 }
             };
@@ -282,7 +294,20 @@ namespace Agenda
             try
             {
                 Reader.Settings();
+                settingsVersion++;
+                refreshRequested = false;
+                snapshot = null;
+                acrossDays = false;
+                binding = true;
+                spaces.ItemsSource = null;
+                timelines.ItemsSource = null;
+                binding = false;
+                list.ItemsSource = null;
+                Get<TextBlock>("Counts").Text = "";
                 Get<TextBlock>("Status").Text = "保存设置后，请点刷新。";
+                Get<TextBlock>("Empty").Text = "按 F5 重新读取日程";
+                ShowDetails();
+                Filter();
             }
             catch (Exception)
             {
@@ -294,7 +319,8 @@ namespace Agenda
         {
             if (day.SelectedDate == DateTime.Today)
             {
-                Refresh();
+                acrossDays = false;
+                Filter();
             }
             else
             {
@@ -321,99 +347,130 @@ namespace Agenda
         {
             var date = day.SelectedDate ?? reference;
             string prefix = date == reference ? "今天  " : "日程  ";
+            var group = timelines.SelectedItem as Choice;
+            var toggle = Get<Button>("AcrossDays");
 
-            Get<TextBlock>("Heading").Text = prefix + date.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN"));
+            toggle.IsEnabled = snapshot != null;
+            toggle.Content = acrossDays ? "返回当天" : "跨日查看";
+            Get<TextBlock>("Heading").Text = acrossDays && group != null ? "跨日  " + group.name :
+                prefix + date.ToString("M月d日 ddd", CultureInfo.GetCultureInfo("zh-CN"));
         }
 
-        // 只保留最后一次日期或空间切换，串行读取，避免旧请求覆盖当前视图。
+        // 仅刷新时读取仓库，合并连续刷新请求。设置更改后丢弃旧配置的在途结果。
         private async void Refresh()
         {
-            request++;
-            UpdateHeading();
+            refreshRequested = true;
             if (loading)
             {
+
                 return;
             }
             loading = true;
-            while (!closing)
+            while (refreshRequested && !closing)
             {
-                int id = request;
-                string date = DateKey(day.SelectedDate ?? reference);
-                string space = spaces.SelectedValue as string ?? DefaultSpace;
-                string timeline = snapshot != null && snapshot.spaceId == space ? timelines.SelectedValue as string : "";
+                int version = settingsVersion;
                 var status = Get<TextBlock>("Status");
                 Snapshot next;
 
-                if (snapshot != null && (snapshot.date != date || snapshot.spaceId != space))
-                {
-                    snapshot = null;
-                    list.ItemsSource = null;
-                    timelines.ItemsSource = null;
-                    Get<TextBlock>("Counts").Text = "";
-                    ShowDetails();
-                }
+                refreshRequested = false;
                 status.Text = "正在读取私有日程…";
-                timelines.IsEnabled = false;
-                Get<TextBlock>("Empty").Text = snapshot == null ? "正在读取…" : "";
+                if (snapshot == null)
+                {
+                    Get<TextBlock>("Empty").Text = "正在读取…";
+                }
                 try
                 {
-                    next = await Task.Run(() => Reader.Read(date, space));
+                    next = await Task.Run(() => Reader.Read());
                 }
                 catch (Exception)
                 {
                     next = new Snapshot { error = "读取失败，请检查设置与 Node.js 版本。" };
                 }
-                if (id != request || closing)
+                if (closing || settingsVersion != version || refreshRequested)
                 {
                     continue;
                 }
-                if (next == null || next.spaceId != space || next.date != date || next.records == null)
+                if (next == null || next.spaces == null || next.spaces.Length == 0 ||
+                    next.spaces.Any(item => item == null || item.records == null || item.timelines == null))
                 {
                     string error = next == null ? null : next.error;
 
                     status.Text = snapshot == null ? "读取失败" : "上次读取 " + lastRead + "，刷新失败";
-                    Get<TextBlock>("Empty").Text = snapshot == null ? error ?? "无法读取日程。" : "";
-                    if (snapshot != null)
+                    if (snapshot == null)
+                    {
+                        Get<TextBlock>("Empty").Text = error ?? "无法读取日程。";
+                    }
+                    else
                     {
                         status.Text += "  " + error;
                     }
                 }
                 else
                 {
-                    var choices = new[] { new Choice { id = "", name = "全部时间线" } }.Concat(next.timelines).ToArray();
+                    string space = spaces.SelectedValue as string ?? DefaultSpace;
+                    string group = timelines.SelectedValue as string ?? "";
 
                     binding = true;
                     snapshot = next;
                     spaces.ItemsSource = next.spaces;
                     spaces.SelectedValue = space;
-                    timelines.ItemsSource = choices;
-                    timelines.SelectedValue = choices.Any(x => x.id == timeline) ? timeline : "";
-                    binding = false;
-                    Filter();
+                    if (spaces.SelectedItem == null)
+                    {
+                        spaces.SelectedIndex = 0;
+                        group = "";
+                        acrossDays = false;
+                    }
+                    SelectTimeline(group);
                     lastRead = DateTime.Now.ToString("HH:mm:ss");
                     status.Text = "已读取  " + lastRead + "    ·    F5 刷新";
                 }
-                timelines.IsEnabled = snapshot != null;
-
-                break;
             }
             loading = false;
         }
 
+        private void SelectTimeline(string group)
+        {
+            var space = spaces.SelectedItem as Space;
+            var all = new Choice { id = "", name = "全部时间线" };
+
+            binding = true;
+            timelines.ItemsSource = new[] { all }.Concat(space.timelines).ToArray();
+            timelines.SelectedValue = group;
+            if (timelines.SelectedItem == null)
+            {
+                timelines.SelectedIndex = 0;
+                acrossDays = false;
+            }
+            binding = false;
+            Filter();
+        }
+
         private void Filter()
         {
+            var space = spaces.SelectedItem as Space;
             string group = timelines.SelectedValue as string;
+            string date = DateKey(day.SelectedDate ?? reference);
+            string today = DateKey(reference);
             Entry[] rows;
 
-            if (binding || snapshot == null)
+            if (binding)
             {
+
                 return;
             }
-            rows = snapshot.records.Where(item => (pending.IsChecked != true || !item.done) &&
-                (String.IsNullOrEmpty(group) || group == item.timelineId)).ToArray();
+            UpdateHeading();
+            if (space == null)
+            {
+
+                return;
+            }
+            rows = space.records.Where(item => (pending.IsChecked != true || !item.done) &&
+                (String.IsNullOrEmpty(group) || group == item.timelineId) &&
+                (acrossDays ? item.Timeline != null : item.ShownOn(date)))
+                .ToArray();
             foreach (var item in rows)
             {
-                item.Describe(DateKey(reference), snapshot.timelines);
+                item.Describe(today, acrossDays);
             }
             Get<TextBlock>("Counts").Text = String.Format("{0} 项   ·   待办 {1}   ·   已完成 {2}",
                 rows.Length, rows.Count(item => !item.done), rows.Count(item => item.done));
@@ -427,7 +484,7 @@ namespace Agenda
         {
             var item = list.SelectedItem as Entry;
             var meta = item == null ? "" : String.Join("    ·    ", new[] { item.Status, item.date + " 开始",
-                item.Deadline, item.Timeline, item.author, item.hasMedia ? "含附件，请在平板查看" : "" }
+                item.Deadline, item.TimelineLabel, item.author, item.hasMedia ? "含附件，请在平板查看" : "" }
                 .Where(value => !String.IsNullOrEmpty(value)));
 
             Get<TextBlock>("TitleText").Text = item == null ? "事项详情" : item.DisplayTitle;

@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import * as brush from '../.build/model/brush.js';
 import * as input from '../.build/model/penInput.js';
 import * as smooth from '../.build/model/strokeSmooth.js';
+import { regionsToMaskRects } from '../.build/model/regions.js';
 import { ERASER_BASES, DEFAULT_ERASER_INDEX, StrokeHistory } from '../.build/model/strokeHistory.js';
 import { fixture } from './pageFixture.mjs';
 
@@ -30,7 +31,22 @@ function canvas()
   let path = [];
 
   return {
-    width: 128, height: 64, commands,
+    width: 128, height: 64, commands, transfers: 0,
+    transferToImageBitmap()
+    {
+
+      return commands;
+    },
+    transferFromImageBitmap(bitmap)
+    {
+      this.transfers++;
+      commands.length = 0;
+      commands.push(...bitmap);
+    },
+    fillRect(x, y, w, h)
+    {
+      commands.push({ mask: [x, y, w, h] });
+    },
     beginPath()
     {
       path = [];
@@ -56,7 +72,7 @@ function canvas()
   };
 }
 
-function board(options = {})
+function board(options = {}, runtime = {})
 {
   const main = canvas();
   const wash = canvas();
@@ -66,14 +82,17 @@ function board(options = {})
     tool: 'brush', brush: 'pen', penWidth: 3.5, penColor: '#000000', eraserIndex: DEFAULT_ERASER_INDEX,
     pushStroke: (index, stroke) => history.push(index, stroke), notifyDirty() {}, ...options
   };
-  const view = fixture(code, [
+  const view = fixture(code.slice(code.indexOf('export struct HandwritingPager')), [
     'applyPaint', 'drawDot', 'drawStroke', 'drawSegment', 'tracePoint', 'isWash', 'clearWash',
     'replayPage', 'replayAllPages', 'onUndo', 'onRedo', 'currentPageId', 'primaryTouch',
+    'contextFor', 'mountPage', 'markReady', 'canvasReady', 'resetGestureState', 'cancelReplay', 'maskPage',
     'readPressure', 'collectSamples', 'sampleWidth', 'appendSample', 'beginStroke',
     'handleTouch', 'continueStroke', 'isSelectMode', 'isEraseMode', 'penInputAllowedFor'
   ], {
     ...brush, ...smooth, ...input, ERASER_BASES, TouchType, StylusAssist: { boostFrame() {} },
-    HW_TOOL_ERASER: 'erase', HW_TOOL_SELECT: 'select'
+    HW_TOOL_ERASER: 'erase', HW_TOOL_SELECT: 'select', DRAG_NONE: 'none',
+    OffscreenCanvasRenderingContext2D: canvas, CanvasRenderingContext2D: canvas,
+    CANVAS_PAINTS: { mask: '#ffffff' }, regionsToMaskRects, setTimeout, clearTimeout, ...runtime
   });
 
   function touch(type, x, ms, pressure = 1000, extra = {})
@@ -89,15 +108,26 @@ function board(options = {})
 
   Object.assign(view, {
     state, wash, fingerRejectCount: 0, pointerId: -1, activeStroke: null, drawingPageId: '',
-    washVisible: false, contextFor: () => main, refreshStats() {}
+    washVisible: false, refreshStats() {}, mountedPageIds: ['p1'], contextById: new Map([['p1', main]]),
+    rendered: new Map(), renderedHistory: history, replayRevision: -1, replayTimer: -1
   });
 
-  return { touch, main, wash, history, view, state, commands: main.commands };
+  function reopen(strokes)
+  {
+    history.clearPage(0);
+    for (const stroke of strokes)
+    {
+      history.push(0, stroke);
+    }
+    view.replayAllPages();
+  }
+
+  return { touch, main, wash, history, view, state, reopen, commands: main.commands };
 }
 
 test('轻压笔迹在抬笔时不再叠画后半段，重做、旋转和文档重开都不补圆点', () =>
 {
-  const { touch, main, commands, history, view } = board();
+  const { touch, main, commands, history, view, reopen } = board();
   const expected = [{ path: [['M', 20, 32], ['L', 40, 32]], width: 0.693, op: 'source-over' }];
 
   touch('Down', 20, 1);
@@ -113,7 +143,7 @@ test('轻压笔迹在抬笔时不再叠画后半段，重做、旋转和文档�
   view.replayAllPages();
   assert.deepEqual(commands[0], { ...expected[0], path: [['M', 40, 16], ['L', 80, 16]] });
   history.rescale(0.5, 2);
-  view.replayPage(0, fromDraftStrokes(toDraftStrokes(history.strokesAt(0), main.width, main.height), 128, 64));
+  reopen(fromDraftStrokes(toDraftStrokes(history.strokesAt(0), main.width, main.height), 128, 64));
   assert.deepEqual(commands, expected);
 });
 
@@ -141,7 +171,7 @@ test('真实点按、极短快划、手指与仅手写笔模式互不混淆，�
 
 test('合并历史采样排除旧点和其他触点，末段沿用上个宽度，文档只保存等效笔宽', () =>
 {
-  const { touch, commands, history, view } = board();
+  const { touch, commands, history, view, reopen } = board();
   const samples = [[20, 1, 1], [30, 2, 1], [120, 3, 2], [40, 4, 1]];
   const historyPoints = () => samples.map(([x, ms, id]) =>
     ({ timestamp: ms * 1000000, touchObject: { x, y: 32, id, pressure: 1000 } }));
@@ -165,7 +195,7 @@ test('合并历史采样排除旧点和其他触点，末段沿用上个宽度�
     view.onUndo();
     view.onRedo();
     assert.deepEqual(commands, live);
-    view.replayPage(0, fromDraftStrokes(saved, 128, 64));
+    reopen(fromDraftStrokes(saved, 128, 64));
     assert.equal(commands.length, 1);
     assert.equal(commands[0].width, brush.paintFor('pen', '#000000', expected).lineWidth);
     assert.deepEqual(commands[0].path.slice(1), live.map(item => item.path[1]));
@@ -204,6 +234,7 @@ test('半透明预览只合成一次，不重复压深接头和尾部；铅笔�
     {
       const live = structuredClone(commands);
 
+      view.rendered.clear();
       view.replayAllPages();
       assert.deepEqual(commands, live);
     }
@@ -212,7 +243,7 @@ test('半透明预览只合成一次，不重复压深接头和尾部；铅笔�
 
 test('三档橡皮的实际擦除直径与笔粗无关，旧笔宽和撤销重做兼容', () =>
 {
-  const { touch, commands, history, view, state } = board({ tool: 'erase', penWidth: 10 });
+  const { touch, commands, history, view, state, reopen } = board({ tool: 'erase', penWidth: 10 });
 
   assert.equal(DEFAULT_ERASER_INDEX, 1);
   for (const [index, width] of [8, 14, 28].entries())
@@ -234,9 +265,153 @@ test('三档橡皮的实际擦除直径与笔粗无关，旧笔宽和撤销重�
     const saved = toDraftStrokes(history.strokesAt(0), 128, 64);
 
     saved.push({ ...saved[0], width: 10 });
-    view.replayPage(0, fromDraftStrokes(saved, 128, 64));
+    reopen(fromDraftStrokes(saved, 128, 64));
     assert.equal(commands.at(-1).width, 40);
     assert.deepEqual(commands.filter(item => item.path[0][0] === 'M').map(item => item.width),
-      [8, 8, 14, 14, 28, 28]);
+      [8, 14, 28]);
   }
+});
+
+test('已挂载的最近两页来回切换不重绘，遮白页、缩放和文档替换按版本失效', async () =>
+{
+  const { view, history, state, main, touch } = board();
+  const switchTo = index =>
+  {
+    state.current = index;
+    view.replayAllPages();
+  };
+
+  touch('Down', 1, 1);
+  touch('Up', 12, 2);
+  state.pageIds.push('p2', 'p3');
+  history.ensurePageCount(3);
+  history.push(1, history.strokesAt(0)[0]);
+  switchTo(1);
+  assert.equal(state.readyPageId, '');
+  const second = view.contextFor('p2');
+
+  view.canvasReady('p2');
+  assert.equal(state.readyPageId, 'p2');
+  assert.equal(second.transfers, 1);
+  switchTo(0);
+  switchTo(1);
+  assert.equal(main.transfers, 0);
+  assert.equal(second.transfers, 1);
+  await view.maskPage(1, [{ x: 0, y: 0, w: 0.5, h: 0.5 }]);
+  assert.equal(second.commands.length, 2);
+  switchTo(0);
+  switchTo(1);
+  assert.equal(second.transfers, 2);
+  assert.equal(second.commands.length, 1);
+  history.rescale(2, 2);
+  view.replayAllPages();
+  view.replayAllPages();
+  assert.equal(second.transfers, 3);
+  switchTo(0);
+  assert.equal(main.transfers, 1);
+  assert.deepEqual(main.commands[0].path[0], ['M', 2, 64]);
+  switchTo(2);
+  view.contextFor('p3');
+  view.canvasReady('p3');
+  assert.equal(view.contextById.size, 2);
+  assert.equal(view.contextById.has('p2'), false);
+  state.history = new StrokeHistory(3);
+  switchTo(0);
+  assert.equal(main.commands.length, 0);
+  await assert.rejects(view.maskPage(1, []));
+});
+
+test('密集笔迹分批绘制时只提交完整页，快速切页丢弃旧任务，重做只追加一笔', () =>
+{
+  const jobs = new Map();
+  let clock = 0;
+  let next = 0;
+  const { history, view, state, main, touch } = board({}, {
+    Date: { now: () => clock += 4 },
+    setTimeout: job =>
+    {
+      jobs.set(++next, job);
+
+      return next;
+    },
+    clearTimeout: key => jobs.delete(key)
+  });
+  const points = Array.from({ length: 110 }, (_, index) => ({ x: index, y: 32 + Math.sin(index) }));
+  const widths = points.slice(1).map((_, index) => 2 + Math.sin(index / 20));
+  const stroke = { points, segmentWidths: widths, brush: 'pen', width: 2, erase: false, color: '#000000' };
+
+  for (let index = 0; index < 32; index++)
+  {
+    history.push(0, stroke);
+  }
+  view.replayAllPages();
+  view.replayAllPages();
+  assert.equal(jobs.size, 1);
+  assert.equal(state.readyPageId, '');
+  assert.equal(main.transfers, 0);
+  touch('Down', 1, 1);
+  assert.equal(view.activeStroke, null);
+  state.pageIds.push('p2');
+  history.ensurePageCount(2);
+  state.current = 1;
+  view.replayAllPages();
+  assert.equal(jobs.size, 0);
+  assert.equal(main.transfers, 0);
+  state.current = 0;
+  view.replayAllPages();
+  while (jobs.size)
+  {
+    const [key, job] = jobs.entries().next().value;
+
+    assert.equal(main.transfers, 0);
+    jobs.delete(key);
+    job();
+  }
+  assert.equal(main.transfers, 1);
+  assert.equal(main.commands.length, 32 * 109);
+  assert.equal(state.readyPageId, 'p1');
+  assert.deepEqual(main.commands.slice(0, 109).map(item => item.width), widths);
+  view.onUndo();
+  while (jobs.size)
+  {
+    const [key, job] = jobs.entries().next().value;
+
+    jobs.delete(key);
+    job();
+  }
+  assert.equal(main.transfers, 2);
+  assert.equal(main.commands.length, 31 * 109);
+  view.onRedo();
+  assert.equal(main.transfers, 2);
+  assert.equal(main.commands.length, 32 * 109);
+});
+
+test('插删页只移动笔迹和版本，旋转和清空更新版本，保留原页的重做分支', () =>
+{
+  const history = new StrokeHistory(2);
+  const stroke = { points: [{ x: 6, y: 12 }], width: 2, color: '#000000', erase: false, brush: 'pen' };
+  const reads = [];
+
+  history.push(1, stroke);
+  history.push(1, stroke);
+  history.undoLast(1);
+  const revision = history.revisionAt(1);
+
+  history.forEachStroke(1, item => reads.push(item));
+  history.insertPage(1);
+  history.removePage(0);
+  assert.equal(history.revisionAt(1), revision);
+  history.forEachStroke(1, item => reads.push(item));
+  assert.equal(reads[0], reads[1]);
+  assert.equal(history.canRedo(1), true);
+  history.redoLast(1);
+  assert.ok(history.revisionAt(1) > revision);
+  const restored = history.revisionAt(1);
+
+  history.rescale(2, 2);
+  assert.ok(history.revisionAt(1) > restored);
+  const resized = history.revisionAt(1);
+
+  history.clearPage(1);
+  assert.ok(history.revisionAt(1) > resized);
 });

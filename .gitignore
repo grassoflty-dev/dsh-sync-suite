@@ -45,6 +45,7 @@ dist-*/
 # 产品源码是已入库的 entry/src/harmony/**；下面这些只是构建期拷贝，绝不入库。
 # 新增生成路径必须同时登记进 tools/overlay.mjs 的 GENERATED_PATHS（guard 测试核对两边一致）。
 apps/arkui-schedule/entry/src/main/ets/handwriting/HandwritingPager.ets
+apps/arkui-schedule/entry/src/main/ets/handwriting/InkAutosave.ets
 apps/arkui-schedule/entry/src/main/ets/handwriting/StylusAssist.ets
 apps/arkui-schedule/entry/src/main/ets/ocr/OcrBatchManager.ets
 apps/arkui-schedule/entry/src/main/ets/pages/Handwriting.ets

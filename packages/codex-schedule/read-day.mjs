@@ -1,4 +1,4 @@
-import { readDesktopDay } from './lib/calendar.mjs'
+import { readDesktopDay, readDesktopSnapshot } from './lib/calendar.mjs'
 import { ScheduleError } from './lib/repository.mjs'
 
 /** 请求和结果只经过父子进程管道。禁止输出 Git 原始错误或命令行参数。 */
@@ -17,7 +17,15 @@ async function main()
       }
     }
 
-    return await readDesktopDay(JSON.parse(input.trim()), AbortSignal.timeout(60000))
+    const args = JSON.parse(input.trim())
+    const signal = AbortSignal.timeout(60000)
+
+    if (args?.snapshot === true && Object.keys(args).length === 1)
+    {
+      return await readDesktopSnapshot(signal)
+    }
+
+    return await readDesktopDay(args, signal)
   }
   catch (error)
   {

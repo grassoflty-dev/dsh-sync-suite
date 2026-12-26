@@ -12,7 +12,7 @@ export class ScheduleError extends Error
 {
 }
 
-async function configuredRemote()
+export async function configuredRemote()
 {
   let remote = process.env.SCHEDULE_GIT_URL
   let url
@@ -144,7 +144,7 @@ export async function verifyPrivate(dir, remote, signal, getToken = credential, 
   }
 }
 
-export async function withRepository(task, signal, transport = git)
+export async function withRepository(task, signal, transport = git, expectedSource)
 {
   const remote = await configuredRemote()
   const dir = await mkdtemp(join(tmpdir(), 'schedule-'))
@@ -244,6 +244,10 @@ export async function withRepository(task, signal, transport = git)
 
   try
   {
+    if (expectedSource !== undefined && expectedSource !== remote)
+    {
+      throw new ScheduleError('日程仓库已切换，请重新查询。')
+    }
     await cmd('init', '--bare', '--initial-branch=main', '.')
     await cmd('remote', 'add', 'origin', remote)
     if ((await cmd('remote', 'get-url', '--all', 'origin')).trim() !== remote ||

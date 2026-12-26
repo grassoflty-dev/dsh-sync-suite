@@ -18,6 +18,7 @@ import type { OcrBatchResult } from '../ocr/OcrBatchManager';
 import { buildArchivedAttachmentRefs, buildImageAttachmentRefs } from '../model/attachments';
 import type { PageShotRef } from '../model/attachments';
 import { attachmentStore } from '../services/attachmentStore';
+import { InkAutosave } from '../handwriting/InkAutosave';
 import { draftStore } from '../services/draftStore';
 import { settingsStore } from '../services/settingsStore';
 import { localDateKey } from '../common/date';
@@ -140,6 +141,10 @@ struct Handwriting {
   private stagedDraft: string = '';
   private stagedObjects: string = '';
   private draftDirty: boolean = false;
+  private draftRevision: number = 0;
+  private firstDirtyAt: number = 0;
+  private draftSaving: boolean = false;
+  private draftSaver: InkAutosave = new InkAutosave();
   private localRestored: boolean = false;
   private imageGeneration: number = 0;
   @State insertRows: number = TABLE_DEFAULT_LINES;
@@ -253,7 +258,8 @@ struct Handwriting {
   aboutToDisappear(): void {
     this.clearDraftTimer();
     // 兜底再存一次（正常情况下退出按钮/返回键已经存过了）
-    this.saveDraftNow(false);
+    this.draftClosed = this.saveDraftNow(false);
+    this.draftSaver.invalidate();
     this.releaseObjectImages();
     if (this.manager !== null) {
       this.manager.cancel();
@@ -446,6 +452,8 @@ struct Handwriting {
     {
       const doc: DraftDoc | null = this.buildDraftDoc();
 
+      this.draftSaver.invalidate();
+
       if (doc === null)
       {
         throw new Error('画布未就绪');
@@ -474,17 +482,75 @@ struct Handwriting {
   }
 
   /** 安排一次防抖保存（抬笔 2s 后、或页/框变化后触发）。 */
-  private scheduleDraftSave(): void {
+  private async saveDraftInBackground(): Promise<void>
+  {
+    const revision: number = this.draftRevision;
+    const stillOpen = (): boolean =>
+    {
+
+      return !this.draftClosed && !this.busy && this.draftDirty;
+    };
+    const current = (): boolean =>
+    {
+
+      return stillOpen() && this.draftRevision === revision;
+    };
+    let saved: boolean = false;
+    let retry: boolean = false;
+
+    if (!current() || this.draftSaving)
+    {
+      return;
+    }
+    this.draftSaving = true;
+    this.firstDirtyAt = 0;
+    try
+    {
+      const objects: string = this.hasAnyObject() ? serializePageObjects(this.objectsByPage) : '';
+
+      saved = await this.draftSaver.save(this.draftKey, this.pagerState, objects, current, stillOpen);
+      retry = !saved;
+      if (saved && current())
+      {
+        this.draftDirty = false;
+      }
+    }
+    catch
+    {
+      if (current())
+      {
+        promptAction.showToast({ message: DRAFT_TOAST_SAVE_FAILED, duration: 3000 });
+      }
+    }
+    finally
+    {
+      this.draftSaving = false;
+      if (this.draftDirty && this.draftTimer === -1 && (retry || this.draftRevision !== revision))
+      {
+        this.scheduleDraftSave();
+      }
+    }
+  }
+
+  private scheduleDraftSave(): void
+  {
+    const now: number = Date.now();
+    let delay: number;
+
     if (this.restoring || this.restoreProblem.length > 0 || this.draftClosed || this.busy)
     {
       return;
     }
+    this.draftRevision++;
     this.draftDirty = true;
+    this.firstDirtyAt = this.firstDirtyAt || now;
+    delay = Math.max(0, Math.min(DRAFT_SAVE_DEBOUNCE_MS, this.firstDirtyAt + 10000 - now));
     this.clearDraftTimer();
-    this.draftTimer = setTimeout(() => {
+    this.draftTimer = setTimeout(() =>
+    {
       this.draftTimer = -1;
-      this.saveDraftNow(true);
-    }, DRAFT_SAVE_DEBOUNCE_MS);
+      this.saveDraftInBackground();
+    }, delay);
   }
 
   private clearDraftTimer(): void {
@@ -1245,8 +1311,6 @@ struct Handwriting {
    */
   private touchUi(): void {
     this.uiTick = this.uiTick + 1;
-    // 页可能变了：对象层跟着当前页重绘（对象随页切换，不串页）
-    this.redrawObjects();
   }
 
   /** 打印当前页状态（真机取证用：页码文本必须与这里一致）。 */
@@ -1324,7 +1388,7 @@ struct Handwriting {
   {
     const id: string = this.pagerState.pageIds[pageIndex];
     const manager: OcrBatchManager | null = this.manager;
-    const deadline: number = Date.now() + 3500;
+    const deadline: number = Date.now() + 15000;
 
     if (manager === null || manager.isCancelled())
     {
@@ -1463,6 +1527,7 @@ struct Handwriting {
       this.stagedObjects = doc.pageObjects ?? '';
       this.stagedDraft = JSON.stringify(doc);
       draftStore.saveDraftSync(this.draftKey, this.stagedDraft);
+      this.draftSaver?.invalidate();
       this.draftDirty = false;
       saved = true;
       manager = new OcrBatchManager({

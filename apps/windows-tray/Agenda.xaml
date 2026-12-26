@@ -55,14 +55,13 @@
       <Button Name="Settings" Content="设置" DockPanel.Dock="Right" ToolTip="打开本机 Git 日程设置"/>
       <Button Name="Refresh" Content="刷新" Background="#2456CA" Foreground="White"
               DockPanel.Dock="Right" ToolTip="重新读取 Git 日程 (F5)"/>
-      <TextBlock Name="Heading" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
+      <TextBlock Name="Heading" FontSize="24" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
     </DockPanel>
     <Border Grid.Row="1" Background="White" CornerRadius="12" Padding="12,9" Margin="0,0,0,10">
       <DockPanel>
         <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
           <TextBlock Text="空间" VerticalAlignment="Center" Foreground="#006967" Margin="4,0,8,0"/>
-          <ComboBox Name="Spaces" Width="122" Foreground="#006967" AutomationProperties.Name="空间"/>
-          <ComboBox Name="Timelines" Width="142" Margin="8,0,0,0" Foreground="#6940BA" AutomationProperties.Name="时间线"/>
+          <ComboBox Name="Spaces" Width="120" Foreground="#006967" AutomationProperties.Name="空间"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal">
           <Button Name="Previous" Content="‹" FontSize="19" Width="34" Padding="0"
@@ -78,10 +77,13 @@
       <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="4,4,4,10">
           <CheckBox Name="Pending" Content="仅未完成" DockPanel.Dock="Right" VerticalAlignment="Center"/>
-          <TextBlock Name="Counts" Foreground="#425779" FontWeight="SemiBold"/>
+          <ComboBox Name="Timelines" Width="160" DockPanel.Dock="Left" Foreground="#6940BA" AutomationProperties.Name="时间线"/>
+          <Button Name="AcrossDays" Content="跨日查看" DockPanel.Dock="Left" Foreground="#6036A9" Background="#F1EBFF"
+                  ToolTip="按开始日期查看时间线中的全部事项，包含已完成事项"/>
+          <TextBlock Name="Counts" Margin="12,0" VerticalAlignment="Center" Foreground="#425779" FontWeight="SemiBold"/>
         </DockPanel>
         <Grid>
-          <ListBox Name="Records" AutomationProperties.Name="当日日程" BorderThickness="0" Background="White"
+          <ListBox Name="Records" AutomationProperties.Name="日程列表" BorderThickness="0" Background="White"
                    ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
             <ListBox.ItemContainerStyle>
               <Style TargetType="ListBoxItem">
@@ -115,12 +117,12 @@
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="95"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="0.45*"/>
+                    <ColumnDefinition Width="0.55*" MinWidth="113"/>
                     <ColumnDefinition Width="135"/>
                   </Grid.ColumnDefinitions>
                   <TextBlock Text="{Binding Status}" Foreground="{Binding Tone}" FontWeight="SemiBold"/>
                   <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="#192742"/>
-                  <TextBlock Grid.Column="2" Text="{Binding Timeline}" TextTrimming="CharacterEllipsis" Foreground="#6036A9" Margin="8,0"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Context}" TextTrimming="CharacterEllipsis" Foreground="#6036A9" Margin="8,0"/>
                   <TextBlock Grid.Column="3" Text="{Binding Deadline}" HorizontalAlignment="Right" Foreground="#52617A" FontSize="13"/>
                 </Grid>
               </DataTemplate>

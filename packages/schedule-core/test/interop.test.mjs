@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { invoke as codex, readDesktopDay } from '../../codex-schedule/lib/calendar.mjs'
+import { createAgendaSession, invoke as codex, readDesktopDay } from '../../codex-schedule/lib/calendar.mjs'
 import { git as run, verifyPrivate } from '../../codex-schedule/lib/repository.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -446,4 +446,50 @@ test('Codex 与托盘共享空间目录，同日旧事项只在默认空间出�
   assert.equal((await codex('schedule_list', { date })).records.length, 2)
   assert.equal((await codex('schedule_list', { date, spaceId })).records.length, 0)
   assert.equal(git(bare, 'ls-tree', '-r', '--name-only', 'main', '--', 'timeline/spaces').split('\n').length, 2)
+})
+
+test('桌面 MCP 连接跨日与时间线复用一次读取，刷新、写入和更换仓库后重读', async t =>
+{
+  const { bare } = setup(t)
+  const { timeline } = await codex('timeline_create', { name: '合成计划' }, undefined, transport)
+  const timelineId = timeline.id
+  const add = { title: '跨日事项', date, dueDate: '2026-12-14', timelineId }
+  const query = createAgendaSession((dir, args, signal, input) =>
+  {
+    if (args[0] === 'fetch')
+    {
+      reads++
+    }
+
+    return transport(dir, args, signal, input)
+  })
+  let reads = 0
+  let record
+  let view
+
+  await codex('schedule_add', add, undefined, transport)
+  record = (await query('schedule_list', { date })).records[0]
+  for (let index = 1; index <= 28; index++)
+  {
+    const day = '2026-12-' + String(index).padStart(2, '0')
+    const result = await query('schedule_list', { date: day })
+
+    assert.equal(result.records.length, index >= 12 && index <= 14 ? 1 : 0)
+  }
+  assert.equal((await query('timeline_list', {})).timelines[0].id, timelineId)
+  assert.deepEqual((await query('timeline_view', { timelineId })).records, [record])
+  assert.equal(reads, 1)
+  await query('space_list', { refresh: true })
+  assert.equal(reads, 2)
+  await query('schedule_edit', { date, id: record.id, revision: record.revision, done: true })
+  view = await query('timeline_view', { timelineId })
+  assert.equal(view.records[0].done, true)
+  assert.equal(reads, 4)
+  process.env.SCHEDULE_GIT_URL = bare + '-empty'
+  git(root, 'init', '-q', '--bare', '-b', 'main', bare + '-empty')
+  assert.deepEqual((await query('schedule_list', { date })).records, [])
+  await assert.rejects(query('timeline_view', { timelineId }), /不存在/)
+  process.env.SCHEDULE_GIT_URL = bare
+  assert.equal((await query('timeline_view', { timelineId })).records.length, 1)
+  assert.equal(reads, 5)
 })

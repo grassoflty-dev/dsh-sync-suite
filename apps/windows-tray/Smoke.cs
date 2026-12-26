@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,7 +45,7 @@ internal static class Smoke
         Check(!Field<bool>("loading"), "Read timeout");
     }
 
-    private static void Capture()
+    private static void Capture(string file)
     {
         var frame = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight,
             96, 96, System.Windows.Media.PixelFormats.Pbgra32);
@@ -52,7 +53,7 @@ internal static class Smoke
 
         frame.Render(window);
         encoder.Frames.Add(BitmapFrame.Create(frame));
-        using (var output = File.Open("synthetic.png", FileMode.CreateNew))
+        using (var output = File.Open(file, FileMode.CreateNew))
         {
             encoder.Save(output);
         }
@@ -67,6 +68,11 @@ internal static class Smoke
         var icon = Field<Forms.NotifyIcon>("icon");
         var menu = icon.ContextMenuStrip.Items;
         var next = Control<Button>("Next");
+        var across = Control<Button>("AcrossDays");
+        var day = Control<DatePicker>("Day");
+        var timer = Stopwatch.StartNew();
+        var today = DateTime.Today;
+        object initial;
         var pending = Control<CheckBox>("Pending");
         var session = (Forms.ToolStripMenuItem)menu[5];
         var preference = Path.GetFullPath("../local/Itwill/Schedule/session-start.off");
@@ -77,36 +83,83 @@ internal static class Smoke
         session.PerformClick();
         Check(session.Checked && !File.Exists(preference), "Turn automatic startup on");
         await Wait();
+        initial = Field<object>("snapshot");
+        Console.WriteLine("Initial read: " + timer.ElapsedMilliseconds + " ms");
         Check(icon.Visible && list.Items.Count == 3 && spaces.Items.Count == 2,
             "Tray, day or spaces " + Control<TextBlock>("Empty").Text);
         Check(body.Text.Contains("合成"), "Detail");
         await Task.Delay(200);
-        Capture();
+        Capture("synthetic.png");
+        Environment.SetEnvironmentVariable("SCHEDULE_GIT_URL", "invalid");
         pending.IsChecked = true;
         pending.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(list.Items.Count == 2, "Pending filter");
         pending.IsChecked = false;
         pending.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         groups.SelectedIndex = 1;
-        Check(list.Items.Count == 1, "Timeline");
+        Check(list.Items.Count == 1, "Day timeline filter");
+        across.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(list.Items.Count == 3 && Control<TextBlock>("TitleText").Text == "提前完成", "Cross-day order");
+        Check(Control<TextBlock>("Heading").Text.Contains("春季发布"), "Timeline heading");
+        pending.IsChecked = true;
+        pending.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(list.Items.Count == 2 && Control<TextBlock>("TitleText").Text == "核对演示流程", "Completed filter");
+        pending.IsChecked = false;
+        pending.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(200);
+        Capture("timeline.png");
+        across.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(list.Items.Count == 1, "Return to day");
         groups.SelectedIndex = 0;
+        across.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(list.Items.Count == 3, "All bound timelines only");
+        timer.Restart();
+        for (int offset = 1; offset <= 20; offset++)
+        {
+            day.SelectedDate = today.AddDays(-offset);
+            Check(list.Items.Count == (offset == 1 ? 39 : 40) && !Field<bool>("loading"), "Local date switch");
+        }
+        Console.WriteLine("20 date switches: " + timer.ElapsedMilliseconds + " ms");
+        day.SelectedDate = today;
         next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait();
         Check(list.Items.Count == 1 && body.Text.Contains("跨日"), "Day navigation");
         menu[1].PerformClick();
         await Wait();
         Check(list.Items.Count == 3, "Today");
+        groups.SelectedIndex = 1;
+        across.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         spaces.SelectedIndex = 1;
-        await Wait();
-        Check(list.Items.Count == 1 && body.Text.Contains("空间二"), "Space change");
+        Check(list.Items.Count == 1 && body.Text.Contains("空间二") && groups.SelectedIndex == 0, "Space change");
+        Check(!Field<bool>("loading") && initial == Field<object>("snapshot"), "Reused local snapshot");
+        groups.SelectedIndex = 1;
+        across.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(list.Items.Count == 1 && body.Text.Contains("空间二"), "Isolated timeline");
         window.Close();
         Check(!window.IsVisible && icon.Visible, "Tray hide");
         menu[0].PerformClick();
         Check(window.IsVisible, "Tray reopen");
-        Environment.SetEnvironmentVariable("SCHEDULE_GIT_URL", "invalid");
         menu[2].PerformClick();
         await Wait();
         Check(Control<TextBlock>("Status").Text.Contains("失败") && list.Items.Count == 1, "Stale indicator");
+        Environment.SetEnvironmentVariable("SCHEDULE_GIT_URL", Path.GetFullPath("../updated.git"));
+        menu[2].PerformClick();
+        spaces.SelectedIndex = 0;
+        groups.SelectedIndex = 1;
+        day.SelectedDate = today.AddDays(1);
+        await Wait();
+        Check(initial != Field<object>("snapshot") && list.Items.Count == 1, "Refresh uses current day and space");
+        day.SelectedDate = today;
+        Check(groups.SelectedIndex == 1 && list.Items.Count == 2, "Fresh records");
+        across.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(list.Items.Count == 4, "Fresh cross-day records");
+        menu[2].PerformClick();
+        menu[3].PerformClick();
+        await Wait();
+        Check(Field<object>("snapshot") == null && list.Items.Count == 0, "Settings invalidate in-flight read");
+        menu[2].PerformClick();
+        await Wait();
+        Check(list.Items.Count == 4 && groups.SelectedIndex == 0, "Reload after settings");
         menu[menu.Count - 1].PerformClick();
         Check(!window.IsVisible, "Exit");
     }
