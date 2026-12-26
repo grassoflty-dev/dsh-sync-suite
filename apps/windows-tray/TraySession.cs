@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Security.Principal;
+using System.Threading;
 
 namespace Agenda
 {
@@ -42,9 +43,57 @@ namespace Agenda
             {
                 using (var current = Process.GetCurrentProcess())
                 {
-                    return Environment.UserInteractive && current.SessionId != 0;
+                    bool desktop = false;
+
+                    if (!Environment.UserInteractive || current.SessionId == 0)
+                    {
+
+                        return false;
+                    }
+                    foreach (var host in Process.GetProcessesByName("ChatGPT"))
+                    {
+                        using (host)
+                        {
+                            try
+                            {
+                                desktop |= host.SessionId == current.SessionId;
+                            }
+                            catch (InvalidOperationException)
+                            {
+                                continue;
+                            }
+                        }
+                    }
+
+                    return desktop;
                 }
             }
+        }
+
+        // 交由桌面外壳启动，避免 MCP 连接结束时宿主一同回收托盘。
+        public static void RequestResident()
+        {
+            string target = Assembly.GetExecutingAssembly().Location;
+            const int Desktop = 8;
+            const int RequireDispatch = 1;
+            EventWaitHandle running;
+            object location = 0;
+            object root = 0;
+            int handle = 0;
+            dynamic shell;
+            dynamic desktop;
+
+            if (EventWaitHandle.TryOpenExisting(Signal + ".Show", out running))
+            {
+                running.Dispose();
+
+                return;
+            }
+            shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", true));
+            desktop = shell.Windows().FindWindowSW(ref location, ref root,
+                Desktop, ref handle, RequireDispatch);
+            desktop.Document.Application.ShellExecute(target, "--resident",
+                Path.GetDirectoryName(target), "open", 0);
         }
 
         public static void SetEnabled(bool enabled)

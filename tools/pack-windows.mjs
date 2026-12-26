@@ -13,7 +13,7 @@ export function packWindows(output, unpacked = true)
   const stage = join(root, '.tmp')
   const zip = join(output, label + '.zip')
   const files = ['.codex-plugin/plugin.json', '.mcp.json', 'server.mjs', 'read-day.mjs',
-    'hooks/hooks.json', 'hooks/session.mjs', 'tray.mjs',
+    'tray.mjs',
     'Open-Schedule-Settings.cmd', 'settings.ps1', 'test-settings.mjs', 'skills/calendar/SKILL.md']
   const modules = ['calendar', 'repository', 'date', 'timeline', 'timelineGroups', 'timelineWrite',
     'recordSaveTs', 'repoUrl', 'repoVisibility', 'repoVisibilityClient']

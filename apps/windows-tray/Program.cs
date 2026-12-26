@@ -36,7 +36,8 @@ namespace Agenda
         [STAThread]
         private static void Main(string[] args)
         {
-            bool quiet = args.Length == 1 && args[0] == "--tray";
+            bool request = args.Length == 1 && args[0] == "--tray";
+            bool quiet = request || (args.Length == 1 && args[0] == "--resident");
             bool exit = args.Length == 1 && args[0] == "--exit";
             bool created;
             Application app;
@@ -46,7 +47,7 @@ namespace Agenda
 
                 return;
             }
-            if (quiet || (args.Length == 1 && args[0] == "--open"))
+            if (request || (args.Length == 1 && args[0] == "--open"))
             {
                 try
                 {
@@ -56,6 +57,20 @@ namespace Agenda
                 {
 
                 }
+            }
+            if (request)
+            {
+                try
+                {
+                    TraySession.RequestResident();
+                }
+                catch (Exception)
+                {
+
+                    return;
+                }
+
+                return;
             }
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset,
                 TraySession.Signal + ".Show", out created))

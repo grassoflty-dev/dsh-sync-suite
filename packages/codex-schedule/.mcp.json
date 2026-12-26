@@ -3,7 +3,12 @@
     "schedule": {
       "cwd": ".",
       "command": "node",
-      "args": ["./server.mjs"]
+      "args": ["./server.mjs"],
+      "env_vars": [
+        "APPDATA", "LOCALAPPDATA", "SESSIONNAME", "CI", "GITHUB_ACTIONS",
+        "SSH_CLIENT", "SSH_CONNECTION", "CODEX_CI", "CODEX_CLOUD",
+        "CODEX_AUTOMATION_ID", "CODEX_NON_INTERACTIVE"
+      ]
     }
   }
 }

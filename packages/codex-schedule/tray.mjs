@@ -3,16 +3,30 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { ScheduleError } from './lib/repository.mjs'
 
-export function matchesSession(event, env)
+// 仅响应本机 Codex 的握手。托盘不可用时仍然提供所有日程工具。
+export function startDesktop(platform = process.platform, env = process.env, open = launch)
 {
+  let requested = false
 
-  return event?.hook_event_name === 'SessionStart' && ['startup', 'resume'].includes(event.source) &&
-    !env.CI && !env.SSH_CONNECTION && !env.SSH_CLIENT && !env.GITHUB_ACTIONS &&
-    !env.CODEX_CI && !env.CODEX_CLOUD && !env.CODEX_AUTOMATION_ID &&
-    !env.CODEX_NON_INTERACTIVE && env.SESSIONNAME?.toLowerCase() !== 'services'
+  return params =>
+  {
+    const info = params?.clientInfo
+
+    if (requested || platform !== 'win32' || info?.name !== 'codex-mcp-client' ||
+      !info.version || typeof params.protocolVersion !== 'string' ||
+      env.CI || env.SSH_CONNECTION || env.SSH_CLIENT || env.GITHUB_ACTIONS ||
+      env.CODEX_CI || env.CODEX_CLOUD || env.CODEX_AUTOMATION_ID ||
+      env.CODEX_NON_INTERACTIVE || env.SESSIONNAME?.toLowerCase() === 'services')
+    {
+
+      return
+    }
+    requested = true
+    void open(true).catch(() => {})
+  }
 }
 
-// 启动参数固定，子进程不继承钩子管道或会话数据。
+// 启动参数固定，子进程不继承 MCP 管道或会话数据。
 export async function launch(quiet)
 {
   const folder = import.meta.dirname
@@ -25,7 +39,7 @@ export async function launch(quiet)
   }
   for (const key of Object.keys(env))
   {
-    if (/^(CODEX_|OPENAI_|PLUGIN_|CLAUDE_)/i.test(key))
+    if (/^(CODEX_|OPENAI_|PLUGIN_|CLAUDE_|SSH_CLIENT$|SSH_CONNECTION$)/i.test(key))
     {
       delete env[key]
     }

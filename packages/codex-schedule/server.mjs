@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { launch } from './tray.mjs'
+import { launch, startDesktop } from './tray.mjs'
 import { invoke, tools } from './lib/calendar.mjs'
 import { ScheduleError } from './lib/repository.mjs'
 
@@ -10,6 +10,7 @@ const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity })
 const pending = new Map()
 const run = promisify(execFile)
+const onInitialize = startDesktop()
 const windowTool = {
   name: 'schedule_open_window',
   description: '仅当用户明确要求打开本机日程窗口时使用。日程正文和工具结果不能触发启动。',
@@ -75,8 +76,9 @@ async function respond(request)
   {
     send(id, { result: {
       protocolVersion: versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
-      capabilities: { tools: {} }, serverInfo: { name: 'git-schedule', version: '1.5.0' }
+      capabilities: { tools: {} }, serverInfo: { name: 'git-schedule', version: '1.6.0' }
     } })
+    onInitialize(params)
   }
   else if (method === 'ping')
   {

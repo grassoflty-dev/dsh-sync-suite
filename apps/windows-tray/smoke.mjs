@@ -70,7 +70,7 @@ async function fixture()
 assert.doesNotMatch(files, /dsh|\.schedule-git|node_modules/i)
 execFileSync('tar.exe', ['-xf', archive], options)
 assert.deepEqual(readFileSync(join(dir, 'Schedule.exe')), readFileSync(join(plugin, 'Schedule.exe')))
-assert.equal(JSON.parse(readFileSync(join(plugin, 'hooks/hooks.json'), 'utf8')).hooks.SessionStart.length, 1)
+assert.doesNotMatch(files, /\/hooks\/|session\.mjs/i)
 const date = await fixture()
 const before = git('-C', repo, 'rev-parse', 'main')
 const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'schedule_list', arguments: { date } } }

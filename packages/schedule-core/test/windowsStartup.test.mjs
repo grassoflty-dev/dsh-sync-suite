@@ -1,29 +1,47 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { matchesSession } from '../../codex-schedule/tray.mjs'
+import { startDesktop } from '../../codex-schedule/tray.mjs'
 
-test('只在本地启动与恢复时尝试驻留，忽略探测、压缩、脚本和远程事件', () =>
+const request = {
+  protocolVersion: '2025-06-18',
+  clientInfo: { name: 'codex-mcp-client', title: 'Codex', version: '0.180.0' }
+}
+
+test('仅在本机 Codex 握手时请求一次静默启动，失败不影响后续请求', async () =>
 {
-  const file = new URL('../../codex-schedule/hooks/hooks.json', import.meta.url)
-  const hook = JSON.parse(readFileSync(file, 'utf8')).hooks
-  const matcher = new RegExp(hook.SessionStart[0].matcher)
-  const event = { hook_event_name: 'SessionStart', source: 'startup' }
-
-  assert.deepEqual(Object.keys(hook), ['SessionStart'])
-  for (const source of ['startup', 'resume', 'fork', 'compact', 'clear', 'other'])
+  const calls = []
+  const initialize = startDesktop('win32', {}, async quiet =>
   {
-    const allowed = source === 'startup' || source === 'resume'
+    calls.push(quiet)
+    throw new Error('没有可用桌面')
+  })
 
-    assert.equal(matcher.test(source), allowed)
-    assert.equal(matchesSession({ ...event, source }, {}), allowed)
-  }
-  assert.equal(matchesSession({ ...event, hook_event_name: 'UserPromptSubmit' }, {}), false)
-  assert.equal(matchesSession(undefined, {}), false)
+  initialize()
+  initialize({ protocolVersion: request.protocolVersion })
+  initialize({ ...request, clientInfo: { name: 'probe', version: '1' } })
+  assert.deepEqual(calls, [])
+  initialize(request)
+  initialize(request)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, [true])
+})
+
+test('过滤非 Windows、远程和自动化来源，插件不再注册会话钩子', () =>
+{
+  const file = name => new URL('../../codex-schedule/' + name, import.meta.url)
+  const config = JSON.parse(readFileSync(file('.mcp.json'), 'utf8')).mcpServers.schedule
+  const manifest = JSON.parse(readFileSync(file('.codex-plugin/plugin.json'), 'utf8'))
+  const unexpected = () => assert.fail('不应打开托盘')
+
+  assert.equal(manifest.hooks, undefined)
+  assert.equal(existsSync(file('hooks/hooks.json')), false)
+  assert.equal(existsSync(file('hooks/session.mjs')), false)
+  startDesktop('linux', {}, unexpected)(request)
   for (const key of ['CI', 'SSH_CONNECTION', 'SSH_CLIENT', 'CODEX_CI', 'CODEX_NON_INTERACTIVE',
-    'GITHUB_ACTIONS', 'CODEX_CLOUD', 'CODEX_AUTOMATION_ID'])
+    'GITHUB_ACTIONS', 'CODEX_CLOUD', 'CODEX_AUTOMATION_ID', 'SESSIONNAME'])
   {
-    assert.equal(matchesSession(event, { [key]: 'yes' }), false)
+    assert.ok(config.env_vars.includes(key))
+    startDesktop('win32', { [key]: key === 'SESSIONNAME' ? 'Services' : 'yes' }, unexpected)(request)
   }
-  assert.equal(matchesSession(event, { SESSIONNAME: 'Services' }), false)
 })

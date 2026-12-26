@@ -18,7 +18,7 @@
 
 ## Windows 托盘与 Codex 插件
 
-Windows 用户安装日程插件即包含桌面程序，**无需另行解压**。在 Codex 的 `/hooks` 中审核并信任 `git-schedule@schedule-local` 的 SessionStart 命令，然后在新的本机会话发送第一条消息。程序静默驻留托盘并创建开始菜单「日程 (Codex)」。也可以直接对 Codex 说「打开日程窗口」。[启动、停用与排错](apps/windows-tray/README.md)。
+Windows 用户安装日程插件即包含桌面程序，**无需另行解压**。在本机 Codex 桌面端新建会话，宿主初始化日程插件时即会启动。程序静默驻留托盘并创建开始菜单「日程 (Codex)」。也可以直接对 Codex 说「打开日程窗口」。[启动、停用与排错](apps/windows-tray/README.md)。
 
 首次安装请在已构建的 Windows 本地市场目录运行以下命令。若市场已指向当前目录，直接从第二行开始。
 
@@ -109,7 +109,7 @@ Set-Location apps/arkui-schedule
 ./tools/build-harmony.ps1 -BuildMode release
 ```
 
-宿主公共逻辑在 `packages/schedule-core`，日期和日程算法直接来自平板源码。修改后运行 `pnpm build` 生成 Codex 与 Windows 托盘共用的运行文件。Windows 上使用 PowerShell 7 和系统 .NET Framework 4.8 编译器执行 `pnpm pack:windows`，将 Schedule.exe 生成到本地插件目录，同时输出可直接安装的 `dist-windows/git-schedule-1.5.0-windows/` 和供离线传送的同名 ZIP。仅克隆源码未构建时，聊天功能可用，但不包含 EXE。使用 `node apps/windows-tray/smoke.mjs dist-windows/git-schedule-1.5.0-windows.zip` 实测打包后的窗口、托盘与 MCP，合成数据和渲染图保存在系统临时目录。如已有同名文件，使用 `node tools/pack-windows.mjs dist-另一个目录`，避免覆盖。测试使用临时本地仓库，模拟推送并用本地 fetch 校验提交，不访问用户仓库。HarmonyOS 构建需要安装 DevEco Studio。
+宿主公共逻辑在 `packages/schedule-core`，日期和日程算法直接来自平板源码。修改后运行 `pnpm build` 生成 Codex 与 Windows 托盘共用的运行文件。Windows 上使用 PowerShell 7 和系统 .NET Framework 4.8 编译器执行 `pnpm pack:windows`，将 Schedule.exe 生成到本地插件目录，同时输出可直接安装的 `dist-windows/git-schedule-1.6.0-windows/` 和供离线传送的同名 ZIP。仅克隆源码未构建时，聊天功能可用，但不包含 EXE。使用 `node apps/windows-tray/smoke.mjs dist-windows/git-schedule-1.6.0-windows.zip` 实测打包后的窗口、托盘与 MCP，合成数据和渲染图保存在系统临时目录。如已有同名文件，使用 `node tools/pack-windows.mjs dist-另一个目录`，避免覆盖。测试使用临时本地仓库，模拟推送并用本地 fetch 校验提交，不访问用户仓库。HarmonyOS 构建需要安装 DevEco Studio。
 
 ### Android 调试包
 
