@@ -47,7 +47,7 @@ import type { Stroke, StrokePoint } from '../model/strokeHistory';
 import { DEFAULT_BRUSH, paintFor, pressureWidth, speedWidthScaleFor, jitterPoint } from '../model/brush';
 import type { BrushKind, BrushPaint } from '../model/brush';
 import { strokeControl, filterWidth } from '../model/strokeSmooth';
-import { FINGER_TOOL, fingerRejectNoticeOnBoard, shouldAcceptTouch, shouldShowRejectNotice } from '../model/penInput';
+import { PEN_TOOL, FINGER_TOOL, fingerRejectNoticeOnBoard, shouldAcceptTouch, shouldShowRejectNotice } from '../model/penInput';
 import { StylusAssist } from './StylusAssist';
 import type { InkSource } from './InkAutosave';
 import type { RegionBox } from '../model/types';
@@ -117,6 +117,7 @@ export class HandwritingPagerState implements InkSource
   history: StrokeHistory = new StrokeHistory(1);
   readyPageId: string = '';
   inputBlocked: boolean = true;
+  writingImpl: (() => boolean) | null = null;
 
   // ---- 书写设置（工具条在父页面，画布在子组件，共享这一份）
   /** 当前工具：画笔 / 橡皮 / 框选。 */
@@ -488,6 +489,8 @@ export struct HandwritingPager {
   private pointerId: number = -1;
   private sampleStamp: number = 0;
   private lastPressure: number = -1;
+  private activeTool: number = -1;
+  private previewRadius: number = 0;
   private lastWidth: number = 0;
   private lengthDrawn: number = 0;
   private baseWidth: number = DEFAULT_PEN_WIDTH;
@@ -525,6 +528,7 @@ export struct HandwritingPager {
 
   aboutToAppear(): void
   {
+    this.state.writingImpl = (): boolean => this.activeStroke !== null;
     this.state.setMaxPages(this.maxPages);
     // 注册填白实现：父页面通过 state.maskPage() 用到它
     this.state.maskImpl = (pageIndex: number, regions: RegionBox[]): Promise<void> =>
@@ -573,6 +577,7 @@ export struct HandwritingPager {
     StylusAssist.disableShortcuts();
     this.cancelReplay();
     this.state.readyPageId = '';
+    this.state.writingImpl = null;
     this.state.pageChangeImpl = null;
     this.state.replayAllImpl = null;
     this.state.maskImpl = null;
@@ -721,6 +726,13 @@ export struct HandwritingPager {
 
   private clearWash(): void
   {
+    if (this.previewRadius > 0)
+    {
+      const radius: number = this.previewRadius;
+
+      this.wash.clearRect(this.lastX - radius, this.lastY - radius, radius * 2, radius * 2);
+      this.previewRadius = 0;
+    }
     if (this.washVisible)
     {
       this.wash.clearRect(0, 0, this.wash.width, this.wash.height);
@@ -750,8 +762,7 @@ export struct HandwritingPager {
   {
     const start: StrokePoint = stroke.points[index - 1];
 
-    if (stroke.segmentWidths && stroke.segmentWidths.length >= index &&
-      context.lineWidth !== stroke.segmentWidths[index - 1])
+    if (stroke.segmentWidths && stroke.segmentWidths.length >= index)
     {
       context.lineWidth = stroke.segmentWidths[index - 1];
     }
@@ -966,9 +977,16 @@ export struct HandwritingPager {
     return null;
   }
 
-  private readPressure(touch: TouchObject): number
+  /** 事件级压力通常为 0 到 1，触点和历史压力采用 16 位量程。 */
+  private readPressure(touch: TouchObject, normalized: number = 0): number
   {
     const raw: number | undefined = touch.pressure;
+
+    if (Number.isFinite(normalized) && normalized > 0 && normalized <= 1)
+    {
+
+      return normalized * 65535;
+    }
 
     return raw !== undefined && Number.isFinite(raw) && raw > 0 ? raw : -1;
   }
@@ -1007,7 +1025,7 @@ export struct HandwritingPager {
     }
     if (touch)
     {
-      samples.push({ x: touch.x, y: touch.y, pressure: this.readPressure(touch), stamp: event.timestamp });
+      samples.push({ x: touch.x, y: touch.y, pressure: this.readPressure(touch, event.pressure), stamp: event.timestamp });
     }
 
     return samples;
@@ -1027,7 +1045,9 @@ export struct HandwritingPager {
     }
     if (!release || width <= 0)
     {
-      const target: number = this.lastPressure > 0 ? pressureWidth(base, this.lastPressure) : base;
+      const ratio: number = Math.sqrt(Math.max(0, Math.min(1, this.lastPressure / 65535)));
+      const target: number = this.lastPressure > 0 ?
+        Math.max(1, pressureWidth(base, ratio * 65535) * 1.45, Math.round(this.baseWidth * 375) / 1000) : base;
 
       width = filterWidth(width, target, distance);
     }
@@ -1055,6 +1075,10 @@ export struct HandwritingPager {
 
       return;
     }
+    if (this.previewRadius > 0)
+    {
+      this.clearWash();
+    }
     if (!stroke.erase)
     {
       const width: number = this.sampleWidth(stroke, sample, distance, elapsed, release);
@@ -1079,7 +1103,7 @@ export struct HandwritingPager {
   }
 
   private beginStroke(pageId: string, context: CanvasRenderingContext2D,
-    touch: TouchObject, stamp: number): void
+    touch: TouchObject, event: TouchEvent): void
   {
     const erase: boolean = this.isEraseMode();
     const base: number = erase ? ERASER_BASES[this.state.eraserIndex] : this.state.penWidth;
@@ -1104,15 +1128,21 @@ export struct HandwritingPager {
     this.activeStroke = stroke;
     this.drawingPageId = pageId;
     this.pointerId = touch.id;
-    this.sampleStamp = stamp;
+    this.sampleStamp = event.timestamp;
+    this.activeTool = Number(event.sourceTool);
     this.lastX = touch.x;
     this.lastY = touch.y;
     this.baseWidth = base;
-    this.lastPressure = this.readPressure(touch);
+    this.lastPressure = this.readPressure(touch, event.pressure);
     this.lastWidth = 0;
     this.lengthDrawn = 0;
     this.lastMoveMs = Date.now();
     this.applyPaint(context, paint);
+    if (!erase && !this.isWash(stroke))
+    {
+      this.previewRadius = Math.ceil(paint.lineWidth / 2) + 2;
+      this.drawDot(this.wash, stroke);
+    }
     StylusAssist.boostFrame(0);
   }
 
@@ -1128,7 +1158,7 @@ export struct HandwritingPager {
 
       return;
     }
-    if (!this.penInputAllowedFor(Number(event.sourceTool), event.type === TouchType.Down))
+    if (!end && !this.penInputAllowedFor(Number(event.sourceTool), event.type === TouchType.Down))
     {
 
       return;
@@ -1143,15 +1173,29 @@ export struct HandwritingPager {
 
     if (event.type === TouchType.Down)
     {
-      if (stroke === null && touch && Number.isFinite(touch.x) && Number.isFinite(touch.y))
+      if (stroke && pageId === this.drawingPageId && event.changedTouches &&
+        event.changedTouches.length > 0 && (Number(event.sourceTool) === PEN_TOOL ||
+        (touch && touch.id === this.pointerId)))
       {
-        this.beginStroke(pageId, context, touch, event.timestamp);
+        this.finishStroke(context, stroke);
+        touch = this.primaryTouch(event);
+      }
+      if (!this.activeStroke && touch && Number.isFinite(touch.x) && Number.isFinite(touch.y))
+      {
+        this.beginStroke(pageId, context, touch, event);
       }
 
       return;
     }
     if (!stroke || pageId !== this.drawingPageId || (!end && event.type !== TouchType.Move))
     {
+
+      return;
+    }
+    if (end && !touch && this.activeTool === PEN_TOOL && Number(event.sourceTool) === PEN_TOOL &&
+      (!event.touches || event.touches.length === 0) && event.type === TouchType.Cancel)
+    {
+      this.finishStroke(context, stroke);
 
       return;
     }
@@ -1190,6 +1234,12 @@ export struct HandwritingPager {
 
       return;
     }
+    this.finishStroke(context, stroke);
+  }
+
+  /** 丢失抬笔事件时，下一次落笔先封存旧笔画，禁止跨笔连线。 */
+  private finishStroke(context: CanvasRenderingContext2D, stroke: Stroke): void
+  {
     this.clearWash();
     this.drawingPageId = '';
     this.activeStroke = null;

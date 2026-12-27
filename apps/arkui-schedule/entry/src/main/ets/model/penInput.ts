@@ -10,7 +10,7 @@
  */
 
 /** `SourceTool.Pen`：手写笔。 */
-export const PEN_TOOL: number = 3;
+export const PEN_TOOL: number = 2;
 /** `SourceTool.Finger`：手指。 */
 export const FINGER_TOOL: number = 1;
 /** `SourceTool.Unknown`：未知来源（部分设备/输入法拿不到笔类型）。 */

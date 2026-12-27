@@ -243,11 +243,9 @@ struct Handwriting {
     // 「仅手写笔输入」：从 settingsStore 读一次（笔迹面板里改，退出重进也保持）
     this.loadPenOnlyInput();
     // 画布尺寸变化/落笔/改框都通过 state 的钩子回调本页（父页面拿不到子组件实例）
-    this.pagerState.dirtyImpl = () => {
+    this.pagerState.dirtyImpl = () =>
+    {
       this.scheduleDraftSave();
-      // 抬笔后撤销按钮要立刻变成可点（缺陷 4b：以前只改 @Observed 字段，
-      // 个别 ArkUI 版本不重建父页面，按钮就一直是「变灰但点不动」）
-      this.touchUi();
     };
     this.pagerState.canvasReadyImpl = () => {
       this.applyPendingDraft();
@@ -500,6 +498,17 @@ struct Handwriting {
 
     if (!current() || this.draftSaving)
     {
+      return;
+    }
+    if (this.pagerState.writingImpl && this.pagerState.writingImpl() &&
+      Date.now() - this.firstDirtyAt < 12000)
+    {
+      this.draftTimer = setTimeout(() =>
+      {
+        this.draftTimer = -1;
+        this.saveDraftInBackground();
+      }, 120);
+
       return;
     }
     this.draftSaving = true;

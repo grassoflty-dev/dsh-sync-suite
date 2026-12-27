@@ -438,7 +438,7 @@ describe('撤销与重做', () =>
     assert.ok(/this\.lastHistoryKey/.test(stats), '只在可用性变化时才重建（避免每笔都重绘）');
     assert.ok(/this\.touchUi\(\)/.test(stats), '可用性变化必须 touchUi() 触发工具条重建');
     // 抬笔（dirty）也要重建：画完第一笔撤销按钮必须立刻可用
-    assert.ok(/this\.touchUi\(\);/.test(source.slice(source.indexOf('dirtyImpl'), source.indexOf('canvasReadyImpl'))), '抬笔存草稿时也要 touchUi()');
+    assert.doesNotMatch(source.slice(source.indexOf('dirtyImpl'), source.indexOf('canvasReadyImpl')), /this\.touchUi\(\);/, '连续落笔只在撤销可用性变化时刷新工具条');
   });
 });
 

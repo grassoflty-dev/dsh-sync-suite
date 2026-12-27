@@ -42,8 +42,8 @@ function methodBody(source, signature) {
 }
 
 describe('penInput：sourceTool 常量与 SourceTool 对齐', () => {
-  it('PEN=3 / FINGER=1 / UNKNOWN=0（与 @kit.ArkUI 的 SourceTool 一致，不 import SDK）', () => {
-    assert.equal(PEN_TOOL, 3);
+  it('PEN=2 / FINGER=1 / UNKNOWN=0（与 @kit.ArkUI 的 SourceTool 一致，不 import SDK）', () => {
+    assert.equal(PEN_TOOL, 2);
     assert.equal(FINGER_TOOL, 1);
     assert.equal(UNKNOWN_TOOL, 0);
   });
@@ -58,7 +58,7 @@ describe('penInput：sourceTool 常量与 SourceTool 对齐', () => {
 // 「其它值」= 2、4、99、-1、NaN（未来 SDK 加的枚举、坏数据），一律放行。
 // ---------------------------------------------------------------------------
 
-const OTHER_TOOLS = [2, 4, 99, -1, Number.NaN];
+const OTHER_TOOLS = [3, 4, 99, -1, Number.NaN];
 
 describe('shouldAcceptTouch：penOnly=false × 四种 sourceTool → 全部接受', () => {
   it('手指 / 未知 / 笔 / 其它值全部 true（默认手感不变）', () => {
@@ -166,7 +166,7 @@ describe('shouldShowRejectNotice：每 N 次才提示一次（不是每次点击
 describe('HandwritingPager：penOnly 过滤接在画布触摸 / 框选手势的最前面', () => {
   it('import 了纯函数模块（不在 ETS 里重写一遍规则）', () => {
     assert.ok(
-      /import \{ FINGER_TOOL, fingerRejectNoticeOnBoard, shouldAcceptTouch, shouldShowRejectNotice \} from '\.\.\/model\/penInput';/.test(
+      /import \{ PEN_TOOL, FINGER_TOOL, fingerRejectNoticeOnBoard, shouldAcceptTouch, shouldShowRejectNotice \} from '\.\.\/model\/penInput';/.test(
         PAGER
       ),
       '必须从 model/penInput 引入规则与文案'
@@ -184,7 +184,7 @@ describe('HandwritingPager：penOnly 过滤接在画布触摸 / 框选手势的�
       '必须把 event.sourceTool 传进去，且只在 Down 上计数'
     );
     assert.ok(
-      /if \(!this\.penInputAllowedFor\(/.test(body.slice(0, 600)),
+      /if \(!end && !this\.penInputAllowedFor\(/.test(body.slice(0, 600)),
       '被拒时直接 return（不落笔、不进橡皮、不动撤销栈）'
     );
   });

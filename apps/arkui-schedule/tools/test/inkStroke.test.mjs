@@ -87,7 +87,7 @@ function board(options = {}, runtime = {})
     'replayPage', 'replayAllPages', 'onUndo', 'onRedo', 'currentPageId', 'primaryTouch',
     'contextFor', 'mountPage', 'markReady', 'canvasReady', 'resetGestureState', 'cancelReplay', 'maskPage',
     'readPressure', 'collectSamples', 'sampleWidth', 'appendSample', 'beginStroke',
-    'handleTouch', 'continueStroke', 'isSelectMode', 'isEraseMode', 'penInputAllowedFor'
+    'handleTouch', 'finishStroke', 'continueStroke', 'isSelectMode', 'isEraseMode', 'penInputAllowedFor'
   ], {
     ...brush, ...smooth, ...input, ERASER_BASES, TouchType, StylusAssist: { boostFrame() {} },
     HW_TOOL_ERASER: 'erase', HW_TOOL_SELECT: 'select', DRAG_NONE: 'none',
@@ -128,7 +128,7 @@ function board(options = {}, runtime = {})
 test('轻压笔迹在抬笔时不再叠画后半段，重做、旋转和文档重开都不补圆点', () =>
 {
   const { touch, main, commands, history, view, reopen } = board();
-  const expected = [{ path: [['M', 20, 32], ['L', 40, 32]], width: 0.693, op: 'source-over' }];
+  const expected = [{ path: [['M', 20, 32], ['L', 40, 32]], width: 1.313, op: 'source-over' }];
 
   touch('Down', 20, 1);
   touch('Move', 40, 6);
@@ -414,4 +414,72 @@ test('插删页只移动笔迹和版本，旋转和清空更新版本，保留�
 
   history.clearPage(1);
   assert.ok(history.revisionAt(1) > resized);
+});
+
+test('事件级压感与触点压感等效，落笔立即预览，轻压快写保留可见宽度', () =>
+{
+  const { touch, wash, commands } = board();
+
+  for (const pressure of [0.01, 0.5, 1])
+  {
+    for (const normalized of [true, false])
+    {
+      const raw = normalized ? 0 : pressure * 65535;
+      const extra = normalized ? { pressure } : {};
+
+      touch('Down', 10, 1, raw, extra);
+      assert.equal(wash.commands.length, 1);
+      touch('Move', 30, 6, raw, extra);
+      assert.equal(wash.commands.length, 0);
+      touch('Up', 30, 7, 0);
+    }
+  }
+  assert.ok(commands[0].width >= 1);
+  assert.ok(commands[0].width < commands[2].width && commands[2].width < commands[4].width);
+  for (let index = 0; index < commands.length; index += 2)
+  {
+    assert.equal(commands[index].width, commands[index + 1].width);
+  }
+});
+
+test('连续书写遇到丢失抬笔或结束事件工具变化，下一笔仍立即出墨且不跨笔连线', () =>
+{
+  const { touch, commands, history, view } = board({ penOnlyInput: true });
+
+  for (let index = 0; index < 500; index++)
+  {
+    const time = 1 + index * 40;
+
+    touch('Down', 2, time);
+    touch('Move', 10, time + 5);
+    assert.equal(commands.length, index + 1);
+    assert.deepEqual(commands[index].path[0], ['M', 2, 32]);
+    if (index % 2)
+    {
+      touch('Up', 10, time + 8, 0, { sourceTool: input.FINGER_TOOL });
+      assert.equal(view.activeStroke, null);
+    }
+  }
+  assert.equal(history.undoDepth(0), 500);
+});
+
+test('长笔画中的后台草稿短暂让出输入线程，同时保留保存时限', async () =>
+{
+  const page = readFileSync(new URL('../../entry/src/harmony/ets/pages/Handwriting.ets', import.meta.url), 'utf8');
+  const pending = [];
+  const saves = [];
+  const view = fixture(page, ['saveDraftInBackground'], {
+    setTimeout: (callback, delay) => pending.push({ callback, delay })
+  });
+
+  Object.assign(view, {
+    draftDirty: true, draftRevision: 3, firstDirtyAt: Date.now(), pagerState: { writingImpl: () => true },
+    hasAnyObject: () => false, draftSaver: { save: async () => saves.push(1) }
+  });
+  await view.saveDraftInBackground();
+  assert.equal(saves.length, 0);
+  assert.equal(pending[0].delay, 120);
+  view.firstDirtyAt -= 13000;
+  pending[0].callback();
+  assert.equal(saves.length, 1);
 });
