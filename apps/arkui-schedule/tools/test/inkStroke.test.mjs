@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import ts from 'typescript';
 import * as brush from '../.build/model/brush.js';
 import * as input from '../.build/model/penInput.js';
 import * as smooth from '../.build/model/strokeSmooth.js';
@@ -86,10 +87,10 @@ function board(options = {}, runtime = {})
     'applyPaint', 'drawDot', 'drawStroke', 'drawSegment', 'tracePoint', 'isWash', 'clearWash',
     'replayPage', 'replayAllPages', 'onUndo', 'onRedo', 'currentPageId', 'primaryTouch',
     'contextFor', 'mountPage', 'markReady', 'canvasReady', 'resetGestureState', 'cancelReplay', 'maskPage',
-    'readPressure', 'collectSamples', 'sampleWidth', 'appendSample', 'beginStroke',
+    'readPressure', 'currentPressure', 'collectSamples', 'sampleWidth', 'appendSample', 'beginStroke',
     'handleTouch', 'finishStroke', 'continueStroke', 'isSelectMode', 'isEraseMode', 'penInputAllowedFor'
   ], {
-    ...brush, ...smooth, ...input, ERASER_BASES, TouchType, StylusAssist: { boostFrame() {} },
+    ...brush, ...smooth, ...input, ERASER_BASES, TouchType, inkProbe: { stats: {} }, StylusAssist: { boostFrame() {} },
     HW_TOOL_ERASER: 'erase', HW_TOOL_SELECT: 'select', DRAG_NONE: 'none',
     OffscreenCanvasRenderingContext2D: canvas, CanvasRenderingContext2D: canvas,
     CANVAS_PAINTS: { mask: '#ffffff' }, regionsToMaskRects, setTimeout, clearTimeout, ...runtime
@@ -469,6 +470,7 @@ test('长笔画中的后台草稿短暂让出输入线程，同时保留保存�
   const pending = [];
   const saves = [];
   const view = fixture(page, ['saveDraftInBackground'], {
+    inkProbe: { save() {} },
     setTimeout: (callback, delay) => pending.push({ callback, delay })
   });
 
@@ -482,4 +484,101 @@ test('长笔画中的后台草稿短暂让出输入线程，同时保留保存�
   view.firstDirtyAt -= 13000;
   pending[0].callback();
   assert.equal(saves.length, 1);
+});
+
+
+test('历史原始压力优先于密度换算后的触点，未来时间戳不能卡住后续采样', () =>
+{
+  const { touch, commands, view } = board();
+  const history = () => [
+    { timestamp: 2000000, force: 0.04, touchObject: { id: 1, x: 10, y: 32, pressure: 0.02 } },
+    { timestamp: 3000000, force: 0.95, touchObject: { id: 1, x: 20, y: 32, pressure: 0.4 } },
+    { timestamp: 4000000, force: 0.05, touchObject: { id: 1, x: 30, y: 32, pressure: 0.02 } },
+    { timestamp: 9000000000, force: 0.7, touchObject: { id: 1, x: 126, y: 32, pressure: 0.3 } }
+  ];
+
+  assert.equal(view.currentPressure({
+    pressure: 0, touches: [{ id: 2, pressure: 0.7 }, { id: 1, pressure: 0.25 }]
+  }, { id: 1, pressure: 0 }), 0.25 * 65535);
+  assert.equal(view.currentPressure({ touches: [{ id: 2, pressure: 0.7 }] }, { id: 1 }), -1);
+  assert.equal(view.readPressure({ pressure: 0.2 }), 0.2 * 65535);
+  assert.equal(view.readPressure({ pressure: 0.2 }, 0.8), 0.8 * 65535);
+  assert.equal(view.readPressure({ pressure: 1000 }, 16000), 16000);
+  touch('Down', 0, 1);
+  touch('Move', 30, 4, 0.5, { getHistoricalPoints: history, pressure: 1 });
+  touch('Move', 40, 5, 0.5, { pressure: 1 });
+  touch('Up', 40, 6, 0);
+  assert.deepEqual(commands.map(item => item.path.at(-1).at(-2)), [10, 20, 30, 40]);
+  assert.ok(commands[1].width > commands[0].width);
+  assert.ok(commands[2].width > commands[1].width);
+});
+
+test('普通抬笔不再清空对象层，只在对象拖动完成后重绘', () =>
+{
+  const page = readFileSync(new URL('../../entry/src/harmony/ets/pages/Handwriting.ets', import.meta.url), 'utf8');
+  const view = fixture(page, ['onObjectTouch'], { TouchType, HW_TOOL_SELECT: 'select' });
+  let redraw = 0;
+
+  Object.assign(view, {
+    toolsReady: () => true, panel: '', pagerState: { tool: 'brush' }, dragObject: null,
+    primaryTouch: () => ({ x: 2, y: 1 }), toNormalized: () => ({}), redrawObjects: () => redraw++
+  });
+  for (let index = 0; index < 500; index++)
+  {
+    view.onObjectTouch({ type: TouchType.Up });
+  }
+  assert.equal(redraw, 0);
+  view.dragObject = {};
+  view.onObjectTouch({ type: TouchType.Cancel });
+  assert.equal(redraw, 1);
+  assert.equal(view.dragObject, null);
+});
+
+test('诊断按秒输出统计，发布模式不启动，不写位置、标识和文本', () =>
+{
+  const file = new URL('../../entry/src/harmony/ets/handwriting/InkProbe.ets', import.meta.url);
+  const js = ts.transpileModule(readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 }
+  }).outputText;
+  const lines = [];
+  const hilog = { info: (domain, tag, format, summary) => lines.push(summary) };
+  const event = {
+    type: TouchType.Down, sourceTool: input.PEN_TOOL, pressure: 0.25, timestamp: 5000000,
+    changedTouches: [{ id: 777123, x: 912345, y: 765432, text: 'PRIVATE' }]
+  };
+  let timer;
+  let now = 1000;
+
+  for (const DEBUG of [false, true])
+  {
+    const module = {};
+    const run = Function('require', 'exports', 'TouchType', 'SourceTool', 'setInterval', 'clearInterval', 'Date', js);
+
+    run(() => ({ hilog, DEBUG }), module, TouchType, { Pen: input.PEN_TOOL, Finger: input.FINGER_TOOL },
+      callback =>
+      {
+        timer = callback;
+
+        return 1;
+      }, () => {}, { now: () => now });
+    assert.equal(module.inkProbe.start(), DEBUG);
+    if (!DEBUG)
+    {
+      assert.equal(timer, undefined);
+      continue;
+    }
+    module.inkProbe.input(event);
+    now += 3;
+    module.inkProbe.segment(true);
+    module.inkProbe.finishInput();
+    now += 17;
+    module.inkProbe.draw();
+    now += 980;
+    timer();
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /ev=1\/0.25000\/0.25000/);
+    assert.match(lines[0], /frames\/wait=1\/17/);
+    assert.doesNotMatch(lines[0], /PRIVATE|777123|912345|765432/);
+    module.inkProbe.stop();
+  }
 });

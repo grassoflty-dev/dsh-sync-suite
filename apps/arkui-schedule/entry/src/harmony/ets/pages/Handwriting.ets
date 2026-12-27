@@ -18,6 +18,7 @@ import type { OcrBatchResult } from '../ocr/OcrBatchManager';
 import { buildArchivedAttachmentRefs, buildImageAttachmentRefs } from '../model/attachments';
 import type { PageShotRef } from '../model/attachments';
 import { attachmentStore } from '../services/attachmentStore';
+import { inkProbe } from '../handwriting/InkProbe';
 import { InkAutosave } from '../handwriting/InkAutosave';
 import { draftStore } from '../services/draftStore';
 import { settingsStore } from '../services/settingsStore';
@@ -514,6 +515,7 @@ struct Handwriting {
       return;
     }
     this.draftSaving = true;
+    inkProbe.save(true);
     this.firstDirtyAt = 0;
     try
     {
@@ -535,6 +537,7 @@ struct Handwriting {
     }
     finally
     {
+      inkProbe.save(false);
       this.draftSaving = false;
       if (this.draftDirty && this.draftTimer === -1 && (retry || this.draftRevision !== revision))
       {
@@ -2237,7 +2240,7 @@ struct Handwriting {
       .width(this.objectWidth())
       .height(this.objectHeight())
       .position({ x: this.objectLeft(), y: this.objectTop() })
-      .hitTestBehavior(HitTestMode.Transparent)
+      .hitTestBehavior(this.currentObjects().length > 0 ? HitTestMode.Transparent : HitTestMode.None)
       .onReady(() => {
         this.redrawObjects();
       })
@@ -2408,10 +2411,8 @@ struct Handwriting {
       this.redrawObjects();
       return;
     }
-    if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-      if (this.dragObject !== null) {
-        console.info(`[hw] object ${this.dragPart === 'handle' ? 'resize' : 'move'} id=${this.dragObject.id} done`);
-      }
+    if ((event.type === TouchType.Up || event.type === TouchType.Cancel) && this.dragObject !== null)
+    {
       this.dragObject = null;
       this.dragPart = 'body';
       this.redrawObjects();

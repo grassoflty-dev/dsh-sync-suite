@@ -48,6 +48,7 @@ import { DEFAULT_BRUSH, paintFor, pressureWidth, speedWidthScaleFor, jitterPoint
 import type { BrushKind, BrushPaint } from '../model/brush';
 import { strokeControl, filterWidth } from '../model/strokeSmooth';
 import { PEN_TOOL, FINGER_TOOL, fingerRejectNoticeOnBoard, shouldAcceptTouch, shouldShowRejectNotice } from '../model/penInput';
+import { inkProbe } from './InkProbe';
 import { StylusAssist } from './StylusAssist';
 import type { InkSource } from './InkAutosave';
 import type { RegionBox } from '../model/types';
@@ -529,6 +530,10 @@ export struct HandwritingPager {
   aboutToAppear(): void
   {
     this.state.writingImpl = (): boolean => this.activeStroke !== null;
+    if (inkProbe.start())
+    {
+      this.getUIContext().getUIObserver().on('willDraw', inkProbe.draw);
+    }
     this.state.setMaxPages(this.maxPages);
     // 注册填白实现：父页面通过 state.maskPage() 用到它
     this.state.maskImpl = (pageIndex: number, regions: RegionBox[]): Promise<void> =>
@@ -574,6 +579,11 @@ export struct HandwritingPager {
 
   aboutToDisappear(): void
   {
+    if (inkProbe.enabled)
+    {
+      this.getUIContext().getUIObserver().off('willDraw', inkProbe.draw);
+      inkProbe.stop();
+    }
     StylusAssist.disableShortcuts();
     this.cancelReplay();
     this.state.readyPageId = '';
@@ -977,18 +987,43 @@ export struct HandwritingPager {
     return null;
   }
 
-  /** 事件级压力通常为 0 到 1，触点和历史压力采用 16 位量程。 */
-  private readPressure(touch: TouchObject, normalized: number = 0): number
+  /** 优先用事件或历史原始力值。部分设备的触点是经过密度换算的小数。 */
+  private readPressure(touch: TouchObject, force: number = 0): number
   {
     const raw: number | undefined = touch.pressure;
 
-    if (Number.isFinite(normalized) && normalized > 0 && normalized <= 1)
+    if (Number.isFinite(force) && force > 0)
     {
 
-      return normalized * 65535;
+      return force <= 1 ? force * 65535 : Math.min(force, 65535);
+    }
+    if (raw === undefined || !Number.isFinite(raw) || raw <= 0)
+    {
+
+      return -1;
     }
 
-    return raw !== undefined && Number.isFinite(raw) && raw > 0 ? raw : -1;
+    return raw < 1 ? raw * 65535 : Math.min(raw, 65535);
+  }
+
+  /** 重采样点可能不含压力，缺失时只使用同一触点的硬件报告，避免混入另一只手。 */
+  private currentPressure(event: TouchEvent, touch: TouchObject): number
+  {
+    const pressure: number = this.readPressure(touch, event.pressure);
+
+    if (pressure <= 0 && event.touches)
+    {
+      for (const raw of event.touches)
+      {
+        if (raw.id === touch.id)
+        {
+
+          return this.readPressure(raw);
+        }
+      }
+    }
+
+    return pressure;
   }
 
   /** 历史点和当前点共用触点编号和时间域。无历史点的设备仍然可书写。 */
@@ -1014,10 +1049,17 @@ export struct HandwritingPager {
         if (prior && prior.id === this.pointerId &&
           (!(point.timestamp > 0) || point.timestamp > this.sampleStamp))
         {
-          const pressure: number = this.readPressure(prior);
-
+          if (inkProbe.enabled)
+          {
+            inkProbe.stats.force.add(point.force);
+          }
+          if ((event.timestamp > 0 && point.timestamp > event.timestamp) ||
+            (touch && prior.x === touch.x && prior.y === touch.y && point.timestamp === event.timestamp))
+          {
+            continue;
+          }
           samples.push({
-            x: prior.x, y: prior.y, pressure: pressure > 0 ? pressure : point.force,
+            x: prior.x, y: prior.y, pressure: this.readPressure(prior, point.force),
             stamp: point.timestamp
           });
         }
@@ -1025,7 +1067,7 @@ export struct HandwritingPager {
     }
     if (touch)
     {
-      samples.push({ x: touch.x, y: touch.y, pressure: this.readPressure(touch, event.pressure), stamp: event.timestamp });
+      samples.push({ x: touch.x, y: touch.y, pressure: this.currentPressure(event, touch), stamp: event.timestamp });
     }
 
     return samples;
@@ -1068,10 +1110,15 @@ export struct HandwritingPager {
     const elapsed: number = this.sampleStamp > 0 && delta > 0 ? delta : fallbackMs;
     const raw: StrokePoint = { x: sample.x, y: sample.y };
     const index: number = stroke.points.length;
+    const previousWidth: number = this.lastWidth;
 
     if (!Number.isFinite(distance) || distance < 0.2 ||
       (sample.stamp > 0 && sample.stamp < this.sampleStamp))
     {
+      if (inkProbe.enabled && sample.stamp > 0 && sample.stamp < this.sampleStamp)
+      {
+        inkProbe.stats.stale++;
+      }
 
       return;
     }
@@ -1096,6 +1143,10 @@ export struct HandwritingPager {
     else
     {
       this.drawSegment(context, stroke, index);
+    }
+    if (inkProbe.enabled)
+    {
+      inkProbe.segment(previousWidth > 0 && Math.abs(this.lastWidth - previousWidth) >= 0.05);
     }
     this.lastX = sample.x;
     this.lastY = sample.y;
@@ -1133,7 +1184,7 @@ export struct HandwritingPager {
     this.lastX = touch.x;
     this.lastY = touch.y;
     this.baseWidth = base;
-    this.lastPressure = this.readPressure(touch, event.pressure);
+    this.lastPressure = this.currentPressure(event, touch);
     this.lastWidth = 0;
     this.lengthDrawn = 0;
     this.lastMoveMs = Date.now();
@@ -1155,11 +1206,13 @@ export struct HandwritingPager {
 
     if (this.state.inputBlocked || this.state.readyPageId !== pageId)
     {
+      inkProbe.stats.blocked++;
 
       return;
     }
     if (!end && !this.penInputAllowedFor(Number(event.sourceTool), event.type === TouchType.Down))
     {
+      inkProbe.stats.rejected++;
 
       return;
     }
@@ -1169,6 +1222,10 @@ export struct HandwritingPager {
       return;
     }
     touch = this.primaryTouch(event);
+    if (inkProbe.enabled && touch)
+    {
+      inkProbe.stats.touch.add(touch.pressure);
+    }
     context = this.contextFor(pageId);
 
     if (event.type === TouchType.Down)
@@ -1189,6 +1246,7 @@ export struct HandwritingPager {
     }
     if (!stroke || pageId !== this.drawingPageId || (!end && event.type !== TouchType.Move))
     {
+      inkProbe.stats.orphan++;
 
       return;
     }
@@ -1201,6 +1259,7 @@ export struct HandwritingPager {
     }
     if (!touch && (!end || (event.changedTouches && event.changedTouches.length > 0)))
     {
+      inkProbe.stats.mismatch++;
 
       return;
     }
@@ -1230,7 +1289,10 @@ export struct HandwritingPager {
         this.wash.stroke();
         this.washVisible = true;
       }
-      StylusAssist.boostFrame(2);
+      if (StylusAssist.boostFrame(2))
+      {
+        inkProbe.stats.boosted++;
+      }
 
       return;
     }
@@ -1535,7 +1597,15 @@ export struct HandwritingPager {
             .onReady(() => this.canvasReady(pageId))
             .onTouch((event: TouchEvent) =>
             {
+              if (inkProbe.enabled)
+              {
+                inkProbe.input(event);
+              }
               this.handleTouch(pageId, event);
+              if (inkProbe.enabled)
+              {
+                inkProbe.finishInput();
+              }
             })
         },
         (pageId: string) => `page-id-${pageId}`

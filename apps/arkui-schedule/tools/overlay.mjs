@@ -64,6 +64,7 @@ const cmd = process.argv[2] ?? 'status'
 export const GENERATED_PATHS = [
   'ets/handwriting/HandwritingPager.ets',
   'ets/handwriting/InkAutosave.ets',
+  'ets/handwriting/InkProbe.ets',
   'ets/handwriting/StylusAssist.ets',
   'ets/ocr/OcrBatchManager.ets',
   'ets/pages/Handwriting.ets',
