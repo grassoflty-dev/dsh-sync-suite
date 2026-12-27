@@ -470,6 +470,20 @@ export function commitInkBatch(batch: InkBatch): void
   }
 }
 
+/** 后台任务没有页面上下文，使用调用方已解析好的草稿路径。 */
+export function deleteInkAtPath(path: string): void
+{
+  if (fs.accessSync(path + TMP_SUFFIX))
+  {
+    fs.unlinkSync(path + TMP_SUFFIX);
+  }
+  if (fs.accessSync(path))
+  {
+    fs.unlinkSync(path);
+  }
+  prune(path, new Set<string>());
+}
+
 export class DraftStore {
   /**
    * 是否已经扫过残留 `.tmp`（进程内只扫一次）。
@@ -612,15 +626,7 @@ export class DraftStore {
     }
     try
     {
-      if (fs.accessSync(path + TMP_SUFFIX))
-      {
-        fs.unlinkSync(path + TMP_SUFFIX);
-      }
-      if (fs.accessSync(path))
-      {
-        fs.unlinkSync(path);
-      }
-      prune(path, new Set<string>());
+      deleteInkAtPath(path);
     }
     catch
     {

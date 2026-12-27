@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import { Worker } from 'node:worker_threads';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -21,6 +23,7 @@ registerHooks({
 });
 
 const draft = await import('../.build/model/draft.js');
+const objects = await import('../.build/model/pageObjects.js');
 const source = new URL('../../entry/src/main/ets/services/draftStore.ets', import.meta.url);
 const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 };
 const code = ts.transpileModule(fs.readFileSync(source, 'utf8'), { compilerOptions }).outputText;
@@ -67,7 +70,7 @@ function sandbox(t)
   Function('require', 'exports', code)(name => imports.get(name), output);
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-  return { fileIo, writes, output, store: output.draftStore, restart: () => new output.DraftStore() };
+  return { root, fileIo, writes, output, store: output.draftStore, restart: () => new output.DraftStore() };
 }
 
 function notebook(count = 14)
@@ -276,28 +279,66 @@ test('超限时不读入大文件、不裁页、不覆盖可恢复版本', t =>
 });
 
 // 用同一套临时文件系统执行真实自动暂存逻辑，记录发给后台的页数及编码笔数。
-async function capture(t, count)
+async function capture(t, count, threaded = false)
 {
-  const { store, restart, writes, fileIo, output } = sandbox(t);
+  const { store, restart, writes, fileIo, output, root } = sandbox(t);
   const { StrokeHistory } = await import('../.build/model/strokeHistory.js');
   const path = new URL('../../entry/src/harmony/ets/handwriting/InkAutosave.ets', import.meta.url);
   const module = {};
-  const code = ts.transpileModule(fs.readFileSync(path, 'utf8').replace('@Concurrent', ''), { compilerOptions });
+  const source = fs.readFileSync(path, 'utf8').replaceAll('@Concurrent', '');
+  const compiled = ts.transpileModule(source, { compilerOptions }).outputText;
+  const worker = threaded ? new Worker(new URL('./inkTaskWorker.mjs', import.meta.url), {
+    workerData: { root, store: code, ink: compiled }
+  }) : null;
   const board = {
     pageIds: Array.from({ length: count }, (_, i) => 'p' + (i + 1)), history: new StrokeHistory(count),
     current: 0, canvasW: 1200, canvasH: 800, regionsAt: () => []
   };
-  const metrics = { strokes: 0, pages: 0, delay: null, dispatched: 0 };
+  const metrics = {
+    strokes: 0, pages: 0, delay: null, dispatched: 0, maxPoints: 0, maxStrokes: 0,
+    threads: new Set(), beforePublish: null, onSlice: null, phases: new Set()
+  };
   const taskpool = {
     async execute(operation, batch)
     {
+      const phase = operation.name;
       let result;
 
-      metrics.pages = batch.pages.filter(page => page.text).length;
-      metrics.dispatched = performance.now();
-      result = operation(structuredClone(batch));
+      metrics.phases.add(phase);
+      if (phase === 'encodeInk')
+      {
+        const points = batch.strokes.reduce((total, item) => total + item.points.length, 0);
 
-      if (metrics.delay)
+        metrics.maxPoints = Math.max(metrics.maxPoints, points);
+        metrics.maxStrokes = Math.max(metrics.maxStrokes, batch.strokes.length);
+        metrics.dispatched = performance.now();
+        metrics.onSlice?.();
+      }
+      if (phase === 'stageInk')
+      {
+        metrics.pages = batch.batch.pages.filter(page => !page.digest).length;
+      }
+      if (phase === 'publishInk')
+      {
+        metrics.beforePublish?.();
+      }
+      if (worker)
+      {
+        const reply = once(worker, 'message');
+        let message;
+
+        worker.postMessage({ phase, batch });
+        [message] = await reply;
+
+        assert.equal(message.error, undefined, message.error);
+        metrics.threads.add(message.threadId);
+        result = message.result;
+      }
+      else
+      {
+        result = operation(structuredClone(batch));
+      }
+      if (phase === 'stageInk' && metrics.delay)
       {
         await metrics.delay();
       }
@@ -306,7 +347,8 @@ async function capture(t, count)
     }
   };
   const imports = new Map([
-    ['@kit.ArkTS', { taskpool }], ['../services/draftStore', output], ['../model/draft', {
+    ['@kit.ArkTS', { taskpool, collections: { Array } }], ['../model/pageObjects', objects],
+    ['../services/draftStore', output], ['../model/draft', {
       ...draft,
       toDraftStrokes(strokes, w, h)
       {
@@ -317,7 +359,11 @@ async function capture(t, count)
     }]
   ]);
 
-  Function('require', 'exports', code.outputText)(name => imports.get(name), module);
+  if (worker)
+  {
+    t.after(() => worker.terminate());
+  }
+  Function('require', 'exports', compiled)(name => imports.get(name), module);
 
   return { board, saver: new module.InkAutosave(), metrics, store, restart, writes, fileIo };
 }
@@ -325,7 +371,7 @@ async function capture(t, count)
 test('自动暂存长篇手写时仅追加笔画，换页只更新清单，旋转和撤销不丢笔画', async t =>
 {
   const { board, saver, metrics, restart, writes, store } = await capture(t, 8);
-  const save = () => saver.save('book', board, '', () => true);
+  const save = () => saver.save('book', board, null, () => true);
   const stroke = {
     color: '#102030', brush: 'pen', width: 2, erase: false,
     points: Array.from({ length: 100 }, (_, i) => ({ x: 10 + i * 3, y: 700 - i * 5 }))
@@ -388,7 +434,7 @@ test('延迟的后台任务不会覆盖新版本，写入中断可恢复，清�
 {
   const { board, saver, metrics, restart, fileIo, store } = await capture(t, 1);
   const stroke = { points: [{ x: 4, y: 9 }], width: 2, color: '#001122', brush: 'pen', erase: false };
-  const save = () => saver.save('book', board, '', () => true);
+  const save = () => saver.save('book', board, null, () => true);
   const rename = fileIo.renameSync;
   let original;
 
@@ -416,4 +462,97 @@ test('延迟的后台任务不会覆盖新版本，写入中断可恢复，清�
   board.history.clearPage(0);
   assert.equal(await save(), true);
   assert.equal(restart().hasDraft('book'), false);
+});
+
+test('独立线程编码和提交超长笔迹，切页、撤销分叉、收笔与迟到的发布互不覆盖', async t =>
+{
+  const { board, saver, metrics, restart, store, fileIo } = await capture(t, 2, true);
+  const save = () => saver.save('book', board, null, () => true);
+  const stroke = {
+    color: '#123456', width: 2, erase: false, brush: 'pen',
+    points: Array.from({ length: 8197 }, (_, i) => ({ x: i % 1200, y: i % 800 }))
+  };
+  const small = { ...stroke, points: [{ x: 25, y: 55 }] };
+  const originalWrite = fileIo.writeSync;
+  const originalRename = fileIo.renameSync;
+  let restored;
+  let last;
+  let yielded = false;
+
+  for (let index = 0; index < 128; index++)
+  {
+    board.history.push(0, small);
+  }
+  board.history.push(0, stroke);
+  metrics.onSlice = () =>
+  {
+    metrics.onSlice = null;
+    board.current = 1;
+    board.history.push(1, small);
+    setTimeout(() =>
+    {
+      yielded = true;
+    }, 0);
+  };
+  fileIo.writeSync = fileIo.renameSync = () => assert.fail('自动暂存不应在输入线程写入或发布');
+  assert.equal(await save(), true);
+  assert.equal(yielded, true);
+  assert.deepEqual([...metrics.phases], ['encodeInk', 'stageInk', 'publishInk']);
+  assert.ok([...metrics.threads].every(id => id > 0) && metrics.threads.size > 0);
+  assert.equal(metrics.maxPoints, 2048);
+  assert.equal(metrics.maxStrokes, 32);
+  restored = JSON.parse(restart().readDraftSync('book'));
+  assert.equal(restored.current, 0);
+  assert.equal(restored.pages[1].strokes.length, 0);
+  assert.deepEqual(restored.pages[0].strokes.at(-1), draft.toDraftStrokes([stroke], 1200, 800)[0]);
+  board.history.undoLast(0);
+  board.history.push(0, { ...small, color: '#ff0000' });
+  assert.equal(await save(), true);
+  restored = JSON.parse(restart().readDraftSync('book'));
+  assert.equal(restored.current, 1);
+  assert.equal(restored.pages[1].strokes.length, 1);
+  assert.equal(restored.pages[0].strokes.at(-1).color, '#ff0000');
+  board.history.push(0, small);
+  metrics.beforePublish = () =>
+  {
+    fileIo.writeSync = originalWrite;
+    fileIo.renameSync = originalRename;
+    saver.invalidate();
+    restored.current = 0;
+    store.saveDraftSync('book', JSON.stringify(restored));
+    last = store.readDraftSync('book');
+  };
+  assert.equal(await save(), false);
+  assert.equal(restart().readDraftSync('book'), last);
+  metrics.beforePublish = null;
+  board.history.clearPage(0);
+  board.history.clearPage(1);
+  assert.equal(await save(), true);
+  assert.equal(restart().hasDraft('book'), false);
+});
+
+test('对象和框在后台编码，保存期间拒绝重入，单独修改框仍能提交', async t =>
+{
+  const { board, saver, metrics, restart } = await capture(t, 1, true);
+  const box = { x: 0.2, y: 0.2, w: 0.5, h: 0.5 };
+  const tables = { p1: [objects.makePageObject('demo', 'table', box, { rows: 2, cols: 3 })] };
+  const save = () => saver.save('book', board, tables, () => true);
+  let overlap;
+  let restored;
+
+  board.regionsAt = () => [box];
+  metrics.onSlice = () =>
+  {
+    overlap = save();
+  };
+  assert.equal(await save(), true);
+  assert.equal(await overlap, false);
+  restored = JSON.parse(restart().readDraftSync('book'));
+  assert.equal(restored.pageObjects, objects.serializePageObjects(tables));
+  assert.deepEqual(restored.pages[0].boxes, [box]);
+  board.regionsAt = () => [];
+  assert.equal(await save(), true);
+  restored = JSON.parse(restart().readDraftSync('book'));
+  assert.deepEqual(restored.pages[0].boxes, []);
+  assert.equal(restored.pageObjects, objects.serializePageObjects(tables));
 });

@@ -142,6 +142,13 @@ export class StrokeHistory {
     return this.hasPage(pageIndex) ? this.revisions[pageIndex] : 0;
   }
 
+  /** 只截取笔画引用，避免在输入线程复制所有采样点。调用方不得修改笔画。 */
+  snapshotForDraft(pageIndex: number): Stroke[]
+  {
+
+    return this.hasPage(pageIndex) ? this.pages[pageIndex].slice() : [];
+  }
+
   /** 只供同步绘制和编码读取。回调不得修改笔迹、点、线宽或历史。 */
   forEachStroke(pageIndex: number, visit: (stroke: Stroke, index: number) => void): void
   {

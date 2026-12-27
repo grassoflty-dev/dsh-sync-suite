@@ -1,4 +1,4 @@
-import { promptAction, router } from '@kit.ArkUI';
+import { promptAction, router, UIUtils } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
@@ -450,8 +450,10 @@ struct Handwriting {
     {
       const doc: DraftDoc | null = this.buildDraftDoc();
 
-      this.draftSaver.invalidate();
-
+      if (!this.draftSaver.invalidate())
+      {
+        throw new Error('上次草稿仍在提交，请重试');
+      }
       if (doc === null)
       {
         throw new Error('画布未就绪');
@@ -515,7 +517,7 @@ struct Handwriting {
     this.firstDirtyAt = 0;
     try
     {
-      const objects: string = this.hasAnyObject() ? serializePageObjects(this.objectsByPage) : '';
+      const objects: ObjectsByPage | null = this.hasAnyObject() ? UIUtils.getTarget(this.objectsByPage) : null;
 
       saved = await this.draftSaver.save(this.draftKey, this.pagerState, objects, current, stillOpen);
       retry = !saved;
@@ -1535,8 +1537,11 @@ struct Handwriting {
       }
       this.stagedObjects = doc.pageObjects ?? '';
       this.stagedDraft = JSON.stringify(doc);
+      if (this.draftSaver?.invalidate() === false)
+      {
+        throw new Error('上次草稿仍在提交，请重试');
+      }
       draftStore.saveDraftSync(this.draftKey, this.stagedDraft);
-      this.draftSaver?.invalidate();
       this.draftDirty = false;
       saved = true;
       manager = new OcrBatchManager({
